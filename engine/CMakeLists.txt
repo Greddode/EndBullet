@@ -1,0 +1,50 @@
+file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS src/*.c)
+file(GLOB ENGINE_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/engine/*.h)
+find_package(Threads REQUIRED)
+
+# Lua (third_party/lua, an object library) and the generator of the Lua bindings
+add_subdirectory(third_party/lua)
+if (NOT TARGET eb_bindgen)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen ${CMAKE_BINARY_DIR}/tools/bindgen)
+endif()
+
+# Lua glue for every EB_SCRIPT function in the public headers (see script_bind.h).
+# One custom target makes it, so the two engine builds never write it at the same time.
+set(SCRIPT_BINDINGS ${CMAKE_CURRENT_BINARY_DIR}/generated/script_bindings.c)
+add_custom_command(
+    OUTPUT  ${SCRIPT_BINDINGS}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/generated
+    COMMAND eb_bindgen ${SCRIPT_BINDINGS} ${ENGINE_HEADERS}
+    DEPENDS eb_bindgen ${ENGINE_HEADERS}
+    COMMENT "Generating Lua bindings"
+    VERBATIM)
+add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS})
+
+# The engine is built two ways from the same sources:
+#   engine         a static library: linked into a shipped game, one self-contained program
+#   engine_shared  a shared library: the editor and the game module it loads both use this
+#                  ONE copy, so they share the engine's state (shaders, the loaded terrain...)
+# Both contain Lua and the generated bindings.
+function(engine_target name kind)
+    add_library(${name} ${kind} ${ENGINE_SOURCES} ${SCRIPT_BINDINGS} $<TARGET_OBJECTS:lua_core>)
+    add_dependencies(${name} engine_script_bindings)
+    target_include_directories(${name} PUBLIC include)
+    target_include_directories(${name} PUBLIC src/third_party/cjson)
+    target_include_directories(${name} PUBLIC third_party/lua/src)   # lua.h, for code that adds its own Lua functions
+    target_include_directories(${name} PRIVATE src)                  # script_internal.h, for the generated glue
+    target_link_libraries(${name} PUBLIC raylib Threads::Threads)   # jobs.c, thread.c
+    if(WIN32)
+        target_link_libraries(${name} PUBLIC ws2_32)
+    else()
+        target_link_libraries(${name} PUBLIC m)
+    endif()
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
+
+engine_target(engine STATIC)
+engine_target(engine_shared SHARED)
+set_target_properties(engine_shared PROPERTIES OUTPUT_NAME ebengine WINDOWS_EXPORT_ALL_SYMBOLS ON)

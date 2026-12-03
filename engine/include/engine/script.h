@@ -1,0 +1,169 @@
+#ifndef ENGINE_SCRIPT_H
+#define ENGINE_SCRIPT_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "engine/ecs.h"
+#include "engine/reflect.h"
+
+// Lua scripting (Lua 5.4, engine/third_party/lua).
+//
+// A ScriptVM is one Lua state working on one World. Scripts reach the world's entities and
+// components through reflection, so every registered component type works in Lua, the
+// game's own types included, with no code per type:
+//
+//     local t = world:get(e, "Transform")       -- a live view of the component
+//     t.position.y = t.position.y + 2 * dt      -- reads and writes the component's bytes
+//     for e, t, m in world:each("Transform", "Model") do ... end
+//
+// The Lua API is described in full at the end of this file.
+//
+// ERRORS never reach the host: a syntax error, a runtime error, a bad field name or a
+// value of the wrong type is logged with Log_Error as "file:line: message" and the call
+// returns false. A script on an entity that fails stops running until its file is
+// reloaded (so one broken script does not log every frame).
+//
+// LIMITS (ScriptVMOptions): memory_limit caps the bytes Lua may hold (an allocation past it
+// is a "not enough memory" error); instruction_limit caps the Lua instructions of each call
+// from C (each Run, Call, and each script's start/update/stop), which stops an endless loop.
+//
+// HOT RELOAD. ScriptVM_ReloadFile runs a file again in the same Lua state: globals it does
+// not set keep their values. For entity scripts (the Script component) the module is
+// replaced in place: every running instance keeps its 'self' table (its state) and uses the
+// new functions from the next call; the new module's optional reload(self) is called on each.
+// ScriptVM_ReloadChanged does that for every file whose modification time or size changed.
+//
+// SANDBOX. Open: base (without dofile/loadfile; load takes text chunks only), coroutine,
+// table, string, math, utf8, and os.clock/time/date/difftime. Not open: io, package,
+// debug, the rest of os. print() goes to Log_Info.
+
+// ---------- The Script component ----------
+
+// An entity's script: a Lua file that returns a table of functions (see the Lua API).
+typedef struct {
+    char path[128];      // a .lua file, relative to the VM's base folder (ScriptVM_SetBaseDir)
+    bool enabled;
+} CScript;
+
+extern const TypeInfo CScriptType;          // called "Script" in files and in the editor
+
+ComponentId Script_Register(World *w);      // also done by Scene_Register and ScriptVM_Create
+
+// ---------- VMs ----------
+
+typedef struct ScriptVM ScriptVM;
+struct lua_State;
+struct Terrain;
+
+typedef struct {
+    size_t   memory_limit;          // bytes; 0 = no limit
+    uint32_t instruction_limit;     // per call from C; 0 = no limit (counted in steps of 1000)
+} ScriptVMOptions;
+
+// opt may be NULL (no limits). Registers the core scene types and Script in w.
+ScriptVM *ScriptVM_Create(World *w, const ScriptVMOptions *opt);
+// Stops every running entity script (stop(self)) and closes the state. Destroy the VM
+// before its world.
+void      ScriptVM_Destroy(ScriptVM *vm);
+
+World    *ScriptVM_World(const ScriptVM *vm);
+// The terrain Terrain.* functions ask (they raise a Lua error while there is none).
+void      ScriptVM_SetTerrain(ScriptVM *vm, struct Terrain *t);
+// The folder script paths are relative to (a project's root). "" = the working directory.
+void      ScriptVM_SetBaseDir(ScriptVM *vm, const char *dir);
+
+// Runs Lua code. chunk_name is what error messages call it ("" = "string").
+bool      ScriptVM_RunString(ScriptVM *vm, const char *code, const char *chunk_name);
+// Runs a file (relative to the base folder) and watches it for ScriptVM_ReloadChanged.
+bool      ScriptVM_RunFile(ScriptVM *vm, const char *path);
+
+// Calls a global function. fmt lists the arguments, then '>' and the results:
+//   b bool   i int   n double   s const char *   e Entity
+// Results are written through pointers of those types (a string result points into Lua
+// and stays valid until the next call into the VM). False (logged) if the function does
+// not exist, fails, or returns a value of the wrong type.
+//     double sum; ScriptVM_Call(vm, "add", "nn>n", 1.0, 2.0, &sum);
+bool      ScriptVM_Call(ScriptVM *vm, const char *function, const char *fmt, ...);
+
+// Runs path again now (a file run with RunFile, or an entity script module). False if it
+// fails to load or run: the old code is kept then.
+bool      ScriptVM_ReloadFile(ScriptVM *vm, const char *path);
+// Reloads every watched file that changed on disk; returns how many were reloaded.
+int       ScriptVM_ReloadChanged(ScriptVM *vm);
+
+// ---------- Entity scripts ----------
+
+// Once a frame: starts the script of each new enabled Script entity (start(self)), calls
+// update(self, dt) on every running one, and stops (stop(self)) those whose entity died,
+// lost its Script, was disabled or changed path. Scripts added during the call start next time.
+void      ScriptVM_Update(ScriptVM *vm, float dt);
+void      ScriptVM_StopAll(ScriptVM *vm);           // stop(self) on every running script
+int       ScriptVM_RunningCount(const ScriptVM *vm);
+
+// ---------- Inspection ----------
+
+size_t    ScriptVM_MemoryUsed(const ScriptVM *vm);
+int       ScriptVM_ErrorCount(const ScriptVM *vm);  // errors logged since creation
+// The Lua state, to add your own functions (lua.h / lauxlib.h). Do not close it.
+struct lua_State *ScriptVM_Lua(ScriptVM *vm);
+
+// ---------- The Lua API ----------
+//
+// ENTITIES are integers; "no entity" is nil (0 is accepted too).
+//
+//   world                       the VM's world (also self.world in entity scripts)
+//   world:create()              a bare entity
+//   world:spawn(name [, parent]) a scene entity (Name, Transform, Hierarchy...), see Scene_Create
+//   world:destroy(e)            a scene entity with everything under it, else just e
+//   world:alive(e)              bool
+//   world:add(e, "Type" [, t])  adds the component (or keeps the one it has), sets the fields
+//                               given in table t, returns its view
+//   world:get(e, "Type")        its view, or nil if e has none
+//   world:has(e, "Type")        bool
+//   world:remove(e, "Type")
+//   world:count("Type")         entities that have it
+//   world:each("A", "B", ...)   for e, a, b in world:each("A", "B") do ... end (up to 8 types;
+//                               entities that gain or lose them during the loop are handled)
+//   world:name(e) / world:set_name(e, s)
+//   world:parent(e)             entity or nil
+//   world:children(e)           array of entities (e = nil: the roots)
+//   world:set_parent(e, parent [, keep_world_position])
+//   world:position(e)           world position {x, y, z}
+//   world:set_position(e, v)    moves it there (sets its local position to match)
+//
+// An unknown type name is an error. A type the world does not have yet but the engine
+// knows (Reflect_Find) is registered on first use.
+//
+// COMPONENT VIEWS read and write the component in place, field by field:
+//   bool -> boolean, i32/u32 -> integer, f32 -> number, string/asset -> string (written
+//   text is cut to fit, never inside a UTF-8 character), entity -> integer or nil,
+//   enum -> its name (an integer is accepted when writing), nested struct -> a view of it,
+//   vec2/vec3/vec4/quat -> a view with x, y, z, w; color -> a view with r, g, b, a (0..255),
+//   array fields -> a view indexed 1..#a.
+// Assign a table (or another view) to a vector, color, struct or array field to set several
+// parts at once: t.position = vec3(0, 2, 0); t.position = {y = 2} (missing parts are kept).
+// Views are references: keep a copy with vec3(t.position). A view becomes an error to use
+// when its entity loses the component, or the component's type is reloaded with a new
+// layout (get it again). pairs(view) lists the fields; tostring(view) describes it.
+//
+// VALUES: vec2(x, y), vec3(x, y, z), vec4(x, y, z, w), quat(x, y, z, w), color(r, g, b [, a])
+// make plain tables; each also copies from a table or view: vec3(t.position).
+//
+// ENTITY SCRIPTS: a Script component's file returns a table; each entity gets its own
+// 'self' that falls back to that table:
+//     local Spin = {}
+//     function Spin.start(self) self.speed = 2 end
+//     function Spin.update(self, dt)
+//         local t = self.world:get(self.entity, "Transform")
+//         t.position.y = t.position.y + self.speed * dt
+//     end
+//     function Spin.stop(self) end
+//     function Spin.reload(self) end            -- after a hot reload of the file
+//     return Spin
+// self.entity and self.world are set before start().
+//
+// ENGINE FUNCTIONS marked EB_SCRIPT (engine/script_bind.h) are in tables by module:
+// Log.Print, Noise.Fbm3, Scene.Parent, Terrain.HeightAt, Input.KeyDown ... Key.W, Key.SPACE
+// and Mouse.LEFT/RIGHT/MIDDLE hold the key and button codes Input.* takes.
+
+#endif

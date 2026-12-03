@@ -1,0 +1,237 @@
+// Physics: shape tests, world queries, rigid bodies and the character controller.
+// Runs without a window.
+#include "test.h"
+#include "engine/physics.h"
+#include "engine/scene.h"
+#include "engine/terrain.h"
+#include <raymath.h>
+#include <stdlib.h>
+
+static Entity add(World *w, PhysicsIds ids, Vector3 pos, CCollider col) {
+    Entity e = Scene_Create(w, "e", ENTITY_NULL);
+    CTransform *t = World_Get(w, e, CTransform, World_FindComponent(w, "Transform"));
+    t->position = pos;
+    CCollider *c = World_AddRaw(w, e, ids.collider);
+    *c = col;
+    return e;
+}
+
+static CCollider box(Vector3 he) {
+    return (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = he, .layer = 1, .mask = PHYS_LAYER_ALL };
+}
+static CCollider sphere(float r) {
+    return (CCollider){ .shape = PHYS_SHAPE_SPHERE, .radius = r, .layer = 1, .mask = PHYS_LAYER_ALL };
+}
+
+static CRigidBody *make_body(World *w, PhysicsIds ids, Entity e, float mass) {
+    CRigidBody *rb = World_AddRaw(w, e, ids.rigid_body);
+    *rb = (CRigidBody){ .mass = mass, .friction = 0.6f, .gravity_scale = 1, .linear_damping = 0.05f,
+                        .angular_damping = 0.1f };
+    return rb;
+}
+
+TEST(shape_tests) {
+    PhysicsShape a = PhysicsShape_Sphere((Vector3){ 0, 0, 0 }, 1);
+    PhysicsShape b = PhysicsShape_Box((Vector3){ 1.5f, 0, 0 }, QuaternionIdentity(), (Vector3){ 1, 1, 1 });
+    CHECK(PhysicsShape_Overlap(&a, &b));
+    PhysicsContact c;
+    CHECK(PhysicsShape_Contact(&a, &b, &c));
+    CHECK_NEAR(c.normal.x, -1, 1e-4);
+    CHECK_NEAR(c.depth, 0.5, 1e-4);
+    PhysicsShape far = PhysicsShape_Sphere((Vector3){ 5, 0, 0 }, 1);
+    CHECK_NEAR(PhysicsShape_Distance(&a, &far), 3, 1e-4);
+    PhysicsHit h;
+    CHECK(PhysicsShape_Raycast(&b, (Vector3){ 5, 0, 0 }, (Vector3){ -1, 0, 0 }, 10, &h));
+    CHECK_NEAR(h.distance, 2.5, 1e-4);
+    CHECK(PhysicsShape_Sweep(&a, (Vector3){ 10, 0, 0 }, &far, &h));
+    CHECK_NEAR(h.distance, 3, 1e-3);
+}
+
+TEST(world_queries) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    Entity wall = add(w, ids, (Vector3){ 5, 0, 0 }, box((Vector3){ 0.5f, 2, 2 }));
+    Entity ball = add(w, ids, (Vector3){ 0, 0, 5 }, sphere(1));
+    for (int i = 0; i < 50; i++) add(w, ids, (Vector3){ -20.0f - i * 3, 0, 0 }, sphere(0.5f));
+    Scene_UpdateTransforms(w);
+    Physics_Sync(p);
+    PhysicsHit h;
+    CHECK(Physics_Raycast(p, (Vector3){ 0, 0, 0 }, (Vector3){ 1, 0, 0 }, 100, NULL, &h));
+    CHECK(h.entity == wall);
+    CHECK_NEAR(h.distance, 4.5, 1e-4);
+    PhysicsFilter f = PHYS_FILTER_DEFAULT;
+    f.ignore = wall;
+    CHECK(!Physics_Raycast(p, (Vector3){ 0, 0, 0 }, (Vector3){ 1, 0, 0 }, 100, &f, &h));
+    Entity out[4];
+    PhysicsShape s = PhysicsShape_Sphere((Vector3){ 0, 0, 4.5f }, 0.6f);
+    CHECK_EQ_INT(Physics_Overlap(p, &s, NULL, out, 4), 1);
+    CHECK(out[0] == ball);
+    // A fast sphere cannot pass through the thin wall
+    PhysicsShape bullet = PhysicsShape_Sphere((Vector3){ 0, 0, 0 }, 0.1f);
+    CHECK(Physics_Sweep(p, &bullet, (Vector3){ 50, 0, 0 }, NULL, &h));
+    CHECK_NEAR(h.distance, 4.4, 1e-3);
+    // Moving a collider refits the tree
+    CTransform *t = World_Get(w, wall, CTransform, World_FindComponent(w, "Transform"));
+    t->position.x = 8;
+    Scene_UpdateTransforms(w);
+    Physics_Sync(p);
+    CHECK(Physics_Raycast(p, (Vector3){ 0, 0, 0 }, (Vector3){ 1, 0, 0 }, 100, NULL, &h));
+    CHECK_NEAR(h.distance, 7.5, 1e-4);
+    CHECK(Physics_GetStats(p).refits >= 1);
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
+TEST(terrain_queries) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    Terrain *ter = Terrain_Create(16, 1);
+    for (int z = 0; z <= 16; z++)
+        for (int x = 0; x <= 16; x++) Terrain_SetSample(ter, x, z, 2);
+    Physics_SetTerrain(p, ter, PHYS_LAYER_DEFAULT);
+    Physics_Sync(p);
+    PhysicsHit h;
+    CHECK(Physics_Raycast(p, (Vector3){ 4.3f, 10, 7.7f }, (Vector3){ 0, -1, 0 }, 100, NULL, &h));
+    CHECK(h.terrain);
+    CHECK_NEAR(h.point.y, 2, 1e-4);
+    CHECK_NEAR(h.normal.y, 1, 1e-4);
+    PhysicsShape s = PhysicsShape_Sphere((Vector3){ 8, 2.5f, 8 }, 0.6f);
+    CHECK(Physics_OverlapTerrain(p, &s));
+    s.a.y = 3;
+    CHECK(!Physics_OverlapTerrain(p, &s));
+    Physics_Destroy(p);
+    Terrain_Free(ter);
+    World_Destroy(w);
+}
+
+TEST(body_falls_and_rests) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    add(w, ids, (Vector3){ 0, -0.5f, 0 }, box((Vector3){ 10, 0.5f, 10 }));
+    Entity b = add(w, ids, (Vector3){ 0, 3, 0 }, box((Vector3){ 0.5f, 0.5f, 0.5f }));
+    make_body(w, ids, b, 1);
+    Entity s = add(w, ids, (Vector3){ 3, 5, 0 }, sphere(0.5f));
+    make_body(w, ids, s, 2);
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 300; i++) Physics_Step(p, 1.0f / 60, 1.0f / 60, 4);
+    ComponentId tid = World_FindComponent(w, "Transform");
+    CTransform *tb = World_Get(w, b, CTransform, tid), *ts = World_Get(w, s, CTransform, tid);
+    CHECK_NEAR(tb->position.y, 0.5, 0.05);
+    CHECK_NEAR(ts->position.y, 0.5, 0.05);
+    CHECK_NEAR(tb->position.x, 0, 0.05);
+    CRigidBody *rb = World_Get(w, b, CRigidBody, ids.rigid_body);
+    CHECK(rb->sleeping);
+    // A box dropped onto the resting one wakes nothing it should not and comes to rest on top
+    Entity top = add(w, ids, (Vector3){ 0, 2.5f, 0 }, box((Vector3){ 0.5f, 0.5f, 0.5f }));
+    make_body(w, ids, top, 1);
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 400; i++) Physics_Step(p, 1.0f / 60, 1.0f / 60, 4);
+    CHECK_NEAR(World_Get(w, top, CTransform, tid)->position.y, 1.5, 0.08);
+    CHECK_NEAR(World_Get(w, b, CTransform, tid)->position.y, 0.5, 0.05);
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
+TEST(body_on_terrain) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    Terrain *ter = Terrain_Create(16, 1);
+    for (int z = 0; z <= 16; z++)
+        for (int x = 0; x <= 16; x++) Terrain_SetSample(ter, x, z, 1);
+    Physics_SetTerrain(p, ter, PHYS_LAYER_DEFAULT);
+    Entity s = add(w, ids, (Vector3){ 8, 6, 8 }, sphere(0.5f));
+    make_body(w, ids, s, 1);
+    Entity b = add(w, ids, (Vector3){ 4, 6, 4 }, box((Vector3){ 0.5f, 0.5f, 0.5f }));
+    make_body(w, ids, b, 1);
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 300; i++) Physics_Step(p, 1.0f / 60, 1.0f / 60, 4);
+    ComponentId tid = World_FindComponent(w, "Transform");
+    CHECK_NEAR(World_Get(w, s, CTransform, tid)->position.y, 1.5, 0.05);
+    CHECK_NEAR(World_Get(w, b, CTransform, tid)->position.y, 1.5, 0.05);
+    Physics_Destroy(p);
+    Terrain_Free(ter);
+    World_Destroy(w);
+}
+
+TEST(character) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    add(w, ids, (Vector3){ 0, -0.5f, 0 }, box((Vector3){ 20, 0.5f, 20 }));      // floor, top y = 0
+    add(w, ids, (Vector3){ 3, 0.1f, 0 }, box((Vector3){ 0.5f, 0.1f, 2 }));      // a 0.2 step
+    add(w, ids, (Vector3){ 0, 1, 5 }, box((Vector3){ 5, 1, 0.5f }));            // a wall at z 4.5
+    Scene_UpdateTransforms(w);
+    Physics_Sync(p);
+
+    PhysicsCharacter ch = PhysicsCharacter_Default((Vector3){ 0, 1, 0 });
+    for (int i = 0; i < 60; i++) PhysicsCharacter_Update(p, &ch, (Vector3){ 0 }, 9.81f, 1.0f / 60);
+    CHECK(ch.grounded);
+    CHECK_NEAR(ch.position.y, ch.skin, 0.01);
+
+    // Walk onto the step and across it
+    for (int i = 0; i < 60; i++) PhysicsCharacter_Update(p, &ch, (Vector3){ 3, 0, 0 }, 9.81f, 1.0f / 60);
+    CHECK(ch.position.x > 2.9f);
+    CHECK(ch.grounded);
+    CHECK_NEAR(ch.position.y, 0.2 + ch.skin, 0.02);
+    for (int i = 0; i < 30; i++) PhysicsCharacter_Update(p, &ch, (Vector3){ 3, 0, 0 }, 9.81f, 1.0f / 60);
+    CHECK(ch.grounded);
+    CHECK_NEAR(ch.position.y, ch.skin, 0.02);              // stepped back down
+
+    // The wall stops it; walking diagonally slides along it
+    for (int i = 0; i < 120; i++) PhysicsCharacter_Update(p, &ch, (Vector3){ -1, 0, 3 }, 9.81f, 1.0f / 60);
+    CHECK(ch.position.z < 4.5f - ch.radius + 0.01f);
+    CHECK(ch.position.z > 4.5f - ch.radius - 0.05f);
+    CHECK(ch.position.x < 4.0f);
+
+    // Jump
+    ch.vertical_speed = 5;
+    PhysicsCharacter_Update(p, &ch, (Vector3){ 0 }, 9.81f, 1.0f / 60);
+    CHECK(!ch.grounded);
+    CHECK(ch.position.y > 0.05f);
+    for (int i = 0; i < 120; i++) PhysicsCharacter_Update(p, &ch, (Vector3){ 0 }, 9.81f, 1.0f / 60);
+    CHECK(ch.grounded);
+
+    // Fits under the open sky, not inside the wall
+    CHECK(PhysicsCharacter_Fits(p, &ch, (Vector3){ -10, 0.05f, -10 }, 1.8f));
+    CHECK(!PhysicsCharacter_Fits(p, &ch, (Vector3){ 0, 0.05f, 5 }, 1.8f));
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
+TEST(tilted_box_settles) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    add(w, ids, (Vector3){ 0, -0.5f, 0 }, box((Vector3){ 10, 0.5f, 10 }));
+    Entity b = add(w, ids, (Vector3){ 0, 2, 0 }, box((Vector3){ 0.5f, 0.5f, 0.5f }));
+    ComponentId tid = World_FindComponent(w, "Transform");
+    World_Get(w, b, CTransform, tid)->rotation = QuaternionFromEuler(0.3f, 0.2f, 0.5f);
+    make_body(w, ids, b, 1);
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 600; i++) Physics_Step(p, 1.0f / 60, 1.0f / 60, 4);
+    CTransform *t = World_Get(w, b, CTransform, tid);
+    CHECK_NEAR(t->position.y, 0.5, 0.05);       // on a face
+    CHECK(World_Get(w, b, CRigidBody, ids.rigid_body)->sleeping);
+    // A fast ball cannot pass through the floor
+    Entity s = add(w, ids, (Vector3){ 3, 2, 0 }, sphere(0.1f));
+    make_body(w, ids, s, 1)->velocity = (Vector3){ 0, -200, 0 };
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 120; i++) Physics_Step(p, 1.0f / 60, 1.0f / 60, 4);
+    CHECK(World_Get(w, s, CTransform, tid)->position.y > 0.05f);
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
+int main(void) {
+    RUN(shape_tests);
+    RUN(world_queries);
+    RUN(terrain_queries);
+    RUN(body_falls_and_rests);
+    RUN(body_on_terrain);
+    RUN(tilted_box_settles);
+    RUN(character);
+    return TEST_RESULT();
+}

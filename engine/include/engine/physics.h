@@ -1,0 +1,265 @@
+#ifndef ENGINE_PHYSICS_H
+#define ENGINE_PHYSICS_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <raylib.h>
+#include "engine/ecs.h"
+#include "engine/terrain.h"
+
+// Physics: collision shapes on scene entities, queries against them and the terrain, a
+// kinematic character controller, and simple rigid bodies.
+//
+// SHAPES. A Collider component gives an entity a sphere, a capsule or a box. Its size is in
+// the entity's local space and follows its WorldTransform:
+//   - the offset is a point in local space (so it is scaled and rotated with the entity);
+//   - a box takes the full per-axis scale and the rotation: an oriented box (OBB). Shear
+//     (a non-uniformly scaled parent with a rotated child) is dropped: the box keeps the
+//     length of each scaled axis and squares the axes up;
+//   - a sphere's radius is scaled by the largest of the three axis scales;
+//   - a capsule runs along local Y: half_height (the straight part, without the caps) is
+//     scaled by the Y scale, the radius by the larger of the X and Z scales.
+// So a uniformly scaled collider is always exact, and a non-uniform one never shrinks.
+//
+// A collider is STATIC unless its entity also has a RigidBody. Static colliders may still be
+// moved by the game (a door, an NPC's capsule): Physics_Sync picks up the new place.
+//
+// THE PHYSICS WORLD reads the ECS. Physics_Sync copies every Collider's world shape into its
+// own arrays and a bounding volume tree (rebuilt when colliders come or go, refitted when
+// they only move), so call it once per frame after Scene_UpdateTransforms and before the
+// queries (Physics_Step does it for you). Queries see that copy, not live components, and
+// they never change the physics world: any number of threads may query at once (NPC
+// characters in jobs, for example) as long as nothing calls Sync or Step meanwhile.
+//
+// THE TERRAIN is an implicit heightfield collider: queries read it through the terrain
+// functions, made of the same two triangles per cell that Terrain_HeightAt uses. It is
+// solid only over its own grid (0..size on X and Z); its triangles are one-sided (they push
+// up), so a ray or a shape that starts below the ground moves out of it freely.
+//
+// LAYERS. A collider is on the layers in its 'layer' bits and a query (or a character, or a
+// body) sees it when (layer & mask) != 0. The terrain is on Physics_SetTerrain's layer.
+//
+// UNITS are metres, seconds and kilograms; +Y is up.
+
+typedef enum {
+    PHYS_SHAPE_SPHERE,
+    PHYS_SHAPE_CAPSULE,
+    PHYS_SHAPE_BOX,
+    PHYS_SHAPE_COUNT
+} PhysicsShapeType;
+
+#define PHYS_LAYER_DEFAULT  1u
+#define PHYS_LAYER_ALL      0xFFFFFFFFu
+
+// ---------- Components ----------
+
+// "Collider" in files and in the editor
+typedef struct {
+    int32_t  shape;          // PhysicsShapeType
+    float    radius;         // sphere, capsule
+    float    half_height;    // capsule: half the straight part, along local Y (caps not included)
+    Vector3  half_extents;   // box
+    Vector3  offset;         // the shape's centre, in the entity's local space
+    bool     is_trigger;     // overlap queries only: rays, sweeps, characters and bodies pass through
+    uint32_t layer;          // the layers it is on (bits)
+    uint32_t mask;           // the layers it collides with (rigid bodies)
+} CCollider;
+
+// "RigidBody" in files and in the editor. Needs a Collider on the same entity. The body's
+// centre of mass is the collider's centre. Bodies are best kept as scene roots: a body under
+// a parent is moved in world space and its local transform worked out from the parent's.
+typedef struct {
+    float   mass;              // kg; 0 or less = kinematic (moved by the game, pushes others)
+    Vector3 velocity;          // m/s
+    Vector3 angular_velocity;  // rad/s, world space
+    float   restitution;       // bounciness 0..1
+    float   friction;          // 0..1 (combined with the other side's by geometric mean)
+    float   gravity_scale;
+    float   linear_damping;    // fraction of velocity lost per second
+    float   angular_damping;
+    bool    sleeping;          // at rest: not simulated until something touches it
+    float   sleep_time;        // seconds spent nearly still
+} CRigidBody;
+
+extern const TypeInfo CColliderType, CRigidBodyType;
+
+typedef struct { ComponentId collider, rigid_body; } PhysicsIds;
+
+// Registers Collider and RigidBody (and the scene core types) in a world.
+PhysicsIds Physics_Register(World *w);
+
+// ---------- Query shapes ----------
+
+// A shape in world space, for queries and the shape tests below.
+//   sphere:  centre a, radius
+//   capsule: segment a..b, radius
+//   box:     centre a, rotation, half_extents
+typedef struct {
+    PhysicsShapeType type;
+    Vector3    a, b;
+    float      radius;
+    Quaternion rotation;
+    Vector3    half_extents;
+} PhysicsShape;
+
+PhysicsShape PhysicsShape_Sphere(Vector3 centre, float radius);
+PhysicsShape PhysicsShape_Capsule(Vector3 a, Vector3 b, float radius);
+PhysicsShape PhysicsShape_Box(Vector3 centre, Quaternion rotation, Vector3 half_extents);
+BoundingBox  PhysicsShape_Bounds(const PhysicsShape *s);
+
+typedef struct {
+    Entity  entity;      // ENTITY_NULL when the terrain was hit
+    bool    terrain;
+    Vector3 point;       // on the surface that was hit
+    Vector3 normal;      // out of that surface, toward the query
+    float   distance;    // raycast: along the ray; sweep: how far the shape moved before touching
+    float   fraction;    // sweep: distance / motion length (0..1)
+} PhysicsHit;
+
+typedef struct {
+    Entity  entity;      // ENTITY_NULL for the terrain
+    bool    terrain;
+    Vector3 point;       // on the other surface
+    Vector3 normal;      // pushes the query shape out
+    float   depth;       // how far it is in
+} PhysicsContact;
+
+// The math on its own, without a world (melee hit tests, tools, tests). Any pair of types.
+bool  PhysicsShape_Overlap(const PhysicsShape *a, const PhysicsShape *b);
+// a must be a sphere or a capsule. True if they touch or overlap; c->normal pushes a out of b.
+bool  PhysicsShape_Contact(const PhysicsShape *a, const PhysicsShape *b, PhysicsContact *c);
+// Surface distance between a (sphere or capsule) and b; 0 if they overlap.
+float PhysicsShape_Distance(const PhysicsShape *a, const PhysicsShape *b);
+// First point where the ray enters the shape within max_dist (dir need not be unit length).
+// A ray starting inside the shape does not hit it.
+bool  PhysicsShape_Raycast(const PhysicsShape *s, Vector3 origin, Vector3 dir, float max_dist, PhysicsHit *hit);
+// Moves a (sphere or capsule) by 'motion' until it touches b. A shape already overlapping b
+// hits at once (fraction 0) unless the motion takes it away.
+bool  PhysicsShape_Sweep(const PhysicsShape *a, Vector3 motion, const PhysicsShape *b, PhysicsHit *hit);
+
+// ---------- The physics world ----------
+
+typedef struct PhysicsWorld PhysicsWorld;     // opaque
+
+// What a query sees. NULL = every layer, triggers left out, terrain included.
+enum {
+    PHYS_QUERY_TRIGGERS   = 1 << 0,   // include trigger colliders
+    PHYS_QUERY_NO_TERRAIN = 1 << 1,
+    PHYS_QUERY_NO_STATIC  = 1 << 2,   // only colliders with a RigidBody
+    PHYS_QUERY_NO_BODIES  = 1 << 3,   // only colliders without one
+};
+typedef struct {
+    uint32_t mask;       // layers to test
+    Entity   ignore;     // one entity to leave out (the asker), or ENTITY_NULL
+    uint32_t flags;      // PHYS_QUERY_*
+} PhysicsFilter;
+
+#define PHYS_FILTER_DEFAULT ((PhysicsFilter){ PHYS_LAYER_ALL, ENTITY_NULL, 0 })
+
+PhysicsWorld *Physics_Create(World *w);            // registers the components in w
+void          Physics_Destroy(PhysicsWorld *p);
+World        *Physics_World(const PhysicsWorld *p);
+// The terrain to collide with (NULL = none). It is read live, so brush edits count at once.
+void          Physics_SetTerrain(PhysicsWorld *p, const Terrain *t, uint32_t layer);
+const Terrain *Physics_Terrain(const PhysicsWorld *p);
+
+// Re-reads every Collider (and RigidBody) from the ECS. Needs current WorldTransforms
+// (an entity with no WorldTransform uses its Transform as a world transform).
+void          Physics_Sync(PhysicsWorld *p);
+
+typedef struct {
+    int colliders, bodies, awake_bodies;
+    int bvh_nodes, bvh_depth;
+    int rebuilds, refits;         // since Physics_Create
+    int contacts;                 // body contacts in the last step
+} PhysicsStats;
+PhysicsStats  Physics_GetStats(const PhysicsWorld *p);
+
+// ---------- Queries ----------
+
+// Nearest hit along the ray within max_dist (dir need not be unit length).
+bool Physics_Raycast(const PhysicsWorld *p, Vector3 origin, Vector3 dir, float max_dist,
+                     const PhysicsFilter *f, PhysicsHit *hit);
+// The entities whose colliders overlap the shape: writes up to max of them to out (may be
+// NULL) and returns how many there are in all. The terrain is not listed (see below).
+int  Physics_Overlap(const PhysicsWorld *p, const PhysicsShape *s, const PhysicsFilter *f,
+                     Entity *out, int max);
+// True if the shape touches the terrain or its centre is below the ground.
+bool Physics_OverlapTerrain(const PhysicsWorld *p, const PhysicsShape *s);
+// Moves a sphere or capsule by 'motion'; the first thing it would touch. Continuous: a fast
+// shape cannot pass through a thin one.
+bool Physics_Sweep(const PhysicsWorld *p, const PhysicsShape *s, Vector3 motion,
+                   const PhysicsFilter *f, PhysicsHit *hit);
+// Everything a sphere or capsule is touching or in, with how to push it out. Up to max
+// written; returns how many there are in all.
+int  Physics_Contacts(const PhysicsWorld *p, const PhysicsShape *s, const PhysicsFilter *f,
+                      PhysicsContact *out, int max);
+
+// ---------- Character controller ----------
+
+// A kinematic capsule for the player and NPCs: it moves where it is told unless something
+// is in the way, slides along walls, walks up slopes up to max_slope and onto steps up to
+// step_height, and keeps to the ground when walking down slopes and stairs. It is not a
+// body: it pushes nothing and is pushed by nothing (give its entity a Collider and put it
+// in 'self' if others should collide with it).
+//
+//     PhysicsCharacter ch = PhysicsCharacter_Default((Vector3){ x, y, z });
+//     each frame:  ch.vertical_speed = jump ? 5 : ch.vertical_speed;
+//                  PhysicsCharacter_Update(phys, &ch, walk_velocity, 9.81f, dt);
+//                  // or work out gravity yourself and call PhysicsCharacter_Move
+//
+// It keeps a small gap ('skin') between itself and everything it touches, so its feet are
+// that far above the ground.
+enum {
+    PHYS_CHAR_SIDES = 1 << 0,    // touched something on the way across
+    PHYS_CHAR_ABOVE = 1 << 1,    // hit a ceiling
+    PHYS_CHAR_BELOW = 1 << 2,    // stands on walkable ground
+};
+
+typedef struct {
+    // Settings
+    float    radius;           // 0.35
+    float    height;           // 1.8: feet to the top of the head (at least 2 * radius)
+    float    step_height;      // 0.35: highest step it walks onto
+    float    max_slope;        // radians (0.8 = about 46 degrees): steeper ground is a wall
+    float    skin;             // 0.02: gap kept from surfaces
+    uint32_t mask;             // the layers it collides with
+    Entity   self;             // its own entity, left out of its queries (or ENTITY_NULL)
+    // State
+    Vector3  position;         // the feet: bottom of the capsule
+    Vector3  velocity;         // what the last move actually did, per second
+    float    vertical_speed;   // m/s, up positive (PhysicsCharacter_Update)
+    bool     grounded;
+    Vector3  ground_normal;    // of the surface under it, when grounded
+    Entity   ground_entity;    // what it stands on (ENTITY_NULL on the terrain)
+    bool     on_terrain;
+    uint32_t flags;            // PHYS_CHAR_* from the last move
+} PhysicsCharacter;
+
+PhysicsCharacter PhysicsCharacter_Default(Vector3 feet);
+// The capsule at its current position
+PhysicsShape     PhysicsCharacter_Shape(const PhysicsCharacter *c);
+// Moves by 'displacement' (gravity included, as the caller wants it). dt only sets velocity.
+// Returns the PHYS_CHAR_* flags.
+uint32_t PhysicsCharacter_Move(const PhysicsWorld *p, PhysicsCharacter *c, Vector3 displacement, float dt);
+// The usual frame: horizontal walk_velocity (its y is ignored) plus vertical_speed, which
+// gravity (m/s^2, positive = down) pulls on while airborne. Landing or a ceiling stops it.
+uint32_t PhysicsCharacter_Update(const PhysicsWorld *p, PhysicsCharacter *c, Vector3 walk_velocity,
+                                 float gravity, float dt);
+// Would the character fit standing at 'feet' (with height 'height')? For standing up from
+// a crouch or checking a spawn point.
+bool     PhysicsCharacter_Fits(const PhysicsWorld *p, const PhysicsCharacter *c, Vector3 feet, float height);
+
+// ---------- Rigid bodies ----------
+
+// Simulates every RigidBody for one step of dt: gravity, contacts with static colliders, the
+// terrain and each other (sequential impulses), then writes their Transforms (and
+// WorldTransforms). Syncs first.
+void Physics_Simulate(PhysicsWorld *p, float dt);
+// Fixed timestep: runs as many Physics_Simulate steps of 'step' as frame time has built up
+// (at most max_steps; the rest is dropped so a slow frame cannot snowball). Returns how many
+// ran. 'step' 1/60 is a good start.
+int  Physics_Step(PhysicsWorld *p, float frame_dt, float step, int max_steps);
+void Physics_SetGravity(PhysicsWorld *p, Vector3 g);    // default (0, -9.81, 0)
+void Physics_WakeBody(PhysicsWorld *p, Entity e);
+
+#endif

@@ -1,0 +1,217 @@
+// Lua scripting: running code, calls, the world API and component views, entity scripts,
+// hot reload, limits, the sandbox and the generated bindings. Runs without a window.
+#include "test.h"
+#include "engine/script.h"
+#include "engine/scene.h"
+#include "engine/terrain.h"
+#include "engine/log.h"
+#include <raylib.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DIR "test_script_tmp"
+
+static int errors;
+static char last_error[512];
+static void hook(bool is_error, const char *text, void *user) {
+    (void)user;
+    if (is_error) { errors++; snprintf(last_error, sizeof last_error, "%s", text); }
+}
+
+static void put(const char *name, const char *text) {
+    char path[256];
+    snprintf(path, sizeof path, DIR "/%s", name);
+    FILE *f = fopen(path, "wb");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static ScriptVM *vm_new(World *w) {
+    ScriptVMOptions o = { 16u << 20, 5000000 };
+    ScriptVM *vm = ScriptVM_Create(w, &o);
+    ScriptVM_SetBaseDir(vm, DIR);
+    return vm;
+}
+
+TEST(run_and_call) {
+    World *w = World_Create();
+    ScriptVM *vm = vm_new(w);
+    CHECK(ScriptVM_RunString(vm, "function add(a, b) return a + b end\n"
+                                 "function greet(s) return 'hi ' .. s, #s end", "defs"));
+    double sum = 0;
+    CHECK(ScriptVM_Call(vm, "add", "nn>n", 1.5, 2.0, &sum));
+    CHECK_NEAR(sum, 3.5, 1e-9);
+    const char *s = NULL;
+    int n = 0;
+    CHECK(ScriptVM_Call(vm, "greet", "s>si", "bob", &s, &n));
+    CHECK(s && strcmp(s, "hi bob") == 0);
+    CHECK_EQ_INT(n, 3);
+    errors = 0;
+    CHECK(!ScriptVM_Call(vm, "missing", ""));
+    CHECK(!ScriptVM_RunString(vm, "local x = = 1", "bad"));
+    CHECK(!ScriptVM_RunString(vm, "error('boom')", "thrower"));
+    CHECK(strstr(last_error, "thrower:1:") != NULL);
+    CHECK_EQ_INT(errors, 3);
+    ScriptVM_Destroy(vm);
+    World_Destroy(w);
+}
+
+TEST(world_and_views) {
+    World *w = World_Create();
+    ScriptVM *vm = vm_new(w);
+    CHECK(ScriptVM_RunString(vm,
+        "local e = world:spawn('Rock')\n"
+        "local t = world:get(e, 'Transform')\n"
+        "t.position = vec3(1, 2, 3)\n"
+        "t.position.y = t.position.y + 5\n"
+        "t.scale = {x = 2}\n"
+        "world:add(e, 'Model', { path = 'rock.glb', tint = color(10, 20, 30) })\n"
+        "assert(world:has(e, 'Model'))\n"
+        "assert(world:name(e) == 'Rock')\n"
+        "local c = world:spawn('Child', e)\n"
+        "assert(world:parent(c) == e)\n"
+        "assert(Scene.Parent(c) == e)\n"
+        "local n = 0\n"
+        "for ent, tr, m in world:each('Transform', 'Model') do n = n + 1 end\n"
+        "assert(n == 1)\n"
+        "rock = e", "views"));
+    Entity e = 0;
+    CHECK(ScriptVM_RunString(vm, "function get_rock() return rock end", NULL));
+    CHECK(ScriptVM_Call(vm, "get_rock", ">e", &e));
+    CTransform *t = World_Get(w, e, CTransform, World_FindComponent(w, "Transform"));
+    CHECK(t != NULL);
+    if (t) {
+        CHECK_NEAR(t->position.x, 1, 1e-6);
+        CHECK_NEAR(t->position.y, 7, 1e-6);
+        CHECK_NEAR(t->scale.x, 2, 1e-6);
+        CHECK_NEAR(t->scale.y, 1, 1e-6);      // kept
+    }
+    CModel *m = World_Get(w, e, CModel, World_FindComponent(w, "Model"));
+    CHECK(m && strcmp(m->path, "rock.glb") == 0 && m->tint.g == 20);
+    errors = 0;
+    CHECK(!ScriptVM_RunString(vm, "world:get(rock, 'Transform').nope = 1", "badfield"));
+    CHECK(!ScriptVM_RunString(vm, "world:get(rock, 'NoSuchType')", "badtype"));
+    CHECK_EQ_INT(errors, 2);
+    ScriptVM_Destroy(vm);
+    World_Destroy(w);
+}
+
+TEST(entity_scripts_and_reload) {
+    World *w = World_Create();
+    ScriptVM *vm = vm_new(w);
+    put("spin.lua",
+        "local Spin = {}\n"
+        "function Spin.start(self) self.speed = 2; starts = (starts or 0) + 1 end\n"
+        "function Spin.update(self, dt)\n"
+        "  local t = self.world:get(self.entity, 'Transform')\n"
+        "  t.position.y = t.position.y + self.speed * dt\n"
+        "end\n"
+        "function Spin.stop(self) stops = (stops or 0) + 1 end\n"
+        "return Spin\n");
+    Entity e = Scene_Create(w, "Spinner", ENTITY_NULL);
+    CScript *sc = World_AddRaw(w, e, World_FindComponent(w, "Script"));
+    snprintf(sc->path, sizeof sc->path, "spin.lua");
+    sc->enabled = true;
+    ComponentId tid = World_FindComponent(w, "Transform");
+    for (int i = 0; i < 10; i++) ScriptVM_Update(vm, 0.1f);
+    CHECK_EQ_INT(ScriptVM_RunningCount(vm), 1);
+    CHECK_NEAR(World_Get(w, e, CTransform, tid)->position.y, 2.0, 1e-4);
+
+    // Hot reload: new code, same self (speed kept), reload() called
+    put("spin.lua",
+        "local Spin = {}\n"
+        "function Spin.update(self, dt)\n"
+        "  local t = self.world:get(self.entity, 'Transform')\n"
+        "  t.position.y = t.position.y - self.speed * dt\n"
+        "end\n"
+        "function Spin.reload(self) reloads = (reloads or 0) + 1 end\n"
+        "function Spin.stop(self) stops = (stops or 0) + 1 end\n"
+        "return Spin\n");
+    CHECK(ScriptVM_ReloadFile(vm, "spin.lua"));
+    for (int i = 0; i < 5; i++) ScriptVM_Update(vm, 0.1f);
+    CHECK_NEAR(World_Get(w, e, CTransform, tid)->position.y, 1.0, 1e-4);
+    int starts = 0, reloads = 0, stops = 0;
+    CHECK(ScriptVM_RunString(vm, "function counts() return starts or 0, reloads or 0, stops or 0 end", NULL));
+    CHECK(ScriptVM_Call(vm, "counts", ">iii", &starts, &reloads, &stops));
+    CHECK_EQ_INT(starts, 1);
+    CHECK_EQ_INT(reloads, 1);
+
+    // A broken reload keeps the old code
+    errors = 0;
+    put("spin.lua", "return {");
+    CHECK(!ScriptVM_ReloadFile(vm, "spin.lua"));
+    ScriptVM_Update(vm, 0.1f);
+    CHECK_NEAR(World_Get(w, e, CTransform, tid)->position.y, 0.8, 1e-4);
+
+    // A failing update stops that script (logged once), until reloaded
+    put("bad.lua", "return { update = function(self) error('nope') end }\n");
+    Entity b = Scene_Create(w, "Bad", ENTITY_NULL);
+    CScript *bs = World_AddRaw(w, b, World_FindComponent(w, "Script"));
+    snprintf(bs->path, sizeof bs->path, "bad.lua");
+    bs->enabled = true;
+    errors = 0;
+    for (int i = 0; i < 5; i++) ScriptVM_Update(vm, 0.1f);
+    CHECK_EQ_INT(errors, 1);
+
+    // Disabling stops it
+    World_Get(w, e, CScript, World_FindComponent(w, "Script"))->enabled = false;
+    ScriptVM_Update(vm, 0.1f);
+    CHECK(ScriptVM_Call(vm, "counts", ">iii", &starts, &reloads, &stops));
+    CHECK_EQ_INT(stops, 1);
+    CHECK_EQ_INT(ScriptVM_RunningCount(vm), 1);
+    ScriptVM_Destroy(vm);
+    World_Destroy(w);
+}
+
+TEST(limits_and_sandbox) {
+    World *w = World_Create();
+    ScriptVM *vm = vm_new(w);
+    errors = 0;
+    CHECK(!ScriptVM_RunString(vm, "while true do end", "loop"));
+    CHECK(strstr(last_error, "instruction limit") != NULL);
+    CHECK(!ScriptVM_RunString(vm, "local t = {} for i = 1, 1e9 do t[i] = ('x'):rep(1000) .. i end", "hog"));
+    CHECK(ScriptVM_MemoryUsed(vm) < (16u << 20));
+    CHECK(ScriptVM_RunString(vm, "assert(io == nil and package == nil and debug == nil and dofile == nil)\n"
+                                 "assert(os.execute == nil and os.clock ~= nil)\n"
+                                 "assert(load('return 1')() == 1)\n"
+                                 "assert(Key.W == 87 and Key.SPACE == 32 and Mouse.LEFT == 0)", "sandbox"));
+    // Still usable after errors
+    CHECK(ScriptVM_RunString(vm, "x = 1", NULL));
+    ScriptVM_Destroy(vm);
+    World_Destroy(w);
+}
+
+TEST(bindings) {
+    World *w = World_Create();
+    ScriptVM *vm = vm_new(w);
+    errors = 0;
+    CHECK(!ScriptVM_RunString(vm, "Terrain.HeightAt(1, 1)", "noterrain"));
+    Terrain *t = Terrain_Create(8, 1);
+    for (int z = 0; z <= 8; z++)
+        for (int x = 0; x <= 8; x++) Terrain_SetSample(t, x, z, 3);
+    ScriptVM_SetTerrain(vm, t);
+    CHECK(ScriptVM_RunString(vm,
+        "assert(math.abs(Terrain.HeightAt(4, 4) - 3) < 1e-5)\n"
+        "local hit, p = Terrain.Raycast({position = vec3(4, 10, 4), direction = vec3(0, -1, 0)}, 100)\n"
+        "assert(hit and math.abs(p.y - 3) < 1e-4)\n"
+        "local v = Noise.Fbm3(0.5, 0.25, 0.125, 3)\n"
+        "assert(v >= -1 and v <= 1)\n"
+        "Log.Print('from lua')", "bind"));
+    ScriptVM_Destroy(vm);
+    Terrain_Free(t);
+    World_Destroy(w);
+}
+
+int main(void) {
+    SetTraceLogLevel(LOG_WARNING);
+    Log_SetHook(hook, NULL);
+    MakeDirectory(DIR);
+    RUN(run_and_call);
+    RUN(world_and_views);
+    RUN(entity_scripts_and_reload);
+    RUN(limits_and_sandbox);
+    RUN(bindings);
+    remove(DIR "/spin.lua");
+    remove(DIR "/bad.lua");
+    return TEST_RESULT();
+}

@@ -1,0 +1,127 @@
+#ifndef ENGINE_PHYSICS_INTERNAL_H
+#define ENGINE_PHYSICS_INTERNAL_H
+// Shared by physics*.c only.
+#include "engine/physics.h"
+#include <raymath.h>
+
+// ---------- World-space shapes ----------
+
+// Every shape is a "core" (a point, a segment, a box or a triangle) grown by a radius:
+//   sphere   = point a + r          capsule  = segment a..b + r
+//   box      = centre c, unit axes ax[], half sizes he (r = 0)
+//   triangle = a, b, c (front face: n = unit (b-a) x (c-a)), one-sided (terrain)
+enum { PS_SPHERE = PHYS_SHAPE_SPHERE, PS_CAPSULE = PHYS_SHAPE_CAPSULE, PS_BOX = PHYS_SHAPE_BOX, PS_TRIANGLE };
+
+typedef struct {
+    int     type;
+    float   r;
+    Vector3 a, b, c;      // sphere: a (= b); capsule: a, b; box: c = centre; triangle: a, b, c
+    Vector3 ax[3], he;    // box
+    Vector3 n;            // triangle normal
+} PShape;
+
+PShape  pshape_from_public(const PhysicsShape *s);
+PShape  pshape_triangle(Vector3 a, Vector3 b, Vector3 c);   // reorders so the normal faces up (y >= 0)
+void    pshape_bounds(const PShape *s, Vector3 *mn, Vector3 *mx);
+static inline bool pshape_is_round(const PShape *s) { return s->type == PS_SPHERE || s->type == PS_CAPSULE; }
+
+// Closest points between the core segment a..b (a round shape's core) and t's core.
+// Returns the core distance (0 when they cross). *ps on the segment, *pt on t.
+float   core_closest(Vector3 a, Vector3 b, const PShape *t, Vector3 *ps, Vector3 *pt);
+
+// Contact of a round shape s with t: normal pushes s out of t, depth > 0 when overlapping
+// (depth >= -margin counts as touching). Triangles are one-sided.
+bool    pshape_contact(const PShape *s, const PShape *t, float margin, PhysicsContact *c);
+bool    pshape_overlap(const PShape *a, const PShape *b);
+bool    pshape_raycast(const PShape *s, Vector3 o, Vector3 dir_unit, float max_dist, float *t, Vector3 *normal);
+// Moves round shape s by motion until it touches t (fraction in [0,1]). Initial overlap: a
+// hit at 0 unless the motion separates them.
+bool    pshape_sweep(const PShape *s, Vector3 motion, const PShape *t, float *fraction, Vector3 *normal, Vector3 *point);
+
+// The surface normals at a point on (or next to) t: the most upward and the least upward
+// of the faces it lies on. A box edge has two faces, a corner three; round shapes and
+// triangles have one.
+void    pshape_surface_normals(const PShape *t, Vector3 point, Vector3 contact_normal, Vector3 *up_most, Vector3 *low_most);
+
+// ---------- Bounding volume tree ----------
+
+typedef struct {
+    Vector3 mn, mx;
+    int     first;       // leaf: first item; inner: left child (right = first + 1)
+    int     count;       // > 0: leaf
+} BvhNode;
+
+typedef struct {
+    BvhNode *nodes;
+    int      node_count, node_cap;
+    int     *items;      // collider indices, leaves point into this
+    int      item_cap;
+    int      depth;
+} Bvh;
+
+// ---------- The world ----------
+
+typedef struct {
+    Entity   e;
+    PShape   shape;
+    Vector3  mn, mx;     // bounds
+    uint32_t layer, mask;
+    bool     trigger;
+    int      body;       // index into bodies, or -1
+} PCollider;
+
+typedef struct PBody PBody;     // physics_body.c
+
+struct PhysicsWorld {
+    World        *world;
+    ComponentId   collider_id, body_id, transform_id, world_id, hierarchy_id;
+    const Terrain *terrain;
+    uint32_t      terrain_layer;
+
+    PCollider    *cols;
+    int           col_count, col_cap;
+    Entity       *prev_entities;      // the order last built, to tell a rebuild from a refit
+    int           prev_count, prev_cap;
+    Bvh           bvh;
+    int           moves_since_build;
+    int           rebuilds, refits;
+
+    PBody        *bodies;
+    int           body_count, body_cap;
+    Vector3       gravity;
+    float         accumulator;
+    int           last_contacts;
+    void         *solver;             // physics_body.c scratch
+};
+
+// Calls fn for each collider whose bounds overlap [mn, mx]; fn returns false to stop.
+typedef bool (*BvhVisit)(const PhysicsWorld *p, int col, void *user);
+void bvh_query(const PhysicsWorld *p, Vector3 mn, Vector3 mx, BvhVisit fn, void *user);
+// Visits leaves along a ray, nearest first; fn returns the new max distance (<= the one it got).
+typedef float (*BvhRayVisit)(const PhysicsWorld *p, int col, void *user);
+void bvh_raycast(const PhysicsWorld *p, Vector3 o, Vector3 dir_unit, float max_dist, BvhRayVisit fn, void *user);
+
+bool filter_accepts(const PhysicsWorld *p, const PhysicsFilter *f, const PCollider *c);
+
+// Terrain triangles under a box (x, z) range, the ones not wholly above it; fn returns false to stop.
+typedef bool (*TriVisit)(const PShape *tri, void *user);
+void terrain_triangles(const Terrain *t, Vector3 mn, Vector3 mx, TriVisit fn, void *user);
+bool terrain_raycast(const Terrain *t, Vector3 o, Vector3 dir_unit, float max_dist, float *dist, Vector3 *normal);
+
+// Contacts of a round shape with everything (physics_query.c), as internal records
+typedef struct {
+    PhysicsContact c;
+    PShape         shape;  // what it touched
+} PContact;
+int  query_contacts(const PhysicsWorld *p, const PShape *s, const PhysicsFilter *f, float margin, PContact *out, int max);
+// Sweep with the shape touched, for the character controller
+typedef struct {
+    PhysicsHit h;
+    PShape     shape;
+} PSweepHit;
+bool query_sweep(const PhysicsWorld *p, const PShape *s, Vector3 motion, const PhysicsFilter *f, PSweepHit *hit);
+
+void bodies_free(PhysicsWorld *p);
+void bodies_gather(PhysicsWorld *p);    // after colliders: links bodies to their colliders
+
+#endif

@@ -1,0 +1,400 @@
+#include "engine/export.h"
+#include "engine/pack.h"
+#include "engine/bjson.h"
+#include "engine/savefile.h"
+#include "engine/log.h"
+#include "path_util.h"
+#include "cJSON.h"
+#include <raylib.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+typedef struct {
+    char    *rel;          // path inside the pack
+    char    *disk;         // where it is read from
+    char     note[8];      // "bjson" when stored in binary form
+    uint64_t size, stored;
+} Item;
+
+typedef struct {
+    const Project *p;
+    ExportOptions *opt;
+    char  root[PATH_UTIL_MAX];          // the project folder, normalized
+    char  out[PATH_UTIL_MAX];           // out_dir, normalized (never packed)
+    Item *items;
+    int   count, cap;
+} Job;
+
+ExportOptions ExportOptions_Default(void) {
+    ExportOptions o;
+    memset(&o, 0, sizeof o);
+    o.compress = o.binary_json = o.copy_program = true;
+    return o;
+}
+
+static void fail(Job *j, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(j->opt->error, sizeof j->opt->error, fmt, ap);
+    va_end(ap);
+    Log_Error("Export: %s", j->opt->error);
+}
+
+static void warn(Job *j, const char *fmt, ...) {
+    char msg[768];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    Log_Error("Export: %s", msg);
+    j->opt->warnings++;
+}
+
+static char *dup_str(const char *s) {
+    size_t n = strlen(s);
+    char *d = malloc(n + 1);
+    if (d) memcpy(d, s, n + 1);
+    return d;
+}
+
+static bool ends_with(const char *s, const char *tail) {
+    size_t a = strlen(s), b = strlen(tail);
+    return a >= b && Path_Compare(s + a - b, tail) == 0;
+}
+
+// ---------- The program ----------
+
+const char *Export_GameProgram(const Project *p) {
+    static char out[PROJECT_PATH_MAX * 2];
+    const char *prog = Project_GetString(p, "game_program", "");
+    char buf[PROJECT_PATH_MAX];
+    if (prog[0]) {
+        snprintf(buf, sizeof buf, "%s", prog);
+    } else {
+        snprintf(buf, sizeof buf, "%s", Project_GetString(p, "game_module", ""));
+        if (!buf[0]) return "";
+        size_t n = strlen(buf);
+        if (n > 5 && strcmp(buf + n - 5, "_game") == 0) buf[n - 5] = '\0';
+    }
+#ifdef _WIN32
+    const char *slash = strrchr(buf, '/'), *bslash = strrchr(buf, '\\');
+    if (bslash > slash) slash = bslash;
+    if (!strchr(slash ? slash : buf, '.')) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), ".exe");
+#endif
+    bool absolute = buf[0] == '/' || buf[0] == '\\' || (buf[0] && buf[1] == ':');
+    if (absolute) snprintf(out, sizeof out, "%s", buf);
+    else snprintf(out, sizeof out, "%s", Project_Path(p, buf));
+    return out;
+}
+
+// ---------- Collecting the files ----------
+
+static bool skipped_name(const char *rel) {
+    for (const char *s = rel; *s;) {                 // any part starting with '.'
+        if (*s == '.') return true;
+        const char *slash = strchr(s, '/');
+        if (!slash) break;
+        s = slash + 1;
+    }
+    return ends_with(rel, ".tmp") || ends_with(rel, ".bak") || ends_with(rel, "~");
+}
+
+static bool add_item(Job *j, const char *disk) {
+    char full[PATH_UTIL_MAX], rel[PACK_PATH_MAX];
+    if (!Path_Normalize(disk, full, sizeof full)) { warn(j, "path too long, left out: %s", disk); return true; }
+    if (j->out[0] && Path_Under(full, j->out)) return true;         // the export's own output
+    const char *r = Path_Under(full, j->root);
+    if (!r || !Path_PackName(r, rel, sizeof rel)) { warn(j, "%s is outside the project, left out", disk); return true; }
+    if (skipped_name(rel)) return true;
+    for (int i = 0; i < j->count; i++)
+        if (Path_Compare(j->items[i].rel, rel) == 0) return true;
+    if (j->count == j->cap) {
+        int cap = j->cap ? j->cap * 2 : 128;
+        Item *it = realloc(j->items, sizeof *it * (size_t)cap);
+        if (!it) { fail(j, "out of memory"); return false; }
+        j->items = it;
+        j->cap = cap;
+    }
+    Item it = { 0 };
+    it.rel = dup_str(rel);
+    it.disk = dup_str(full);
+    if (!it.rel || !it.disk) { free(it.rel); free(it.disk); fail(j, "out of memory"); return false; }
+    j->items[j->count++] = it;
+    return true;
+}
+
+// A file or a whole folder (relative to the project).
+static bool add_tree(Job *j, const char *rel, bool must_exist) {
+    const char *full = Project_Path(j->p, rel);
+    if (DirectoryExists(full)) {
+        FilePathList files = LoadDirectoryFilesEx(full, NULL, true);
+        bool ok = true;
+        for (unsigned i = 0; i < files.count && ok; i++) ok = add_item(j, files.paths[i]);
+        UnloadDirectoryFiles(files);
+        return ok;
+    }
+    if (FileExists(full)) return add_item(j, full);
+    if (must_exist) warn(j, "\"%s\" (in export_include) does not exist", rel);
+    return true;
+}
+
+// Every Model path a scene file names.
+static bool add_scene_models(Job *j, int index) {
+    char name[PACK_PATH_MAX];                     // add_item may move the list: keep a copy
+    snprintf(name, sizeof name, "%s", j->items[index].rel);
+    int n = 0;
+    unsigned char *data = LoadFileData(j->items[index].disk, &n);
+    cJSON *doc = data ? BJson_Parse(data, (size_t)n) : NULL;
+    if (data) UnloadFileData(data);
+    if (!doc) { warn(j, "%s is not valid JSON", name); return true; }
+    bool ok = true;
+    const cJSON *e;
+    cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(doc, "entities")) {
+        const cJSON *model = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e, "components"), "Model");
+        const cJSON *path = cJSON_GetObjectItemCaseSensitive(model, "path");
+        if (!cJSON_IsString(path) || !path->valuestring[0]) continue;
+        char rel[PACK_PATH_MAX];
+        if (!Path_PackName(path->valuestring, rel, sizeof rel)) {
+            warn(j, "%s names \"%s\", which is not inside the project; left out", name, path->valuestring);
+            continue;
+        }
+        const char *full = Project_Path(j->p, rel);
+        if (!FileExists(full)) { warn(j, "%s names the missing model \"%s\"", name, rel); continue; }
+        if (!(ok = add_item(j, full))) break;
+    }
+    cJSON_Delete(doc);
+    return ok;
+}
+
+static int cmp_item(const void *a, const void *b) {
+    return strcmp(((const Item *)a)->rel, ((const Item *)b)->rel);
+}
+
+static bool collect(Job *j) {
+    if (!add_item(j, Project_Path(j->p, PROJECT_FILE))) return false;
+    static const char *folders[] = { "scenes", "terrain", "assets" };
+    for (size_t i = 0; i < sizeof folders / sizeof *folders; i++)
+        if (!add_tree(j, folders[i], false)) return false;
+    const cJSON *inc = cJSON_GetObjectItemCaseSensitive((const cJSON *)j->p->doc, "export_include");
+    const cJSON *v;
+    cJSON_ArrayForEach(v, inc) {
+        char rel[PACK_PATH_MAX];
+        if (!cJSON_IsString(v) || !Path_PackName(v->valuestring, rel, sizeof rel)) {
+            warn(j, "export_include: entries must be paths inside the project");
+            continue;
+        }
+        if (!add_tree(j, rel, true)) return false;
+    }
+    int scenes = j->count;                         // models named by scenes (adds to the list)
+    for (int i = 0; i < scenes; i++)
+        if (ends_with(j->items[i].rel, ".scene") && !add_scene_models(j, i)) return false;
+
+    if (j->p->main_terrain[0] && !FileExists(Project_Path(j->p, j->p->main_terrain)))
+        warn(j, "the main terrain %s does not exist", j->p->main_terrain);
+    const char *scene = Project_GetString(j->p, "main_scene", "");
+    if (scene[0] && !FileExists(Project_Path(j->p, scene))) warn(j, "the main scene %s does not exist", scene);
+    qsort(j->items, (size_t)j->count, sizeof *j->items, cmp_item);
+    return true;
+}
+
+// ---------- Writing ----------
+
+static bool is_json_name(const char *rel) {
+    return strcmp(rel, PROJECT_FILE) == 0 || ends_with(rel, ".json") || ends_with(rel, ".scene") || ends_with(rel, ".terrain");
+}
+
+static bool already_compressed(const char *rel) {
+    static const char *exts[] = { ".png", ".jpg", ".jpeg", ".ogg", ".mp3", ".flac", ".qoa", ".qoi",
+                                  ".zip", ".gz", ".pak", ".ktx2", ".basis", ".webp", ".dds" };
+    for (size_t i = 0; i < sizeof exts / sizeof *exts; i++)
+        if (ends_with(rel, exts[i])) return true;
+    return false;
+}
+
+static bool pack_item(Job *j, PackWriter *w, Item *it) {
+    FILE *f = fopen(it->disk, "rb");
+    long n = -1;
+    if (f && fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    unsigned char *data = n >= 0 && fseek(f, 0, SEEK_SET) == 0 ? malloc((size_t)n + 1) : NULL;
+    bool ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
+    if (f) fclose(f);
+    if (!ok) { free(data); fail(j, "cannot read %s", it->disk); return false; }
+    it->size = (uint64_t)n;
+    bool compress = j->opt->compress && !already_compressed(it->rel);
+
+    if (j->opt->binary_json && is_json_name(it->rel) && !BJson_Is(data, (size_t)n)) {
+        size_t start = (size_t)n >= 3 && memcmp(data, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+        size_t k = start;
+        while (k < (size_t)n && (data[k] == ' ' || data[k] == '\t' || data[k] == '\r' || data[k] == '\n')) k++;
+        bool looks_json = k < (size_t)n && (data[k] == '{' || data[k] == '[');
+        cJSON *doc = looks_json ? cJSON_ParseWithLength((const char *)data + start, (size_t)n - start) : NULL;
+        if (doc) {
+            size_t bn = 0;
+            void *bin = BJson_Encode(doc, &bn);
+            cJSON_Delete(doc);
+            if (!bin) { free(data); fail(j, "could not convert %s", it->rel); return false; }
+            ok = PackWriter_AddData(w, it->rel, bin, bn, compress);
+            BJson_Free(bin);
+            free(data);
+            if (!ok) fail(j, "%s", PackWriter_Error(w));
+            else snprintf(it->note, sizeof it->note, "bjson");
+            return ok;
+        }
+        if (!ends_with(it->rel, ".terrain"))                // an old binary .terrain is fine as is
+            warn(j, "%s is not valid JSON; stored as it is", it->rel);
+    }
+    ok = PackWriter_AddData(w, it->rel, data, (size_t)n, compress);
+    free(data);
+    if (!ok) fail(j, "%s", PackWriter_Error(w));
+    return ok;
+}
+
+// The list of what went in, next to the pack (read back from the finished pack).
+static void write_listing(Job *j, const char *path) {
+    Pack *pk = Pack_Open(j->opt->pak_path);
+    if (!pk) { fail(j, "the pack just written does not open: %s", j->opt->pak_path); return; }
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "Export of \"%s\" %s\n", j->p->name, j->p->version);
+        fprintf(f, "pack: %s (%d files)\n\n", GetFileName(j->opt->pak_path), Pack_Count(pk));
+        fprintf(f, "%12s %12s  %-5s  %s\n", "bytes", "stored", "form", "path");
+    }
+    j->opt->bytes_in = j->opt->bytes_stored = 0;
+    for (int i = 0; i < Pack_Count(pk); i++) {
+        uint64_t size, stored;
+        Pack_EntrySize(pk, i, &size, &stored);
+        const char *note = "";
+        for (int k = 0; k < j->count; k++)
+            if (strcmp(j->items[k].rel, Pack_EntryPath(pk, i)) == 0) { note = j->items[k].note; break; }
+        j->opt->bytes_in += size;
+        j->opt->bytes_stored += stored;
+        if (f) fprintf(f, "%12llu %12llu  %-5s  %s\n", (unsigned long long)size, (unsigned long long)stored, note, Pack_EntryPath(pk, i));
+    }
+    j->opt->files = Pack_Count(pk);
+    if (f) {
+        fprintf(f, "\n%12llu %12llu  total\n", (unsigned long long)j->opt->bytes_in, (unsigned long long)j->opt->bytes_stored);
+        fclose(f);
+    } else {
+        warn(j, "could not write the list %s", path);
+    }
+    Pack_Close(pk);
+}
+
+static bool copy_file(Job *j, const char *src, const char *dst, bool executable) {
+    char tmp[PATH_UTIL_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    FILE *in = fopen(src, "rb");
+    if (!in) { fail(j, "cannot open %s", src); return false; }
+    FILE *out = fopen(tmp, "wb");
+    if (!out) { fclose(in); fail(j, "cannot write %s", tmp); return false; }
+    char buf[1 << 16];
+    size_t n;
+    bool ok = true;
+    while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) ok = fwrite(buf, 1, n, out) == n;
+    ok = ok && !ferror(in);
+    fclose(in);
+    ok = (fclose(out) == 0) && ok;
+    if (!ok) { remove(tmp); fail(j, "copying %s failed (disk full?)", src); return false; }
+#ifndef _WIN32
+    if (executable) chmod(tmp, 0755);
+#else
+    (void)executable;
+#endif
+    if (rename(tmp, dst) != 0) {
+        remove(dst);                                   // Windows: rename() will not replace a file
+        if (rename(tmp, dst) != 0) { remove(tmp); fail(j, "could not rename %s", tmp); return false; }
+    }
+    return true;
+}
+
+static bool copy_program(Job *j, const char *program, const char *out_dir) {
+    snprintf(j->opt->program_path, sizeof j->opt->program_path, "%s/%s", out_dir, GetFileName(program));
+    if (!copy_file(j, program, j->opt->program_path, true)) { j->opt->program_path[0] = '\0'; return false; }
+#ifdef _WIN32
+    // the libraries it may need (raylib.dll, ...), from its own folder
+    FilePathList dlls = LoadDirectoryFilesEx(GetDirectoryPath(program), ".dll", false);
+    bool ok = true;
+    for (unsigned i = 0; i < dlls.count && ok; i++) {
+        char dst[PATH_UTIL_MAX];
+        snprintf(dst, sizeof dst, "%s/%s", out_dir, GetFileName(dlls.paths[i]));
+        ok = copy_file(j, dlls.paths[i], dst, false);
+    }
+    UnloadDirectoryFiles(dlls);
+    if (!ok) return false;
+#endif
+    return true;
+}
+
+bool Export_Project(const Project *p, const char *out_dir, const char *game_exe, ExportOptions *opt) {
+    ExportOptions local = ExportOptions_Default();
+    if (!opt) opt = &local;
+    opt->files = opt->warnings = 0;
+    opt->bytes_in = opt->bytes_stored = 0;
+    opt->pak_path[0] = opt->program_path[0] = opt->error[0] = '\0';
+    Job job = { .p = p, .opt = opt };
+    Job *j = &job;
+    if (!p || !p->root[0] || !p->doc) { fail(j, "no project open"); return false; }
+    if (!out_dir || !out_dir[0]) { fail(j, "no output folder given"); return false; }
+    if (!Path_Normalize(p->root, j->root, sizeof j->root) || !Path_Normalize(out_dir, j->out, sizeof j->out)) {
+        fail(j, "path too long");
+        return false;
+    }
+    if (Path_Under(j->root, j->out)) { fail(j, "the output folder %s holds the project; pick another", out_dir); return false; }
+
+    char program[PATH_UTIL_MAX];
+    snprintf(program, sizeof program, "%s", game_exe ? game_exe : Export_GameProgram(p));
+    char stem[256];
+    snprintf(stem, sizeof stem, "%s", program[0] ? GetFileNameWithoutExt(program) : "");
+    if (!stem[0]) {                                   // no program named: the project's name
+        size_t k = 0;
+        for (const char *s = p->name; *s && k < sizeof stem - 1; s++)
+            if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == '-' || *s == '_')
+                stem[k++] = *s;
+            else if (*s == ' ' && k) stem[k++] = '_';
+        stem[k] = '\0';
+        if (!stem[0]) snprintf(stem, sizeof stem, "game");
+    }
+    if (opt->copy_program && (!program[0] || !FileExists(program) || DirectoryExists(program))) {
+        fail(j, "the game program \"%s\" was not found: build it first, or set \"game_program\" in project.json",
+             program[0] ? program : "(none: no game_program or game_module in project.json)");
+        return false;
+    }
+    if (!SaveFile_MakeFolder(out_dir)) { fail(j, "cannot make the folder %s", out_dir); return false; }
+
+    Log_Info("Export: \"%s\" to %s", p->name, out_dir);
+    bool ok = collect(j);
+    if (ok) {
+        snprintf(opt->pak_path, sizeof opt->pak_path, "%s/%s.pak", out_dir, stem);
+        PackWriter *w = PackWriter_Begin(opt->pak_path);
+        if (!w) { fail(j, "cannot write %s", opt->pak_path); ok = false; }
+        for (int i = 0; ok && i < j->count; i++) ok = pack_item(j, w, &j->items[i]);
+        if (ok) {
+            ok = PackWriter_Finish(w);
+            if (!ok) fail(j, "could not finish %s", opt->pak_path);
+        } else if (w) {
+            PackWriter_Abort(w);
+        }
+        if (!ok) opt->pak_path[0] = '\0';
+    }
+    if (ok) {
+        char listing[PATH_UTIL_MAX];
+        snprintf(listing, sizeof listing, "%s/%s.export.txt", out_dir, stem);
+        write_listing(j, listing);
+        ok = opt->error[0] == '\0';
+    }
+    if (ok && opt->copy_program) ok = copy_program(j, program, out_dir);
+
+    for (int i = 0; i < j->count; i++) { free(j->items[i].rel); free(j->items[i].disk); }
+    free(j->items);
+    if (ok)
+        Log_Info("Export: done: %d files, %llu bytes packed into %llu (%s)%s%s, %d warning%s",
+                 opt->files, (unsigned long long)opt->bytes_in, (unsigned long long)opt->bytes_stored,
+                 opt->pak_path, opt->program_path[0] ? ", program " : "", opt->program_path,
+                 opt->warnings, opt->warnings == 1 ? "" : "s");
+    return ok;
+}
