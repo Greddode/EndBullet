@@ -529,6 +529,8 @@ void  Terrain_SetLayerTint(Terrain *t, int layer, Color tint) {
 
 // ---------- Meshes ----------
 
+static int imin(int a, int b) { return a < b ? a : b; }
+
 // One tile at one level of detail: a grid every 'step' samples, plus a skirt around it
 static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     int q = TERRAIN_TILE / step, side = q + 1;
@@ -543,7 +545,11 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     m.indices   = MemAlloc(m.triangleCount * 3 * sizeof(unsigned short));
 
     int bx = tx * TERRAIN_TILE, bz = tz * TERRAIN_TILE;
-    float drop = t->spacing * step * 2.0f + 1.0f;     // how far the skirt hangs
+    // How far the skirt hangs: it covers the cracks where a neighbour tile has another level
+    // of detail. Nothing covers it from outside the terrain, so it shrinks to nothing toward
+    // the terrain's outer edges (else the terrain shows walls hanging under its border).
+    float drop = t->spacing * step * 2.0f + 1.0f;
+    #define SKIRT(ix_, iz_) fminf(drop, 0.25f * t->spacing * (float)imin(imin((ix_), t->n - 1 - (ix_)), imin((iz_), t->n - 1 - (iz_))))
     int v = 0;
     #define PUT(ix_, iz_, dy_) do { \
         int ix = (ix_), iz = (iz_); \
@@ -562,9 +568,10 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     for (int e = 0; e < 4; e++)
         for (int i = 0; i < side; i++) {
             int x = e < 2 ? i : (e == 2 ? 0 : q), z = e < 2 ? (e == 0 ? 0 : q) : i;
-            PUT(bx + x * step, bz + z * step, drop);
+            PUT(bx + x * step, bz + z * step, SKIRT(bx + x * step, bz + z * step));
         }
     #undef PUT
+    #undef SKIRT
 
     int k = 0;
     for (int z = 0; z < q; z++)

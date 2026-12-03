@@ -52,7 +52,7 @@ typedef struct {
     const char *path;                       // relative to the project, '/' separated
     AssetType   type;
     bool        imported;                   // false: failed (error says why) or runtime index
-    const char *error;                      // "" when fine
+    const char *error;                      // "" when fine; when imported, the files it needs that are missing
     // What the import found (zero when not imported):
     int   width, height, channels;          // texture
     bool  has_alpha, hdr;

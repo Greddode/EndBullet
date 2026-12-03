@@ -340,6 +340,16 @@ void ModelCache_ReloadChanged(ModelCache *c) {
     }
 }
 
+void ModelCache_Reload(ModelCache *c, const char *path) {
+    if (!c || !path) return;
+    for (int i = 0; i < c->cap; i++) {
+        CacheEntry *e = c->slots[i];
+        if (!e || strcmp(e->path, path) != 0) continue;
+        Log_Info("ModelCache: reloading '%s'", e->path);
+        load_entry(c, e);
+    }
+}
+
 int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
 
 // ---------- Drawing ----------

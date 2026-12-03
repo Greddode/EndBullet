@@ -262,6 +262,23 @@ TEST(imports_obj_and_fbx) {
     const AssetInfo *bf = AssetDB_FindPath(db, "assets/broken.fbx");
     CHECK(bf && !bf->imported && bf->error[0]);
 
+    CHECK(o && o->error[0] == '\0');
+
+    // A model whose material file is missing still imports, and says what is missing; it is
+    // not imported again on every poll, only once the file appears.
+    put_text(MODELS "/assets/lost.obj", "mtllib lost.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    AssetDB_Poll(db);
+    const AssetInfo *lost = AssetDB_FindPath(db, "assets/lost.obj");
+    CHECK(lost && lost->imported && strstr(lost->error, "assets/lost.mtl"));
+    int imports = AssetDB_ImportCount(db);
+    AssetDB_Poll(db);
+    AssetDB_Poll(db);
+    CHECK_EQ_INT(AssetDB_ImportCount(db), imports);
+    put_text(MODELS "/assets/lost.mtl", "newmtl m\n");
+    AssetDB_Poll(db);
+    lost = AssetDB_FindPath(db, "assets/lost.obj");
+    CHECK(lost && lost->imported && lost->error[0] == '\0');
+
     // A texture the .mtl names changes: the .obj is imported again.
     int before = AssetDB_ImportCount(db);
     img = GenImageColor(4, 4, RED);

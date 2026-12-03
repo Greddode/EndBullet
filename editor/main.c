@@ -159,9 +159,21 @@ static bool load_project_terrain(void) {
     return true;
 }
 
+// A model reimported because a file it reads changed or appeared (its texture, say):
+// draw it again with the new file. It is cached under its GUID reference or its path.
+static void on_asset_change(AssetEvent ev, const AssetInfo *a, void *user) {
+    (void)user;
+    if (ev != ASSET_CHANGED || a->type != ASSET_MODEL || !ed.models) return;
+    char ref[64];
+    snprintf(ref, sizeof ref, ASSET_REF_PREFIX "%s", a->guid);
+    ModelCache_Reload(ed.models, ref);
+    ModelCache_Reload(ed.models, a->path);
+}
+
 static void open_scene(void) {
     ed.assets = AssetDB_Open(ed.project.root);
     Assets_SetCurrent(ed.assets);         // scenes name models by "guid:..."
+    AssetDB_SetCallback(ed.assets, on_asset_change, NULL);
     ed.models = ModelCache_Create(ed.project.root, true);
     SceneEdit_Open();
     ed.tool = TOOL_SELECT;

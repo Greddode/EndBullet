@@ -35,6 +35,8 @@ BoundingBox  ModelCache_Bounds(ModelCache *c, const char *path);
 // Reloads every file whose modification time changed since it was loaded (including
 // missing files that now exist). Cheap enough to call every second or so.
 void         ModelCache_ReloadChanged(ModelCache *c);
+// Loads one again even if its own file did not change (a texture or buffer it reads did).
+void         ModelCache_Reload(ModelCache *c, const char *path);
 int          ModelCache_Count(const ModelCache *c);          // paths in the cache
 
 // Draws every entity with Model + WorldTransform in its tint (a Model with path "" is

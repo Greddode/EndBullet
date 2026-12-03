@@ -293,9 +293,8 @@ static bool import_gltf(const char *full, const char *root, const unsigned char 
     return true;
 }
 
-bool AssetImport_Run(AssetType type, const char *full, const char *root,
-                     const unsigned char *data, size_t size, AssetInfo *out, char *err, size_t errsize) {
-    err[0] = '\0';
+static bool run(AssetType type, const char *full, const char *root,
+                const unsigned char *data, size_t size, AssetInfo *out, char *err, size_t errsize) {
     switch (type) {
     case ASSET_TEXTURE: return import_texture(data, size, out, err, errsize);
     case ASSET_AUDIO:   return import_audio(full, data, size, out, err, errsize);
@@ -306,4 +305,22 @@ bool AssetImport_Run(AssetType type, const char *full, const char *root,
         return true;
     default:            return true;
     }
+}
+
+bool AssetImport_Run(AssetType type, const char *full, const char *root,
+                     const unsigned char *data, size_t size, AssetInfo *out, char *err, size_t errsize) {
+    err[0] = '\0';
+    if (!run(type, full, root, data, size, out, err, errsize)) return false;
+    // A model that reads fine but names files that are not there (a texture left behind
+    // when it was copied, say) still imports; err says what is missing.
+    size_t n = 0;
+    for (int i = 0; i < out->dep_count; i++) {
+        char p[PATH_UTIL_MAX * 2 + 2];
+        snprintf(p, sizeof p, "%s/%s", root, out->deps[i]);
+        if (FileExists(p)) continue;
+        if (!n) n = (size_t)snprintf(err, errsize, "missing ");
+        else if (n < errsize) n += (size_t)snprintf(err + n, errsize - n, ", ");
+        if (n < errsize) n += (size_t)snprintf(err + n, errsize - n, "%s", out->deps[i]);
+    }
+    return true;
 }

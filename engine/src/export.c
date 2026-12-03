@@ -211,7 +211,7 @@ static bool collect(Job *j) {
     // Assets that failed to import, and the files models read (wherever they are in the project).
     for (int i = 0; i < AssetDB_Count(j->assets); i++) {
         const AssetInfo *a = AssetDB_At(j->assets, i);
-        if (a->error[0]) warn(j, "the asset %s did not import: %s", a->path, a->error);
+        if (a->error[0]) warn(j, "the asset %s %s: %s", a->path, a->imported ? "is incomplete" : "did not import", a->error);
         for (int d = 0; d < a->dep_count; d++) {
             const char *full = Project_Path(j->p, a->deps[d]);
             if (!FileExists(full)) { warn(j, "%s needs the missing file %s", a->path, a->deps[d]); continue; }

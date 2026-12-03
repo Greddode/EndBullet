@@ -401,8 +401,8 @@ static void refresh(AssetDB *db, Entry *e, uint64_t settings, bool force) {
     char err[256];
     e->info.imported = AssetImport_Run(e->info.type, fullbuf, db->root, data, n, &e->info, err, sizeof err);
     free(data);
-    set_error(e, e->info.imported ? "" : err);
-    if (!e->info.imported) Log_Error("Assets: %s: %s", e->path, err);
+    set_error(e, err);                                  // a failure, or files it needs that are missing
+    if (err[0]) Log_Error("Assets: %s: %s", e->path, err);
     db->imports++;
     store_record(db, e);
 }
@@ -591,7 +591,7 @@ static int scan(AssetDB *db, bool report_events) {
         bool dep_changed = false;
         for (int d = 0; d < e->info.dep_count && !dep_changed; d++) {
             Entry *dep = find_rel(db, e->info.deps[d]);
-            dep_changed = dep ? dep->changed : true;     // a dependency that is missing or went
+            dep_changed = dep ? dep->changed : list_has(&pending, e->info.deps[d]);   // or it went
         }
         if (!dep_changed) continue;
         refresh(db, e, e->settings, true);

@@ -304,7 +304,7 @@ static void info_line(Rectangle r) {
     const AssetInfo *a = AssetDB_FindPath(ed.assets, selected);
     char text[PATH_MAX_ + 64];
     if (!a) snprintf(text, sizeof text, "%s", selected);
-    else if (a->error[0]) snprintf(text, sizeof text, "Import failed: %s", a->error);
+    else if (a->error[0]) snprintf(text, sizeof text, a->imported ? "Needs files that are not there: %s" : "Import failed: %s", a->error + (a->imported && strncmp(a->error, "missing ", 8) == 0 ? 8 : 0));
     else if (a->type == ASSET_TEXTURE) snprintf(text, sizeof text, "Texture %d x %d, %d channels%s", a->width, a->height, a->channels, a->has_alpha ? ", alpha" : "");
     else if (a->type == ASSET_MODEL) snprintf(text, sizeof text, "%d mesh%s, %lld verts, %lld tris, %d mat%s%s",
                                               a->meshes, a->meshes == 1 ? "" : "es", a->vertices, a->triangles, a->materials, a->materials == 1 ? "" : "s", a->animations ? ", animated" : "");
