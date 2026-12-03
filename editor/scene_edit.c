@@ -66,6 +66,42 @@ Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, cons
     return e;
 }
 
+Entity SceneEdit_CreateCamera(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    bool first = Scene_MainCamera(ed.world, NULL) == ENTITY_NULL;
+    History_BeginWorld();
+    Entity e = Scene_Create(ed.world, "Camera", ENTITY_NULL);
+    if (!e) return ENTITY_NULL;
+    Scene_SetWorldPosition(ed.world, e, world_pos);
+    CCamera *c = World_AddRaw(ed.world, e, ed.ids.camera);
+    if (c) c->main = first;
+    History_EndWorld("Create camera");
+    Selection_Set(e);
+    return e;
+}
+
+Entity SceneEdit_CreateTerrain(void) {
+    if (!ed.world) return ENTITY_NULL;
+    if (Scene_TerrainPath(ed.world, NULL)[0]) {
+        Log_Error("This scene already has a terrain (one per scene for now)");
+        return ENTITY_NULL;
+    }
+    if (ed.terrain) {
+        Log_Error("This project's terrain comes from project.json (main_terrain); remove that to use a Terrain entity");
+        return ENTITY_NULL;
+    }
+    History_BeginWorld();
+    Entity e = Scene_Create(ed.world, "Terrain", ENTITY_NULL);
+    if (!e) return ENTITY_NULL;
+    CTerrain *t = World_AddRaw(ed.world, e, ed.ids.terrain);     // "terrain/<scene name>.terrain"
+    if (t) snprintf(t->path, sizeof t->path, "terrain/%s.terrain", GetFileNameWithoutExt(scene_rel()));
+    History_EndWorld("Create terrain");
+    Selection_Set(e);
+    Editor_SyncTerrain();
+    if (ed.terrain) Viewport_FocusOn(Terrain_Center(ed.terrain));
+    return e;
+}
+
 void SceneEdit_DeleteSelected(void) {
     Entity roots[256];
     int n = Selection_Roots(roots, 256);

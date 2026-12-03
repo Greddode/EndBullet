@@ -1,0 +1,26 @@
+# @NAME@ is built two ways from the same game code (everything here but main.c):
+#   @SLUG@        the program players run: game code + the static engine, one executable
+#   @SLUG@_game   a module for the editor's Play mode and hot reload (uses the editor's
+#                 shared engine, so both see the same engine state)
+file(GLOB_RECURSE GAME_ALL CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.c)
+set(GAME_CODE ${GAME_ALL})
+list(REMOVE_ITEM GAME_CODE ${CMAKE_CURRENT_SOURCE_DIR}/main.c)
+
+function(game_settings target)
+    if (MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(${target} PRIVATE $<$<CONFIG:Debug>:DEV_TOOLS>)
+endfunction()
+
+add_executable(@SLUG@ main.c ${GAME_CODE})
+target_link_libraries(@SLUG@ PRIVATE engine)
+game_settings(@SLUG@)
+
+add_library(@SLUG@_game MODULE ${GAME_CODE})
+target_link_libraries(@SLUG@_game PRIVATE engine_shared)
+set_target_properties(@SLUG@_game PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
+game_settings(@SLUG@_game)

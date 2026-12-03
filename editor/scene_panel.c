@@ -122,7 +122,7 @@ static void draw_menu(Rectangle area) {
     const char *items[5];
     int n = 0;
     if (menu_entity) { items[n++] = "Create child"; items[n++] = "Duplicate (Ctrl+D)"; items[n++] = "Rename (F2)"; items[n++] = "Delete (Del)"; }
-    else items[n++] = "Create entity";
+    else { items[n++] = "Create entity"; items[n++] = "Create camera"; items[n++] = "Create terrain"; }
     Rectangle r = { menu_pos.x, menu_pos.y, 220, (float)(n * ROW_H + 8) };
     if (r.x + r.width > area.x + area.width) r.x = area.x + area.width - r.width;
     if (r.y + r.height > area.y + area.height) r.y = area.y + area.height - r.height;
@@ -138,7 +138,9 @@ static void draw_menu(Rectangle area) {
     }
     menu_open = false;
     Vector3 at = menu_entity ? Scene_WorldPosition(ed.world, menu_entity) : Viewport_PlacePoint();
-    if (!menu_entity) SceneEdit_Create("Entity", ENTITY_NULL, at, NULL);
+    if (!menu_entity && chosen == 0) SceneEdit_Create("Entity", ENTITY_NULL, at, NULL);
+    else if (!menu_entity && chosen == 1) SceneEdit_CreateCamera(Vector3Add(at, (Vector3){ 0, 1.7f, 0 }));
+    else if (!menu_entity) SceneEdit_CreateTerrain();
     else if (chosen == 0) SceneEdit_Create("Entity", menu_entity, at, NULL);
     else if (chosen == 1) SceneEdit_DuplicateSelected();
     else if (chosen == 2) ScenePanel_StartRename(menu_entity);

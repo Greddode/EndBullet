@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(@SLUG@ C)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# The EndBullet engine. By default the copy the editor that made this project was built
+# from; for a project of its own, make it a git submodule and point here:
+#     git submodule add <engine repo> extern/endbullet
+#     cmake -S . -B build -DENDBULLET_DIR=extern/endbullet
+set(ENDBULLET_DIR "@ENGINE@" CACHE PATH "The EndBullet engine's source folder")
+set(EB_BUILD_EDITOR OFF CACHE BOOL "" FORCE)
+set(EB_BUILD_TESTS  OFF CACHE BOOL "" FORCE)
+add_subdirectory(${ENDBULLET_DIR} endbullet)
+add_subdirectory(game)

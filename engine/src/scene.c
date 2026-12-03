@@ -40,6 +40,16 @@ static const FieldInfo model_fields[] = {
     REFLECT_FIELD(CModel, tint, FIELD_COLOR),
 };
 
+static const FieldInfo camera_fields[] = {
+    REFLECT_FIELD(CCamera, fov, FIELD_F32, .min = 10, .max = 150, .step = 0.5f, .tooltip = "Vertical field of view, degrees"),
+    REFLECT_FIELD(CCamera, main, FIELD_BOOL, .tooltip = "The game looks through this camera"),
+};
+static const FieldInfo terrain_fields[] = {
+    REFLECT_FIELD(CTerrain, path, FIELD_STRING, .tooltip = "The .terrain file, relative to the project"),
+};
+static const CCamera camera_defaults = { 60.0f, true };
+static const CTerrain terrain_defaults = { "terrain/main.terrain" };
+
 static const CTransform transform_defaults = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
 static const CWorldTransform world_defaults = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
 static const CModel model_defaults = { "", { 255, 255, 255, 255 } };
@@ -49,6 +59,8 @@ const TypeInfo CTransformType      = NAMED_TYPE(CTransform, "Transform", transfo
 const TypeInfo CWorldTransformType = NAMED_TYPE(CWorldTransform, "WorldTransform", world_fields, &world_defaults);
 const TypeInfo CHierarchyType      = NAMED_TYPE(CHierarchy, "Hierarchy", hierarchy_fields, NULL);
 const TypeInfo CModelType          = NAMED_TYPE(CModel, "Model", model_fields, &model_defaults);
+const TypeInfo CCameraType         = NAMED_TYPE(CCamera, "Camera", camera_fields, &camera_defaults);
+const TypeInfo CTerrainType        = NAMED_TYPE(CTerrain, "Terrain", terrain_fields, &terrain_defaults);
 
 SceneIds Scene_Register(World *w) {
     SceneIds ids;
@@ -57,6 +69,8 @@ SceneIds Scene_Register(World *w) {
     ids.world_transform = World_RegisterComponent(w, &CWorldTransformType);
     ids.hierarchy       = World_RegisterComponent(w, &CHierarchyType);
     ids.model           = World_RegisterComponent(w, &CModelType);
+    ids.camera          = World_RegisterComponent(w, &CCameraType);
+    ids.terrain         = World_RegisterComponent(w, &CTerrainType);
     Script_Register(w);
     return ids;
 }
@@ -69,7 +83,42 @@ static SceneIds ids_of(const World *w) {
     ids.world_transform = World_FindComponent(w, "WorldTransform");
     ids.hierarchy       = World_FindComponent(w, "Hierarchy");
     ids.model           = World_FindComponent(w, "Model");
+    ids.camera          = World_FindComponent(w, "Camera");
+    ids.terrain         = World_FindComponent(w, "Terrain");
     return ids;
+}
+
+Entity Scene_MainCamera(const World *w, Camera3D *out) {
+    ComponentId ids[] = { World_FindComponent(w, "Camera"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return ENTITY_NULL;
+    Entity best = ENTITY_NULL;
+    const CCamera *cam = NULL;
+    const CWorldTransform *wt = NULL;
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
+        const CCamera *c = q.data[0];
+        if (best && !(c->main && !cam->main)) continue;
+        best = q.entity; cam = c; wt = q.data[1];
+    }
+    if (best && out) {
+        const Matrix m = wt->matrix;
+        Vector3 pos = { m.m12, m.m13, m.m14 }, fwd = { -m.m8, -m.m9, -m.m10 }, up = { m.m4, m.m5, m.m6 };
+        *out = (Camera3D){ pos, Vector3Add(pos, Vector3Normalize(fwd)), Vector3Normalize(up),
+                           cam->fov > 1 ? cam->fov : 60.0f, CAMERA_PERSPECTIVE };
+    }
+    return best;
+}
+
+const char *Scene_TerrainPath(const World *w, Entity *out_entity) {
+    ComponentId id = World_FindComponent(w, "Terrain");
+    if (out_entity) *out_entity = ENTITY_NULL;
+    if (id == COMPONENT_NONE) return "";
+    for (Query q = World_Query((World *)w, &id, 1); Query_Next(&q);) {
+        const CTerrain *t = q.data[0];
+        if (!t->path[0]) continue;
+        if (out_entity) *out_entity = q.entity;
+        return t->path;
+    }
+    return "";
 }
 
 static CHierarchy *hier(const World *w, Entity e) {

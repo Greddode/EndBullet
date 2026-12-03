@@ -65,13 +65,13 @@ static long source_signature(void) {
 static void quit_from_game(void) { quit_asked = true; }
 
 static void session_start(void) {
-    if (!mod_loaded || !ed.terrain) return;
+    if (!mod_loaded) return;
     host = (GameHost){ .api_version = GAME_API_VERSION, .in_editor = true, .project = &ed.project,
-                       .terrain = Terrain_Clone(ed.terrain), .world = ed.world ? World_Clone(ed.world) : World_Create(),
+                       .terrain = ed.terrain ? Terrain_Clone(ed.terrain) : NULL,   // the scene may have none .world = ed.world ? World_Clone(ed.world) : World_Create(),
                        .quit = quit_from_game };
     state_size = mod.api->state_size;
     state = calloc(1, state_size);
-    if (!host.terrain || !host.world || !state) {
+    if ((ed.terrain && !host.terrain) || !host.world || !state) {
         Log_Error("Play: out of memory");
         Terrain_Free(host.terrain); if (host.world) World_Destroy(host.world); free(state);
         state = NULL;

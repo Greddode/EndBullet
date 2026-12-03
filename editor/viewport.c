@@ -209,6 +209,20 @@ void Viewport_Frame(Terrain *t) {
 }
 
 // The scene's models, a marker for each entity without one, and boxes round the selection
+// A camera entity: lines from its eye along its view (its -Z), as wide as its field of view.
+static void draw_camera(Matrix m, const CCamera *cam, Color c) {
+    Vector3 eye = { m.m12, m.m13, m.m14 };
+    Vector3 x = Vector3Normalize((Vector3){ m.m0, m.m1, m.m2 }), y = Vector3Normalize((Vector3){ m.m4, m.m5, m.m6 });
+    Vector3 f = Vector3Normalize((Vector3){ -m.m8, -m.m9, -m.m10 });
+    float d = 1.0f, h = d * tanf(cam->fov * 0.5f * DEG2RAD), w = h * 16.0f / 9.0f;
+    Vector3 mid = Vector3Add(eye, Vector3Scale(f, d)), corner[4];
+    for (int i = 0; i < 4; i++)
+        corner[i] = Vector3Add(mid, Vector3Add(Vector3Scale(x, (i == 0 || i == 3) ? -w : w), Vector3Scale(y, i < 2 ? h : -h)));
+    for (int i = 0; i < 4; i++) { DrawLine3D(eye, corner[i], c); DrawLine3D(corner[i], corner[(i + 1) % 4], c); }
+    DrawLine3D(Vector3Add(mid, Vector3Scale(y, h)), Vector3Add(mid, Vector3Scale(y, h * 1.4f)), c);   // which way is up
+    if (cam->main) DrawSphere(eye, 0.06f, c);
+}
+
 static void draw_scene(void) {
     Scene_Draw(ed.world, ed.models);
     ComponentId ids[] = { ed.ids.world_transform };
@@ -219,7 +233,9 @@ static void draw_scene(void) {
         BoundingBox b = Scene_EntityBounds(ed.world, ed.models, q.entity);
         Color c = selected ? (q.entity == Selection_Primary() ? (Color){ 250, 220, 60, 255 } : (Color){ 250, 170, 60, 255 })
                            : (Color){ 60, 70, 90, 200 };
-        DrawBoundingBox(b, c);
+        const CCamera *camc = World_GetRaw(ed.world, q.entity, ed.ids.camera);
+        if (camc) draw_camera(((const CWorldTransform *)q.data[0])->matrix, camc, selected ? c : (Color){ 230, 230, 240, 255 });
+        else DrawBoundingBox(b, c);
         Entity parent = Scene_Parent(ed.world, q.entity);
         if (selected && parent) DrawLine3D(Scene_WorldPosition(ed.world, q.entity), Scene_WorldPosition(ed.world, parent), c);
     }

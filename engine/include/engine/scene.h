@@ -12,8 +12,10 @@
 //   Transform       position, rotation and scale relative to its parent
 //   WorldTransform  where that puts it in the world (worked out by Scene_UpdateTransforms)
 //   Hierarchy       its parent, first child and siblings (a linked tree, children in order)
-// plus whatever else the game gives it. Model (a model file to draw) is also defined
-// here, since every game needs one.
+// plus whatever else the game gives it. Every game needs a few more, defined here too:
+//   Model    a model file to draw
+//   Camera   a view into the world (the game looks through the main one)
+//   Terrain  the scene's terrain: a .terrain file in the project (one per scene is used)
 //
 // A scene FILE is JSON: a list of entities, each with a local id and its components by
 // type name, written field by field through reflection. Entity references inside
@@ -27,15 +29,26 @@ typedef struct { Vector3 position; Quaternion rotation; Vector3 scale; } CTransf
 typedef struct { Matrix matrix; } CWorldTransform;
 typedef struct { Entity parent, first_child, next_sibling, prev_sibling; } CHierarchy;
 typedef struct { char path[128]; Color tint; } CModel;
+// Looks down its -Z axis with +Y up (raylib's and glTF's convention), like any entity.
+typedef struct { float fov; bool main; } CCamera;   // fov: vertical, in degrees
+typedef struct { char path[128]; } CTerrain;        // relative to the project
 
-extern const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType;
+extern const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType,
+                      CCameraType, CTerrainType;
 
 typedef struct {
-    ComponentId name, transform, world_transform, hierarchy, model;
+    ComponentId name, transform, world_transform, hierarchy, model, camera, terrain;
 } SceneIds;
 
 // Registers the core types in a world (harmless if already there) and returns their ids.
 SceneIds Scene_Register(World *w);
+
+// The camera to look through: the first Camera marked main, else the first Camera, placed
+// by its WorldTransform (call Scene_UpdateTransforms first). ENTITY_NULL (and *out
+// untouched) if the world has no Camera.
+Entity Scene_MainCamera(const World *w, Camera3D *out);
+// The scene's terrain file (the first Terrain component's path), "" if it has none.
+const char *Scene_TerrainPath(const World *w, Entity *out_entity);
 
 // ---------- Building the tree ----------
 

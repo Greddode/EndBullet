@@ -1,0 +1,67 @@
+// @NAME@ as its own program: the host a player runs. It loads the start scene and its
+// terrain and runs the game (game.c) through the engine's GameAPI, as the editor's Play
+// mode does. An exported game reads everything from the .pak next to the program.
+#include "engine/app.h"
+#include "engine/game_api.h"
+#include "engine/log.h"
+#include "engine/pack.h"
+#include "engine/scene.h"
+#include <raylib.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static Project        project;
+static GameHost       host;
+static const GameAPI *api;
+static void          *state;
+
+static void quit(void) { App_RequestQuit(); }
+
+static void on_init(World *w) {
+    Pack_MountNextToProgram();           // an exported game's data
+    // project.json is next to the program when exported; a development build finds the
+    // one at the top of the source tree, a few folders up from build/.
+    if (!Project_Find(&project, GetApplicationDirectory())) snprintf(project.name, sizeof project.name, "@NAME@");
+    api = Game_GetAPI();
+    Game_ApplyTypes(api, w);             // the game's own components, before the scene uses them
+    const char *scene = Project_Path(&project, Project_GetString(&project, "main_scene", "scenes/main.scene"));
+    if (project.root[0] && FileExists(scene)) Scene_Load(w, scene);
+    const char *terrain = Scene_TerrainPath(w, NULL);
+    Terrain *t = terrain[0] ? Terrain_Load(Project_Path(&project, terrain)) : NULL;
+    if (terrain[0] && !t) Log_Error("Could not load the terrain %s", terrain);
+    host = (GameHost){ .api_version = GAME_API_VERSION, .in_editor = false, .project = &project,
+                       .terrain = t, .world = w, .width = GetScreenWidth(), .height = GetScreenHeight(), .quit = quit };
+    state = calloc(1, api->state_size);
+    api->start(state, &host);
+}
+
+static void on_update(World *w, float dt) {
+    (void)w;
+    host.width = GetScreenWidth();
+    host.height = GetScreenHeight();
+    api->update(state, &host, dt);
+}
+
+static void on_draw(World *w) {
+    (void)w;
+    api->draw(state, &host);
+}
+
+static void on_shutdown(World *w) {
+    (void)w;
+    api->stop(state, &host);
+    free(state);
+    Terrain_Free(host.terrain);
+    Terrain_UnloadShared();
+    Project_Close(&project);
+}
+
+int main(void) {
+    AppConfig cfg = {
+        .title = "@NAME@",
+        .width = 1280, .height = 720, .target_fps = 144,
+        .resizable = true, .min_width = 800, .min_height = 450,
+        .on_init = on_init, .on_update = on_update, .on_draw = on_draw, .on_shutdown = on_shutdown,
+    };
+    return App_Run(&cfg);
+}

@@ -6,6 +6,8 @@
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 #include "editor.h"
+#include "project_template.h"
+#include "folder_picker.h"
 #include "dock.h"
 #include "raygui.h"
 #include "engine/app.h"
@@ -82,8 +84,64 @@ void Editor_ReplaceTerrain(Terrain *t) {
     if (t) Viewport_FocusOn(Terrain_Center(t));
 }
 
+// Where the terrain comes from. Projects made before terrain was a component name one in
+// project.json (main_terrain): that one is always loaded ("legacy"). Otherwise the scene's
+// Terrain entity names it, and the editor follows that entity: deleting it puts the
+// terrain aside (undo brings it back), pointing it at another file loads that file.
+static bool    legacy_terrain;
+static char    terrain_rel[PROJECT_PATH_MAX];    // the file ed.terrain belongs to
+static Terrain *parked;                          // the last terrain whose entity went away
+static char    parked_rel[PROJECT_PATH_MAX];
+
+static void drop_parked(void) { Terrain_Free(parked); parked = NULL; parked_rel[0] = '\0'; }
+
+static bool save_terrain(Terrain *t, const char *rel) {
+    char dir[PROJECT_PATH_MAX * 2];
+    snprintf(dir, sizeof dir, "%s", GetDirectoryPath(Project_Path(&ed.project, rel)));
+    SaveFile_MakeFolder(dir);
+    return Terrain_Save(t, Project_Path(&ed.project, rel));
+}
+
+void Editor_SyncTerrain(void) {
+    if (legacy_terrain || !ed.world || !ed.has_project || Editor_TextEditing()) return;
+    char want[PROJECT_PATH_MAX];
+    snprintf(want, sizeof want, "%s", Scene_TerrainPath(ed.world, NULL));
+    if (strcmp(want, terrain_rel) == 0) return;
+    if (ed.terrain) {                                    // put the current one aside
+        TerrainTool_ResetStroke();
+        drop_parked();
+        parked = ed.terrain;
+        snprintf(parked_rel, sizeof parked_rel, "%s", terrain_rel);
+        ed.terrain = NULL;
+    }
+    snprintf(terrain_rel, sizeof terrain_rel, "%s", want);
+    if (!want[0]) return;
+    if (parked && strcmp(parked_rel, want) == 0) {       // its entity came back
+        ed.terrain = parked;
+        parked = NULL;
+        parked_rel[0] = '\0';
+        return;
+    }
+    if (parked && ed.dirty) save_terrain(parked, parked_rel);   // keep its edits
+    const char *path = Project_Path(&ed.project, want);
+    Terrain *t = FileExists(path) ? Terrain_Load(path) : NULL;
+    if (t) Log_Info("Loaded terrain %s (%d cells)", want, Terrain_Cells(t));
+    else {
+        if (FileExists(path)) Log_Error("Could not read the terrain %s: started a flat one in its place", want);
+        else Log_Info("New terrain %s: flat, 512 x 512 m (saved with the project)", want);
+        t = Terrain_Create(512, 1.0f);
+        ed.dirty = true;
+    }
+    History_Clear();                                     // its undo steps were for another terrain
+    ed.terrain = t;
+}
+
 static bool load_project_terrain(void) {
     Terrain *t = NULL;
+    drop_parked();
+    terrain_rel[0] = '\0';
+    legacy_terrain = ed.project.main_terrain[0] != '\0';
+    if (!legacy_terrain) { Editor_ReplaceTerrain(NULL); return true; }   // the scene's Terrain entity
     if (ed.project.main_terrain[0]) {
         const char *path = Project_Path(&ed.project, ed.project.main_terrain);
         if (FileExists(path)) {
@@ -107,6 +165,8 @@ static void open_scene(void) {
     ed.models = ModelCache_Create(ed.project.root, true);
     SceneEdit_Open();
     ed.tool = TOOL_SELECT;
+    Editor_SyncTerrain();
+    if (ed.terrain && !legacy_terrain) Viewport_FocusOn(Terrain_Center(ed.terrain));
 }
 
 bool Editor_OpenProject(const char *folder) {
@@ -129,9 +189,17 @@ bool Editor_CreateProject(const char *folder, const char *name) {
     if (!Project_Create(&ed.project, folder, name)) return false;
     ed.has_project = true;
     ed.dirty = false;
+    ProjectTemplate_Write(&ed.project);    // starter game code; a failure is logged, the project still opens
     load_project_terrain();
     Play_ProjectOpened();
     open_scene();
+    // The new scene: a camera for the player. Terrain is something you add (Scene panel).
+    Entity cam = Scene_Create(ed.world, "Player Camera", ENTITY_NULL);
+    Scene_SetWorldPosition(ed.world, cam, (Vector3){ 0, 2, 6 });
+    World_AddRaw(ed.world, cam, ed.ids.camera);          // its defaults: 60 degrees, main
+    Scene_UpdateTransforms(ed.world);
+    Viewport_FocusOn((Vector3){ 0, 1, 0 });
+    Editor_Save();
     recent_add(ed.project.root);
     return true;
 }
@@ -139,6 +207,9 @@ bool Editor_CreateProject(const char *folder, const char *name) {
 void Editor_CloseProject(void) {
     Play_ProjectClosed();
     Editor_ReplaceTerrain(NULL);
+    drop_parked();
+    terrain_rel[0] = '\0';
+    legacy_terrain = false;
     SceneEdit_Close();
     if (ed.models) ModelCache_Destroy(ed.models);
     ed.models = NULL;
@@ -153,9 +224,8 @@ bool Editor_Save(void) {
     if (!ed.has_project) return false;
     TerrainTool_ResetStroke();
     if (ed.terrain) {
-        if (!ed.project.main_terrain[0]) snprintf(ed.project.main_terrain, sizeof ed.project.main_terrain, "%s", DEFAULT_TERRAIN_PATH);
-        SaveFile_MakeFolder(Project_Path(&ed.project, "terrain"));
-        if (!Terrain_Save(ed.terrain, Project_Path(&ed.project, ed.project.main_terrain))) return false;
+        const char *rel = legacy_terrain ? ed.project.main_terrain : terrain_rel;
+        if (rel[0] && !save_terrain(ed.terrain, rel)) return false;
     }
     if (!SceneEdit_Save()) return false;
     if (!Project_Save(&ed.project)) return false;
@@ -347,7 +417,9 @@ static char open_path[PROJECT_PATH_MAX], new_path[PROJECT_PATH_MAX], new_name[PR
 static bool open_editing, new_path_editing, new_name_editing;
 
 static void start_screen(void) {
-    float W = 760, H = 500;
+    bool was_locked = GuiIsLocked();
+    if (FolderPicker_IsOpen()) GuiLock();               // the picker is on top
+    float W = 760, H = 520;
     Rectangle r = { (GetScreenWidth() - W) / 2, (GetScreenHeight() - H) / 2, W, H };
     GuiPanel(r, NULL);
     Column c = Col_Begin((Rectangle){ r.x + 24, r.y + 20, W - 48, H - 40 });
@@ -355,7 +427,8 @@ static void start_screen(void) {
 
     Col_Heading(&c, "Open a project folder");
     Rectangle row = Col_Row(&c, ROW_H + 4);
-    bool go = Ed_TextBox((Rectangle){ row.x, row.y, row.width - 130, row.height }, open_path, sizeof open_path, &open_editing);
+    bool go = Ed_TextBox((Rectangle){ row.x, row.y, row.width - 230, row.height }, open_path, sizeof open_path, &open_editing);
+    if (GuiButton((Rectangle){ row.x + row.width - 220, row.y, 94, row.height }, "Browse...")) FolderPicker_Open("Open a project folder", open_path, sizeof open_path);
     if (GuiButton((Rectangle){ row.x + row.width - 120, row.y, 120, row.height }, "Open") || go) Editor_OpenProject(open_path);
 
     Col_Heading(&c, "Recent");
@@ -374,13 +447,24 @@ static void start_screen(void) {
 
     Col_Heading(&c, "New project");
     row = Col_Row(&c, ROW_H + 4);
-    Ed_TextIn("Folder", (Rectangle){ row.x, row.y, 90, row.height }, Ed_Color(TEXT_COLOR_NORMAL));
-    Ed_TextBox((Rectangle){ row.x + 90, row.y, row.width - 90, row.height }, new_path, sizeof new_path, &new_path_editing);
+    Ed_TextIn("Location", (Rectangle){ row.x, row.y, 90, row.height }, Ed_Color(TEXT_COLOR_NORMAL));
+    Ed_TextBox((Rectangle){ row.x + 90, row.y, row.width - 190, row.height }, new_path, sizeof new_path, &new_path_editing);
+    if (GuiButton((Rectangle){ row.x + row.width - 94, row.y, 94, row.height }, "Browse...")) FolderPicker_Open("Where the new project goes", new_path, sizeof new_path);
     row = Col_Row(&c, ROW_H + 4);
     Ed_TextIn("Name", (Rectangle){ row.x, row.y, 90, row.height }, Ed_Color(TEXT_COLOR_NORMAL));
     Ed_TextBox((Rectangle){ row.x + 90, row.y, row.width - 220, row.height }, new_name, sizeof new_name, &new_name_editing);
-    if (GuiButton((Rectangle){ row.x + row.width - 120, row.y, 120, row.height }, "Create") && new_path[0])
-        Editor_CreateProject(new_path, new_name);
+    char folder[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 2] = "";
+    if (new_path[0] && new_name[0]) {                    // the project gets a folder of its own
+        snprintf(folder, sizeof folder, "%s/%s", new_path, new_name);
+        for (char *f = folder + strlen(new_path) + 1; *f; f++) if (*f == '/' || *f == '\\' || *f == ':') *f = '_';
+    }
+    bool create = GuiButton((Rectangle){ row.x + row.width - 120, row.y, 120, row.height }, "Create") && folder[0];
+    char hint[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 64];
+    snprintf(hint, sizeof hint, folder[0] ? "Makes %s, with starter game code and a camera" : "Pick a location and a name", folder);
+    Ed_TextIn(hint, Col_Row(&c, ROW_H), Ed_Color(TEXT_COLOR_DISABLED));
+    if (!was_locked) GuiUnlock();
+    FolderPicker_Draw();
+    if (create) Editor_CreateProject(folder, new_name);
 }
 
 // ---------- App ----------
@@ -423,6 +507,7 @@ static void on_update(World *w, float dt) {
         Dock_Begin((Rectangle){ 0, MENU_H, (float)GetScreenWidth(), (float)(GetScreenHeight() - MENU_H - STATUS_H) });
         Viewport_Frame(ed.terrain);
         SceneEdit_Frame();
+        Editor_SyncTerrain();                                // the Terrain entity may have changed
         if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
         static float reload_timer;
         if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload

@@ -25,7 +25,6 @@
 //   widgets.c       small layout and drawing helpers over raygui
 
 #define EDITOR_NAME          "EndBullet Editor"
-#define DEFAULT_TERRAIN_PATH "terrain/main.terrain"
 #define DEFAULT_SCENE_PATH   "scenes/main.scene"
 
 typedef enum { TOOL_SELECT, TOOL_TERRAIN } EditorTool;
@@ -50,6 +49,7 @@ bool Editor_CreateProject(const char *folder, const char *name);
 void Editor_CloseProject(void);
 bool Editor_Save(void);
 void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears undo
+void Editor_SyncTerrain(void);                    // follows the scene's Terrain entity (each frame)
 bool Editor_TextEditing(void);                    // a text box has the keyboard
 
 // ---------- viewport.c ----------
@@ -126,6 +126,8 @@ void   SceneEdit_Close(void);
 bool   SceneEdit_Save(void);
 void   SceneEdit_Frame(void);                     // transforms, selection upkeep
 Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, const char *model);
+Entity SceneEdit_CreateCamera(Vector3 world_pos);   // main if it is the scene's first camera
+Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the scene has one
 void   SceneEdit_DeleteSelected(void);
 void   SceneEdit_DuplicateSelected(void);
 bool   SceneEdit_Reparent(Entity child, Entity parent, Entity before);
