@@ -163,7 +163,8 @@ TEST(poll_sees_changes) {
     put_file(PROJ "/assets/textures/copy.png", png, (size_t)size);
     UnloadFileData(png);
     char *meta = LoadFileText(PROJ "/assets/textures/stone.png.meta");
-    put_text(PROJ "/assets/textures/copy.png.meta", meta);
+    CHECK(meta != NULL);
+    if (meta) put_text(PROJ "/assets/textures/copy.png.meta", meta);
     UnloadFileText(meta);
     AssetDB_Poll(db);
     const AssetInfo *a = AssetDB_FindPath(db, "assets/textures/stone.png");
@@ -217,6 +218,7 @@ TEST(export_packs_assets_and_index) {
 
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
+    ChangeDirectory(GetApplicationDirectory());       // the same files wherever it is run from
     RUN(imports_every_type);
     RUN(reopening_uses_the_cache);
     RUN(renamed_files_keep_their_guid);
