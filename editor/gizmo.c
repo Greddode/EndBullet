@@ -16,6 +16,11 @@ static int  hot = -1, active = -1;       // axis 0..2 under the mouse / being dr
 static Vector3 origin;                   // the gizmo's centre in the world
 static float size;                       // its length in metres (steady on screen)
 static float drag_start;                 // axis position or angle where the drag began
+// The handles' centre and size when the drag began. The drag is measured against these, not
+// against the moving selection: measuring from where the object is now fed each frame's
+// move back into the next and made it jump back and forth.
+static Vector3 drag_origin;
+static float drag_size, last_amount;
 static Entity drag_e[MAX_DRAG];
 static CTransform drag_t[MAX_DRAG];       // their transforms when the drag began
 static Vector3 drag_world[MAX_DRAG];
@@ -34,7 +39,7 @@ static float axis_param(Ray ray, Vector3 o, Vector3 axis, float *ray_dist) {
     Vector3 d = Vector3Normalize(ray.direction);
     float b = Vector3DotProduct(axis, d), dd = Vector3DotProduct(axis, w), e = Vector3DotProduct(d, w);
     float den = 1 - b * b;
-    if (fabsf(den) < 1e-5f) { if (ray_dist) *ray_dist = 1e30f; return 0; }
+    if (fabsf(den) < 1e-5f) { if (ray_dist) *ray_dist = 1e30f; return NAN; }
     float t = (b * e - dd) / den;                 // along the axis
     float s = (e - b * dd) / den;                 // along the ray
     if (ray_dist) {
@@ -53,9 +58,9 @@ static bool ray_plane(Ray ray, Vector3 o, Vector3 n, Vector3 *hit) {
     return true;
 }
 
-static float ring_angle(Vector3 p, int axis) {
+static float ring_angle(Vector3 p, Vector3 centre, int axis) {
     Vector3 u = AXES[(axis + 1) % 3], v = AXES[(axis + 2) % 3];
-    Vector3 d = Vector3Subtract(p, origin);
+    Vector3 d = Vector3Subtract(p, centre);
     return atan2f(Vector3DotProduct(d, v), Vector3DotProduct(d, u));
 }
 
@@ -85,12 +90,30 @@ static void begin_drag(Ray ray) {
         if (t) drag_t[i] = *t;
         drag_world[i] = Scene_WorldPosition(ed.world, drag_e[i]);
     }
+    drag_origin = origin;
+    drag_size = size;
+    last_amount = 0;
     if (mode == GIZMO_ROTATE) {
         Vector3 hit;
-        drag_start = ray_plane(ray, origin, AXES[active], &hit) ? ring_angle(hit, active) : 0;
+        drag_start = ray_plane(ray, origin, AXES[active], &hit) ? ring_angle(hit, origin, active) : 0;
     } else {
         drag_start = axis_param(ray, origin, AXES[active], NULL);
+        if (isnan(drag_start)) drag_start = 0;
     }
+}
+
+// How far along the axis the mouse is, measured from the drag's start. Seen nearly end-on
+// an axis gives wild answers for tiny mouse moves: a step that big is ignored.
+static bool axis_amount(Ray ray, float *out) {
+    Vector3 d = Vector3Normalize(ray.direction);
+    if (fabsf(Vector3DotProduct(d, AXES[active])) > 0.985f) return false;   // within ~10 degrees of end-on
+    float t = axis_param(ray, drag_origin, AXES[active], NULL);
+    if (isnan(t)) return false;
+    float amount = t - drag_start;
+    float reach = Vector3Distance(ray.position, drag_origin) * 4.0f + 10.0f;
+    if (fabsf(amount) > reach) return false;           // the ray barely meets the axis
+    *out = amount;
+    return true;
 }
 
 // A world direction in the frame of e's parent
@@ -108,11 +131,12 @@ static void apply_drag(Ray ray) {
     float amount;
     if (mode == GIZMO_ROTATE) {
         Vector3 hit;
-        if (!ray_plane(ray, origin, AXES[active], &hit)) return;
-        amount = ring_angle(hit, active) - drag_start;
+        if (!ray_plane(ray, drag_origin, AXES[active], &hit)) return;
+        amount = ring_angle(hit, drag_origin, active) - drag_start;
         if (ctrl) amount = snap(amount, 15 * DEG2RAD);
     } else {
-        amount = axis_param(ray, origin, AXES[active], NULL) - drag_start;
+        if (!axis_amount(ray, &amount)) amount = last_amount;   // keep the last good place
+        last_amount = amount;
         if (mode == GIZMO_MOVE && ctrl) amount = snap(amount, 0.5f);
     }
     for (int i = 0; i < drag_n; i++) {
@@ -127,7 +151,7 @@ static void apply_drag(Ray ray) {
             Vector3 axis = to_parent_frame(drag_e[i], AXES[active]);
             t->rotation = QuaternionNormalize(QuaternionMultiply(QuaternionFromAxisAngle(axis, amount), drag_t[i].rotation));
         } else {
-            float f = 1 + amount / size;
+            float f = 1 + amount / drag_size;
             if (f < 0.01f) f = 0.01f;
             if (ctrl) f = fmaxf(0.1f, snap(f, 0.1f));
             if (shift) t->scale = Vector3Scale(drag_t[i].scale, f);
