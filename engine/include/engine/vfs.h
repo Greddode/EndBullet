@@ -39,7 +39,7 @@ long long      Vfs_FileSize(const char *path);     // -1 if it does not exist
 // or not valid (logged). Free with cJSON_Delete.
 struct cJSON  *Vfs_LoadJSON(const char *path);
 
-// LoadModel that also reads a packed .obj's .mtl and textures (by copying those few files
+// LoadModel that also loads .fbx files (fbx_model.c, through ufbx) and reads a packed .obj's .mtl and textures (by copying those few files
 // to a temporary folder for raylib's OBJ loader and deleting them again). For any other
 // file it is LoadModel.
 Model          Vfs_LoadModel(const char *path);

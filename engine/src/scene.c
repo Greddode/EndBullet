@@ -36,7 +36,7 @@ static const FieldInfo hierarchy_fields[] = {
     REFLECT_FIELD(CHierarchy, prev_sibling, FIELD_ENTITY, .flags = FIELD_HIDDEN),
 };
 static const FieldInfo model_fields[] = {
-    REFLECT_FIELD(CModel, path, FIELD_ASSET, .tooltip = "A .glb or .gltf file in the project"),
+    REFLECT_FIELD(CModel, path, FIELD_ASSET, .tooltip = "A model file in the project: .glb, .gltf, .obj or .fbx"),
     REFLECT_FIELD(CModel, tint, FIELD_COLOR),
 };
 

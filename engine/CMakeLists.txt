@@ -20,12 +20,12 @@ add_custom_command(
     VERBATIM)
 add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS})
 
-# Vendored single-header libraries (cgltf, stb_image), compiled in one file that is not ours
+# Vendored libraries (cgltf, stb_image, ufbx for FBX), compiled in one file that is not ours
 # to keep warning-free.
 if(MSVC)
-    set_source_files_properties(src/third_party/asset_libs.c PROPERTIES COMPILE_OPTIONS "/w")
+    set_source_files_properties(src/third_party/asset_libs.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "/w")
 else()
-    set_source_files_properties(src/third_party/asset_libs.c PROPERTIES COMPILE_OPTIONS "-w")
+    set_source_files_properties(src/third_party/asset_libs.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
 # The engine is built two ways from the same sources:
@@ -34,13 +34,13 @@ endif()
 #                  ONE copy, so they share the engine's state (shaders, the loaded terrain...)
 # Both contain Lua and the generated bindings.
 function(engine_target name kind)
-    add_library(${name} ${kind} ${ENGINE_SOURCES} ${SCRIPT_BINDINGS} $<TARGET_OBJECTS:lua_core>)
+    add_library(${name} ${kind} ${ENGINE_SOURCES} third_party/ufbx/ufbx.c ${SCRIPT_BINDINGS} $<TARGET_OBJECTS:lua_core>)
     add_dependencies(${name} engine_script_bindings)
     target_include_directories(${name} PUBLIC include)
     target_include_directories(${name} PUBLIC src/third_party/cjson)
     target_include_directories(${name} PUBLIC third_party/lua/src)   # lua.h, for code that adds its own Lua functions
     target_include_directories(${name} PRIVATE src)                  # script_internal.h, for the generated glue
-    target_include_directories(${name} PRIVATE third_party/cgltf third_party/stb)   # asset importers
+    target_include_directories(${name} PRIVATE third_party/cgltf third_party/stb third_party/ufbx)   # asset importers
     target_link_libraries(${name} PUBLIC raylib Threads::Threads)   # jobs.c, thread.c
     if(WIN32)
         target_link_libraries(${name} PUBLIC ws2_32)

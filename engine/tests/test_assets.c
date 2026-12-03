@@ -5,6 +5,7 @@
 #include "engine/export.h"
 #include "engine/pack.h"
 #include "engine/project.h"
+#include "engine/scene_render.h"
 #include <raylib.h>
 #include <stdlib.h>
 #include <string.h>
@@ -216,6 +217,69 @@ TEST(export_packs_assets_and_index) {
     remove_tree(DIR);
 }
 
+#define MODELS DIR "/models"
+
+static const char QUAD_FBX[] =
+    "; FBX 7.4.0 project file\n"
+    "FBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
+    "Objects:  {\n"
+    "\tGeometry: 1000, \"Geometry::Quad\", \"Mesh\" {\n"
+    "\t\tVertices: *12 {\n\t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0\n\t\t}\n"
+    "\t\tPolygonVertexIndex: *4 {\n\t\t\ta: 0,1,2,-4\n\t\t}\n"
+    "\t}\n"
+    "\tModel: 2000, \"Model::Quad\", \"Mesh\" {\n\t}\n"
+    "}\n"
+    "Connections:  {\n\tC: \"OO\",1000,2000\n\tC: \"OO\",2000,0\n}\n";
+
+TEST(imports_obj_and_fbx) {
+    remove_tree(MODELS);
+    put_text(MODELS "/assets/crate.obj",
+             "mtllib crate.mtl\no Crate\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nusemtl wood\nf 1/1 2/1 3/1 4/1\nf -4 -3 -2\n");
+    put_text(MODELS "/assets/crate.mtl", "newmtl wood\nKd 1 1 1\nmap_Kd textures/wood.png\n");
+    Image img = GenImageColor(2, 2, BROWN);
+    put_text(MODELS "/assets/textures/.keep", "");
+    ExportImage(img, MODELS "/assets/textures/wood.png");
+    UnloadImage(img);
+    put_text(MODELS "/assets/broken.obj", "v 0 0 0\nf 1 2 3\n");
+    put_text(MODELS "/assets/quad.fbx", QUAD_FBX);
+    put_text(MODELS "/assets/broken.fbx", "; FBX 7.4.0 project file\nnot really\x01\x02");
+
+    AssetDB *db = AssetDB_Open(MODELS);
+    const AssetInfo *o = AssetDB_FindPath(db, "assets/crate.obj");
+    CHECK(o && o->type == ASSET_MODEL && o->imported);
+    if (o) {
+        CHECK_EQ_INT(o->vertices, 4);
+        CHECK_EQ_INT(o->triangles, 3);                 // a quad and a triangle
+        CHECK_EQ_INT(o->materials, 1);
+        CHECK_EQ_INT(o->dep_count, 2);
+        CHECK(o->dep_count == 2 && strcmp(o->deps[0], "assets/crate.mtl") == 0 && strcmp(o->deps[1], "assets/textures/wood.png") == 0);
+    }
+    const AssetInfo *bo = AssetDB_FindPath(db, "assets/broken.obj");
+    CHECK(bo && !bo->imported && bo->error[0]);
+    const AssetInfo *f = AssetDB_FindPath(db, "assets/quad.fbx");
+    CHECK(f && f->type == ASSET_MODEL && f->imported);
+    if (f) { CHECK_EQ_INT(f->meshes, 1); CHECK_EQ_INT(f->vertices, 4); CHECK_EQ_INT(f->triangles, 2); }
+    const AssetInfo *bf = AssetDB_FindPath(db, "assets/broken.fbx");
+    CHECK(bf && !bf->imported && bf->error[0]);
+
+    // A texture the .mtl names changes: the .obj is imported again.
+    int before = AssetDB_ImportCount(db);
+    img = GenImageColor(4, 4, RED);
+    ExportImage(img, MODELS "/assets/textures/wood.png");
+    UnloadImage(img);
+    AssetDB_Poll(db);
+    CHECK_EQ_INT(AssetDB_ImportCount(db) - before, 2);      // wood.png and crate.obj
+    AssetDB_Close(db);
+
+    // FBX bounds without a GPU (units become meters).
+    ModelCache *c = ModelCache_Create(MODELS, false);
+    BoundingBox b = ModelCache_Bounds(c, "assets/quad.fbx");
+    CHECK(b.max.x > b.min.x && b.max.y > b.min.y);
+    CHECK(fabsf(b.min.z - b.max.z) < 1e-4f);
+    ModelCache_Destroy(c);
+    remove_tree(MODELS);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     ChangeDirectory(GetApplicationDirectory());       // the same files wherever it is run from
@@ -224,5 +288,6 @@ int main(void) {
     RUN(renamed_files_keep_their_guid);
     RUN(poll_sees_changes);
     RUN(export_packs_assets_and_index);
+    RUN(imports_obj_and_fbx);
     return TEST_RESULT();
 }

@@ -2,6 +2,7 @@
 #include "path_util.h"
 #include "eb_cgltf.h"
 #include "eb_stb_image.h"
+#include "ufbx.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +21,7 @@ static bool ext_in(const char *path, const char *const *exts) {
 }
 
 static const char *const GLTF_EXTS[]    = { ".gltf", ".glb", NULL };
-static const char *const MODEL_EXTS[]   = { ".gltf", ".glb", ".obj", ".iqm", ".vox", ".m3d", NULL };
+static const char *const MODEL_EXTS[]   = { ".gltf", ".glb", ".obj", ".fbx", ".iqm", ".vox", ".m3d", NULL };
 static const char *const TEXTURE_EXTS[] = { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".gif", ".psd",
                                             ".hdr", ".pic", ".pnm", ".ppm", ".pgm", NULL };
 static const char *const AUDIO_EXTS[]   = { ".wav", ".ogg", ".mp3", ".flac", ".qoa", NULL };
@@ -84,14 +85,17 @@ static const char *gltf_error(cgltf_result r) {
     }
 }
 
-// A file a model names (a buffer or image URI), relative to the project.
-static void add_dep(AssetInfo *out, const char *full, const char *root, const char *uri) {
+// A file a model names (a buffer, image or material file), relative to the project. 'uri'
+// is relative to the folder of 'full'; is_uri: percent-encoded (glTF).
+static void add_dep_named(AssetInfo *out, const char *full, const char *root, const char *uri, bool is_uri) {
     if (!uri || !uri[0] || strncmp(uri, "data:", 5) == 0 || strstr(uri, "://")) return;
     char decoded[PATH_UTIL_MAX], dir[PATH_UTIL_MAX], joined[PATH_UTIL_MAX * 2 + 2], norm[PATH_UTIL_MAX], nroot[PATH_UTIL_MAX];
     snprintf(decoded, sizeof decoded, "%s", uri);
-    cgltf_decode_uri(decoded);
+    if (is_uri) cgltf_decode_uri(decoded);
+    for (char *c = decoded; *c; c++) if (*c == '\\') *c = '/';
     Path_Parent(full, dir, sizeof dir);
-    snprintf(joined, sizeof joined, "%s/%s", dir, decoded);
+    bool absolute = decoded[0] == '/' || (decoded[0] && decoded[1] == ':');
+    snprintf(joined, sizeof joined, absolute ? "%.0s%s" : "%s/%s", dir, decoded);
     if (!Path_Normalize(joined, norm, sizeof norm) || !Path_Normalize(root, nroot, sizeof nroot)) return;
     const char *rel = Path_Under(norm, nroot);
     if (!rel) return;                                   // outside the project: not tracked
@@ -103,6 +107,150 @@ static void add_dep(AssetInfo *out, const char *full, const char *root, const ch
     strcpy(s, rel);
     out->deps = d;
     out->deps[out->dep_count++] = s;
+}
+
+static void add_dep(AssetInfo *out, const char *full, const char *root, const char *uri) {
+    add_dep_named(out, full, root, uri, true);
+}
+
+// ---------- Models: OBJ (read here: counting needs no library) ----------
+
+static char *next_line(char **at) {
+    char *s = *at;
+    if (!*s) return NULL;
+    char *e = s + strcspn(s, "\r\n");
+    *at = e + strspn(e, "\r\n");
+    *e = '\0';
+    while (*s == ' ' || *s == '\t') s++;
+    return s;
+}
+
+static bool word(const char *line, const char *w) {
+    size_t n = strlen(w);
+    return strncmp(line, w, n) == 0 && (line[n] == ' ' || line[n] == '\t');
+}
+
+static const char *rest_of(const char *line) {            // after the first word, trimmed
+    line += strcspn(line, " \t");
+    return line + strspn(line, " \t");
+}
+
+// The texture files a .mtl names (the file name is the last word of a map_ line).
+static void mtl_deps(AssetInfo *out, const char *mtl_full, const char *root) {
+    FILE *f = fopen(mtl_full, "rb");
+    if (!f) return;
+    char line[PATH_UTIL_MAX + 64];
+    while (fgets(line, sizeof line, f)) {
+        char *s = line + strspn(line, " \t");
+        s[strcspn(s, "\r\n")] = '\0';
+        if (word(s, "newmtl")) { out->materials++; continue; }
+        if (!(strncmp(s, "map_", 4) == 0 || word(s, "bump") || word(s, "norm") || word(s, "disp"))) continue;
+        char *name = strrchr(s, ' ');
+        char *tab = strrchr(s, '\t');
+        if (tab > name) name = tab;
+        if (name && name[1]) { int before = out->dep_count; add_dep_named(out, mtl_full, root, name + 1, false); out->images += out->dep_count - before; }
+    }
+    fclose(f);
+}
+
+static bool import_obj(const char *full, const char *root, const unsigned char *data, size_t size,
+                       AssetInfo *out, char *err, size_t errsize) {
+    char *text = malloc(size + 1);
+    if (!text) { snprintf(err, errsize, "out of memory"); return false; }
+    memcpy(text, data, size);
+    text[size] = '\0';
+    long long v = 0, vt = 0, vn = 0, faces = 0;
+    int objects = 0, mtllibs_start = out->dep_count;
+    bool bad = false;
+    char *at = text, *line;
+    while ((line = next_line(&at)) && !bad) {
+        if (word(line, "v")) v++;
+        else if (word(line, "vt")) vt++;
+        else if (word(line, "vn")) vn++;
+        else if (word(line, "o") || word(line, "g")) objects++;
+        else if (word(line, "mtllib")) add_dep_named(out, full, root, rest_of(line), false);
+        else if (word(line, "f")) {
+            int corners = 0;
+            for (const char *c = rest_of(line); *c; c += strspn(c, " \t")) {
+                long idx = strtol(c, NULL, 10);                    // the position index
+                if (idx == 0 || (idx > 0 && idx > v) || (idx < 0 && -idx > v)) { bad = true; break; }
+                corners++;
+                c += strcspn(c, " \t");
+            }
+            if (corners < 3) bad = true;
+            out->triangles += corners - 2;
+            faces++;
+        }
+    }
+    free(text);
+    if (bad) { snprintf(err, errsize, "a face names a vertex that does not exist (or has under 3 corners)"); return false; }
+    if (v == 0 || faces == 0) { snprintf(err, errsize, "no vertices or faces"); return false; }
+    out->vertices = v;
+    out->meshes = out->primitives = objects > 0 ? objects : 1;
+    out->nodes = objects;
+    int mtllibs_end = out->dep_count;
+    for (int i = mtllibs_start; i < mtllibs_end; i++) {           // textures named by the .mtl files
+        char mtl[PATH_UTIL_MAX * 2 + 2];
+        snprintf(mtl, sizeof mtl, "%s/%s", root, out->deps[i]);
+        mtl_deps(out, mtl, root);
+    }
+    (void)vt; (void)vn;
+    return true;
+}
+
+// ---------- Models: FBX (ufbx) ----------
+
+static bool import_fbx(const char *full, const char *root, const unsigned char *data, size_t size,
+                       AssetInfo *out, char *err, size_t errsize) {
+    ufbx_load_opts opt;
+    memset(&opt, 0, sizeof opt);
+    opt.target_axes = ufbx_axes_right_handed_y_up;
+    opt.target_unit_meters = 1.0f;
+    ufbx_error e;
+    ufbx_scene *s = ufbx_load_memory(data, size, &opt, &e);
+    if (!s) {
+        char msg[256];
+        ufbx_format_error(msg, sizeof msg, &e);
+        msg[strcspn(msg, "\n")] = '\0';
+        snprintf(err, errsize, "%s", msg);
+        return false;
+    }
+    out->meshes = (int)s->meshes.count;
+    out->materials = (int)s->materials.count;
+    out->images = (int)s->textures.count;
+    out->animations = (int)s->anim_stacks.count;
+    out->skins = (int)s->skin_deformers.count;
+    out->nodes = (int)s->nodes.count;
+    for (size_t m = 0; m < s->meshes.count; m++) {
+        const ufbx_mesh *mesh = s->meshes.data[m];
+        out->primitives += (int)mesh->material_parts.count;
+        out->vertices += (long long)mesh->num_vertices;
+        out->triangles += (long long)mesh->num_triangles;
+    }
+    for (size_t t = 0; t < s->textures.count; t++) {
+        const ufbx_texture *tex = s->textures.data[t];
+        if (tex->content.size > 0) continue;                       // embedded
+        // Exporters often store a path from the artist's machine: the name next to the
+        // file is tried too (as the loader does), and the first that exists is the dependency.
+        const char *tries[] = { tex->relative_filename.data, tex->filename.data, NULL };
+        char base[PATH_UTIL_MAX];
+        snprintf(base, sizeof base, "%s", tex->filename.data);
+        for (char *c = base; *c; c++) if (*c == '\\') *c = '/';
+        tries[2] = strrchr(base, '/') ? strrchr(base, '/') + 1 : base;
+        const char *pick = NULL;
+        char dir[PATH_UTIL_MAX], cand[PATH_UTIL_MAX * 2 + 2];
+        Path_Parent(full, dir, sizeof dir);
+        for (int i = 0; i < 3 && !pick; i++) {
+            if (!tries[i][0]) continue;
+            bool absolute = tries[i][0] == '/' || tries[i][0] == '\\' || (tries[i][0] && tries[i][1] == ':');
+            snprintf(cand, sizeof cand, absolute ? "%.0s%s" : "%s/%s", dir, tries[i]);
+            for (char *c = cand; *c; c++) if (*c == '\\') *c = '/';
+            if (FileExists(cand)) pick = tries[i];
+        }
+        add_dep_named(out, full, root, pick ? pick : tries[2], false);
+    }
+    ufbx_free_scene(s);
+    return true;
 }
 
 static bool import_gltf(const char *full, const char *root, const unsigned char *data, size_t size,
@@ -151,7 +299,11 @@ bool AssetImport_Run(AssetType type, const char *full, const char *root,
     switch (type) {
     case ASSET_TEXTURE: return import_texture(data, size, out, err, errsize);
     case ASSET_AUDIO:   return import_audio(full, data, size, out, err, errsize);
-    case ASSET_MODEL:   return ext_in(full, GLTF_EXTS) ? import_gltf(full, root, data, size, out, err, errsize) : true;
+    case ASSET_MODEL:
+        if (ext_in(full, GLTF_EXTS)) return import_gltf(full, root, data, size, out, err, errsize);
+        if (ext_in(full, (const char *const[]){ ".obj", NULL })) return import_obj(full, root, data, size, out, err, errsize);
+        if (ext_in(full, (const char *const[]){ ".fbx", NULL })) return import_fbx(full, root, data, size, out, err, errsize);
+        return true;
     default:            return true;
     }
 }

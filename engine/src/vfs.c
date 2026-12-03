@@ -1,4 +1,5 @@
 #include "engine/vfs.h"
+#include "fbx_model.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
 #include "engine/log.h"
@@ -239,6 +240,7 @@ static Model load_packed_obj(const char *path) {
 }
 
 Model Vfs_LoadModel(const char *path) {
+    if (path && IsFileExtension(path, ".fbx")) return FbxModel_Load(path);    // raylib reads no FBX
     if (path && IsFileExtension(path, ".obj") && Vfs_IsPacked(path)) return load_packed_obj(path);
     return LoadModel(path);
 }

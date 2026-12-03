@@ -139,8 +139,27 @@ static bool field_editor(Column *c, const FieldInfo *f, void *p, const char *lab
         }
         break;
     }
-    case FIELD_STRING:
     case FIELD_ASSET: {
+        // Stored as "guid:..." when the file is a known asset (so renames keep working),
+        // shown and typed as the file's path.
+        static char typed[512];
+        unsigned id = pos_id(value);
+        bool editing = text_field == id, was = editing;
+        char shown[512];
+        const char *now = p;
+        const char *path = Asset_IsRef(now) ? Assets_Resolve(ed.project.root, now) : now;
+        snprintf(shown, sizeof shown, "%s", path ? path : now);
+        Ed_TextBox(value, editing ? typed : shown, editing ? (int)sizeof typed : (int)sizeof shown, &editing);
+        if (editing && !was) memcpy(typed, shown, sizeof typed);   // starts with what was shown
+        if (editing) text_field = id; else if (text_field == id) text_field = 0;
+        if (was && !editing && strcmp(typed, shown) != 0) {
+            const char *store = typed[0] ? AssetDB_RefFor(ed.assets, typed) : "";
+            if (strlen(store) < f->size && strcmp(store, now) != 0) { snprintf(p, f->size, "%s", store); changed = true; }
+        }
+        if (!path) Ed_Text("missing asset", value.x + value.width - 90, value.y + 4, RED);
+        break;
+    }
+    case FIELD_STRING: {
         unsigned id = pos_id(value);
         bool editing = text_field == id;
         char before[512];

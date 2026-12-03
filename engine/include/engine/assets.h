@@ -19,7 +19,9 @@
 // IMPORTING reads each asset to check it and to learn what is in it:
 //   model    .gltf .glb (cgltf): meshes, vertices, materials, animations..., and the
 //            buffers and images it names (its dependencies; a change to one reimports it).
-//            .obj .iqm .vox .m3d are typed "model" with no deeper import.
+//            .obj (read directly: vertices, faces, objects, and its .mtl files and their
+//            textures as dependencies), .fbx (ufbx: like glTF, with textures as
+//            dependencies). .iqm .vox .m3d are typed "model" with no deeper import.
 //   texture  .png .jpg .jpeg .tga .bmp .gif .psd .hdr .pic .pnm (stb_image): size, channels,
 //            alpha.
 //   audio    .wav .ogg .mp3 .flac .qoa (raylib's decoders): rate, channels, length.

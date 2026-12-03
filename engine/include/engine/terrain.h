@@ -118,6 +118,8 @@ void     Terrain_SetLayerTint(Terrain *t, int layer, Color tint);
 // Sun direction (the way the light travels), sun and ambient colours, and distance fog
 // (density 0 = none). Shared by every terrain.
 void     Terrain_SetLighting(Vector3 sun_dir, Color sun, Color ambient);
+// The same light, as 0..1 colors (Scene_Draw lights models with it).
+void     Terrain_GetLighting(Vector3 *sun_dir, Vector3 *sun, Vector3 *ambient);
 void     Terrain_SetFog(Color color, float density);
 
 // ---------- Drawing ----------

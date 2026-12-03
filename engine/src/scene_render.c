@@ -1,8 +1,10 @@
 #include "engine/scene_render.h"
 #include "engine/assets.h"
+#include "engine/terrain.h"
 #include "engine/scene.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
+#include "fbx_model.h"
 #include "cJSON.h"
 #include <raymath.h>
 #include <float.h>
@@ -156,11 +158,12 @@ static BoundingBox obj_bounds(const char *text) {
 static BoundingBox file_bounds(const char *full) {
     size_t len = 0;
     BoundingBox box = EMPTY_BOX;
-    if (!IsFileExtension(full, ".gltf;.glb;.obj")) return box;
+    if (!IsFileExtension(full, ".gltf;.glb;.obj;.fbx")) return box;
     char *data = (char *)Vfs_ReadFile(full, &len);      // a mounted pack, or disk
     if (!data) return box;
     const unsigned char *u = (const unsigned char *)data;
-    if (IsFileExtension(full, ".obj")) box = obj_bounds(data);
+    if (IsFileExtension(full, ".fbx")) { if (!FbxModel_Bounds(u, len, &box)) box = EMPTY_BOX; }
+    else if (IsFileExtension(full, ".obj")) box = obj_bounds(data);
     else if (len >= 20 && memcmp(data, "glTF", 4) == 0) {           // .glb: header, then the JSON chunk
         uint32_t chunk = read_u32(u + 12);
         if (read_u32(u + 16) == 0x4E4F534Au && chunk <= len - 20) box = gltf_bounds(data + 20, chunk);
@@ -341,8 +344,58 @@ int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
 
 // ---------- Drawing ----------
 
+// Models are lit by the terrain's sun and ambient light (Terrain_SetLighting), so they sit
+// in the world instead of looking flat. Their texture, material color and vertex colors
+// are kept; a mesh with no normals gets the full light.
+static const char *MODEL_VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
+    "uniform mat4 mvp; uniform mat4 matNormal;\n"
+    "out vec2 uv; out vec3 normal; out vec4 color;\n"
+    "void main() {\n"
+    "    uv = vertexTexCoord; color = vertexColor;\n"
+    "    normal = (matNormal * vec4(vertexNormal, 0.0)).xyz;\n"
+    "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
+    "}\n";
+static const char *MODEL_FS =
+    "#version 330\n"
+    "in vec2 uv; in vec3 normal; in vec4 color;\n"
+    "uniform sampler2D texture0; uniform vec4 colDiffuse;\n"
+    "uniform vec3 sunDir; uniform vec3 sunColor; uniform vec3 ambient;\n"
+    "out vec4 finalColor;\n"
+    "void main() {\n"
+    "    vec4 c = texture(texture0, uv) * colDiffuse * color;\n"
+    "    if (c.a < 0.02) discard;\n"
+    "    float d = 1.0;\n"
+    "    if (dot(normal, normal) > 1e-6) d = max(dot(normalize(normal), -normalize(sunDir)), 0.0);\n"
+    "    finalColor = vec4(c.rgb * (ambient + sunColor * d), c.a);\n"
+    "}\n";
+
+static Shader model_shader;
+static int    loc_sun_dir, loc_sun, loc_ambient;
+
+static bool model_shader_ready(void) {
+    if (model_shader.id == 0) {
+        model_shader = LoadShaderFromMemory(MODEL_VS, MODEL_FS);
+        if (!IsShaderValid(model_shader)) return false;
+        model_shader.locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(model_shader, "matNormal");
+        loc_sun_dir = GetShaderLocation(model_shader, "sunDir");
+        loc_sun     = GetShaderLocation(model_shader, "sunColor");
+        loc_ambient = GetShaderLocation(model_shader, "ambient");
+    }
+    return IsShaderValid(model_shader);
+}
+
 void Scene_Draw(const World *w, ModelCache *c) {
     if (!c || !c->gpu) return;
+    bool lit = model_shader_ready();
+    if (lit) {
+        Vector3 dir, sun, amb;
+        Terrain_GetLighting(&dir, &sun, &amb);
+        SetShaderValue(model_shader, loc_sun_dir, &dir, SHADER_UNIFORM_VEC3);
+        SetShaderValue(model_shader, loc_sun, &sun, SHADER_UNIFORM_VEC3);
+        SetShaderValue(model_shader, loc_ambient, &amb, SHADER_UNIFORM_VEC3);
+    }
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
@@ -351,7 +404,11 @@ void Scene_Draw(const World *w, ModelCache *c) {
         if (!model) continue;
         Model copy = *model;
         copy.transform = MatrixMultiply(model->transform, ((const CWorldTransform *)q.data[1])->matrix);
+        Shader own[64];                                // the cache's models keep raylib's shader:
+        int n = copy.materialCount < 64 ? copy.materialCount : 64;   // swapped only to draw
+        for (int i = 0; lit && i < n; i++) { own[i] = copy.materials[i].shader; copy.materials[i].shader = model_shader; }
         DrawModel(copy, (Vector3){ 0, 0, 0 }, 1.0f, m->tint);
+        for (int i = 0; lit && i < n; i++) copy.materials[i].shader = own[i];
     }
 }
 

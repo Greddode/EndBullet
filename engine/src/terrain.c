@@ -131,6 +131,12 @@ void Terrain_SetLighting(Vector3 dir, Color sun, Color ambient) {
     sun_dir = dir; sun_col = color3(sun); amb_col = color3(ambient);
 }
 
+void Terrain_GetLighting(Vector3 *dir, Vector3 *sun, Vector3 *ambient) {
+    if (dir) *dir = sun_dir;
+    if (sun) *sun = sun_col;
+    if (ambient) *ambient = amb_col;
+}
+
 void Terrain_SetFog(Color color, float density) {
     fog_col = color3(color);
     fog_density = density < 0 ? 0 : density;
