@@ -281,12 +281,12 @@ static void draw_modal(void) {
 // ---------- Menu bar ----------
 
 typedef enum {
-    ACT_NONE, ACT_SAVE, ACT_CLOSE, ACT_QUIT, ACT_UNDO, ACT_REDO, ACT_FRAME, ACT_RESET_LAYOUT, ACT_PLAY, ACT_EXPORT,
+    ACT_NONE, ACT_TEXT_BIGGER, ACT_TEXT_SMALLER, ACT_SAVE, ACT_CLOSE, ACT_QUIT, ACT_UNDO, ACT_REDO, ACT_FRAME, ACT_RESET_LAYOUT, ACT_PLAY, ACT_EXPORT,
     ACT_PANEL_0 = 100           // + panel number: show or hide it
 } Action;
 
 typedef struct { const char *label, *keys; int action; } MenuItem;
-typedef struct { const char *title; MenuItem items[12]; int count; Rectangle rect; } Menu;
+typedef struct { const char *title; MenuItem items[16]; int count; Rectangle rect; } Menu;
 
 static Menu menus[3];
 static int  menu_count, open_menu = -1;
@@ -297,7 +297,9 @@ static void menus_build(void) {
     Menu v = { 0 };
     v.title = "View";
     v.items[v.count++] = (MenuItem){ "Frame terrain", "F", ACT_FRAME };
-    for (int i = 0; i < Dock_Count() && v.count < 11; i++)
+    v.items[v.count++] = (MenuItem){ "Larger text", "Ctrl+=", ACT_TEXT_BIGGER };
+    v.items[v.count++] = (MenuItem){ "Smaller text", "Ctrl+-", ACT_TEXT_SMALLER };
+    for (int i = 0; i < Dock_Count() && v.count < 16; i++)
         v.items[v.count++] = (MenuItem){ Dock_Title(i), "", ACT_PANEL_0 + i };
     menus[2] = v;
     menu_count = 3;
@@ -325,6 +327,14 @@ static void do_action(int a) {
     case ACT_REDO:  if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Redo(); } break;
     case ACT_PLAY:  Play_Toggle(); break;
     case ACT_EXPORT: if (!Play_IsPlaying()) export_game(); break;
+    case ACT_TEXT_BIGGER:
+    case ACT_TEXT_SMALLER: {
+        Ed_SetTextSize(Ed_TextSizeSetting() + (a == ACT_TEXT_BIGGER ? 1 : -1));
+        char v[16];
+        snprintf(v, sizeof v, "%d", Ed_TextSizeSetting());
+        Config_Set(&settings, "ui.text_size", v);
+        break;
+    }
     case ACT_FRAME: if (ed.terrain) Viewport_FocusOn(Terrain_Center(ed.terrain)); break;
     default:
         if (a >= ACT_PANEL_0 && a < ACT_PANEL_0 + Dock_Count()) {
@@ -413,6 +423,8 @@ static void shortcuts(void) {
     if (!ed.has_project) return;
     if (IsKeyPressed(KEY_F5)) do_action(ACT_PLAY);
     if (ctrl && IsKeyPressed(KEY_S)) do_action(ACT_SAVE);
+    if (ctrl && (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))) do_action(ACT_TEXT_BIGGER);
+    if (ctrl && (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT))) do_action(ACT_TEXT_SMALLER);
     if (ctrl && IsKeyPressed(KEY_Z)) do_action(shift ? ACT_REDO : ACT_UNDO);
     if (ctrl && IsKeyPressed(KEY_Y)) do_action(ACT_REDO);
     TerrainTool_HandleKeys();
@@ -487,6 +499,7 @@ static void on_init(World *w) {
     Ed_ApplyTheme();
     settings_locate();
     Config_Load(&settings, settings_path);
+    Ed_SetTextSize(Config_GetInt(&settings, "ui.text_size", ED_TEXT_DEFAULT, ED_TEXT_MIN, ED_TEXT_MAX));
 
     Viewport_Init();
     TerrainTool_Init();

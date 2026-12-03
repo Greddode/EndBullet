@@ -176,6 +176,11 @@ void  Ed_TextIn(const char *text, Rectangle r, Color c);              // left, c
 float Ed_TextSize(void);
 Color Ed_Color(int property);                                         // a DEFAULT raygui style colour
 void  Ed_ApplyTheme(void);
+#define ED_TEXT_MIN 13
+#define ED_TEXT_MAX 24
+#define ED_TEXT_DEFAULT 17
+void  Ed_SetTextSize(int size);                   // the UI font's size in points (View menu)
+int   Ed_TextSizeSetting(void);
 // A one-line text box that handles its own edit mode. True on Enter.
 bool  Ed_TextBox(Rectangle r, char *text, int cap, bool *editing);
 void  Ed_FrameStart(void);

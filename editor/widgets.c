@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "ui_font.h"
 #include "raygui.h"
 #include <math.h>
 #include <stdio.h>
@@ -79,11 +80,40 @@ void Ed_ApplyTheme(void) {
     GuiSetStyle(DEFAULT, TEXT_COLOR_DISABLED,   hex((Color){ 110, 114, 122, 255 }));
     GuiSetStyle(DEFAULT, BACKGROUND_COLOR,      hex((Color){ 33, 35, 40, 255 }));
     GuiSetStyle(DEFAULT, LINE_COLOR,            hex((Color){ 62, 66, 74, 255 }));
-    GuiSetStyle(DEFAULT, TEXT_SIZE, 20);       // the built-in pixel font at exactly 2x: sharp
-    GuiSetStyle(DEFAULT, TEXT_SPACING, 2);
+    Ed_SetTextSize(ED_TEXT_DEFAULT);
     GuiSetStyle(SLIDER, TEXT_PADDING, 8);
     GuiSetStyle(TEXTBOX, TEXT_PADDING, 6);
 }
+
+// ---------- The font ----------
+// Inter, built into the editor (generated/ui_font.h; license in editor/fonts/Inter-OFL.txt).
+// Glyphs are rendered for the exact pixel size they are drawn at (times the screen's scale
+// on high-DPI screens), so text stays sharp at every size.
+
+static Font ui_font_face;
+static bool ui_font_loaded;
+
+void Ed_SetTextSize(int size) {
+    if (size < ED_TEXT_MIN) size = ED_TEXT_MIN;
+    if (size > ED_TEXT_MAX) size = ED_TEXT_MAX;
+    float dpi = GetWindowScaleDPI().x;
+    if (!(dpi >= 1.0f)) dpi = 1.0f;
+    int codepoints[224];                                // printable Latin-1: accents, degree sign...
+    int n = 0;
+    for (int c = 32; c < 127; c++) codepoints[n++] = c;
+    for (int c = 160; c < 256; c++) codepoints[n++] = c;
+    Font f = LoadFontFromMemory(".ttf", ui_font, (int)ui_font_size, (int)(size * dpi + 0.5f), codepoints, n);
+    if (!IsFontValid(f)) return;                        // keep what we have
+    SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
+    if (ui_font_loaded) UnloadFont(ui_font_face);
+    ui_font_face = f;
+    ui_font_loaded = true;
+    GuiSetFont(ui_font_face);
+    GuiSetStyle(DEFAULT, TEXT_SIZE, size);
+    GuiSetStyle(DEFAULT, TEXT_SPACING, 0);
+}
+
+int Ed_TextSizeSetting(void) { return GuiGetStyle(DEFAULT, TEXT_SIZE); }
 
 // ---------- Number fields ----------
 // Drag sideways to change (Shift: finer, Ctrl: coarser), or click without dragging to type.
