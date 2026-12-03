@@ -8,7 +8,8 @@
 
 // The 3D view. Hold the right mouse button to look around and fly with W A S D (Q down,
 // E up, Shift faster, wheel changes the speed). Without it, the wheel moves forward and
-// back and the middle button pans. F frames the selection (or the terrain).
+// back and the middle button pans. F glides to frame the selection (or the terrain), wherever
+// the mouse is.
 //
 // Select tool: click picks an entity (Ctrl+click adds or removes), the handles move,
 // turn or scale it (W / E / R), Shift+click on the ground places a copy of the selected
@@ -20,6 +21,8 @@ static RenderTexture2D rt;
 static Rectangle rect;              // where the view is on screen this frame
 static bool has_rect, hovered, flying, panning;
 static Vector2 grab_pos;           // where the cursor was when flying began: put back after
+static bool gliding;               // easing toward glide_to after F
+static Vector3 glide_to;
 static int  settle;                 // frames to ignore the mouse after capturing it (its first move is a jump)
 
 static const Color SKY = { 150, 182, 214, 255 };
@@ -43,6 +46,7 @@ void Viewport_FocusOn(Vector3 target) {
     Vector3 back = Vector3Scale(forward(), -fmaxf(60.0f, speed * 2.0f));
     cam.position = Vector3Add(target, back);
     cam.target = target;
+    gliding = false;
 }
 
 void Viewport_Size(int *w, int *h) {
@@ -197,16 +201,28 @@ void Viewport_Frame(Terrain *t) {
         float k = speed * 0.004f;
         cam.position = Vector3Add(cam.position, Vector3Add(Vector3Scale(r, -d.x * k), Vector3Scale(u, d.y * k)));
     }
-    if (hovered && !flying && IsKeyPressed(KEY_F) && !Editor_TextEditing() && Selection_Primary() && ed.world) {
+    // F frames the selection (or the terrain) wherever the mouse is, e.g. right after
+    // picking an entity in the Scene panel, unless a text field has the keyboard.
+    bool frame_key = IsKeyPressed(KEY_F) && !flying && !Editor_TextEditing() && !IsKeyDown(KEY_LEFT_CONTROL) && !IsKeyDown(KEY_RIGHT_CONTROL);
+    if (frame_key && Selection_Primary() && ed.world) {
         BoundingBox b = Scene_EntityBounds(ed.world, ed.models, Selection_Primary());
         Vector3 c = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
-        float r = fmaxf(2.0f, Vector3Distance(b.min, b.max));
-        cam.position = Vector3Add(c, Vector3Scale(forward(), -r * 1.8f));
-    } else if (hovered && !flying && t && IsKeyPressed(KEY_F) && !Editor_TextEditing()) {
-        Vector3 c = Terrain_Center(t);
+        float radius = fmaxf(0.5f, Vector3Distance(b.min, b.max) * 0.5f);
+        float dist = radius / sinf(30.0f * DEG2RAD) * 1.2f;          // the whole box fits the 60 degree view
+        glide_to = Vector3Add(c, Vector3Scale(forward(), -dist));
+        gliding = true;
+    } else if (frame_key && t) {
         speed = fmaxf(30.0f, Terrain_Size(t) / 12.0f);
-        Vector3 back = Vector3Scale(forward(), -Terrain_Size(t) * 0.8f);
-        cam.position = Vector3Add(c, back);
+        glide_to = Vector3Add(Terrain_Center(t), Vector3Scale(forward(), -Terrain_Size(t) * 0.8f));
+        gliding = true;
+    }
+    if (gliding) {
+        bool user_moved = flying || panning || (hovered && GetMouseWheelMove() != 0);
+        cam.position = Vector3Lerp(cam.position, glide_to, 1.0f - expf(-12.0f * dt));
+        if (user_moved || Vector3Distance(cam.position, glide_to) < 0.01f) {
+            if (!user_moved) cam.position = glide_to;
+            gliding = false;
+        }
     }
     cam.target = Vector3Add(cam.position, forward());
     cam.fovy = 60;
