@@ -20,6 +20,14 @@ add_custom_command(
     VERBATIM)
 add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS})
 
+# Vendored single-header libraries (cgltf, stb_image), compiled in one file that is not ours
+# to keep warning-free.
+if(MSVC)
+    set_source_files_properties(src/third_party/asset_libs.c PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    set_source_files_properties(src/third_party/asset_libs.c PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 # The engine is built two ways from the same sources:
 #   engine         a static library: linked into a shipped game, one self-contained program
 #   engine_shared  a shared library: the editor and the game module it loads both use this
@@ -32,6 +40,7 @@ function(engine_target name kind)
     target_include_directories(${name} PUBLIC src/third_party/cjson)
     target_include_directories(${name} PUBLIC third_party/lua/src)   # lua.h, for code that adds its own Lua functions
     target_include_directories(${name} PRIVATE src)                  # script_internal.h, for the generated glue
+    target_include_directories(${name} PRIVATE third_party/cgltf third_party/stb)   # asset importers
     target_link_libraries(${name} PUBLIC raylib Threads::Threads)   # jobs.c, thread.c
     if(WIN32)
         target_link_libraries(${name} PUBLIC ws2_32)

@@ -59,7 +59,7 @@ Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, cons
     Scene_SetWorldPosition(ed.world, e, world_pos);
     if (model && model[0]) {
         CModel *m = World_AddRaw(ed.world, e, ed.ids.model);
-        if (m) snprintf(m->path, sizeof m->path, "%s", model);
+        if (m) snprintf(m->path, sizeof m->path, "%s", AssetDB_RefFor(ed.assets, model));   // survives renames
     }
     History_EndWorld("Create");
     Selection_Set(e);

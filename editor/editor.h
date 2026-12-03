@@ -6,6 +6,7 @@
 #include "engine/terrain.h"
 #include "engine/scene.h"
 #include "engine/scene_render.h"
+#include "engine/assets.h"
 
 // EndBullet Editor: shared state and the pieces each file provides.
 //
@@ -36,6 +37,7 @@ typedef struct {
     World   *world;               // the edited scene (replaced by undo/redo of structure changes)
     SceneIds ids;                 // its core component ids
     ModelCache *models;           // the project's models, for drawing and picking
+    AssetDB    *assets;           // the project's assets (GUIDs, imports), polled for changes
     EditorTool tool;              // what a left click in the viewport does
     bool     dirty;               // unsaved changes (terrain, scene or project settings)
 } Editor;

@@ -1,0 +1,813 @@
+#include "engine/assets.h"
+#include "engine/vfs.h"
+#include "engine/savefile.h"
+#include "engine/log.h"
+#include "asset_import.h"
+#include "path_util.h"
+#include "cJSON.h"
+#include <raylib.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define CACHE_FILE    ASSET_CACHE_DIR "/assets.json"
+#define CACHE_VERSION 1
+
+typedef struct {
+    AssetInfo info;                 // info.path, info.error and info.deps point into this entry
+    char     *path, *error;
+    long      mtime, meta_mtime;
+    long long size;
+    uint64_t  hash, settings;
+    bool      seen, changed;        // in this scan; changed: its contents differ from before
+} Entry;
+
+struct AssetDB {
+    char          root[PATH_UTIL_MAX];
+    bool          runtime;
+    Entry        *e;
+    int           count, cap;
+    cJSON        *cache;            // { "version", "importer", "assets": { guid: record } }
+    bool          cache_dirty;
+    int           imports;
+    AssetChangeFn fn;
+    void         *user;
+};
+
+// ---------- Small helpers ----------
+
+static char *dup_str(const char *s) {
+    char *d = malloc(strlen(s) + 1);
+    if (d) strcpy(d, s);
+    return d;
+}
+
+static uint64_t fnv(const void *data, size_t n, uint64_t h) {
+    const unsigned char *p = data;
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001b3ull; }
+    return h;
+}
+#define FNV_START 0xcbf29ce484222325ull
+
+static void hex64(uint64_t v, char out[17]) { snprintf(out, 17, "%016llx", (unsigned long long)v); }
+static uint64_t parse_hex64(const char *s) { return s ? strtoull(s, NULL, 16) : 0; }
+
+static bool ends_with(const char *s, const char *tail) {
+    size_t a = strlen(s), b = strlen(tail);
+    return a >= b && strcmp(s + a - b, tail) == 0;
+}
+
+static bool is_guid(const char *s) {
+    if (!s) return false;
+    for (int i = 0; i < ASSET_GUID_LEN; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
+    return s[ASSET_GUID_LEN] == '\0';
+}
+
+bool Asset_IsRef(const char *s) {
+    size_t n = strlen(ASSET_REF_PREFIX);
+    return s && strncmp(s, ASSET_REF_PREFIX, n) == 0 && is_guid(s + n);
+}
+
+static const char *strip_ref(const char *s) {
+    return s && strncmp(s, ASSET_REF_PREFIX, strlen(ASSET_REF_PREFIX)) == 0 ? s + strlen(ASSET_REF_PREFIX) : s;
+}
+
+static uint64_t splitmix(uint64_t *x) {
+    uint64_t z = (*x += 0x9e3779b97f4a7c15ull);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+static void new_guid(const char *salt, char out[ASSET_GUID_LEN + 1]) {
+    static uint64_t state, counter;
+    if (!state) state = (uint64_t)time(NULL) ^ ((uint64_t)clock() << 32) ^ (uint64_t)(uintptr_t)&state;
+    state ^= fnv(salt, strlen(salt), FNV_START) + ++counter;
+    uint64_t a = splitmix(&state), b = splitmix(&state);
+    snprintf(out, ASSET_GUID_LEN + 1, "%016llx%016llx", (unsigned long long)a, (unsigned long long)b);
+}
+
+static unsigned char *read_file(const char *path, size_t *size) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    unsigned char *data = NULL;
+    long n = -1;
+    if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    if (n >= 0 && fseek(f, 0, SEEK_SET) == 0 && (data = malloc((size_t)n + 1))) {
+        if (fread(data, 1, (size_t)n, f) != (size_t)n) { free(data); data = NULL; }
+        else { data[n] = 0; *size = (size_t)n; }
+    }
+    fclose(f);
+    return data;
+}
+
+static bool write_text(const char *path, const char *text) {
+    char tmp[PATH_UTIL_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return false;
+    bool ok = fwrite(text, 1, strlen(text), f) == strlen(text);
+    ok = fclose(f) == 0 && ok;
+    remove(path);                                       // Windows' rename does not replace
+    return ok && rename(tmp, path) == 0;
+}
+
+static const char *full_of(const AssetDB *db, const char *rel) {
+    static char buf[PATH_UTIL_MAX * 2 + 2];
+    snprintf(buf, sizeof buf, "%s/%s", db->root, rel);
+    return buf;
+}
+
+static long long file_size(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    long long n = fseek(f, 0, SEEK_END) == 0 ? (long long)ftell(f) : -1;
+    fclose(f);
+    return n;
+}
+
+const char *Asset_TypeName(AssetType t) {
+    switch (t) {
+    case ASSET_MODEL:   return "model";
+    case ASSET_TEXTURE: return "texture";
+    case ASSET_AUDIO:   return "audio";
+    default:            return "data";
+    }
+}
+
+static AssetType type_named(const char *s) {
+    for (int t = ASSET_DATA; t <= ASSET_AUDIO; t++)
+        if (s && strcmp(s, Asset_TypeName((AssetType)t)) == 0) return (AssetType)t;
+    return ASSET_DATA;
+}
+
+// ---------- Entries ----------
+
+static void clear_import(Entry *e) {
+    for (int i = 0; i < e->info.dep_count; i++) free((char *)e->info.deps[i]);
+    free(e->info.deps);
+    free(e->error);
+    e->error = NULL;
+    char guid[ASSET_GUID_LEN + 1];
+    memcpy(guid, e->info.guid, sizeof guid);
+    AssetType type = e->info.type;
+    memset(&e->info, 0, sizeof e->info);
+    memcpy(e->info.guid, guid, sizeof guid);
+    e->info.type = type;
+    e->info.path = e->path;
+    e->info.error = "";
+}
+
+static void set_error(Entry *e, const char *err) {
+    free(e->error);
+    e->error = err && err[0] ? dup_str(err) : NULL;
+    e->info.error = e->error ? e->error : "";
+}
+
+static void free_entry(Entry *e) {
+    clear_import(e);
+    free(e->path);
+}
+
+static Entry *find_guid(const AssetDB *db, const char *guid) {
+    for (int i = 0; i < db->count; i++)
+        if (strcmp(db->e[i].info.guid, guid) == 0) return &db->e[i];
+    return NULL;
+}
+
+static Entry *find_rel(const AssetDB *db, const char *rel) {
+    for (int i = 0; i < db->count; i++)
+        if (Path_Compare(db->e[i].path, rel) == 0) return &db->e[i];
+    return NULL;
+}
+
+static Entry *add_entry(AssetDB *db, const char *guid, const char *rel) {
+    if (db->count == db->cap) {
+        int cap = db->cap ? db->cap * 2 : 64;
+        Entry *e = realloc(db->e, sizeof *e * (size_t)cap);
+        if (!e) return NULL;
+        db->e = e;
+        db->cap = cap;
+        for (int i = 0; i < db->count; i++) { db->e[i].info.path = db->e[i].path; db->e[i].info.error = db->e[i].error ? db->e[i].error : ""; }
+    }
+    Entry *e = &db->e[db->count];
+    memset(e, 0, sizeof *e);
+    if (!(e->path = dup_str(rel))) return NULL;
+    snprintf(e->info.guid, sizeof e->info.guid, "%s", guid);
+    e->info.type = AssetImport_TypeOf(rel);
+    e->info.path = e->path;
+    e->info.error = "";
+    db->count++;
+    return e;
+}
+
+static void report(AssetDB *db, AssetEvent ev, const AssetInfo *a) {
+    if (db->fn) db->fn(ev, a, db->user);
+}
+
+// ---------- The import cache ----------
+
+static cJSON *cache_assets(AssetDB *db) {
+    cJSON *a = cJSON_GetObjectItemCaseSensitive(db->cache, "assets");
+    if (!cJSON_IsObject(a)) {
+        cJSON_DeleteItemFromObjectCaseSensitive(db->cache, "assets");
+        a = cJSON_AddObjectToObject(db->cache, "assets");
+    }
+    return a;
+}
+
+static cJSON *cache_record(AssetDB *db, const char *guid) {
+    return cJSON_GetObjectItemCaseSensitive(cache_assets(db), guid);
+}
+
+static void load_cache(AssetDB *db) {
+    size_t n = 0;
+    unsigned char *data = read_file(full_of(db, CACHE_FILE), &n);
+    db->cache = data ? cJSON_ParseWithLength((const char *)data, n) : NULL;
+    free(data);
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(db->cache, "version");
+    const cJSON *imp = cJSON_GetObjectItemCaseSensitive(db->cache, "importer");
+    if (!cJSON_IsObject(db->cache) || !cJSON_IsNumber(v) || v->valueint != CACHE_VERSION ||
+        !cJSON_IsNumber(imp) || imp->valueint != ASSET_IMPORTER_VERSION) {
+        cJSON_Delete(db->cache);                       // missing, damaged or older: start again
+        db->cache = cJSON_CreateObject();
+        cJSON_AddNumberToObject(db->cache, "version", CACHE_VERSION);
+        cJSON_AddNumberToObject(db->cache, "importer", ASSET_IMPORTER_VERSION);
+    }
+    cache_assets(db);
+}
+
+static void save_cache(AssetDB *db) {
+    if (db->runtime || !db->cache || !db->cache_dirty) return;
+    SaveFile_MakeFolder(full_of(db, ASSET_CACHE_DIR));
+    char *text = cJSON_Print(db->cache);
+    char path[PATH_UTIL_MAX * 2 + 2];
+    snprintf(path, sizeof path, "%s", full_of(db, CACHE_FILE));
+    if (!text || !write_text(path, text)) Log_Error("Assets: cannot write the import cache %s", path);
+    else db->cache_dirty = false;
+    cJSON_free(text);
+}
+
+static double num(const cJSON *o, const char *key) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : 0;
+}
+
+#define INFO_INTS(X) X(width) X(height) X(channels) X(meshes) X(primitives) X(materials) X(images) \
+                     X(animations) X(skins) X(nodes) X(sample_rate) X(sample_size)
+#define INFO_LONGS(X) X(vertices) X(triangles) X(frames)
+
+static void store_record(AssetDB *db, const Entry *e) {
+    cJSON *r = cJSON_CreateObject();
+    char h[17];
+    cJSON_AddStringToObject(r, "path", e->path);
+    cJSON_AddNumberToObject(r, "size", (double)e->size);
+    cJSON_AddNumberToObject(r, "mtime", (double)e->mtime);
+    hex64(e->hash, h);
+    cJSON_AddStringToObject(r, "hash", h);
+    hex64(e->settings, h);
+    cJSON_AddStringToObject(r, "settings", h);
+    cJSON_AddStringToObject(r, "type", Asset_TypeName(e->info.type));
+    cJSON_AddBoolToObject(r, "imported", e->info.imported);
+    cJSON_AddStringToObject(r, "error", e->info.error);
+    cJSON *info = cJSON_AddObjectToObject(r, "info");
+#define PUT(f) if (e->info.f) cJSON_AddNumberToObject(info, #f, (double)e->info.f);
+    INFO_INTS(PUT) INFO_LONGS(PUT)
+#undef PUT
+    if (e->info.has_alpha) cJSON_AddTrueToObject(info, "has_alpha");
+    if (e->info.hdr) cJSON_AddTrueToObject(info, "hdr");
+    if (e->info.seconds > 0) cJSON_AddNumberToObject(info, "seconds", e->info.seconds);
+    cJSON *deps = cJSON_AddArrayToObject(r, "deps");
+    for (int i = 0; i < e->info.dep_count; i++) cJSON_AddItemToArray(deps, cJSON_CreateString(e->info.deps[i]));
+    cJSON *all = cache_assets(db);
+    cJSON_DeleteItemFromObjectCaseSensitive(all, e->info.guid);
+    cJSON_AddItemToObject(all, e->info.guid, r);
+    db->cache_dirty = true;
+}
+
+static void load_record(Entry *e, const cJSON *r) {
+    clear_import(e);
+    const cJSON *info = cJSON_GetObjectItemCaseSensitive(r, "info");
+#define GET(f) e->info.f = (int)num(info, #f);
+    INFO_INTS(GET)
+#undef GET
+#define GET(f) e->info.f = (long long)num(info, #f);
+    INFO_LONGS(GET)
+#undef GET
+    e->info.has_alpha = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(info, "has_alpha"));
+    e->info.hdr = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(info, "hdr"));
+    e->info.seconds = (float)num(info, "seconds");
+    e->info.imported = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "imported"));
+    const cJSON *err = cJSON_GetObjectItemCaseSensitive(r, "error");
+    set_error(e, cJSON_IsString(err) ? err->valuestring : "");
+    const cJSON *d;
+    int n = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(r, "deps"));
+    if (n > 0 && (e->info.deps = calloc((size_t)n, sizeof *e->info.deps)))
+        cJSON_ArrayForEach(d, cJSON_GetObjectItemCaseSensitive(r, "deps"))
+            if (cJSON_IsString(d) && (e->info.deps[e->info.dep_count] = dup_str(d->valuestring))) e->info.dep_count++;
+}
+
+// ---------- Meta files ----------
+
+typedef struct { char guid[ASSET_GUID_LEN + 1]; uint64_t settings; bool ok; } Meta;
+
+static Meta read_meta(const AssetDB *db, const char *meta_rel) {
+    Meta m = { .ok = false };
+    size_t n = 0;
+    unsigned char *data = read_file(full_of(db, meta_rel), &n);
+    cJSON *doc = data ? cJSON_ParseWithLength((const char *)data, n) : NULL;
+    free(data);
+    const cJSON *g = cJSON_GetObjectItemCaseSensitive(doc, "guid");
+    if (cJSON_IsString(g) && is_guid(g->valuestring)) {
+        memcpy(m.guid, g->valuestring, sizeof m.guid);
+        m.ok = true;
+    }
+    const cJSON *s = cJSON_GetObjectItemCaseSensitive(doc, "settings");
+    char *st = s ? cJSON_PrintUnformatted(s) : NULL;
+    m.settings = st ? fnv(st, strlen(st), FNV_START) : 0;
+    cJSON_free(st);
+    cJSON_Delete(doc);
+    return m;
+}
+
+// Writes a meta, keeping any settings already in it.
+static bool write_meta(const AssetDB *db, const char *meta_rel, const char *guid, AssetType type) {
+    size_t n = 0;
+    unsigned char *data = read_file(full_of(db, meta_rel), &n);
+    cJSON *old = data ? cJSON_ParseWithLength((const char *)data, n) : NULL;
+    free(data);
+    cJSON *doc = cJSON_CreateObject();
+    cJSON_AddStringToObject(doc, "guid", guid);
+    cJSON_AddStringToObject(doc, "type", Asset_TypeName(type));
+    cJSON *s = cJSON_DetachItemFromObjectCaseSensitive(old, "settings");
+    cJSON_AddItemToObject(doc, "settings", cJSON_IsObject(s) ? s : (cJSON_Delete(s), cJSON_CreateObject()));
+    cJSON_Delete(old);
+    char *text = cJSON_Print(doc);
+    char path[PATH_UTIL_MAX * 2 + 2];
+    snprintf(path, sizeof path, "%s", full_of(db, meta_rel));
+    bool ok = text && write_text(path, text);
+    cJSON_free(text);
+    cJSON_Delete(doc);
+    if (!ok) Log_Error("Assets: cannot write %s", path);
+    return ok;
+}
+
+// ---------- Importing ----------
+
+// Brings an entry up to date with its file: from the cache when the file is unchanged,
+// else by importing it. Sets e->changed when the contents differ from what was known.
+static void refresh(AssetDB *db, Entry *e, uint64_t settings, bool force) {
+    const char *full = full_of(db, e->path);
+    char fullbuf[PATH_UTIL_MAX * 2 + 2];
+    snprintf(fullbuf, sizeof fullbuf, "%s", full);
+    long mtime = GetFileModTime(fullbuf);
+    long long size = file_size(fullbuf);
+    const cJSON *r = cache_record(db, e->info.guid);
+    const cJSON *rp = cJSON_GetObjectItemCaseSensitive(r, "path");
+    uint64_t rhash = parse_hex64(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "hash")));
+    uint64_t rset = parse_hex64(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "settings")));
+    bool same_settings = r && rset == settings;
+    bool same_path = cJSON_IsString(rp) && Path_Compare(rp->valuestring, e->path) == 0;
+
+    if (!force && same_settings && same_path && (long)num(r, "mtime") == mtime && (long long)num(r, "size") == size) {
+        if (e->hash != rhash || e->size != size || e->mtime != mtime) load_record(e, r);
+        e->hash = rhash; e->size = size; e->mtime = mtime; e->settings = settings;
+        return;
+    }
+    size_t n = 0;
+    unsigned char *data = read_file(fullbuf, &n);
+    if (!data) {
+        clear_import(e);
+        set_error(e, "cannot read the file");
+        e->mtime = mtime; e->size = size; e->changed = true;
+        return;
+    }
+    uint64_t hash = fnv(data, n, FNV_START);
+    e->mtime = mtime;
+    e->size = (long long)n;
+    e->settings = settings;
+    if (!force && r && hash == rhash && same_settings) {       // touched, or moved: same contents
+        if (e->hash != hash) load_record(e, r);
+        e->hash = hash;
+        free(data);
+        store_record(db, e);
+        return;
+    }
+    e->changed = e->changed || hash != e->hash || !r || hash != rhash;
+    e->hash = hash;
+    clear_import(e);
+    char err[256];
+    e->info.imported = AssetImport_Run(e->info.type, fullbuf, db->root, data, n, &e->info, err, sizeof err);
+    free(data);
+    set_error(e, e->info.imported ? "" : err);
+    if (!e->info.imported) Log_Error("Assets: %s: %s", e->path, err);
+    db->imports++;
+    store_record(db, e);
+}
+
+// ---------- Scanning ----------
+
+static bool skipped(const char *rel) {
+    for (const char *s = rel; *s;) {
+        if (*s == '.') return true;
+        const char *slash = strchr(s, '/');
+        if (!slash) break;
+        s = slash + 1;
+    }
+    return ends_with(rel, ".tmp") || ends_with(rel, ".bak") || ends_with(rel, "~");
+}
+
+typedef struct { char **v; int n, cap; } List;
+
+static void list_add(List *l, const char *s) {
+    if (l->n == l->cap) {
+        int cap = l->cap ? l->cap * 2 : 64;
+        char **v = realloc(l->v, sizeof *v * (size_t)cap);
+        if (!v) return;
+        l->v = v;
+        l->cap = cap;
+    }
+    if ((l->v[l->n] = dup_str(s))) l->n++;
+}
+
+static void list_free(List *l) {
+    for (int i = 0; i < l->n; i++) free(l->v[i]);
+    free(l->v);
+}
+
+static bool list_has(const List *l, const char *s) {
+    for (int i = 0; i < l->n; i++)
+        if (l->v[i] && Path_Compare(l->v[i], s) == 0) return true;
+    return false;
+}
+
+// Every file under assets/, relative to the project: assets and meta files apart.
+static void list_files(const AssetDB *db, List *files, List *metas) {
+    char dir[PATH_UTIL_MAX * 2 + 2];
+    snprintf(dir, sizeof dir, "%s", full_of(db, "assets"));
+    if (!DirectoryExists(dir)) return;
+    FilePathList all = LoadDirectoryFilesEx(dir, NULL, true);
+    for (unsigned i = 0; i < all.count; i++) {
+        char norm[PATH_UTIL_MAX];
+        if (!Path_Normalize(all.paths[i], norm, sizeof norm)) continue;
+        const char *rel = Path_Under(norm, db->root);
+        if (!rel || !rel[0] || skipped(rel) || DirectoryExists(all.paths[i])) continue;
+        list_add(ends_with(rel, ".meta") ? metas : files, rel);
+    }
+    UnloadDirectoryFiles(all);
+}
+
+static int scan(AssetDB *db, bool report_events) {
+    List files = { 0 }, metas = { 0 }, pending = { 0 };
+    list_files(db, &files, &metas);
+    int events = 0;
+    for (int i = 0; i < db->count; i++) db->e[i].seen = db->e[i].changed = false;
+    char meta_rel[PATH_UTIL_MAX + 8];
+
+    for (int i = 0; i < files.n; i++) {
+        const char *rel = files.v[i];
+        snprintf(meta_rel, sizeof meta_rel, "%s.meta", rel);
+        if (!list_has(&metas, meta_rel)) { list_add(&pending, rel); continue; }
+        char meta_full[PATH_UTIL_MAX * 2 + 8];
+        snprintf(meta_full, sizeof meta_full, "%s", full_of(db, meta_rel));
+        long meta_mtime = GetFileModTime(meta_full);
+        Entry *known = find_rel(db, rel);
+        Meta m;
+        if (known && !known->seen && meta_mtime && known->meta_mtime == meta_mtime) {   // meta unchanged
+            memcpy(m.guid, known->info.guid, sizeof m.guid);
+            m.settings = known->settings;
+            m.ok = true;
+        } else {
+            m = read_meta(db, meta_rel);
+        }
+        Entry *e = m.ok ? find_guid(db, m.guid) : NULL;
+        if (!m.ok || (e && e->seen)) {                  // a damaged meta, or a copy of another's
+            char guid[ASSET_GUID_LEN + 1];
+            new_guid(rel, guid);
+            if (m.ok) Log_Info("Assets: %s has the same GUID as %s; it gets a new one", rel, e->path);
+            else Log_Error("Assets: %s has no valid GUID; it gets a new one", meta_rel);
+            if (!write_meta(db, meta_rel, guid, AssetImport_TypeOf(rel))) continue;
+            memcpy(m.guid, guid, sizeof guid);
+            meta_mtime = GetFileModTime(meta_full);
+            e = NULL;
+        }
+        AssetEvent ev = ASSET_CHANGED;
+        bool existed = e != NULL;
+        if (e && Path_Compare(e->path, rel) != 0) {     // moved along with its meta
+            char *p = dup_str(rel);
+            if (!p) continue;
+            free(e->path);
+            e->info.path = e->path = p;
+            e->info.type = AssetImport_TypeOf(rel);
+            ev = ASSET_MOVED;
+            if (report_events) { report(db, ev, &e->info); events++; }
+        }
+        if (!e && !(e = add_entry(db, m.guid, rel))) continue;
+        e->seen = true;
+        e->meta_mtime = meta_mtime;
+        refresh(db, e, m.settings, false);
+        if (report_events && (!existed || (e->changed && ev != ASSET_MOVED))) {
+            report(db, existed ? ASSET_CHANGED : ASSET_ADDED, &e->info);
+            events++;
+        }
+    }
+
+    // Files with no meta: a renamed file takes over the meta it left behind, else a new GUID.
+    for (int i = 0; i < pending.n; i++) {
+        const char *rel = pending.v[i];
+        size_t n = 0;
+        unsigned char *data = read_file(full_of(db, rel), &n);
+        uint64_t hash = data ? fnv(data, n, FNV_START) : 0;
+        free(data);
+        Meta adopt = { .ok = false };
+        char orphan[PATH_UTIL_MAX + 8] = "";
+        for (int k = 0; data && k < metas.n && !adopt.ok; k++) {
+            if (!metas.v[k]) continue;
+            char asset[PATH_UTIL_MAX + 8];
+            snprintf(asset, sizeof asset, "%.*s", (int)(strlen(metas.v[k]) - 5), metas.v[k]);
+            if (list_has(&files, asset)) continue;         // not an orphan
+            Meta m = read_meta(db, metas.v[k]);
+            const cJSON *r = m.ok ? cache_record(db, m.guid) : NULL;
+            Entry *other = m.ok ? find_guid(db, m.guid) : NULL;
+            if (r && !(other && other->seen) &&
+                parse_hex64(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(r, "hash"))) == hash) {
+                adopt = m;
+                snprintf(orphan, sizeof orphan, "%s", metas.v[k]);
+                free(metas.v[k]);
+                metas.v[k] = NULL;                          // taken
+            }
+        }
+        snprintf(meta_rel, sizeof meta_rel, "%s.meta", rel);
+        Entry *e = NULL;
+        bool existed = false;
+        if (adopt.ok) {
+            char from[PATH_UTIL_MAX * 2 + 2], to[PATH_UTIL_MAX * 2 + 8];
+            snprintf(from, sizeof from, "%s", full_of(db, orphan));
+            snprintf(to, sizeof to, "%s", full_of(db, meta_rel));
+            if (rename(from, to) != 0) {
+                Log_Error("Assets: cannot move %s to %s", from, meta_rel);
+                continue;
+            }
+            Log_Info("Assets: %.*s was renamed to %s; it keeps its GUID", (int)strlen(orphan) - 5, orphan, rel);
+            e = find_guid(db, adopt.guid);
+            existed = e != NULL;
+            if (e) {
+                char *p = dup_str(rel);
+                if (!p) continue;
+                free(e->path);
+                e->info.path = e->path = p;
+                e->info.type = AssetImport_TypeOf(rel);
+            }
+        } else {
+            new_guid(rel, adopt.guid);
+            adopt.settings = 0;
+            if (!write_meta(db, meta_rel, adopt.guid, AssetImport_TypeOf(rel))) continue;
+            Meta m = read_meta(db, meta_rel);
+            adopt.settings = m.settings;
+        }
+        if (!e && !(e = add_entry(db, adopt.guid, rel))) continue;
+        e->seen = true;
+        refresh(db, e, adopt.settings, false);
+        if (report_events) { report(db, existed ? ASSET_MOVED : ASSET_ADDED, &e->info); events++; }
+    }
+
+    // Gone: dropped (their metas, if left, may be taken over by a renamed file later).
+    for (int i = 0; i < db->count;) {
+        if (db->e[i].seen) { i++; continue; }
+        db->e[i].changed = true;
+        if (report_events) { report(db, ASSET_REMOVED, &db->e[i].info); events++; }
+        list_add(&pending, db->e[i].path);              // for the dependency check below
+        free_entry(&db->e[i]);
+        db->e[i] = db->e[--db->count];
+        if (i < db->count) { db->e[i].info.path = db->e[i].path; db->e[i].info.error = db->e[i].error ? db->e[i].error : ""; }
+    }
+
+    // Models whose buffers or images changed are imported again.
+    for (int i = 0; i < db->count; i++) {
+        Entry *e = &db->e[i];
+        if (e->changed) continue;
+        bool dep_changed = false;
+        for (int d = 0; d < e->info.dep_count && !dep_changed; d++) {
+            Entry *dep = find_rel(db, e->info.deps[d]);
+            dep_changed = dep ? dep->changed : true;     // a dependency that is missing or went
+        }
+        if (!dep_changed) continue;
+        refresh(db, e, e->settings, true);
+        if (report_events) { report(db, ASSET_CHANGED, &e->info); events++; }
+    }
+    list_free(&files);
+    list_free(&metas);
+    list_free(&pending);
+    save_cache(db);
+    return events;
+}
+
+// ---------- Opening ----------
+
+static bool open_runtime(AssetDB *db) {
+    char path[PATH_UTIL_MAX * 2 + 2];
+    snprintf(path, sizeof path, "%s", full_of(db, ASSET_INDEX_FILE));
+    if (!Vfs_IsPacked(path)) return false;
+    cJSON *doc = Vfs_LoadJSON(path);
+    if (!doc) return false;
+    db->runtime = true;
+    const cJSON *a;
+    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(doc, "assets")) {
+        const char *guid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "guid"));
+        const char *p = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "path"));
+        if (!is_guid(guid) || !p) continue;
+        Entry *e = add_entry(db, guid, p);
+        if (e) e->info.type = type_named(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(a, "type")));
+    }
+    cJSON_Delete(doc);
+    return true;
+}
+
+AssetDB *AssetDB_Open(const char *root) {
+    AssetDB *db = calloc(1, sizeof *db);
+    if (!db) return NULL;
+    if (!Path_Normalize(root && root[0] ? root : ".", db->root, sizeof db->root)) {
+        Log_Error("Assets: path too long: %s", root);
+        free(db);
+        return NULL;
+    }
+    if (open_runtime(db)) {
+        Log_Info("Assets: %d assets from the packed index", db->count);
+        return db;
+    }
+    load_cache(db);
+    scan(db, false);
+    Log_Info("Assets: %d assets in %s/assets (%d imported, the rest from the cache)", db->count, db->root, db->imports);
+    return db;
+}
+
+void AssetDB_Close(AssetDB *db) {
+    if (!db) return;
+    if (Assets_Current() == db) Assets_SetCurrent(NULL);
+    save_cache(db);
+    for (int i = 0; i < db->count; i++) free_entry(&db->e[i]);
+    free(db->e);
+    cJSON_Delete(db->cache);
+    free(db);
+}
+
+bool        AssetDB_IsRuntime(const AssetDB *db) { return db && db->runtime; }
+const char *AssetDB_Root(const AssetDB *db) { return db ? db->root : ""; }
+int         AssetDB_ImportCount(const AssetDB *db) { return db ? db->imports : 0; }
+int         AssetDB_Count(const AssetDB *db) { return db ? db->count : 0; }
+
+int AssetDB_Poll(AssetDB *db) {
+    return db && !db->runtime ? scan(db, true) : 0;
+}
+
+void AssetDB_SetCallback(AssetDB *db, AssetChangeFn fn, void *user) {
+    if (db) { db->fn = fn; db->user = user; }
+}
+
+const AssetInfo *AssetDB_At(const AssetDB *db, int i) {
+    return db && i >= 0 && i < db->count ? &db->e[i].info : NULL;
+}
+
+const AssetInfo *AssetDB_FindGuid(const AssetDB *db, const char *guid) {
+    Entry *e = db && guid ? find_guid(db, strip_ref(guid)) : NULL;
+    return e ? &e->info : NULL;
+}
+
+// A path as the database names it: relative to the root, '/' separated.
+static bool rel_of(const AssetDB *db, const char *path, char *out, size_t cap) {
+    if (!path || !path[0]) return false;
+    bool absolute = path[0] == '/' || path[0] == '\\' || (path[0] && path[1] == ':');
+    if (absolute) {
+        char norm[PATH_UTIL_MAX];
+        const char *r = Path_Normalize(path, norm, sizeof norm) ? Path_Under(norm, db->root) : NULL;
+        if (!r) return false;
+        snprintf(out, cap, "%s", r);
+        return true;
+    }
+    return Path_PackName(path, out, cap);
+}
+
+const AssetInfo *AssetDB_FindPath(const AssetDB *db, const char *path) {
+    char rel[PATH_UTIL_MAX];
+    if (!db || !rel_of(db, path, rel, sizeof rel)) return NULL;
+    Entry *e = find_rel(db, rel);
+    return e ? &e->info : NULL;
+}
+
+const char *AssetDB_RefFor(const AssetDB *db, const char *path) {
+    static char buf[PATH_UTIL_MAX];
+    const AssetInfo *a = AssetDB_FindPath(db, path);
+    if (a) snprintf(buf, sizeof buf, ASSET_REF_PREFIX "%s", a->guid);
+    else snprintf(buf, sizeof buf, "%s", path ? path : "");
+    return buf;
+}
+
+bool AssetDB_Move(AssetDB *db, const char *from, const char *to) {
+    char a[PATH_UTIL_MAX], b[PATH_UTIL_MAX];
+    if (!db || db->runtime || !rel_of(db, from, a, sizeof a) || !rel_of(db, to, b, sizeof b)) return false;
+    Entry *e = find_rel(db, a);
+    if (!e || strncmp(b, "assets/", 7) != 0 || ends_with(b, ".meta")) {
+        Log_Error("Assets: cannot move %s to %s (%s)", a, b, e ? "the new name must be under assets/" : "no such asset");
+        return false;
+    }
+    char src[PATH_UTIL_MAX * 2 + 2], dst[PATH_UTIL_MAX * 2 + 2], dir[PATH_UTIL_MAX * 2 + 2];
+    snprintf(src, sizeof src, "%s", full_of(db, a));
+    snprintf(dst, sizeof dst, "%s", full_of(db, b));
+    if (FileExists(dst)) { Log_Error("Assets: cannot move %s: %s already exists", a, b); return false; }
+    Path_Parent(dst, dir, sizeof dir);
+    if (!SaveFile_MakeFolder(dir) || rename(src, dst) != 0) { Log_Error("Assets: cannot move %s to %s", a, b); return false; }
+    char msrc[PATH_UTIL_MAX * 2 + 8], mdst[PATH_UTIL_MAX * 2 + 8];
+    snprintf(msrc, sizeof msrc, "%s.meta", src);
+    snprintf(mdst, sizeof mdst, "%s.meta", dst);
+    if (rename(msrc, mdst) != 0) {                      // no meta to move: write one
+        char meta_rel[PATH_UTIL_MAX + 8];
+        snprintf(meta_rel, sizeof meta_rel, "%s.meta", b);
+        write_meta(db, meta_rel, e->info.guid, e->info.type);
+    }
+    char *p = dup_str(b);
+    if (!p) return false;
+    free(e->path);
+    e->info.path = e->path = p;
+    e->info.type = AssetImport_TypeOf(b);
+    store_record(db, e);
+    save_cache(db);
+    report(db, ASSET_MOVED, &e->info);
+    return true;
+}
+
+bool AssetDB_Reimport(AssetDB *db, const char *path) {
+    char rel[PATH_UTIL_MAX], meta_rel[PATH_UTIL_MAX + 8];
+    if (!db || db->runtime || !rel_of(db, path, rel, sizeof rel)) return false;
+    Entry *e = find_rel(db, rel);
+    if (!e) return false;
+    snprintf(meta_rel, sizeof meta_rel, "%s.meta", rel);
+    refresh(db, e, read_meta(db, meta_rel).settings, true);
+    save_cache(db);
+    report(db, ASSET_CHANGED, &e->info);
+    return e->info.imported;
+}
+
+static int cmp_entry(const void *a, const void *b) {
+    return strcmp((*(const Entry *const *)a)->path, (*(const Entry *const *)b)->path);
+}
+
+char *AssetDB_IndexJSON(const AssetDB *db) {
+    if (!db) return NULL;
+    const Entry **order = malloc(sizeof *order * (size_t)(db->count + 1));
+    if (!order) return NULL;
+    for (int i = 0; i < db->count; i++) order[i] = &db->e[i];
+    qsort(order, (size_t)db->count, sizeof *order, cmp_entry);
+    cJSON *doc = cJSON_CreateObject();
+    cJSON_AddNumberToObject(doc, "version", 1);
+    cJSON *list = cJSON_AddArrayToObject(doc, "assets");
+    for (int i = 0; i < db->count; i++) {
+        cJSON *a = cJSON_CreateObject();
+        cJSON_AddStringToObject(a, "guid", order[i]->info.guid);
+        cJSON_AddStringToObject(a, "path", order[i]->path);
+        cJSON_AddStringToObject(a, "type", Asset_TypeName(order[i]->info.type));
+        cJSON_AddItemToArray(list, a);
+    }
+    free(order);
+    char *text = cJSON_PrintUnformatted(doc);
+    cJSON_Delete(doc);
+    char *out = text ? dup_str(text) : NULL;
+    cJSON_free(text);
+    return out;
+}
+
+// ---------- Resolving references ----------
+
+static AssetDB *current;
+static bool     current_owned;
+
+void Assets_SetCurrent(AssetDB *db) {
+    if (current_owned && current && current != db) { AssetDB *old = current; current = NULL; AssetDB_Close(old); }
+    current = db;
+    current_owned = false;
+}
+
+AssetDB *Assets_Current(void) { return current; }
+
+void Assets_Shutdown(void) {
+    if (current_owned && current) { AssetDB *old = current; current = NULL; AssetDB_Close(old); }
+    current = NULL;
+    current_owned = false;
+}
+
+const char *Assets_Resolve(const char *root, const char *name) {
+    if (!Asset_IsRef(name)) return name;
+    if (current_owned && current && root) {             // one we opened, for another project?
+        char norm[PATH_UTIL_MAX];
+        if (Path_Normalize(root, norm, sizeof norm) && Path_Compare(norm, current->root) != 0) Assets_Shutdown();
+    }
+    if (!current) {
+        AssetDB *db = AssetDB_Open(root);
+        if (!db) return NULL;
+        current = db;
+        current_owned = true;
+    }
+    const AssetInfo *a = AssetDB_FindGuid(current, name);
+    return a ? a->path : NULL;
+}

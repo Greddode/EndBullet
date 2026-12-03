@@ -1,4 +1,5 @@
 #include "engine/export.h"
+#include "engine/assets.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
 #include "engine/savefile.h"
@@ -28,6 +29,7 @@ typedef struct {
     char  out[PATH_UTIL_MAX];           // out_dir, normalized (never packed)
     Item *items;
     int   count, cap;
+    AssetDB *assets;                    // the project's assets, imported and up to date
 } Job;
 
 ExportOptions ExportOptions_Default(void) {
@@ -111,6 +113,12 @@ static bool add_item(Job *j, const char *disk) {
     const char *r = Path_Under(full, j->root);
     if (!r || !Path_PackName(r, rel, sizeof rel)) { warn(j, "%s is outside the project, left out", disk); return true; }
     if (skipped_name(rel)) return true;
+    if (strcmp(rel, ASSET_INDEX_FILE) == 0) { warn(j, "%s is made by the export; the project's own is left out", rel); return true; }
+    if (ends_with(rel, ".meta")) {                   // an asset's meta: the index replaces it
+        char asset[PACK_PATH_MAX];
+        snprintf(asset, sizeof asset, "%.*s", (int)(strlen(rel) - 5), rel);
+        if (AssetDB_FindPath(j->assets, asset)) return true;
+    }
     for (int i = 0; i < j->count; i++)
         if (Path_Compare(j->items[i].rel, rel) == 0) return true;
     if (j->count == j->cap) {
@@ -158,8 +166,14 @@ static bool add_scene_models(Job *j, int index) {
         const cJSON *model = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(e, "components"), "Model");
         const cJSON *path = cJSON_GetObjectItemCaseSensitive(model, "path");
         if (!cJSON_IsString(path) || !path->valuestring[0]) continue;
+        const char *named = path->valuestring;
+        if (Asset_IsRef(named)) {
+            const AssetInfo *a = AssetDB_FindGuid(j->assets, named);
+            if (!a) { warn(j, "%s names the unknown asset \"%s\"", name, named); continue; }
+            named = a->path;
+        }
         char rel[PACK_PATH_MAX];
-        if (!Path_PackName(path->valuestring, rel, sizeof rel)) {
+        if (!Path_PackName(named, rel, sizeof rel)) {
             warn(j, "%s names \"%s\", which is not inside the project; left out", name, path->valuestring);
             continue;
         }
@@ -193,6 +207,17 @@ static bool collect(Job *j) {
     int scenes = j->count;                         // models named by scenes (adds to the list)
     for (int i = 0; i < scenes; i++)
         if (ends_with(j->items[i].rel, ".scene") && !add_scene_models(j, i)) return false;
+
+    // Assets that failed to import, and the files models read (wherever they are in the project).
+    for (int i = 0; i < AssetDB_Count(j->assets); i++) {
+        const AssetInfo *a = AssetDB_At(j->assets, i);
+        if (a->error[0]) warn(j, "the asset %s did not import: %s", a->path, a->error);
+        for (int d = 0; d < a->dep_count; d++) {
+            const char *full = Project_Path(j->p, a->deps[d]);
+            if (!FileExists(full)) { warn(j, "%s needs the missing file %s", a->path, a->deps[d]); continue; }
+            if (!add_item(j, full)) return false;
+        }
+    }
 
     if (j->p->main_terrain[0] && !FileExists(Project_Path(j->p, j->p->main_terrain)))
         warn(j, "the main terrain %s does not exist", j->p->main_terrain);
@@ -251,6 +276,26 @@ static bool pack_item(Job *j, PackWriter *w, Item *it) {
     ok = PackWriter_AddData(w, it->rel, data, (size_t)n, compress);
     free(data);
     if (!ok) fail(j, "%s", PackWriter_Error(w));
+    return ok;
+}
+
+// The asset index (assets.h), so the shipped game resolves "guid:" references.
+static bool pack_index(Job *j, PackWriter *w) {
+    char *text = AssetDB_IndexJSON(j->assets);
+    if (!text) { fail(j, "out of memory"); return false; }
+    bool ok;
+    cJSON *doc = j->opt->binary_json ? cJSON_Parse(text) : NULL;
+    if (doc) {
+        size_t bn = 0;
+        void *bin = BJson_Encode(doc, &bn);
+        cJSON_Delete(doc);
+        ok = bin && PackWriter_AddData(w, ASSET_INDEX_FILE, bin, bn, j->opt->compress);
+        BJson_Free(bin);
+    } else {
+        ok = PackWriter_AddData(w, ASSET_INDEX_FILE, text, strlen(text), j->opt->compress);
+    }
+    free(text);
+    if (!ok) fail(j, "could not add %s: %s", ASSET_INDEX_FILE, PackWriter_Error(w));
     return ok;
 }
 
@@ -367,12 +412,15 @@ bool Export_Project(const Project *p, const char *out_dir, const char *game_exe,
     if (!SaveFile_MakeFolder(out_dir)) { fail(j, "cannot make the folder %s", out_dir); return false; }
 
     Log_Info("Export: \"%s\" to %s", p->name, out_dir);
+    j->assets = AssetDB_Open(p->root);               // imports anything new or changed
+    if (!j->assets) { fail(j, "out of memory"); return false; }
     bool ok = collect(j);
     if (ok) {
         snprintf(opt->pak_path, sizeof opt->pak_path, "%s/%s.pak", out_dir, stem);
         PackWriter *w = PackWriter_Begin(opt->pak_path);
         if (!w) { fail(j, "cannot write %s", opt->pak_path); ok = false; }
         for (int i = 0; ok && i < j->count; i++) ok = pack_item(j, w, &j->items[i]);
+        if (ok) ok = pack_index(j, w);
         if (ok) {
             ok = PackWriter_Finish(w);
             if (!ok) fail(j, "could not finish %s", opt->pak_path);
@@ -391,6 +439,7 @@ bool Export_Project(const Project *p, const char *out_dir, const char *game_exe,
 
     for (int i = 0; i < j->count; i++) { free(j->items[i].rel); free(j->items[i].disk); }
     free(j->items);
+    AssetDB_Close(j->assets);
     if (ok)
         Log_Info("Export: done: %d files, %llu bytes packed into %llu (%s)%s%s, %d warning%s",
                  opt->files, (unsigned long long)opt->bytes_in, (unsigned long long)opt->bytes_stored,

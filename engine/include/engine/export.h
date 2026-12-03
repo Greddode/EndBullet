@@ -20,7 +20,10 @@
 //     scenes name, because game code loads assets by name too)
 //   - every model file a scene's Model component names, wherever it is in the project
 //   - each file or folder listed in project.json's "export_include": ["data", "credits.txt"]
-// Left out: names starting with '.', and *.tmp, *.bak and *~ files.
+//   - every file a model asset reads (its glTF buffers and images: assets.h)
+//   - asset_index.json, made by the export: each asset's GUID, path and type (assets.h)
+// Left out: names starting with '.', *.tmp, *.bak and *~ files, and the assets' .meta files.
+// Assets are imported first (new or changed ones only); failures are warnings.
 //
 // JSON files (project.json, *.scene, *.terrain, *.json) are stored in the binary form
 // (bjson.h) when binary_json is on; the engine's loaders and Vfs_LoadJSON read both. A file

@@ -1,4 +1,5 @@
 #include "engine/scene_render.h"
+#include "engine/assets.h"
 #include "engine/scene.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
@@ -212,6 +213,8 @@ static void grow(ModelCache *c) {
 }
 
 static void full_path(const ModelCache *c, const char *path, char *out, size_t size) {
+    const char *resolved = Asset_IsRef(path) ? Assets_Resolve(c->root, path) : path;
+    if (resolved) path = resolved;                      // an unknown asset: reported missing
     bool absolute = path[0] == '/' || path[0] == '\\' || (path[0] && path[1] == ':');
     if (absolute || !c->root[0]) snprintf(out, size, "%s", path);
     else snprintf(out, size, "%s/%s", c->root, path);

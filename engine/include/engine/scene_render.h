@@ -7,7 +7,8 @@
 // Drawing and picking a scene's models (scene.h): every entity with a Model and a
 // WorldTransform, drawn from a cache that loads each model file once.
 //
-// MODEL CACHE. Model paths in CModel are relative to the cache's root (the project folder).
+// MODEL CACHE. Model paths in CModel are relative to the cache's root (the project folder),
+// or asset references ("guid:...", resolved through Assets_Resolve: see assets.h).
 // Each path is loaded the first time it is asked for and kept until the cache is destroyed.
 // A missing or unreadable file gives a shared placeholder (a 1 m cube) and is logged once
 // per path; it is tried again if the file appears or changes (ModelCache_ReloadChanged).

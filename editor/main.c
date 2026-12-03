@@ -102,6 +102,8 @@ static bool load_project_terrain(void) {
 }
 
 static void open_scene(void) {
+    ed.assets = AssetDB_Open(ed.project.root);
+    Assets_SetCurrent(ed.assets);         // scenes name models by "guid:..."
     ed.models = ModelCache_Create(ed.project.root, true);
     SceneEdit_Open();
     ed.tool = TOOL_SELECT;
@@ -140,6 +142,8 @@ void Editor_CloseProject(void) {
     SceneEdit_Close();
     if (ed.models) ModelCache_Destroy(ed.models);
     ed.models = NULL;
+    AssetDB_Close(ed.assets);
+    ed.assets = NULL;
     if (ed.has_project) Project_Close(&ed.project);
     ed.has_project = false;
     ed.dirty = false;
@@ -421,7 +425,11 @@ static void on_update(World *w, float dt) {
         SceneEdit_Frame();
         if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
         static float reload_timer;
-        if ((reload_timer += dt) > 1.0f && ed.models) { reload_timer = 0; ModelCache_ReloadChanged(ed.models); }
+        if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload
+            reload_timer = 0;
+            AssetDB_Poll(ed.assets);
+            ModelCache_ReloadChanged(ed.models);
+        }
         int vw, vh;
         Viewport_Size(&vw, &vh);
         Play_Frame(dt, vw, vh);

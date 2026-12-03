@@ -1,0 +1,43 @@
+// Generated: gives every cgltf function an eb_ prefix, so this copy never clashes with
+// the cgltf inside a statically linked raylib. Include instead of cgltf.h.
+#ifndef EB_CGLTF_H
+#define EB_CGLTF_H
+#define cgltf_accessor_index eb_cgltf_accessor_index
+#define cgltf_accessor_read_float eb_cgltf_accessor_read_float
+#define cgltf_accessor_read_index eb_cgltf_accessor_read_index
+#define cgltf_accessor_read_uint eb_cgltf_accessor_read_uint
+#define cgltf_accessor_unpack_floats eb_cgltf_accessor_unpack_floats
+#define cgltf_accessor_unpack_indices eb_cgltf_accessor_unpack_indices
+#define cgltf_animation_channel_index eb_cgltf_animation_channel_index
+#define cgltf_animation_index eb_cgltf_animation_index
+#define cgltf_animation_sampler_index eb_cgltf_animation_sampler_index
+#define cgltf_buffer_index eb_cgltf_buffer_index
+#define cgltf_buffer_view_data eb_cgltf_buffer_view_data
+#define cgltf_buffer_view_index eb_cgltf_buffer_view_index
+#define cgltf_calc_size eb_cgltf_calc_size
+#define cgltf_camera_index eb_cgltf_camera_index
+#define cgltf_component_size eb_cgltf_component_size
+#define cgltf_copy_extras_json eb_cgltf_copy_extras_json
+#define cgltf_decode_string eb_cgltf_decode_string
+#define cgltf_decode_uri eb_cgltf_decode_uri
+#define cgltf_find_accessor eb_cgltf_find_accessor
+#define cgltf_free eb_cgltf_free
+#define cgltf_image_index eb_cgltf_image_index
+#define cgltf_light_index eb_cgltf_light_index
+#define cgltf_load_buffer_base64 eb_cgltf_load_buffer_base64
+#define cgltf_load_buffers eb_cgltf_load_buffers
+#define cgltf_material_index eb_cgltf_material_index
+#define cgltf_mesh_index eb_cgltf_mesh_index
+#define cgltf_node_index eb_cgltf_node_index
+#define cgltf_node_transform_local eb_cgltf_node_transform_local
+#define cgltf_node_transform_world eb_cgltf_node_transform_world
+#define cgltf_num_components eb_cgltf_num_components
+#define cgltf_parse eb_cgltf_parse
+#define cgltf_parse_file eb_cgltf_parse_file
+#define cgltf_sampler_index eb_cgltf_sampler_index
+#define cgltf_scene_index eb_cgltf_scene_index
+#define cgltf_skin_index eb_cgltf_skin_index
+#define cgltf_texture_index eb_cgltf_texture_index
+#define cgltf_validate eb_cgltf_validate
+#include "cgltf.h"
+#endif
