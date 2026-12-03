@@ -156,6 +156,11 @@ static bool field_editor(Column *c, const FieldInfo *f, void *p, const char *lab
             const char *store = typed[0] ? AssetDB_RefFor(ed.assets, typed) : "";
             if (strlen(store) < f->size && strcmp(store, now) != 0) { snprintf(p, f->size, "%s", store); changed = true; }
         }
+        const char *dropped = FilePanel_TakeDrop(value);   // a file dragged from the Files panel
+        if (dropped) {
+            const char *store = AssetDB_RefFor(ed.assets, dropped);
+            if (strlen(store) < f->size && strcmp(store, now) != 0) { snprintf(p, f->size, "%s", store); changed = true; }
+        }
         if (!path) Ed_Text("missing asset", value.x + value.width - 90, value.y + 4, RED);
         break;
     }

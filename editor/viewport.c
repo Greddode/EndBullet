@@ -61,6 +61,11 @@ Vector3 Viewport_PlacePoint(void) {
     return Vector3Add(cam.position, Vector3Scale(forward(), 10.0f));
 }
 
+bool Viewport_ScreenRect(Rectangle *out) {
+    if (has_rect && out) *out = rect;
+    return has_rect;
+}
+
 Ray Viewport_MouseRay(void) {
     Vector2 m = GetMousePosition();
     return GetScreenToWorldRayEx((Vector2){ m.x - rect.x, m.y - rect.y }, cam, (int)rect.width, (int)rect.height);

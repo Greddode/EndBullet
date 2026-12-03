@@ -66,6 +66,17 @@ Vector3 Viewport_PlacePoint(void);                // where a new entity goes: te
 Vector3 Viewport_Eye(void);
 void Viewport_Size(int *w, int *h);
 
+bool Viewport_ScreenRect(Rectangle *out);         // where the view is on screen (false if hidden)
+
+// ---------- file_panel.c ----------
+void FilePanel_Panel(Rectangle content, void *user);
+void FilePanel_EndFrame(void);                    // after Dock_End: drag and drop
+void FilePanel_Refresh(void);                     // files changed: list them again
+bool FilePanel_Hovered(void);
+bool FilePanel_Dragging(void);
+// A file dropped on 'target' this frame (taken: one taker), else NULL. Relative path.
+const char *FilePanel_TakeDrop(Rectangle target);
+
 // ---------- terrain_tool.c ----------
 void TerrainTool_Init(void);
 void TerrainTool_Frame(Terrain *t, float dt);     // brushing in the viewport

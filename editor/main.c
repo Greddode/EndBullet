@@ -31,7 +31,7 @@ static int         shot_frame = 90;       // --screenshot-at
 static bool        play_on_open;          // --play
 static Config settings;
 static char   settings_path[PROJECT_PATH_MAX + 16];
-static int    panel_view, panel_scene, panel_inspect, panel_tools, panel_terrain, panel_project, panel_log, panel_game;
+static int    panel_view, panel_scene, panel_inspect, panel_tools, panel_terrain, panel_project, panel_log, panel_game, panel_files;
 
 // ---------- Settings (recent projects, panel layout) ----------
 
@@ -406,7 +406,7 @@ static void shortcuts(void) {
     TerrainTool_HandleKeys();
     bool over_scene = Viewport_Hovered() || ScenePanel_Hovered();
     if (over_scene && !Play_IsPlaying() && ed.tool == TOOL_SELECT) {
-        if (IsKeyPressed(KEY_DELETE)) SceneEdit_DeleteSelected();
+        if (IsKeyPressed(KEY_DELETE) && !FilePanel_Hovered()) SceneEdit_DeleteSelected();
         if (ctrl && IsKeyPressed(KEY_D)) SceneEdit_DuplicateSelected();
     }
 }
@@ -485,6 +485,7 @@ static void on_init(World *w) {
     panel_terrain = Dock_Add("terrain", "Terrain", DOCK_RIGHT, TerrainTool_TerrainPanel, NULL);
     panel_project = Dock_Add("project", "Project", DOCK_RIGHT, Panels_ProjectPanel, NULL);
     panel_log     = Dock_Add("log", "Log", DOCK_BOTTOM, Panels_LogPanel, NULL);
+    panel_files   = Dock_Add("files", "Files", DOCK_LEFT, FilePanel_Panel, NULL);
     panel_game    = Dock_Add("game", "Game", DOCK_RIGHT, Play_Panel, NULL);
     Dock_LoadLayout(&settings);
     menus_build();
@@ -512,7 +513,7 @@ static void on_update(World *w, float dt) {
         static float reload_timer;
         if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload
             reload_timer = 0;
-            AssetDB_Poll(ed.assets);
+            if (AssetDB_Poll(ed.assets) > 0) FilePanel_Refresh();
             ModelCache_ReloadChanged(ed.models);
         }
         int vw, vh;
@@ -530,6 +531,7 @@ static void on_draw(World *w) {
     ClearBackground(Ed_Color(BACKGROUND_COLOR));
     if (ed.has_project) {
         Dock_End();
+        FilePanel_EndFrame();                 // drag and drop from the Files panel, on top
         char status[200];
         snprintf(status, sizeof status, "%s%s    %s%s", Play_IsPlaying() ? "PLAYING    " : "", ed.dirty ? "Unsaved changes" : "All changes saved",
                  History_CanUndo() ? TextFormat("Ctrl+Z: undo %s", History_UndoLabel()) : "",

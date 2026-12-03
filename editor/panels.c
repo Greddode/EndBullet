@@ -72,8 +72,9 @@ void Panels_ProjectPanel(Rectangle area, void *user) {
 
     Col_Heading(&c, "Folder");
     Ed_TextIn(ed.project.root, Col_Row(&c, ROW_H - 6), Ed_Color(TEXT_COLOR_DISABLED));
-    Col_Heading(&c, "Start terrain");
-    Ed_TextIn(ed.project.main_terrain[0] ? ed.project.main_terrain : "(none yet: saved on first save)",
+    Col_Heading(&c, "Terrain");
+    const char *terrain = ed.project.main_terrain[0] ? ed.project.main_terrain : (ed.world ? Scene_TerrainPath(ed.world, NULL) : "");
+    Ed_TextIn(terrain[0] ? terrain : "(none: add one from the Scene panel, Create terrain)",
               Col_Row(&c, ROW_H - 6), Ed_Color(TEXT_COLOR_DISABLED));
 
     Col_Gap(&c, 10);
