@@ -119,6 +119,28 @@ TEST(data) {
     CHECK(IsPathAbsolute("/tmp") && !IsPathAbsolute("a/b"));
 }
 
+TEST(images) {
+    Image img = GenImageColor(8, 4, RED);
+    ImageDrawRectangle(&img, 0, 0, 2, 2, BLUE);
+    ImageResize(&img, 16, 8);
+    CHECK_EQ_INT(img.width, 16);
+    ImageRotateCW(&img);
+    CHECK_EQ_INT(img.width, 8); CHECK_EQ_INT(img.height, 16);
+    ImageCrop(&img, (Rectangle){ 0, 0, 4, 4 });
+    CHECK_EQ_INT(img.width, 4);
+    ImageFlipHorizontal(&img);
+    ImageColorInvert(&img);
+    Color c = GetImageColor(img, 3, 0);                 // the red side, far from the blue corner
+    CHECK_EQ_INT(c.r, 255 - RED.r); CHECK_EQ_INT(c.g, 255 - RED.g);   // inverted RED
+    UnloadImage(img);
+    Image noise = GenImagePerlinNoise(16, 16, 0, 0, 1.0f);
+    CHECK(noise.data != NULL);
+    UnloadImage(noise);
+    Color h = ColorFromHSV(120, 1, 1);
+    CHECK_EQ_INT(h.g, 255); CHECK_EQ_INT(h.r, 0);
+    CHECK(ColorIsEqual(ColorLerp(BLACK, WHITE, 1.0f), WHITE));
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(collision_2d);
@@ -129,5 +151,6 @@ int main(void) {
     RUN(audio);
     RUN(automation);
     RUN(data);
+    RUN(images);
     return TEST_RESULT();
 }
