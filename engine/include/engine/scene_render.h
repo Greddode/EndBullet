@@ -42,6 +42,10 @@ int          ModelCache_Count(const ModelCache *c);          // paths in the cac
 // valid until the model is reloaded or the cache destroyed. 0 when gpu = false or the
 // file is missing or bad.
 int          ModelCache_Triangles(ModelCache *c, const char *path, const Vector3 **tris);
+// The model's animation clips (loaded the first time they are asked for); 0 when it has
+// none or gpu = false. An entity with an Animator (scene.h) plays one when drawn.
+int          ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips);
+float        ModelCache_ClipLength(const ModelAnimation *clip);   // seconds
 // The same as a PhysicsMeshFn (physics.h), with the cache as 'user'.
 bool         ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, void *cache);
 

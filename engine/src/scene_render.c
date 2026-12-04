@@ -7,6 +7,7 @@
 #include "fbx_model.h"
 #include "cJSON.h"
 #include <raymath.h>
+#include <rlgl.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -183,6 +184,10 @@ typedef struct {
     long        mtime;         // of the file when last loaded, 0 if it did not exist
     Vector3    *tris;          // ModelCache_Triangles, made when first asked for
     int         tri_count;
+    ModelAnimation *clips;     // loaded when an Animator first asks
+    int         clip_count;
+    bool        clips_tried;
+    bool        posed;         // the GPU holds an animated pose, not the rest pose
 } CacheEntry;
 
 struct ModelCache {
@@ -244,12 +249,23 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     free(e->tris);
     e->tris = NULL;
     e->tri_count = 0;
+    if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+    e->clips = NULL;
+    e->clip_count = 0;
+    e->clips_tried = e->posed = false;
     bool exists = Vfs_Exists(full);
     e->mtime = exists ? Vfs_ModTime(full) : 0;
     e->bounds = EMPTY_BOX;
     if (exists && c->gpu) {
         Model m = Vfs_LoadModel(full);
         if (IsModelValid(m) && m.meshCount > 0) {
+            for (int i = 0; i < m.meshCount; i++) {        // skinned meshes are posed on the CPU
+                Mesh *mesh = &m.meshes[i];
+                size_t bytes = sizeof(float) * 3 * (size_t)mesh->vertexCount;
+                if (!mesh->boneWeights || !mesh->vertices) continue;
+                if (!mesh->animVertices && (mesh->animVertices = MemAlloc((unsigned)bytes))) memcpy(mesh->animVertices, mesh->vertices, bytes);
+                if (mesh->normals && !mesh->animNormals && (mesh->animNormals = MemAlloc((unsigned)bytes))) memcpy(mesh->animNormals, mesh->normals, bytes);
+            }
             e->model = m;
             e->loaded = true;
             e->bounds = model_bounds(m);
@@ -305,6 +321,7 @@ void ModelCache_Destroy(ModelCache *c) {
         if (!e) continue;
         if (e->loaded) UnloadModel(e->model);
         free(e->tris);
+        if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
         free(e->path);
         free(e);
     }
@@ -357,6 +374,80 @@ void ModelCache_Reload(ModelCache *c, const char *path) {
 }
 
 int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
+
+// ---------- Animation ----------
+
+#if RAYLIB_VERSION_MAJOR >= 6
+#define ANIM_FRAME_TIME (1.0f / 60.0f)     // raylib 6 (and fbx_model.c) sample clips at 60 a second
+#else
+#define ANIM_FRAME_TIME 0.017f
+#endif
+
+static void entry_clips(ModelCache *c, CacheEntry *e) {
+    if (e->clips_tried || !e->loaded) return;
+    e->clips_tried = true;
+    char full[1024];
+    full_path(c, e->path, full, sizeof full);
+    e->clips = Vfs_LoadModelAnimations(full, &e->clip_count);
+    if (!e->clips) e->clip_count = 0;
+    for (int i = 0; i < e->clip_count; i++)            // a clip for other bones would break the pose
+        if (!IsModelAnimationValid(e->model, e->clips[i])) {
+            Log_Error("ModelCache: '%s': its clips do not fit its skeleton", e->path);
+            UnloadModelAnimations(e->clips, e->clip_count);
+            e->clips = NULL;
+            e->clip_count = 0;
+            break;
+        }
+}
+
+int ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips) {
+    *clips = NULL;
+    if (!c || !c->gpu) return 0;
+    CacheEntry *e = entry_of(c, path);
+    if (!e) return 0;
+    entry_clips(c, e);
+    *clips = e->clips;
+    return e->clip_count;
+}
+
+float ModelCache_ClipLength(const ModelAnimation *clip) {
+    return clip && clip->keyframeCount > 1 ? (float)(clip->keyframeCount - 1) * ANIM_FRAME_TIME : 0.0f;
+}
+
+static void rest_pose(CacheEntry *e) {
+    for (int k = 0; k < e->model.meshCount; k++) {
+        Mesh *mesh = &e->model.meshes[k];
+        if (!mesh->animVertices) continue;
+        rlUpdateVertexBuffer(mesh->vboId[0], mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        if (mesh->normals) rlUpdateVertexBuffer(mesh->vboId[2], mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+    }
+    e->posed = false;
+}
+
+// Poses e's model for the animator (every entity shares the cache's mesh, so this runs just
+// before each one is drawn), or puts the rest pose back
+static void pose(ModelCache *c, CacheEntry *e, const CAnimator *a) {
+    int clip = -1;
+    if (a) {
+        entry_clips(c, e);
+        for (int i = 0; i < e->clip_count && clip < 0; i++)
+            if (!a->clip[0] || strcmp(e->clips[i].name, a->clip) == 0) clip = i;
+    }
+    if (clip < 0 || e->clips[clip].keyframeCount <= 0) {
+        if (e->posed) rest_pose(e);
+        return;
+    }
+    const ModelAnimation *anim = &e->clips[clip];
+    float last = (float)(anim->keyframeCount - 1), at = a->time / ANIM_FRAME_TIME;
+    if (a->loop) { at = last > 0 ? fmodf(at, last) : 0; if (at < 0) at += last; }
+    else at = Clamp(at, 0, last);
+#if RAYLIB_VERSION_MAJOR >= 6
+    UpdateModelAnimation(e->model, *anim, at);
+#else
+    UpdateModelAnimation(e->model, *anim, (int)at);
+#endif
+    e->posed = true;
+}
 
 static void make_triangles(CacheEntry *e) {
     const Model *m = &e->model;
@@ -452,10 +543,13 @@ void Scene_Draw(const World *w, ModelCache *c) {
     }
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    ComponentId anim_id = World_FindComponent(w, "Animator");
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
+        CacheEntry *e = entry_of(c, m->path);
+        if (e && e->loaded) pose(c, e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
         Model copy = *model;
         copy.transform = MatrixMultiply(model->transform, ((const CWorldTransform *)q.data[1])->matrix);
         Shader own[64];                                // the cache's models keep raylib's shader:

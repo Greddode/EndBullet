@@ -43,6 +43,8 @@ struct cJSON  *Vfs_LoadJSON(const char *path);
 // to a temporary folder for raylib's OBJ loader and deleting them again). For any other
 // file it is LoadModel.
 Model          Vfs_LoadModel(const char *path);
+// The animation clips in a model file (FBX through ufbx, the rest through raylib). NULL when none.
+ModelAnimation *Vfs_LoadModelAnimations(const char *path, int *count);
 
 void           Vfs_InstallRaylibCallbacks(void);   // harmless to call more than once
 void           Vfs_RemoveRaylibCallbacks(void);    // raylib reads straight from disk again

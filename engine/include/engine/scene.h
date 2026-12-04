@@ -32,12 +32,15 @@ typedef struct { char path[128]; Color tint; } CModel;
 // Looks down its -Z axis with +Y up (raylib's and glTF's convention), like any entity.
 typedef struct { float fov; bool main; } CCamera;   // fov: vertical, in degrees
 typedef struct { char path[128]; } CTerrain;        // relative to the project
+// Plays one of its entity's Model's animation clips (Scene_Animate moves it on, Scene_Draw
+// poses the model). clip: the clip's name, "" for the first one.
+typedef struct { char clip[64]; float speed; bool loop; bool playing; float time; } CAnimator;
 
 extern const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType,
-                      CCameraType, CTerrainType;
+                      CCameraType, CTerrainType, CAnimatorType;
 
 typedef struct {
-    ComponentId name, transform, world_transform, hierarchy, model, camera, terrain;
+    ComponentId name, transform, world_transform, hierarchy, model, camera, terrain, animator;
 } SceneIds;
 
 // Registers the core types in a world (harmless if already there) and returns their ids.
@@ -74,6 +77,7 @@ EB_SCRIPT void   Scene_SetName(World *w, Entity e, const char *name);
 
 Matrix Scene_LocalMatrix(const CTransform *t);
 EB_SCRIPT void   Scene_UpdateTransforms(World *w);                 // every WorldTransform, parents first
+EB_SCRIPT void   Scene_Animate(World *w, float dt);                // moves every playing Animator on by dt seconds
 Matrix Scene_WorldMatrix(const World *w, Entity e);      // works it out now (no cache needed)
 EB_SCRIPT Vector3 Scene_WorldPosition(const World *w, Entity e);
 EB_SCRIPT void   Scene_SetWorldPosition(World *w, Entity e, Vector3 p);

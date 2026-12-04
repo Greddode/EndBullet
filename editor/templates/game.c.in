@@ -69,6 +69,7 @@ static void update(void *state, GameHost *host, float dt) {
         if (t->position.y < ground) t->position.y = ground;
     }
     t->rotation = q;
+    Scene_Animate(host->world, dt);                     // models with an Animator play their clip
     Scene_UpdateTransforms(host->world);
 }
 

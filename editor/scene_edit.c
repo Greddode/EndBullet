@@ -50,6 +50,7 @@ bool SceneEdit_Save(void) {
 void SceneEdit_Frame(void) {
     if (!ed.world) return;
     Selection_Validate();
+    if (!Play_IsPlaying()) Scene_Animate(ed.world, GetFrameTime());   // previews Animators
     Scene_UpdateTransforms(ed.world);
 }
 

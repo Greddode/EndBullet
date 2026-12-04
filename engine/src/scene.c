@@ -47,6 +47,14 @@ static const FieldInfo camera_fields[] = {
 static const FieldInfo terrain_fields[] = {
     REFLECT_FIELD(CTerrain, path, FIELD_STRING, .tooltip = "The .terrain file, relative to the project"),
 };
+static const FieldInfo animator_fields[] = {
+    REFLECT_FIELD(CAnimator, clip, FIELD_STRING, .tooltip = "The clip to play, by name (empty: the model's first clip)"),
+    REFLECT_FIELD(CAnimator, speed, FIELD_F32, .min = -10, .max = 10, .step = 0.05f, .tooltip = "1 = as made"),
+    REFLECT_FIELD(CAnimator, loop, FIELD_BOOL, .tooltip = "Repeat; otherwise it holds the last frame"),
+    REFLECT_FIELD(CAnimator, playing, FIELD_BOOL),
+    REFLECT_FIELD(CAnimator, time, FIELD_F32, .flags = FIELD_READONLY | FIELD_TRANSIENT, .tooltip = "Seconds into the clip"),
+};
+static const CAnimator animator_defaults = { "", 1.0f, true, true, 0.0f };
 static const CCamera camera_defaults = { 60.0f, true };
 static const CTerrain terrain_defaults = { "terrain/main.terrain" };
 
@@ -61,6 +69,7 @@ const TypeInfo CHierarchyType      = NAMED_TYPE(CHierarchy, "Hierarchy", hierarc
 const TypeInfo CModelType          = NAMED_TYPE(CModel, "Model", model_fields, &model_defaults);
 const TypeInfo CCameraType         = NAMED_TYPE(CCamera, "Camera", camera_fields, &camera_defaults);
 const TypeInfo CTerrainType        = NAMED_TYPE(CTerrain, "Terrain", terrain_fields, &terrain_defaults);
+const TypeInfo CAnimatorType       = NAMED_TYPE(CAnimator, "Animator", animator_fields, &animator_defaults);
 
 SceneIds Scene_Register(World *w) {
     SceneIds ids;
@@ -71,6 +80,7 @@ SceneIds Scene_Register(World *w) {
     ids.model           = World_RegisterComponent(w, &CModelType);
     ids.camera          = World_RegisterComponent(w, &CCameraType);
     ids.terrain         = World_RegisterComponent(w, &CTerrainType);
+    ids.animator        = World_RegisterComponent(w, &CAnimatorType);
     Script_Register(w);
     return ids;
 }
@@ -85,7 +95,18 @@ static SceneIds ids_of(const World *w) {
     ids.model           = World_FindComponent(w, "Model");
     ids.camera          = World_FindComponent(w, "Camera");
     ids.terrain         = World_FindComponent(w, "Terrain");
+    ids.animator        = World_FindComponent(w, "Animator");
     return ids;
+}
+
+void Scene_Animate(World *w, float dt) {
+    ComponentId id = World_FindComponent(w, "Animator");
+    if (id == COMPONENT_NONE) return;
+    ComponentId ids[] = { id };
+    for (Query q = World_Query(w, ids, 1); Query_Next(&q);) {
+        CAnimator *a = q.data[0];
+        if (a->playing) a->time += dt * a->speed;
+    }
 }
 
 Entity Scene_MainCamera(const World *w, Camera3D *out) {

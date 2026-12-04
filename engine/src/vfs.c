@@ -239,6 +239,14 @@ static Model load_packed_obj(const char *path) {
     return m;
 }
 
+ModelAnimation *Vfs_LoadModelAnimations(const char *path, int *count) {
+    *count = 0;
+    if (!path) return NULL;
+    if (IsFileExtension(path, ".fbx")) return FbxModel_LoadAnimations(path, count);
+    if (!IsFileExtension(path, ".glb;.gltf;.iqm;.m3d")) return NULL;
+    return LoadModelAnimations(path, count);
+}
+
 Model Vfs_LoadModel(const char *path) {
     if (path && IsFileExtension(path, ".fbx")) return FbxModel_Load(path);    // raylib reads no FBX
     if (path && IsFileExtension(path, ".obj") && Vfs_IsPacked(path)) return load_packed_obj(path);

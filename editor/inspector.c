@@ -208,6 +208,24 @@ static bool field_editor(Column *c, const FieldInfo *f, void *p, const char *lab
     return changed;
 }
 
+// Under an Animator: the model's clips, one button each (picks it and starts it over)
+static void clip_buttons(Column *c, Entity e, CAnimator *a) {
+    const CModel *m = World_GetRaw(ed.world, e, ed.ids.model);
+    const ModelAnimation *clips = NULL;
+    int n = m ? ModelCache_Clips(ed.models, m->path, &clips) : 0;
+    if (n == 0) { Ed_TextIn("The model has no animation clips", Col_Row(c, ROW_H), dim_color()); return; }
+    for (int i = 0; i < n; i++) {
+        char label[96];
+        bool on = a->clip[0] ? strcmp(a->clip, clips[i].name) == 0 : i == 0;
+        snprintf(label, sizeof label, "%s%s  (%.1f s)", on ? "> " : "", clips[i].name, ModelCache_ClipLength(&clips[i]));
+        if (GuiButton(Col_Row(c, ROW_H), label)) {
+            snprintf(a->clip, sizeof a->clip, "%s", clips[i].name);
+            a->time = 0;
+            a->playing = true;
+        }
+    }
+}
+
 static void add_component_list(Column *c, Entity e) {
     Rectangle row = Col_Row(c, ROW_H);
     if (GuiButton(row, add_open ? "Add component  ^" : "Add component  v")) add_open = !add_open;
@@ -264,6 +282,7 @@ void Inspector_Panel(Rectangle area, void *user) {
         bool fits = t->size <= MAX_COMP_BYTES;
         if (fits) memcpy(before, data, t->size);
         struct_fields(&c, t, data, 0);
+        if (id == ed.ids.animator) clip_buttons(&c, e, data);
         if (fits) History_Values(e, id, before, data, t->size);
     }
     Col_Gap(&c, 10);

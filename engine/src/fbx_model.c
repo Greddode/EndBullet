@@ -48,6 +48,141 @@ bool FbxModel_Bounds(const unsigned char *data, size_t size, BoundingBox *out) {
     return true;
 }
 
+// ---------- Bones ----------
+// The bones are the nodes the skin clusters name, in the order they are first met. A bone's
+// bind pose is where it was when the mesh was bound, worked out so that the mesh, baked in
+// place by geometry_to_world, comes out right: bind = geometry_to_world * inverse(geometry_to_bone).
+
+#define MAX_BONES 256          // raylib keeps bone indices in bytes
+
+typedef struct {
+    const ufbx_node *node[MAX_BONES];
+    ufbx_matrix      bind[MAX_BONES];
+    int              parent[MAX_BONES];
+    int              count;
+} FbxBones;
+
+static int bone_index(const FbxBones *b, const ufbx_node *n) {
+    for (int i = 0; i < b->count; i++) if (b->node[i] == n) return i;
+    return -1;
+}
+
+static void collect_bones(const ufbx_scene *s, FbxBones *b) {
+    b->count = 0;
+    for (size_t m = 0; m < s->meshes.count; m++) {
+        const ufbx_mesh *mesh = s->meshes.data[m];
+        if (!mesh->skin_deformers.count || !mesh->instances.count) continue;
+        const ufbx_skin_deformer *skin = mesh->skin_deformers.data[0];
+        const ufbx_matrix *g = &mesh->instances.data[0]->geometry_to_world;
+        for (size_t c = 0; c < skin->clusters.count; c++) {
+            const ufbx_skin_cluster *cl = skin->clusters.data[c];
+            if (!cl->bone_node || bone_index(b, cl->bone_node) >= 0 || b->count >= MAX_BONES) continue;
+            ufbx_matrix bone_to_geometry = ufbx_matrix_invert(&cl->geometry_to_bone);
+            b->node[b->count] = cl->bone_node;
+            b->bind[b->count] = ufbx_matrix_mul(g, &bone_to_geometry);
+            b->count++;
+        }
+    }
+    for (int i = 0; i < b->count; i++) {
+        int p = -1;
+        for (const ufbx_node *n = b->node[i]->parent; n && p < 0; n = n->parent) p = bone_index(b, n);
+        b->parent[i] = p;
+    }
+}
+
+static Transform to_transform(const ufbx_matrix *m) {
+    ufbx_transform t = ufbx_matrix_to_transform(m);
+    return (Transform){ { (float)t.translation.x, (float)t.translation.y, (float)t.translation.z },
+                        { (float)t.rotation.x, (float)t.rotation.y, (float)t.rotation.z, (float)t.rotation.w },
+                        { (float)t.scale.x, (float)t.scale.y, (float)t.scale.z } };
+}
+
+#if RAYLIB_VERSION_MAJOR >= 6
+static void set_skeleton(Model *model, const FbxBones *b) {
+    if (b->count == 0) return;
+    model->skeleton.boneCount = (unsigned)b->count;
+    model->skeleton.bones = MemAlloc(sizeof(BoneInfo) * (unsigned)b->count);
+    model->skeleton.bindPose = MemAlloc(sizeof(Transform) * (unsigned)b->count);
+    model->currentPose = MemAlloc(sizeof(Transform) * (unsigned)b->count);
+    model->boneMatrices = MemAlloc(sizeof(Matrix) * (unsigned)b->count);
+    for (int i = 0; i < b->count; i++) {
+        snprintf(model->skeleton.bones[i].name, sizeof model->skeleton.bones[i].name, "%s", b->node[i]->name.data);
+        model->skeleton.bones[i].parent = b->parent[i];
+        model->skeleton.bindPose[i] = model->currentPose[i] = to_transform(&b->bind[i]);
+        model->boneMatrices[i] = MatrixIdentity();
+    }
+}
+
+// Up to four weights of a mesh vertex, as bone numbers, summing to 1
+static void vertex_weights(const ufbx_skin_deformer *skin, const int *cluster_bone, uint32_t v,
+                           unsigned char ids[4], float w[4]) {
+    memset(ids, 0, 4);
+    memset(w, 0, 4 * sizeof(float));
+    if (v >= skin->vertices.count) return;
+    ufbx_skin_vertex sv = skin->vertices.data[v];
+    float sum = 0;
+    for (uint32_t j = 0; j < sv.num_weights && j < 4; j++) {      // sorted, biggest first
+        ufbx_skin_weight sw = skin->weights.data[sv.weight_begin + j];
+        int bone = sw.cluster_index < skin->clusters.count ? cluster_bone[sw.cluster_index] : -1;
+        if (bone < 0) continue;
+        ids[j] = (unsigned char)bone;
+        w[j] = (float)sw.weight;
+        sum += w[j];
+    }
+    if (sum > 0) for (int j = 0; j < 4; j++) w[j] /= sum;
+    else w[0] = 1;
+}
+#endif
+
+ModelAnimation *FbxModel_LoadAnimations(const char *path, int *count) {
+    *count = 0;
+#if RAYLIB_VERSION_MAJOR >= 6
+    size_t size = 0;
+    unsigned char *data = Vfs_ReadFile(path, &size);
+    if (!data) return NULL;
+    ufbx_scene *s = load_scene(data, size, path);
+    Vfs_Free(data);
+    if (!s) return NULL;
+    static FbxBones b;                       // big: kept off the stack
+    collect_bones(s, &b);
+    ModelAnimation *clips = NULL;
+    int n = 0;
+    if (b.count > 0 && s->anim_stacks.count > 0)
+        clips = MemAlloc(sizeof(ModelAnimation) * (unsigned)s->anim_stacks.count);
+    for (size_t i = 0; clips && i < s->anim_stacks.count; i++) {
+        const ufbx_anim_stack *st = s->anim_stacks.data[i];
+        double length = st->time_end - st->time_begin;
+        if (!(length >= 0)) continue;
+        int frames = (int)ceil(length / FBX_FRAME_TIME) + 1;
+        if (frames > 60 * 60 * 10) frames = 60 * 60 * 10;          // ten minutes is plenty
+        ModelAnimation *a = &clips[n];
+        memset(a, 0, sizeof *a);
+        snprintf(a->name, sizeof a->name, "%s", st->name.data);
+        a->boneCount = (unsigned)b.count;
+        a->keyframeCount = frames;
+        a->keyframePoses = MemAlloc(sizeof(ModelAnimPose) * (unsigned)frames);
+        for (int f = 0; f < frames; f++) {
+            a->keyframePoses[f] = MemAlloc(sizeof(Transform) * (unsigned)b.count);
+            double t = st->time_begin + fmin(f * (double)FBX_FRAME_TIME, length);
+            ufbx_scene *e = ufbx_evaluate_scene(s, st->anim, t, NULL, NULL);
+            for (int k = 0; k < b.count; k++) {
+                const ufbx_node *node = e ? e->nodes.data[b.node[k]->typed_id] : b.node[k];
+                a->keyframePoses[f][k] = to_transform(&node->node_to_world);
+            }
+            if (e) ufbx_free_scene(e);
+        }
+        n++;
+    }
+    ufbx_free_scene(s);
+    if (n == 0) { MemFree(clips); return NULL; }
+    *count = n;
+    return clips;
+#else
+    (void)path;
+    return NULL;
+#endif
+}
+
 static Texture2D load_texture(const ufbx_texture *t, const char *dir) {
     Texture2D tex = { 0 };
     if (!t) return tex;
@@ -107,6 +242,12 @@ Model FbxModel_Load(const char *path) {
         if (tex.id) out->maps[MATERIAL_MAP_DIFFUSE].texture = tex;
     }
 
+#if RAYLIB_VERSION_MAJOR >= 6
+    static FbxBones bones;                   // big: kept off the stack
+    collect_bones(s, &bones);
+    set_skeleton(&model, &bones);
+#endif
+
     // Meshes: one per (mesh instance, material part), triangulated and placed.
     int count = 0;
     for (size_t m = 0; m < s->meshes.count; m++)
@@ -117,6 +258,12 @@ Model FbxModel_Load(const char *path) {
         const ufbx_mesh *mesh = s->meshes.data[m];
         size_t cap = mesh->max_face_triangles * 3;
         uint32_t *tri = MemAlloc(sizeof(uint32_t) * (unsigned)(cap ? cap : 3));
+#if RAYLIB_VERSION_MAJOR >= 6
+        const ufbx_skin_deformer *skin = bones.count && mesh->skin_deformers.count ? mesh->skin_deformers.data[0] : NULL;
+        int *cluster_bone = skin ? MemAlloc(sizeof(int) * (unsigned)(skin->clusters.count + 1)) : NULL;
+        for (size_t c = 0; skin && c < skin->clusters.count; c++)
+            cluster_bone[c] = bone_index(&bones, skin->clusters.data[c]->bone_node);
+#endif
         for (size_t k = 0; k < mesh->instances.count; k++) {
             const ufbx_matrix *to_world = &mesh->instances.data[k]->geometry_to_world;
             ufbx_matrix normal_m = ufbx_matrix_for_normals(to_world);
@@ -129,6 +276,13 @@ Model FbxModel_Load(const char *path) {
                 out.vertices = MemAlloc(sizeof(float) * 3 * (unsigned)out.vertexCount);
                 out.normals = MemAlloc(sizeof(float) * 3 * (unsigned)out.vertexCount);
                 out.texcoords = MemAlloc(sizeof(float) * 2 * (unsigned)out.vertexCount);
+#if RAYLIB_VERSION_MAJOR >= 6
+                if (skin) {
+                    out.boneCount = bones.count;
+                    out.boneIndices = MemAlloc(4 * (unsigned)out.vertexCount);
+                    out.boneWeights = MemAlloc(sizeof(float) * 4 * (unsigned)out.vertexCount);
+                }
+#endif
                 int v = 0;
                 for (size_t f = 0; f < part->face_indices.count; f++) {
                     ufbx_face face = mesh->faces.data[part->face_indices.data[f]];
@@ -141,6 +295,10 @@ Model FbxModel_Load(const char *path) {
                             float len = sqrtf((float)(d.x * d.x + d.y * d.y + d.z * d.z));
                             if (len > 0) nn = (Vector3){ (float)d.x / len, (float)d.y / len, (float)d.z / len };
                         }
+#if RAYLIB_VERSION_MAJOR >= 6
+                        if (skin) vertex_weights(skin, cluster_bone, mesh->vertex_indices.data[tri[i]],
+                                                 &out.boneIndices[v * 4], &out.boneWeights[v * 4]);
+#endif
                         memcpy(&out.vertices[v * 3], &p, sizeof p);
                         memcpy(&out.normals[v * 3], &nn, sizeof nn);
                         if (mesh->vertex_uv.exists) {
@@ -152,13 +310,22 @@ Model FbxModel_Load(const char *path) {
                 }
                 out.vertexCount = v;
                 out.triangleCount = v / 3;
-                UploadMesh(&out, false);
+                if (out.boneWeights) {                     // posed on the CPU (fbx_model.h)
+                    out.animVertices = MemAlloc(sizeof(float) * 3 * (unsigned)(v ? v : 1));
+                    out.animNormals = MemAlloc(sizeof(float) * 3 * (unsigned)(v ? v : 1));
+                    memcpy(out.animVertices, out.vertices, sizeof(float) * 3 * (unsigned)v);
+                    memcpy(out.animNormals, out.normals, sizeof(float) * 3 * (unsigned)v);
+                }
+                UploadMesh(&out, out.boneWeights != NULL);
                 const ufbx_material *mat = pi < mesh->materials.count ? mesh->materials.data[pi] : NULL;
                 model.meshMaterial[model.meshCount] = mat ? (int)mat->typed_id + 1 : 0;
                 model.meshes[model.meshCount++] = out;
             }
         }
         MemFree(tri);
+#if RAYLIB_VERSION_MAJOR >= 6
+        MemFree(cluster_bone);
+#endif
     }
     ufbx_free_scene(s);
     model.transform = MatrixIdentity();
