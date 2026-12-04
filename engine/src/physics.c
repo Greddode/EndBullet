@@ -26,7 +26,7 @@ static const FieldInfo collider_fields[] = {
     REFLECT_FIELD(CCollider, half_height, FIELD_F32, .min = 0, .max = 100, .step = 0.05f,
                   .tooltip = "Capsule: half the straight part, along local Y"),
     REFLECT_FIELD(CCollider, half_extents, FIELD_VEC3, .min = 0, .max = 1000, .step = 0.05f, .tooltip = "Box"),
-    REFLECT_FIELD(CCollider, offset, FIELD_VEC3, .step = 0.05f, .tooltip = "Centre, in the entity's own space"),
+    REFLECT_FIELD(CCollider, offset, FIELD_VEC3, .step = 0.05f, .tooltip = "Centre, in the entity's own space (not used by Mesh)"),
     REFLECT_FIELD(CCollider, is_trigger, FIELD_BOOL, .tooltip = "Found by overlap queries; nothing collides with it"),
     REFLECT_FIELD(CCollider, layer, FIELD_U32, .tooltip = "Layer bits it is on"),
     REFLECT_FIELD(CCollider, mask, FIELD_U32, .tooltip = "Layer bits a rigid body collides with"),
@@ -398,10 +398,9 @@ static void add_mesh(PhysicsWorld *p, int *n, bool *moved, Entity e, const CColl
     const Vector3 *v = NULL;
     int count = 0;
     if (!p->mesh_fn || !path[0] || !p->mesh_fn(path, &v, &count, p->mesh_user) || !v) return;
-    Matrix off = MatrixMultiply(MatrixTranslate(cc->offset.x, cc->offset.y, cc->offset.z), m);
-    for (int i = 0; i < count; i++) {
-        Vector3 a = Vector3Transform(v[3 * i], off), b = Vector3Transform(v[3 * i + 1], off),
-                c = Vector3Transform(v[3 * i + 2], off);
+    for (int i = 0; i < count; i++) {        // already in the model's own space: no offset
+        Vector3 a = Vector3Transform(v[3 * i], m), b = Vector3Transform(v[3 * i + 1], m),
+                c = Vector3Transform(v[3 * i + 2], m);
         if (!next_col(p, n, moved, e, cc, pshape_triangle_wound(a, b, c))) return;
     }
 }

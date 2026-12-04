@@ -157,7 +157,8 @@ void SceneEdit_AddComponent(Entity e, ComponentId c) {
         BoundingBox b = ModelCache_Bounds(ed.models, m->path);
         cc->half_extents = Vector3Scale(Vector3Subtract(b.max, b.min), 0.5f);
         cc->offset = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
-        cc->radius = fmaxf(cc->half_extents.x, fmaxf(cc->half_extents.y, cc->half_extents.z));
+        cc->radius = fmaxf(cc->half_extents.x, cc->half_extents.z);              // a capsule stands up in it
+        cc->half_height = fmaxf(0.0f, cc->half_extents.y - cc->radius);
     }
     History_EndWorld("Add component");
 }

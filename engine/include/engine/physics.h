@@ -23,7 +23,8 @@
 //
 // MESH colliders are always static (a RigidBody on the same entity is ignored) and take
 // their triangles from the mesh source (Physics_SetMeshSource): the collider's 'mesh'
-// model, or the entity's own Model when that is empty. Their triangles are one-sided, like
+// model, or the entity's own Model when that is empty, placed as the entity's Model is
+// drawn (the offset is not used). Their triangles are one-sided, like
 // the terrain's: they push out of the side their winding faces (counter-clockwise seen from
 // outside), so a closed mesh is solid. Every triangle is placed again on each Sync, so give
 // a big model a simpler 'mesh' (a low-poly collision model) where it matters.

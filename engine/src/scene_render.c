@@ -493,7 +493,7 @@ static void make_triangles(CacheEntry *e) {
                 int vi = mesh->indices ? mesh->indices[3 * t + k] : 3 * t + k;
                 if (vi >= mesh->vertexCount) vi = 0;
                 const float *v = &mesh->vertices[3 * vi];
-                e->tris[3 * n + k] = Vector3Transform((Vector3){ v[0], v[1], v[2] }, m->transform);
+                e->tris[3 * (n + t) + k] = Vector3Transform((Vector3){ v[0], v[1], v[2] }, m->transform);
             }
         n += count;
     }
