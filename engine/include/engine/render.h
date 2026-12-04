@@ -1,0 +1,196 @@
+#ifndef ENGINE_RENDER_H
+#define ENGINE_RENDER_H
+// eb_render: EndBullet's rendering interface. The engine, the editor and rlcompat (raylib's
+// API for games) draw through it; nothing else talks to the GPU API (sokol_gfx: OpenGL 4.3,
+// or Direct3D 11 on Windows). See docs/plans/renderer.md.
+//
+// UNSTABLE: not versioned, no ABI promise. Names and structs may change with any commit.
+//
+// Conventions are raylib's: column-vector matrices (raymath), OpenGL clip space (eb_render
+// adjusts it for Direct3D 11), counter-clockwise front faces, a 2D target's origin top left.
+// Handle ids are the ids raylib's types carry: Texture.id is a RenderImage, Mesh.vboId[i] a
+// RenderBuffer, Shader.id a RenderShader. Id 0 is "none". Main thread only.
+#include <raylib.h>                     // Matrix, Color, Rectangle (math types only)
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct { uint32_t id; } RenderImage;    // a texture, cubemap or render target
+typedef struct { uint32_t id; } RenderBuffer;   // vertex or index data
+typedef struct { uint32_t id; } RenderShader;
+
+// ---------- Lifetime and frame ----------
+
+enum { RENDER_LOG_INFO, RENDER_LOG_WARNING, RENDER_LOG_ERROR };
+typedef struct {
+    void (*log)(int level, const char *text);   // NULL: stderr
+} RenderDesc;
+
+bool Render_Init(const RenderDesc *desc);        // once the window is open (sokol_app)
+void Render_Shutdown(void);
+void Render_BeginFrame(void);                    // the screen is the target, cleared to black
+void Render_EndFrame(void);                      // draws what is left and presents
+void Render_Log(int level, const char *fmt, ...);
+
+// ---------- Targets and passes ----------
+// A pass begins when something is first drawn into the target. Render_Clear before that is
+// the pass's clear; after drawing, it ends the pass so the next one starts cleared. Setting a
+// target ends the current pass, and resets the view to identity and the projection to the
+// target's pixels (origin top left).
+
+void        Render_SetTarget(RenderImage target);   // {0}: the screen
+RenderImage Render_Target(void);
+void        Render_TargetSize(int *width, int *height);
+void        Render_Clear(Color color);
+void        Render_Flush(void);                     // draws what the batch holds
+void        Render_BeginNative(void);               // flushes and leaves the pass open for
+                                                    // sokol_gfx calls of one's own (the editor's UI)
+
+// ---------- Matrices ----------
+
+void   Render_SetView(Matrix view);
+void   Render_SetProjection(Matrix projection);
+Matrix Render_View(void);
+Matrix Render_Projection(void);
+
+// ---------- State ----------
+
+typedef enum { RENDER_CULL_NONE, RENDER_CULL_BACK, RENDER_CULL_FRONT } RenderCull;
+
+typedef struct {
+    bool depth_test, depth_write;    // test: less-or-equal
+    bool wire;                       // meshes as lines (Render_Draw only)
+    bool scissor;                    // clip to sx, sy, sw, sh: target pixels, top left
+    uint8_t cull;                    // RenderCull
+    uint8_t blend;                   // from Render_Blend; 0 is alpha blending
+    int sx, sy, sw, sh;
+} RenderState;
+
+RenderState Render_GetState(void);   // initially: no depth test, depth write on, back faces culled, alpha blend
+void        Render_SetState(RenderState s);
+
+typedef enum {
+    RENDER_ZERO, RENDER_ONE, RENDER_SRC_COLOR, RENDER_ONE_MINUS_SRC_COLOR, RENDER_SRC_ALPHA,
+    RENDER_ONE_MINUS_SRC_ALPHA, RENDER_DST_ALPHA, RENDER_ONE_MINUS_DST_ALPHA, RENDER_DST_COLOR,
+    RENDER_ONE_MINUS_DST_COLOR, RENDER_SRC_ALPHA_SATURATE, RENDER_CONSTANT_COLOR,
+    RENDER_ONE_MINUS_CONSTANT_COLOR, RENDER_CONSTANT_ALPHA, RENDER_ONE_MINUS_CONSTANT_ALPHA
+} RenderFactor;
+typedef enum { RENDER_ADD, RENDER_SUBTRACT, RENDER_REVERSE_SUBTRACT, RENDER_MIN, RENDER_MAX } RenderOp;
+
+typedef struct {
+    bool enabled;
+    uint8_t src_rgb, dst_rgb, op_rgb, src_alpha, dst_alpha, op_alpha;   // RenderFactor, RenderOp
+} RenderBlend;
+
+uint8_t Render_Blend(RenderBlend b);   // the id for RenderState.blend (up to 16 distinct ones)
+
+// ---------- Images ----------
+// 2D images are RGBA8 on the GPU. Their pixels stay on the CPU until first drawn, so mipmaps
+// and readback right after loading cost no GPU round trip.
+
+typedef enum { RENDER_FILTER_NEAREST, RENDER_FILTER_LINEAR } RenderFilter;
+typedef enum { RENDER_WRAP_REPEAT, RENDER_WRAP_CLAMP, RENDER_WRAP_MIRROR } RenderWrap;
+typedef enum { RENDER_FORMAT_RGBA8, RENDER_FORMAT_R8, RENDER_FORMAT_R16F, RENDER_FORMAT_R32F,
+               RENDER_FORMAT_RGBA16F, RENDER_FORMAT_RGBA32F } RenderFormat;
+
+typedef struct {
+    uint8_t min, mag, mip;           // RenderFilter
+    uint8_t wrap_u, wrap_v;          // RenderWrap
+    uint8_t anisotropy;              // 1: off
+} RenderSampling;
+
+typedef struct {
+    int width, height, mipmaps;
+    bool cube, target;
+} RenderImageInfo;
+
+RenderImage     Render_MakeImage(int width, int height, const void *rgba);   // copies; nearest, repeat
+RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank
+RenderImage     Render_MakeTarget(int width, int height, RenderFormat format);   // with a depth buffer; nearest, clamp
+bool            Render_TargetFormatOk(RenderFormat format);
+void            Render_FreeImage(RenderImage image);
+bool            Render_ImageValid(RenderImage image);
+RenderImageInfo Render_ImageInfo(RenderImage image);
+RenderImage     Render_WhiteImage(void);                       // 1x1 white
+RenderSampling  Render_GetSampling(RenderImage image);
+void            Render_SetSampling(RenderImage image, RenderSampling s);
+bool            Render_GenMipmaps(RenderImage image);          // a 2D image, not a target
+bool            Render_UpdateImage(RenderImage image, int x, int y, int w, int h, const void *rgba);
+unsigned char  *Render_ReadImage(RenderImage image);           // RGBA8 rows, top first (free them); 2D RGBA8 only
+unsigned char  *Render_ReadScreen(int width, int height);      // the back buffer, top first, opaque (free them)
+// Draws an image into the current target's pixels (its own projection, no depth test). The
+// image's rows are taken as they lie in memory: a render target appears upside down, which is
+// how sampler-based UIs (Nuklear) want it.
+void            Render_DrawImage(RenderImage image, Rectangle dest, Color tint);
+// The image's sokol_gfx view and sampler ids (sg_view, sg_sampler), for UI code that draws it
+// with sokol itself. False for an unknown image.
+bool            Render_NativeImage(RenderImage image, uint32_t *view, uint32_t *sampler);
+
+// ---------- Buffers ----------
+// Index buffers hold uint16. A buffer changed after it was made keeps a CPU copy that streams
+// to the GPU each time it is drawn (skinned meshes, terrain edits).
+
+RenderBuffer Render_MakeBuffer(const void *data, int size, bool index);
+void         Render_UpdateBuffer(RenderBuffer b, const void *data, int size, int offset);
+void         Render_FreeBuffer(RenderBuffer b);
+
+// ---------- Shaders ----------
+// Source is GLSL 330 on OpenGL. With Direct3D 11 (RLC_HLSL is defined) it is HLSL shader
+// model 5, entry point main: uniforms in cbuffers with a register(bN); vertex inputs are
+// struct members named as below, with any semantic; each `Texture2D name : register(tN)` is
+// sampled with a SamplerState at register(sN); matrices are column-major (mul(m, v) is GLSL's
+// m * v), no packoffset, no row_major; put SV_Position last in the vertex output.
+//
+// Vertex inputs by name: vertexPosition (vec3), vertexTexCoord (vec2), vertexNormal (vec3),
+// vertexColor (normalized ubyte4), vertexTangent (vec4), vertexTexCoord2 (vec2). Uniforms:
+// float, int (and bool), vectors of them, mat4, arrays of these; sampler2D / samplerCube
+// (Texture2D / TextureCube). Values are kept with the shader and applied at each draw.
+
+#define RENDER_MAX_IMAGES   12
+#define RENDER_IMAGE_LOC    0x4000      // a texture's location: RENDER_IMAGE_LOC + its index
+
+typedef enum { RENDER_ATTR_POSITION, RENDER_ATTR_TEXCOORD, RENDER_ATTR_NORMAL, RENDER_ATTR_COLOR,
+               RENDER_ATTR_TANGENT, RENDER_ATTR_TEXCOORD2, RENDER_ATTR_COUNT } RenderAttr;
+
+// Uniforms each draw sets, found by these names unless set otherwise: mvp, matView,
+// matProjection, matModel, matNormal, colDiffuse, (none), texture0 (the main texture)
+typedef enum { RENDER_ROLE_MVP, RENDER_ROLE_VIEW, RENDER_ROLE_PROJECTION, RENDER_ROLE_MODEL,
+               RENDER_ROLE_NORMAL, RENDER_ROLE_DIFFUSE, RENDER_ROLE_SPECULAR, RENDER_ROLE_TEXTURE,
+               RENDER_ROLE_COUNT } RenderRole;
+
+RenderShader Render_LoadShader(const char *vs, const char *fs);   // {0} on failure (logged)
+void         Render_FreeShader(RenderShader s);
+bool         Render_ShaderValid(RenderShader s);
+int          Render_ShaderLocation(RenderShader s, const char *name);   // -1 if absent
+bool         Render_ShaderHasAttr(RenderShader s, RenderAttr a);
+void         Render_SetUniform(RenderShader s, int loc, const void *value, int bytes);   // tightly packed
+void         Render_SetUniformImage(RenderShader s, int loc, RenderImage image);
+void         Render_SetRole(RenderShader s, RenderRole role, int loc);   // -1: none
+int          Render_Role(RenderShader s, RenderRole role);
+
+// ---------- Drawing ----------
+
+typedef struct {
+    RenderShader shader;
+    RenderBuffer attrs[RENDER_ATTR_COUNT];   // by attribute; a missing one reads a constant
+                                             // (0, normal 0 0 1, colour white, tangent 1 0 0 1)
+    RenderBuffer indices;                    // {0}: not indexed
+    int count;                               // indices, or vertices
+    Matrix model;
+    const float *diffuse, *specular;         // RGBA 0..1 for those roles; NULL leaves them
+    RenderImage images[RENDER_MAX_IMAGES];   // per texture index; {0}: what the shader was
+                                             // given (Render_SetUniformImage), else white
+} RenderDraw;
+
+// A mesh, with the current view, projection, target and state
+void Render_Draw(const RenderDraw *d);
+
+// The immediate batch: lines and triangles in the current view, projection and state,
+// recorded and drawn in order with the meshes (on flush, before a mesh, at the pass's end).
+typedef struct { float x, y, z, u, v; uint8_t r, g, b, a; } RenderVertex;
+typedef enum { RENDER_LINES, RENDER_TRIANGLES } RenderPrim;
+
+void     Render_Vertices(RenderPrim prim, RenderImage image, const RenderVertex *v, int n);   // {0} image: white
+void     Render_SetBatchShader(RenderShader s);   // {0}: the built-in one (texture * vertex colour)
+uint32_t Render_FlushCount(void);                 // goes up each time the batch is drawn
+
+#endif

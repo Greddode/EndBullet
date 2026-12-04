@@ -11,8 +11,8 @@ static Color clear_color = { 0, 0, 0, 255 };
 void rlClearColor(unsigned char r, unsigned char g, unsigned char b, unsigned char a) { clear_color = (Color){ r, g, b, a }; }
 void rlClearScreenBuffers(void) { ClearBackground(clear_color); }
 
-int rlGetFramebufferWidth(void) { return rlc_pass_target().width; }
-int rlGetFramebufferHeight(void) { return rlc_pass_target().height; }
+int rlGetFramebufferWidth(void) { int w; Render_TargetSize(&w, NULL); return w; }
+int rlGetFramebufferHeight(void) { int h; Render_TargetSize(NULL, &h); return h; }
 
 // Mipmaps are made from level 0 (mipmapCount above 1 asks for them)
 unsigned int rlLoadTexture(const void *data, int width, int height, int format, int mipmapCount) {
@@ -28,9 +28,9 @@ unsigned int rlLoadTexture(const void *data, int width, int height, int format, 
 }
 
 void rlUpdateTexture(unsigned int id, int offsetX, int offsetY, int width, int height, int format, const void *data) {
-    RlcTexture *t = rlc_texture(id);
-    if (!t) return;
-    UpdateTextureRec((Texture2D){ id, t->width, t->height, 1, format }, (Rectangle){ (float)offsetX, (float)offsetY, (float)width, (float)height }, data);
+    RenderImageInfo t = Render_ImageInfo((RenderImage){ id });
+    if (!t.width) return;
+    UpdateTextureRec((Texture2D){ id, t.width, t.height, 1, format }, (Rectangle){ (float)offsetX, (float)offsetY, (float)width, (float)height }, data);
 }
 
 void rlGenTextureMipmaps(unsigned int id, int width, int height, int format, int *mipmaps) {

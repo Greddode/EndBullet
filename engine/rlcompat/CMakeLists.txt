@@ -43,7 +43,7 @@ endif()
 add_library(rlcompat_objs OBJECT ${RLCOMPAT_SOURCES})
 set_target_properties(rlcompat_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(rlcompat_objs PUBLIC rlcompat)
-target_include_directories(rlcompat_objs PRIVATE src external ${SOKOL_DIR} ../third_party/stb ../third_party/cgltf)
+target_include_directories(rlcompat_objs PRIVATE src external ../include ${SOKOL_DIR} ../third_party/stb ../third_party/cgltf)
 # sokol's and the audio decoders' implementations are vendored code: not ours to keep warning-free
 if(MSVC)
     target_compile_options(rlcompat_objs PRIVATE /W4)
@@ -55,7 +55,7 @@ endif()
 
 # A window that clears to a changing colour and logs input; Esc or 5 seconds closes it.
 # Needs a display, so it is not one of the ctest tests.
-add_executable(rlcompat_smoke tests/smoke.c $<TARGET_OBJECTS:rlcompat_objs>)
+add_executable(rlcompat_smoke tests/smoke.c $<TARGET_OBJECTS:rlcompat_objs> $<TARGET_OBJECTS:render_objs>)
 if(NOT MSVC)
     target_compile_options(rlcompat_smoke PRIVATE -Wall -Wextra)
 endif()

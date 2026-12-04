@@ -23,6 +23,8 @@ endif()
 find_package(Threads REQUIRED)
 add_subdirectory(engine/rlcompat ${CMAKE_BINARY_DIR}/rlcompat)
 add_library(raylib ALIAS rlcompat)
+# eb_render, the rendering interface rlcompat and the engine draw through (render.h)
+add_subdirectory(engine/render ${CMAKE_BINARY_DIR}/render)
 
 # Built at build/engine and build/editor whether this is the top project or not,
 # so tools and docs can name one place.

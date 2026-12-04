@@ -1,8 +1,10 @@
 # rlcompat
 
-A raylib-compatible layer on sokol: the raylib 6.2 API the engine, the editor (raygui
-included) and games use, implemented over sokol_app / sokol_gfx (OpenGL 4.3, or Direct3D 11
-on Windows). The engine runs on it alone; raylib itself is not used.
+A raylib-compatible layer on sokol: the raylib 6.2 API games (and parts of the engine) use,
+implemented over sokol_app and, for everything drawn, over eb_render
+(`engine/include/engine/render.h`, `engine/render/`), the engine's rendering interface on
+sokol_gfx (OpenGL 4.3, or Direct3D 11 on Windows). rlcompat keeps raylib's rules; the GPU
+work is eb_render's. raylib itself is not used.
 
 Its objects go into the engine libraries; `raylib` names the `rlcompat` interface target, so
 game code written against raylib builds unchanged. The engine, the editor and the tests all build and run on it. `rlcompat_smoke [seconds]
@@ -14,20 +16,20 @@ Done:
 - `src/rl_math.c`: raymath (compiled once), ray and bounds tests, screen-to-world rays
 - `src/rl_core.c`: window, keyboard, mouse, cursor, clipboard, time; `RLC_Run`
   (`include/rlcompat.h`) hands sokol_app the loop App_Run runs
-- `src/rl_gfx.c`: the frame and its render passes: BeginDrawing / ClearBackground /
-  EndDrawing, texture, 2D, 3D and scissor modes. Passes begin lazily, so a clear before
-  drawing becomes the pass's clear colour
-- `src/rl_rlgl.c`: rlgl's matrix stack, render state and immediate-mode batch, recorded as
-  commands and drawn through transient vertex buffers with one built-in shader
-- `src/rl_texture.c`: textures (pixels stay on the CPU until first drawn, so mipmaps are
-  made there), render textures, filters and wrapping, DrawTexture*, reading pixels back
+- `src/rl_gfx.c`: the frame and modes: BeginDrawing / ClearBackground / EndDrawing, texture,
+  2D, 3D and scissor modes, on eb_render's targets (passes begin lazily, so a clear before
+  drawing becomes the pass's clear colour)
+- `src/rl_rlgl.c`: rlgl's matrix stack (its modelview and projection are eb_render's view and
+  projection), render state (eb_render's) and immediate mode (into eb_render's batch)
+- `src/rl_texture.c`: textures over eb_render images (converted to RGBA8), render
+  textures, filters and wrapping, DrawTexture*, reading pixels back
 - `src/rl_image.c`, `src/rl_shapes.c`, `src/rl_font.c`: raylib's own image, shape and text
   code (zlib licence), on stb_image, stb_image_write, stb_truetype and stb_rect_pack
-- `src/rl_sokol.c`: the sokol implementations, plus what sokol has no API for: mouse warp,
-  minimum window size, the desktop scale, wireframe and reading textures and the screen back
-- `src/rl_mesh.c`: meshes (one buffer per attribute; changed ones stream when drawn), DrawMesh
-- `src/rl_shader.c`: shaders: the source is read for its vertex inputs, uniforms and textures
-  (GLSL on OpenGL, HLSL on Direct3D 11), values are kept per shader and applied at each draw
+- `src/rl_sokol.c`: the sokol implementations but sokol_gfx's (eb_render's), plus what
+  sokol_app has no API for: mouse warp, minimum window size, the desktop scale
+- `src/rl_mesh.c`: meshes (one eb_render buffer per attribute), DrawMesh with a material
+- `src/rl_shader.c`: raylib's shader API over eb_render shaders (which read the source for
+  its vertex inputs, uniforms and textures): `Shader.locs`, the default shader, material maps
 - `src/rl_gamepad.c`: gamepads: evdev on Linux (any pad that follows the kernel's gamepad
   layout; new ones are found every two seconds), XInput on Windows, rumble on both
 - `src/rl_model.c`: raylib's models, materials, glTF loading and CPU-skinned animation
@@ -74,7 +76,8 @@ texture type. Animation skins on the CPU.
 `-DEB_GFX=d3d11` (Windows only) builds on Direct3D 11 instead of OpenGL, and defines
 `RLC_HLSL`: shaders given to LoadShader are then HLSL (shader model 5, entry point `main`), and
 code with its own shaders picks its HLSL source under `#if defined(RLC_HLSL)` (the engine's
-terrain, voxel and model shaders do). The HLSL is read by these rules:
+terrain, voxel and model shaders do). The HLSL is read by these rules (eb_render's, also in
+render.h):
 
 - Uniforms live in `cbuffer`s, each with a `register(bN)`. Types: float, int, uint and bool
   (1 to 4 wide), and `float4x4`; arrays of them. No `packoffset`, no `row_major`. A uniform

@@ -1,7 +1,5 @@
-// Textures and render textures (raylib rtextures, GPU side) on sokol_gfx. A raylib texture id
-// names a slot in a table. New textures keep their pixels on the CPU until first drawn, so
-// GenTextureMipmaps and LoadImageFromTexture right after loading need no GPU readback.
-// Every texture is RGBA8 on the GPU.
+// Textures and render textures (raylib rtextures, GPU side) on eb_render: a raylib texture id
+// is a RenderImage. Every texture is RGBA8 on the GPU, so other formats are converted here.
 #include "rl_gfx.h"
 #include "rlcompat.h"
 #include "rlgl.h"
@@ -9,141 +7,14 @@
 #include <string.h>
 #include <math.h>
 
-static struct {
-    RlcTexture *slots;
-    int count, cap;
-    unsigned white;
-} T;
+static RenderImage img(unsigned id) { return (RenderImage){ id }; }
 
-RlcTexture *rlc_texture(unsigned id) {
-    if (id == 0 || (int)id > T.count || !T.slots[id - 1].used) return NULL;
-    return &T.slots[id - 1];
-}
-
-static unsigned new_slot(void) {
-    for (int i = 0; i < T.count; i++) if (!T.slots[i].used) { memset(&T.slots[i], 0, sizeof T.slots[i]); T.slots[i].used = true; return (unsigned)i + 1; }
-    if (T.count == T.cap) {
-        int cap = T.cap ? T.cap * 2 : 64;
-        RlcTexture *s = realloc(T.slots, (size_t)cap * sizeof *s);
-        if (!s) return 0;
-        T.slots = s;
-        T.cap = cap;
-    }
-    memset(&T.slots[T.count], 0, sizeof T.slots[T.count]);
-    T.slots[T.count].used = true;
-    return (unsigned)++T.count;
-}
-
-static int mip_count(int w, int h) {
-    int n = 1;
-    while (w > 1 || h > 1) { w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1; n++; }
-    return n;
-}
-
-static void make_sampler(RlcTexture *t) {
-    if (t->sampler.id) sg_destroy_sampler(t->sampler);
-    t->sampler = sg_make_sampler(&(sg_sampler_desc){
-        .min_filter = t->min_filter, .mag_filter = t->mag_filter, .mipmap_filter = t->mip_filter,
-        .wrap_u = t->wrap_u, .wrap_v = t->wrap_v,
-        .max_anisotropy = t->anisotropy > 1 ? (uint32_t)t->anisotropy : 1,
-    });
-}
-
-static void release_gpu(RlcTexture *t) {
-    if (t->view.id) sg_destroy_view(t->view);
-    if (t->color_att.id) sg_destroy_view(t->color_att);
-    if (t->depth_att.id) sg_destroy_view(t->depth_att);
-    if (t->image.id) sg_destroy_image(t->image);
-    if (t->depth.id) sg_destroy_image(t->depth);
-    t->view = t->color_att = t->depth_att = (sg_view){ 0 };
-    t->image = t->depth = (sg_image){ 0 };
-}
-
-// Box-filters one RGBA8 level into the next
-static void halve(const unsigned char *src, int w, int h, unsigned char *dst) {
-    int dw = w > 1 ? w / 2 : 1, dh = h > 1 ? h / 2 : 1;
-    for (int y = 0; y < dh; y++)
-        for (int x = 0; x < dw; x++)
-            for (int c = 0; c < 4; c++) {
-                int x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1;
-                int y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
-                int sum = src[(y0 * w + x0) * 4 + c] + src[(y0 * w + x1) * 4 + c] +
-                          src[(y1 * w + x0) * 4 + c] + src[(y1 * w + x1) * 4 + c];
-                dst[(y * dw + x) * 4 + c] = (unsigned char)((sum + 2) / 4);
-            }
-}
-
-bool rlc_texture_ready(unsigned id) {
-    RlcTexture *t = rlc_texture(id);
-    if (!t) return false;
-    if (t->pending) {
-        int levels = t->want_mipmaps ? mip_count(t->width, t->height) : 1;
-        size_t total = 0;
-        for (int i = 0, w = t->width, h = t->height; i < levels; i++, w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1)
-            total += (size_t)w * (size_t)h * 4;
-        unsigned char *data = t->pending;
-        if (levels > 1 && (data = malloc(total))) {
-            memcpy(data, t->pending, (size_t)t->width * (size_t)t->height * 4);
-            unsigned char *src = data;
-            for (int i = 1, w = t->width, h = t->height; i < levels; i++) {
-                unsigned char *dst = src + (size_t)w * (size_t)h * 4;
-                halve(src, w, h, dst);
-                src = dst;
-                w = w > 1 ? w / 2 : 1;
-                h = h > 1 ? h / 2 : 1;
-            }
-        } else if (!data) {
-            data = t->pending;
-            levels = 1;
-            total = (size_t)t->width * (size_t)t->height * 4;
-        } else {
-            total = (size_t)t->width * (size_t)t->height * 4;
-        }
-        release_gpu(t);
-        t->image = sg_make_image(&(sg_image_desc){
-            .width = t->width, .height = t->height, .num_mipmaps = levels,
-            .pixel_format = SG_PIXELFORMAT_RGBA8, .data = { data, total } });
-        t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
-        t->mipmaps = levels;
-        if (data != t->pending) free(data);
-        free(t->pending);
-        t->pending = NULL;
-    }
-    if (!t->sampler.id) make_sampler(t);
-    return t->view.id != 0;
-}
-
-// The texture's pixels as RGBA8 (the caller frees them), from the CPU copy or the GPU
-static unsigned char *read_pixels(const RlcTexture *t) {
-    size_t size = (size_t)t->width * (size_t)t->height * 4;
-    unsigned char *px = malloc(size);
-    if (!px) return NULL;
-    if (t->cube || (t->format && t->format != SG_PIXELFORMAT_RGBA8)) { free(px); return NULL; }   // only 2D RGBA8 reads back
-    if (t->pending) memcpy(px, t->pending, size);
-    else if (!rlc_platform_read_texture(t->image, t->width, t->height, px)) { free(px); return NULL; }
-    return px;
-}
-
-void rlc_textures_init(void) {
-    unsigned char white[4] = { 255, 255, 255, 255 };
-    Image img = { white, 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
-    T.white = LoadTextureFromImage(img).id;
-}
-
-void rlc_textures_shutdown(void) {
-    for (int i = 0; i < T.count; i++) free(T.slots[i].pending);
-    free(T.slots);
-    memset(&T, 0, sizeof T);
-}
-
-unsigned rlc_white_texture(void) { return T.white; }
-
-unsigned rlc_white_cube(void) {
-    static unsigned id;
-    if (rlc_texture(id) && rlc_texture(id)->cube) return id;
-    unsigned char white[6 * 4];
-    memset(white, 255, sizeof white);
-    return id = rlLoadTextureCubemap(white, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+// The image as RGBA8 (a copy to unload), or no data
+static Image rgba8(Image image) {
+    Image rgba = ImageCopy(image);
+    if (rgba.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(&rgba, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    if (rgba.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) { UnloadImage(rgba); return (Image){ 0 }; }
+    return rgba;
 }
 
 // --- Cubemaps: six square faces one after another (+X, -X, +Y, -Y, +Z, -Z), as raylib takes
@@ -152,177 +23,115 @@ unsigned rlc_white_cube(void) {
 unsigned int rlLoadTextureCubemap(const void *data, int size, int format, int mipmapCount) {
     (void)mipmapCount;
     if (size <= 0) return 0;
-    Image faces = data ? ImageCopy((Image){ (void *)data, size, size * 6, 1, format }) : GenImageColor(size, size * 6, BLANK);
-    if (faces.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(&faces, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-    if (!faces.data || faces.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) { UnloadImage(faces); return 0; }
-    unsigned id = new_slot();
-    RlcTexture *t = id ? rlc_texture(id) : NULL;
-    if (t) {
-        t->width = t->height = size;
-        t->mipmaps = 1;
-        t->cube = true;
-        t->min_filter = t->mag_filter = SG_FILTER_LINEAR;
-        t->mip_filter = SG_FILTER_NEAREST;
-        t->wrap_u = t->wrap_v = SG_WRAP_CLAMP_TO_EDGE;
-        t->image = sg_make_image(&(sg_image_desc){ .type = SG_IMAGETYPE_CUBE, .width = size, .height = size, .num_slices = 6,
-                                                   .pixel_format = SG_PIXELFORMAT_RGBA8,
-                                                   .data = { faces.data, (size_t)size * (size_t)size * 4 * 6 } });
-        t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
-        make_sampler(t);
-    }
+    if (!data) return Render_MakeCube(size, NULL).id;
+    Image faces = rgba8((Image){ (void *)data, size, size * 6, 1, format });
+    if (!faces.data) return 0;
+    unsigned id = Render_MakeCube(size, faces.data).id;
     UnloadImage(faces);
     return id;
 }
 
-unsigned int rlGetTextureIdDefault(void) { return T.white; }
+unsigned int rlGetTextureIdDefault(void) { return Render_WhiteImage().id; }
 
 Texture2D LoadTextureFromImage(Image image) {
     Texture2D tex = { 0 };
     if (!image.data || image.width <= 0 || image.height <= 0) { TRACELOG(LOG_WARNING, "IMAGE: Data is not valid to load texture"); return tex; }
-    Image rgba = ImageCopy(image);
-    if (rgba.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(&rgba, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-    if (rgba.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) { UnloadImage(rgba); TRACELOG(LOG_WARNING, "TEXTURE: Format not supported"); return tex; }
-    unsigned id = new_slot();
-    if (!id) { UnloadImage(rgba); return tex; }
-    RlcTexture *t = rlc_texture(id);
-    t->width = rgba.width;
-    t->height = rgba.height;
-    t->mipmaps = 1;
-    t->pending = rgba.data;                      // the copy is ours now
-    t->min_filter = t->mag_filter = t->mip_filter = SG_FILTER_NEAREST;
-    t->wrap_u = t->wrap_v = SG_WRAP_REPEAT;
-    return (Texture2D){ id, t->width, t->height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    Image rgba = rgba8(image);
+    if (!rgba.data) { TRACELOG(LOG_WARNING, "TEXTURE: Format not supported"); return tex; }
+    unsigned id = Render_MakeImage(rgba.width, rgba.height, rgba.data).id;
+    UnloadImage(rgba);
+    if (!id) return tex;
+    return (Texture2D){ id, image.width, image.height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 }
 
 Texture2D LoadTexture(const char *fileName) {
-    Image img = LoadImage(fileName);
-    Texture2D tex = LoadTextureFromImage(img);
-    UnloadImage(img);
+    Image image = LoadImage(fileName);
+    Texture2D tex = LoadTextureFromImage(image);
+    UnloadImage(image);
     return tex;
 }
 
 bool RLC_TextureHandles(unsigned texture, unsigned *view, unsigned *sampler) {
-    if (!rlc_texture_ready(texture)) return false;
-    RlcTexture *t = rlc_texture(texture);
-    *view = t->view.id;
-    *sampler = t->sampler.id;
+    uint32_t v, s;
+    if (!Render_NativeImage(img(texture), &v, &s)) return false;
+    *view = v;
+    *sampler = s;
     return true;
 }
 
-bool IsTextureValid(Texture2D texture) { return rlc_texture(texture.id) != NULL; }
-
-void UnloadTexture(Texture2D texture) {
-    RlcTexture *t = rlc_texture(texture.id);
-    if (!t || texture.id == T.white) return;
-    rlDrawRenderBatchActive();                   // it may be waiting to be drawn
-    release_gpu(t);
-    if (t->sampler.id) sg_destroy_sampler(t->sampler);
-    free(t->pending);
-    memset(t, 0, sizeof *t);
-}
-
-void rlUnloadTexture(unsigned int id) { UnloadTexture((Texture2D){ .id = id }); }
+bool IsTextureValid(Texture2D texture) { return Render_ImageValid(img(texture.id)); }
+void UnloadTexture(Texture2D texture) { Render_FreeImage(img(texture.id)); }
+void rlUnloadTexture(unsigned int id) { Render_FreeImage(img(id)); }
 
 void GenTextureMipmaps(Texture2D *texture) {
-    RlcTexture *t = rlc_texture(texture->id);
-    if (!t || t->target || t->cube) return;          // (a cubemap keeps its one level)
-    if (!t->pending) {
-        rlDrawRenderBatchActive();
-        t->pending = read_pixels(t);
-        if (!t->pending) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Cannot read it back for mipmaps", texture->id); return; }
-    }
-    t->want_mipmaps = true;
-    texture->mipmaps = t->mipmaps = mip_count(t->width, t->height);
+    if (Render_GenMipmaps(img(texture->id))) texture->mipmaps = Render_ImageInfo(img(texture->id)).mipmaps;
 }
 
 void SetTextureFilter(Texture2D texture, int filter) {
-    RlcTexture *t = rlc_texture(texture.id);
-    if (!t) return;
-    bool mips = t->mipmaps > 1 || t->want_mipmaps;
-    t->anisotropy = 1;
+    RenderImageInfo info = Render_ImageInfo(img(texture.id));
+    if (!info.width) return;
+    RenderSampling s = Render_GetSampling(img(texture.id));
+    s.anisotropy = 1;
     switch (filter) {
     case TEXTURE_FILTER_POINT:
-        t->min_filter = t->mag_filter = t->mip_filter = SG_FILTER_NEAREST;
+        s.min = s.mag = s.mip = RENDER_FILTER_NEAREST;
         break;
     case TEXTURE_FILTER_BILINEAR:
-        t->min_filter = t->mag_filter = SG_FILTER_LINEAR;
-        t->mip_filter = SG_FILTER_NEAREST;
+        s.min = s.mag = RENDER_FILTER_LINEAR;
+        s.mip = RENDER_FILTER_NEAREST;
         break;
     default:                                     // trilinear and anisotropic
-        t->min_filter = t->mag_filter = SG_FILTER_LINEAR;
-        t->mip_filter = mips ? SG_FILTER_LINEAR : SG_FILTER_NEAREST;
-        if (filter == TEXTURE_FILTER_ANISOTROPIC_4X) t->anisotropy = 4;
-        else if (filter == TEXTURE_FILTER_ANISOTROPIC_8X) t->anisotropy = 8;
-        else if (filter == TEXTURE_FILTER_ANISOTROPIC_16X) t->anisotropy = 16;
+        s.min = s.mag = RENDER_FILTER_LINEAR;
+        s.mip = info.mipmaps > 1 ? RENDER_FILTER_LINEAR : RENDER_FILTER_NEAREST;
+        if (filter == TEXTURE_FILTER_ANISOTROPIC_4X) s.anisotropy = 4;
+        else if (filter == TEXTURE_FILTER_ANISOTROPIC_8X) s.anisotropy = 8;
+        else if (filter == TEXTURE_FILTER_ANISOTROPIC_16X) s.anisotropy = 16;
         break;
     }
-    rlDrawRenderBatchActive();
-    make_sampler(t);
+    Render_SetSampling(img(texture.id), s);
 }
 
-static sg_wrap to_wrap(int wrap) {
+static uint8_t to_wrap(int wrap) {
     switch (wrap) {
-    case TEXTURE_WRAP_CLAMP: return SG_WRAP_CLAMP_TO_EDGE;
-    case TEXTURE_WRAP_MIRROR_REPEAT: return SG_WRAP_MIRRORED_REPEAT;
-    case TEXTURE_WRAP_MIRROR_CLAMP: return SG_WRAP_MIRRORED_REPEAT;
-    default: return SG_WRAP_REPEAT;
+    case TEXTURE_WRAP_CLAMP: return RENDER_WRAP_CLAMP;
+    case TEXTURE_WRAP_MIRROR_REPEAT: case TEXTURE_WRAP_MIRROR_CLAMP: return RENDER_WRAP_MIRROR;
+    default: return RENDER_WRAP_REPEAT;
     }
 }
 
 void SetTextureWrap(Texture2D texture, int wrap) {
-    RlcTexture *t = rlc_texture(texture.id);
-    if (!t) return;
-    t->wrap_u = t->wrap_v = to_wrap(wrap);
-    rlDrawRenderBatchActive();
-    make_sampler(t);
+    if (!Render_ImageValid(img(texture.id))) return;
+    RenderSampling s = Render_GetSampling(img(texture.id));
+    s.wrap_u = s.wrap_v = to_wrap(wrap);
+    Render_SetSampling(img(texture.id), s);
 }
 
 void rlTextureParameters(unsigned int id, int param, int value) {
-    RlcTexture *t = rlc_texture(id);
-    if (!t) return;
+    if (!Render_ImageValid(img(id))) return;
+    RenderSampling s = Render_GetSampling(img(id));
+    uint8_t wrap = value == RL_TEXTURE_WRAP_CLAMP ? RENDER_WRAP_CLAMP : value == RL_TEXTURE_WRAP_REPEAT ? RENDER_WRAP_REPEAT : RENDER_WRAP_MIRROR;
     switch (param) {
-    case RL_TEXTURE_WRAP_S: t->wrap_u = value == RL_TEXTURE_WRAP_CLAMP ? SG_WRAP_CLAMP_TO_EDGE : value == RL_TEXTURE_WRAP_REPEAT ? SG_WRAP_REPEAT : SG_WRAP_MIRRORED_REPEAT; break;
-    case RL_TEXTURE_WRAP_T: t->wrap_v = value == RL_TEXTURE_WRAP_CLAMP ? SG_WRAP_CLAMP_TO_EDGE : value == RL_TEXTURE_WRAP_REPEAT ? SG_WRAP_REPEAT : SG_WRAP_MIRRORED_REPEAT; break;
-    case RL_TEXTURE_MAG_FILTER: t->mag_filter = value == RL_TEXTURE_FILTER_NEAREST ? SG_FILTER_NEAREST : SG_FILTER_LINEAR; break;
+    case RL_TEXTURE_WRAP_S: s.wrap_u = wrap; break;
+    case RL_TEXTURE_WRAP_T: s.wrap_v = wrap; break;
+    case RL_TEXTURE_MAG_FILTER: s.mag = value == RL_TEXTURE_FILTER_NEAREST ? RENDER_FILTER_NEAREST : RENDER_FILTER_LINEAR; break;
     case RL_TEXTURE_MIN_FILTER:
-        t->min_filter = (value == RL_TEXTURE_FILTER_NEAREST || value == RL_TEXTURE_FILTER_MIP_NEAREST || value == RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR) ? SG_FILTER_NEAREST : SG_FILTER_LINEAR;
-        t->mip_filter = (value == RL_TEXTURE_FILTER_MIP_LINEAR || value == RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR) ? SG_FILTER_LINEAR : SG_FILTER_NEAREST;
+        s.min = (value == RL_TEXTURE_FILTER_NEAREST || value == RL_TEXTURE_FILTER_MIP_NEAREST || value == RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR) ? RENDER_FILTER_NEAREST : RENDER_FILTER_LINEAR;
+        s.mip = (value == RL_TEXTURE_FILTER_MIP_LINEAR || value == RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR) ? RENDER_FILTER_LINEAR : RENDER_FILTER_NEAREST;
         break;
-    case RL_TEXTURE_FILTER_ANISOTROPIC: t->anisotropy = value; break;
+    case RL_TEXTURE_FILTER_ANISOTROPIC: s.anisotropy = (uint8_t)(value < 1 ? 1 : value > 16 ? 16 : value); break;
     default: return;
     }
-    rlDrawRenderBatchActive();
-    make_sampler(t);
+    Render_SetSampling(img(id), s);
 }
 
-// --- Updating pixels: the new ones wait on the CPU like a new texture's (mipmaps are made
-// again); a rectangle reads the rest back first when they are on the GPU ---
-
 void UpdateTextureRec(Texture2D texture, Rectangle rec, const void *pixels) {
-    RlcTexture *t = rlc_texture(texture.id);
-    if (!t || !pixels) return;
-    if (t->target || t->cube) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] A render texture's or cubemap's pixels cannot be updated", texture.id); return; }
-    int x0 = (int)rec.x, y0 = (int)rec.y, w = (int)rec.width, h = (int)rec.height;
-    if (x0 < 0 || y0 < 0 || w <= 0 || h <= 0 || x0 + w > t->width || y0 + h > t->height) {
-        TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Update rectangle is out of bounds", texture.id);
-        return;
-    }
-    Image src = { (void *)pixels, w, h, 1, texture.format ? texture.format : PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
-    Image rgba = ImageCopy(src);
-    if (rgba.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(&rgba, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
-    if (!rgba.data || rgba.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) { UnloadImage(rgba); return; }
-    rlDrawRenderBatchActive();                   // draws already recorded keep the old pixels
-    bool whole = x0 == 0 && y0 == 0 && w == t->width && h == t->height;
-    unsigned char *px = t->pending ? t->pending : whole ? malloc((size_t)w * (size_t)h * 4) : read_pixels(t);
-    if (!px) { UnloadImage(rgba); TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Cannot read its pixels", texture.id); return; }
-    for (int y = 0; y < h; y++)
-        memcpy(px + ((size_t)(y0 + y) * (size_t)t->width + (size_t)x0) * 4, (unsigned char *)rgba.data + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+    if (!Render_ImageValid(img(texture.id)) || !pixels) return;
+    int w = (int)rec.width, h = (int)rec.height;
+    if (w <= 0 || h <= 0) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Update rectangle is out of bounds", texture.id); return; }
+    Image rgba = rgba8((Image){ (void *)pixels, w, h, 1, texture.format ? texture.format : PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 });
+    if (!rgba.data) return;
+    Render_UpdateImage(img(texture.id), (int)rec.x, (int)rec.y, w, h, rgba.data);
     UnloadImage(rgba);
-    if (px != t->pending) {
-        release_gpu(t);
-        t->pending = px;
-        t->want_mipmaps = t->want_mipmaps || t->mipmaps > 1;
-    }
 }
 
 void UpdateTexture(Texture2D texture, const void *pixels) {
@@ -335,44 +144,20 @@ RenderTexture2D LoadRenderTexture(int width, int height) {
     return LoadRenderTextureEx(width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 }
 
-// The GPU format a render texture of a raylib pixel format gets (8-bit RGB gets RGBA8)
-static sg_pixel_format target_format(int format) {
-    switch (format) {
-    case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8: case PIXELFORMAT_UNCOMPRESSED_R8G8B8: return SG_PIXELFORMAT_RGBA8;
-    case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE: return SG_PIXELFORMAT_R8;
-    case PIXELFORMAT_UNCOMPRESSED_R32: return SG_PIXELFORMAT_R32F;
-    case PIXELFORMAT_UNCOMPRESSED_R32G32B32A32: return SG_PIXELFORMAT_RGBA32F;
-    case PIXELFORMAT_UNCOMPRESSED_R16: return SG_PIXELFORMAT_R16F;
-    case PIXELFORMAT_UNCOMPRESSED_R16G16B16A16: return SG_PIXELFORMAT_RGBA16F;
-    default: return _SG_PIXELFORMAT_DEFAULT;
-    }
-}
-
 RenderTexture2D LoadRenderTextureEx(int width, int height, int format) {
     RenderTexture2D rt = { 0 };
-    sg_pixel_format fmt = target_format(format);
-    if (fmt == _SG_PIXELFORMAT_DEFAULT || !sg_query_pixelformat(fmt).render) {
-        TRACELOG(LOG_WARNING, "FBO: Render texture format not supported");
-        return rt;
+    RenderFormat f;
+    switch (format) {
+    case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8: case PIXELFORMAT_UNCOMPRESSED_R8G8B8: f = RENDER_FORMAT_RGBA8; break;   // 8-bit RGB gets RGBA8
+    case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE: f = RENDER_FORMAT_R8; break;
+    case PIXELFORMAT_UNCOMPRESSED_R32: f = RENDER_FORMAT_R32F; break;
+    case PIXELFORMAT_UNCOMPRESSED_R32G32B32A32: f = RENDER_FORMAT_RGBA32F; break;
+    case PIXELFORMAT_UNCOMPRESSED_R16: f = RENDER_FORMAT_R16F; break;
+    case PIXELFORMAT_UNCOMPRESSED_R16G16B16A16: f = RENDER_FORMAT_RGBA16F; break;
+    default: TRACELOG(LOG_WARNING, "FBO: Render texture format not supported"); return rt;
     }
-    unsigned id = width > 0 && height > 0 ? new_slot() : 0;
+    unsigned id = Render_MakeTarget(width, height, f).id;
     if (!id) return rt;
-    RlcTexture *t = rlc_texture(id);
-    t->width = width;
-    t->height = height;
-    t->mipmaps = 1;
-    t->target = true;
-    t->format = fmt;
-    t->min_filter = t->mag_filter = t->mip_filter = SG_FILTER_NEAREST;
-    t->wrap_u = t->wrap_v = SG_WRAP_CLAMP_TO_EDGE;
-    t->image = sg_make_image(&(sg_image_desc){ .usage.color_attachment = true, .width = width, .height = height,
-                                               .pixel_format = fmt, .sample_count = 1 });
-    t->depth = sg_make_image(&(sg_image_desc){ .usage.depth_stencil_attachment = true, .width = width, .height = height,
-                                               .pixel_format = SG_PIXELFORMAT_DEPTH, .sample_count = 1 });
-    t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
-    t->color_att = sg_make_view(&(sg_view_desc){ .color_attachment.image = t->image });
-    t->depth_att = sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = t->depth });
-    make_sampler(t);
     rt.id = id;
     if (format == PIXELFORMAT_UNCOMPRESSED_R8G8B8) format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
     rt.texture = (Texture2D){ id, width, height, 1, format };
@@ -380,29 +165,23 @@ RenderTexture2D LoadRenderTextureEx(int width, int height, int format) {
     return rt;
 }
 
-bool IsRenderTextureValid(RenderTexture2D target) { RlcTexture *t = rlc_texture(target.id); return t && t->target; }
+bool IsRenderTextureValid(RenderTexture2D target) { return Render_ImageInfo(img(target.id)).target; }
 void UnloadRenderTexture(RenderTexture2D target) { UnloadTexture(target.texture); }
 
 // --- Reading pixels back ---
 
 Image LoadImageFromTexture(Texture2D texture) {
-    Image img = { 0 };
-    RlcTexture *t = rlc_texture(texture.id);
-    if (!t) return img;
-    rlDrawRenderBatchActive();
-    unsigned char *px = read_pixels(t);
-    if (!px) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Cannot read its pixels", texture.id); return img; }
-    return (Image){ px, t->width, t->height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    if (!Render_ImageValid(img(texture.id))) return (Image){ 0 };
+    RenderImageInfo info = Render_ImageInfo(img(texture.id));
+    unsigned char *px = Render_ReadImage(img(texture.id));
+    if (!px) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Cannot read its pixels", texture.id); return (Image){ 0 }; }
+    return (Image){ px, info.width, info.height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 }
 
 Image LoadImageFromScreen(void) {
-    Image img = { 0 };
     int w = GetScreenWidth(), h = GetScreenHeight();
-    unsigned char *px = malloc((size_t)w * (size_t)h * 4);
-    if (!px) return img;
-    rlDrawRenderBatchActive();
-    if (!rlc_platform_read_screen(w, h, px)) { free(px); return img; }
-    return (Image){ px, w, h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    unsigned char *px = Render_ReadScreen(w, h);
+    return px ? (Image){ px, w, h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 } : (Image){ 0 };
 }
 
 // --- Drawing (raylib rtextures.c, zlib licence) ---
