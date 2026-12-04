@@ -30,7 +30,7 @@ static const FieldInfo collider_fields[] = {
     REFLECT_FIELD(CCollider, is_trigger, FIELD_BOOL, .tooltip = "Found by overlap queries; nothing collides with it"),
     REFLECT_FIELD(CCollider, layer, FIELD_U32, .tooltip = "Layer bits it is on"),
     REFLECT_FIELD(CCollider, mask, FIELD_U32, .tooltip = "Layer bits a rigid body collides with"),
-    REFLECT_FIELD(CCollider, mesh, FIELD_ASSET, .tooltip = "Mesh: the model whose triangles collide (empty: this entity's Model)"),
+    REFLECT_FIELD(CCollider, mesh, FIELD_ASSET, .tooltip = "Mesh: the model whose triangles collide (empty: this entity's Model). A dynamic body uses the Box instead"),
 };
 static const CCollider collider_defaults = {
     .shape = PHYS_SHAPE_BOX, .radius = 0.5f, .half_height = 0.5f, .half_extents = { 0.5f, 0.5f, 0.5f },
@@ -413,8 +413,17 @@ void Physics_Sync(PhysicsWorld *p) {
     for (Query q = World_Query(w, ids, 1); Query_Next(&q);) {
         const CCollider *cc = q.data[0];
         Matrix m = entity_matrix(p, q.entity);
-        if (cc->shape == PHYS_SHAPE_MESH) add_mesh(p, &n, &moved, q.entity, cc, m);
-        else if (!next_col(p, &n, &moved, q.entity, cc, world_shape(cc, m))) break;
+        CCollider box;
+        if (cc->shape == PHYS_SHAPE_MESH) {
+            // Triangles only collide as static or kinematic scenery; a dynamic body uses
+            // the collider's fitted box instead
+            const CRigidBody *rb = World_GetRaw(w, q.entity, p->body_id);
+            if (!rb || rb->mass <= 0) { add_mesh(p, &n, &moved, q.entity, cc, m); continue; }
+            box = *cc;
+            box.shape = PHYS_SHAPE_BOX;
+            cc = &box;
+        }
+        if (!next_col(p, &n, &moved, q.entity, cc, world_shape(cc, m))) break;
     }
     p->col_count = n;
     bodies_gather(p);

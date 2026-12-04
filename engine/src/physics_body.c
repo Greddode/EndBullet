@@ -8,6 +8,7 @@
 // can miss. Bodies are kept simple: no joints, no persistent contacts.
 #include "physics_internal.h"
 #include "engine/scene.h"
+#include "engine/jobs.h"
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
@@ -37,6 +38,7 @@ struct PBody {
 
 typedef struct {
     int     a, b;               // bodies; b = -1 for a static collider or the terrain
+    Entity  other;              // what a touches (ENTITY_NULL: the terrain)
     Vector3 n;                  // pushes a out of b
     Vector3 ra, rb, t1, t2;
     float   depth, mu, target;
@@ -47,6 +49,23 @@ typedef struct {
 typedef struct {
     Contact *c;
     int      count, cap;
+} ContactList;
+
+// What one thread gathered: contacts (each body's together, bodies in rising order) and the
+// sleeping bodies to wake, applied after the parallel part
+typedef struct {
+    ContactList list;
+    int        *wake;
+    int         wake_count, wake_cap;
+} Gathered;
+
+typedef struct {
+    Contact  *c;                // every contact, in body order (so results never depend on threads)
+    int       count, cap;
+    Gathered *threads;          // one per job thread
+    int       thread_count;
+    int      *first, *n, *who;  // per body: where its contacts start in threads[who], how many
+    int       body_cap;
 } Solver;
 
 void bodies_free(PhysicsWorld *p) {
@@ -54,7 +73,12 @@ void bodies_free(PhysicsWorld *p) {
     p->bodies = NULL;
     p->body_count = p->body_cap = 0;
     Solver *s = p->solver;
-    if (s) free(s->c);
+    if (s) {
+        free(s->c);
+        for (int i = 0; i < s->thread_count; i++) { free(s->threads[i].list.c); free(s->threads[i].wake); }
+        free(s->threads);
+        free(s->first); free(s->n); free(s->who);
+    }
     free(s);
     p->solver = NULL;
 }
@@ -146,7 +170,7 @@ static Vector3 inv_inertia_mul(const PBody *b, Vector3 v) {
     return Vector3RotateByQuaternion(l, b->q);
 }
 
-static bool grow_contacts(Solver *s) {
+static bool grow_contacts(ContactList *s) {
     if (s->count < s->cap) return true;
     int cap = s->cap ? s->cap * 2 : 256;
     Contact *n = realloc(s->c, (size_t)cap * sizeof *n);
@@ -252,25 +276,26 @@ static int pair_contacts(const PShape *a, const PShape *b, float margin, Physics
 
 typedef struct {
     PhysicsWorld *p;
-    Solver       *s;
+    Gathered     *s;
     int           bi;
     float         margin;    // MARGIN plus how far the body can move this step
     float         dt;
 } GatherCtx;
 
 static void add_contacts(GatherCtx *g, const PShape *other, int other_body, float other_friction,
-                         float other_restitution) {
+                         float other_restitution, Entity other_e) {
     PhysicsContact pc[MAX_PER_PAIR];
     PBody *a = &g->p->bodies[g->bi];
     float margin = g->margin;
     if (other_body >= 0) margin += Vector3Length(g->p->bodies[other_body].v) * g->dt;
     int n = pair_contacts(&g->p->cols[a->col].shape, other, margin, pc, MAX_PER_PAIR);
     for (int i = 0; i < n; i++) {
-        if (!grow_contacts(g->s)) return;
-        Contact *c = &g->s->c[g->s->count++];
+        if (!grow_contacts(&g->s->list)) return;
+        Contact *c = &g->s->list.c[g->s->list.count++];
         memset(c, 0, sizeof *c);
         c->a = g->bi;
         c->b = other_body;
+        c->other = other_e;
         c->n = pc[i].normal;
         c->depth = pc[i].depth;
         c->ra = Vector3Subtract(pc[i].point, a->x);
@@ -278,6 +303,15 @@ static void add_contacts(GatherCtx *g, const PShape *other, int other_body, floa
         c->mu = sqrtf(fmaxf(a->rb->friction, 0) * fmaxf(other_friction, 0));
         c->target = fmaxf(a->rb->restitution, other_restitution);     // restitution, until prepared
     }
+}
+
+static bool grow_wake(Gathered *t) {
+    int cap = t->wake_cap ? t->wake_cap * 2 : 16;
+    int *n = realloc(t->wake, (size_t)cap * sizeof *n);
+    if (!n) return false;
+    t->wake = n;
+    t->wake_cap = cap;
+    return true;
 }
 
 static bool gather_visit(const PhysicsWorld *cp, int ci, void *user) {
@@ -288,24 +322,25 @@ static bool gather_visit(const PhysicsWorld *cp, int ci, void *user) {
     const PCollider *ac = &p->cols[a->col], *oc = &p->cols[ci];
     if (ci == a->col || oc->trigger || !(oc->layer & ac->mask)) return true;
     if (oc->body < 0) {
-        add_contacts(g, &oc->shape, -1, 0.6f, 0.0f);
+        add_contacts(g, &oc->shape, -1, 0.6f, 0.0f, oc->e);
         return true;
     }
     PBody *o = &p->bodies[oc->body];
     if (!(ac->layer & oc->mask)) return true;
     if (o->dynamic && oc->body < g->bi) return true;      // that pair was done from the other side
     if (o->rb->mass > 0 && o->rb->sleeping) {
-        // A moving body wakes a sleeping one; it joins in from the next step
-        if (a->rb->sleep_time == 0) { o->rb->sleeping = false; o->rb->sleep_time = 0; }
-        add_contacts(g, &oc->shape, -1, o->rb->friction, o->rb->restitution);
+        // A moving body wakes a sleeping one (after the parallel part); it joins in next step
+        Gathered *t = g->s;
+        if (a->rb->sleep_time == 0 && (t->wake_count < t->wake_cap || grow_wake(t))) t->wake[t->wake_count++] = oc->body;
+        add_contacts(g, &oc->shape, -1, o->rb->friction, o->rb->restitution, oc->e);
         return true;
     }
-    add_contacts(g, &oc->shape, oc->body, o->rb->friction, o->rb->restitution);
+    add_contacts(g, &oc->shape, oc->body, o->rb->friction, o->rb->restitution, oc->e);
     return true;
 }
 
 static bool gather_tri(const PShape *tri, void *user) {
-    add_contacts(user, tri, -1, 0.6f, 0.0f);
+    add_contacts(user, tri, -1, 0.6f, 0.0f, ENTITY_NULL);
     return true;
 }
 
@@ -408,6 +443,81 @@ static void write_back(PhysicsWorld *p, PBody *b) {
 
 // ---------- Stepping ----------
 
+#define GATHER_BATCH 16          // bodies per job: below this many it all runs on one thread
+
+typedef struct { PhysicsWorld *p; Solver *s; float dt; } GatherJob;
+
+// Contacts of moving bodies [begin, end), with the step's motion in their bounds. Reads the
+// world and writes only this thread's Gathered, so batches run on any thread.
+static void gather_bodies(void *data, int begin, int end, int thread) {
+    GatherJob *j = data;
+    PhysicsWorld *p = j->p;
+    Gathered *t = &j->s->threads[thread];
+    for (int i = begin; i < end; i++) {
+        PBody *b = &p->bodies[i];
+        const PCollider *c = &p->cols[b->col];
+        j->s->first[i] = t->list.count;
+        j->s->who[i] = thread;
+        if (b->dynamic && !c->trigger) {
+            Vector3 m = Vector3Scale(b->v, j->dt), g = { 2 * MARGIN, 2 * MARGIN, 2 * MARGIN };
+            Vector3 mn = Vector3Subtract(Vector3Min(c->mn, Vector3Add(c->mn, m)), g);
+            Vector3 mx = Vector3Add(Vector3Max(c->mx, Vector3Add(c->mx, m)), g);
+            GatherCtx gc = { p, t, i, MARGIN + Vector3Length(b->v) * j->dt, j->dt };
+            bvh_query(p, mn, mx, gather_visit, &gc);
+            if (p->terrain && (p->terrain_layer & c->mask)) terrain_triangles(p->terrain, mn, mx, gather_tri, &gc);
+        }
+        j->s->n[i] = t->list.count - j->s->first[i];
+    }
+}
+
+// Every moving body's contacts, gathered in parallel, then put in body order
+static bool gather_all(PhysicsWorld *p, Solver *s, float dt) {
+    int threads = Jobs_ThreadCount();
+    if (s->thread_count < threads) {
+        Gathered *n = realloc(s->threads, (size_t)threads * sizeof *n);
+        if (!n) return false;
+        memset(n + s->thread_count, 0, (size_t)(threads - s->thread_count) * sizeof *n);
+        s->threads = n;
+        s->thread_count = threads;
+    }
+    if (s->body_cap < p->body_count) {
+        int cap = p->body_count + 64;
+        int *f = realloc(s->first, (size_t)cap * sizeof *f);
+        if (f) s->first = f;
+        int *n = realloc(s->n, (size_t)cap * sizeof *n);
+        if (n) s->n = n;
+        int *w = realloc(s->who, (size_t)cap * sizeof *w);
+        if (w) s->who = w;
+        if (!f || !n || !w) return false;
+        s->body_cap = cap;
+    }
+    for (int i = 0; i < s->thread_count; i++) { s->threads[i].list.count = 0; s->threads[i].wake_count = 0; }
+    GatherJob job = { p, s, dt };
+    Jobs_ParallelFor(p->body_count, GATHER_BATCH, gather_bodies, &job);
+
+    int total = 0;
+    for (int i = 0; i < p->body_count; i++) total += s->n[i];
+    if (total > s->cap) {
+        Contact *c = realloc(s->c, (size_t)total * sizeof *c);
+        if (!c) return false;
+        s->c = c;
+        s->cap = total;
+    }
+    s->count = 0;
+    for (int i = 0; i < p->body_count; i++) {
+        if (!s->n[i]) continue;
+        memcpy(&s->c[s->count], &s->threads[s->who[i]].list.c[s->first[i]], (size_t)s->n[i] * sizeof(Contact));
+        s->count += s->n[i];
+    }
+    for (int t = 0; t < s->thread_count; t++)
+        for (int k = 0; k < s->threads[t].wake_count; k++) {
+            CRigidBody *rb = p->bodies[s->threads[t].wake[k]].rb;
+            rb->sleeping = false;
+            rb->sleep_time = 0;
+        }
+    return true;
+}
+
 void Physics_Simulate(PhysicsWorld *p, float dt) {
     if (dt <= 0) return;
     Physics_Sync(p);
@@ -425,18 +535,7 @@ void Physics_Simulate(PhysicsWorld *p, float dt) {
         b->w = Vector3Scale(b->w, 1 / (1 + fmaxf(b->rb->angular_damping, 0) * dt));
     }
 
-    // Contacts of each moving body, with the step's motion in its bounds
-    for (int i = 0; i < p->body_count; i++) {
-        PBody *b = &p->bodies[i];
-        const PCollider *c = &p->cols[b->col];
-        if (!b->dynamic || c->trigger) continue;
-        Vector3 m = Vector3Scale(b->v, dt), g = { 2 * MARGIN, 2 * MARGIN, 2 * MARGIN };
-        Vector3 mn = Vector3Subtract(Vector3Min(c->mn, Vector3Add(c->mn, m)), g);
-        Vector3 mx = Vector3Add(Vector3Max(c->mx, Vector3Add(c->mx, m)), g);
-        GatherCtx gc = { p, s, i, MARGIN + Vector3Length(b->v) * dt, dt };
-        bvh_query(p, mn, mx, gather_visit, &gc);
-        if (p->terrain && (p->terrain_layer & c->mask)) terrain_triangles(p->terrain, mn, mx, gather_tri, &gc);
-    }
+    if (!gather_all(p, s, dt)) return;
     p->last_contacts = s->count;
 
     prepare(p, s, dt);
@@ -482,8 +581,26 @@ int Physics_Step(PhysicsWorld *p, float frame_dt, float step, int max_steps) {
 }
 
 void Physics_SetGravity(PhysicsWorld *p, Vector3 g) { p->gravity = g; }
+Vector3 Physics_Gravity(const PhysicsWorld *p) { return p->gravity; }
 
 void Physics_WakeBody(PhysicsWorld *p, Entity e) {
     CRigidBody *rb = World_GetRaw(p->world, e, p->body_id);
     if (rb) { rb->sleeping = false; rb->sleep_time = 0; }
+}
+
+int Physics_Touches(const PhysicsWorld *p, PhysicsTouch *out, int max) {
+    const Solver *s = p->solver;
+    int n = 0;
+    for (int i = 0; s && i < s->count; i++) {
+        const Contact *c = &s->c[i];
+        if (c->depth < -0.01f || c->a < 0 || c->a >= p->body_count) continue;   // only near, not touching
+        PhysicsTouch t = { p->bodies[c->a].e, c->other, c->other == ENTITY_NULL };
+        bool seen = false;
+        for (int k = 0; k < n && k < max && !seen; k++)
+            seen = (out[k].a == t.a && out[k].b == t.b) || (out[k].a == t.b && out[k].b == t.a);
+        if (seen) continue;
+        if (n < max) out[n] = t;
+        n++;
+    }
+    return n;
 }

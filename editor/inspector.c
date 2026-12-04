@@ -91,8 +91,13 @@ static bool field_editor(Column *c, const FieldInfo *f, void *p, const char *lab
     }
     case FIELD_I32: changed = Ed_DragInt(value, (int *)p, (int)f->min, (int)f->max); break;
     case FIELD_U32: {
-        int v = (int)*(uint32_t *)p;
-        if (Ed_DragInt(value, &v, f->min < f->max ? (int)f->min : 0, f->min < f->max ? (int)f->max : 0x7fffffff)) { *(uint32_t *)p = (uint32_t)(v < 0 ? 0 : v); changed = true; }
+        // Through a float, written only when dragged: 0xFFFFFFFF (all layers) does not fit an int
+        uint32_t *u = p;
+        float v = (float)*u;
+        if (Ed_DragFloat(value, &v, 0.1f, f->min < f->max ? f->min : 0, f->min < f->max ? f->max : 4294967295.0f, "%.0f")) {
+            double d = fmin(fmax(round(v), 0.0), 4294967295.0);
+            if ((uint32_t)d != *u) { *u = (uint32_t)d; changed = true; }
+        }
         break;
     }
     case FIELD_F32: {
@@ -226,6 +231,14 @@ static void clip_buttons(Column *c, Entity e, CAnimator *a) {
     }
 }
 
+// Under a Prefab: Apply (this instance becomes the prefab, others follow) and Revert
+static bool prefab_buttons(Column *c, Entity e) {
+    Rectangle row = Col_Row(c, ROW_H);
+    if (GuiButton(Col_Split(row, 2, 0, 6), "Apply to prefab")) { PrefabEdit_Apply(e); return true; }
+    if (GuiButton(Col_Split(row, 2, 1, 6), "Revert")) { PrefabEdit_Revert(e); return true; }
+    return false;
+}
+
 static void add_component_list(Column *c, Entity e) {
     Rectangle row = Col_Row(c, ROW_H);
     if (GuiButton(row, add_open ? "Add component  ^" : "Add component  v")) add_open = !add_open;
@@ -283,6 +296,7 @@ void Inspector_Panel(Rectangle area, void *user) {
         if (fits) memcpy(before, data, t->size);
         struct_fields(&c, t, data, 0);
         if (id == ed.ids.animator) clip_buttons(&c, e, data);
+        if (id == World_FindComponent(ed.world, "Prefab") && prefab_buttons(&c, e)) break;   // e may be gone
         if (fits) History_Values(e, id, before, data, t->size);
     }
     Col_Gap(&c, 10);

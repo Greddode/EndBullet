@@ -1,0 +1,257 @@
+// Window, input and time (raylib rcore) on sokol_app. Input arrives as events between frames;
+// the "pressed" and "released" flags last for the one frame after them.
+#include "rl_internal.h"
+#include "rlcompat.h"
+#include "sokol_app.h"
+#include "sokol_time.h"
+#include <stdio.h>
+#include <string.h>
+
+#define KEY_SLOTS    512
+#define MOUSE_SLOTS  3
+#define CHAR_QUEUE   32
+
+static struct {
+    char title[256];
+    int width, height, min_width, min_height;
+    unsigned flags;
+    int exit_key;
+    bool opened, timer_ready;
+    RLC_RunDesc run;
+    uint64_t start, last;
+    float frame_time;
+    int fps, fps_frames;
+    double fps_since;
+    unsigned char key_down[KEY_SLOTS], key_pressed[KEY_SLOTS], key_released[KEY_SLOTS], key_repeat[KEY_SLOTS];
+    int chars[CHAR_QUEUE], char_count;
+    bool mouse_down[MOUSE_SLOTS], mouse_pressed[MOUSE_SLOTS], mouse_released[MOUSE_SLOTS];
+    Vector2 mouse, mouse_delta;
+    float wheel;
+} core = { .exit_key = KEY_ESCAPE };
+
+static void timer_setup(void) {
+    if (core.timer_ready) return;
+    stm_setup();
+    core.start = core.last = stm_now();
+    core.timer_ready = true;
+}
+
+// --- Window ---
+
+void SetConfigFlags(unsigned int flags) { core.flags |= flags; }
+
+void InitWindow(int width, int height, const char *title) {
+    core.width = width > 0 ? width : 1280;
+    core.height = height > 0 ? height : 720;
+    snprintf(core.title, sizeof core.title, "%s", title ? title : "");
+    timer_setup();
+}
+
+void CloseWindow(void) { if (core.opened) sapp_quit(); }
+bool WindowShouldClose(void) { return false; }     // RLC_Run's close_requested handles closing
+bool IsWindowReady(void) { return core.opened; }
+void SetExitKey(int key) { core.exit_key = key; }
+void SetTargetFPS(int fps) { (void)fps; }          // frames follow the display's refresh (vsync)
+
+void SetWindowTitle(const char *title) {
+    snprintf(core.title, sizeof core.title, "%s", title ? title : "");
+    if (core.opened) sapp_set_window_title(core.title);
+}
+
+void SetWindowMinSize(int width, int height) {
+    core.min_width = width;
+    core.min_height = height;
+    if (core.opened) rlc_platform_min_size(width, height);
+}
+
+int GetScreenWidth(void)  { return core.opened ? sapp_width() : core.width; }
+int GetScreenHeight(void) { return core.opened ? sapp_height() : core.height; }
+int GetRenderWidth(void)  { return GetScreenWidth(); }
+int GetRenderHeight(void) { return GetScreenHeight(); }
+
+Vector2 GetWindowScaleDPI(void) {
+    float s = core.opened ? sapp_dpi_scale() : 1.0f;
+    return (Vector2){ s, s };
+}
+
+void SetClipboardText(const char *text) { if (core.opened) sapp_set_clipboard_string(text ? text : ""); }
+const char *GetClipboardText(void) { return core.opened ? sapp_get_clipboard_string() : ""; }
+
+// --- Cursor ---
+
+void ShowCursor(void) { sapp_show_mouse(true); }
+void HideCursor(void) { sapp_show_mouse(false); }
+bool IsCursorHidden(void) { return core.opened && (sapp_mouse_locked() || !sapp_mouse_shown()); }
+void EnableCursor(void) { sapp_lock_mouse(false); sapp_show_mouse(true); }
+void DisableCursor(void) { sapp_lock_mouse(true); }
+
+// raylib's MOUSE_CURSOR_* match sapp_mouse_cursor value for value
+void SetMouseCursor(int cursor) {
+    if (core.opened && cursor >= 0 && cursor < _SAPP_MOUSECURSOR_NUM) sapp_set_mouse_cursor((sapp_mouse_cursor)cursor);
+}
+
+void SetMousePosition(int x, int y) {
+    core.mouse = (Vector2){ (float)x, (float)y };
+    if (core.opened) rlc_platform_warp_mouse(x, y);
+}
+
+// --- Time ---
+
+float  GetFrameTime(void) { return core.frame_time; }
+double GetTime(void) { timer_setup(); return stm_sec(stm_since(core.start)); }
+int    GetFPS(void) { return core.fps; }
+
+// --- Keyboard ---
+
+static bool key_ok(int key) { return key > 0 && key < KEY_SLOTS; }
+bool IsKeyDown(int key)          { return key_ok(key) && core.key_down[key]; }
+bool IsKeyUp(int key)            { return !IsKeyDown(key); }
+bool IsKeyPressed(int key)       { return key_ok(key) && core.key_pressed[key]; }
+bool IsKeyPressedRepeat(int key) { return key_ok(key) && core.key_repeat[key]; }
+bool IsKeyReleased(int key)      { return key_ok(key) && core.key_released[key]; }
+
+int GetCharPressed(void) {
+    if (core.char_count == 0) return 0;
+    int c = core.chars[0];
+    memmove(core.chars, core.chars + 1, (size_t)--core.char_count * sizeof core.chars[0]);
+    return c;
+}
+
+// --- Mouse ---
+
+static bool button_ok(int b) { return b >= 0 && b < MOUSE_SLOTS; }
+bool IsMouseButtonDown(int b)     { return button_ok(b) && core.mouse_down[b]; }
+bool IsMouseButtonUp(int b)       { return !IsMouseButtonDown(b); }
+bool IsMouseButtonPressed(int b)  { return button_ok(b) && core.mouse_pressed[b]; }
+bool IsMouseButtonReleased(int b) { return button_ok(b) && core.mouse_released[b]; }
+Vector2 GetMousePosition(void) { return core.mouse; }
+Vector2 GetMouseDelta(void) { return core.mouse_delta; }
+int   GetMouseX(void) { return (int)core.mouse.x; }
+int   GetMouseY(void) { return (int)core.mouse.y; }
+float GetMouseWheelMove(void) { return core.wheel; }
+
+void rlc_sokol_log(const char *tag, uint32_t level, uint32_t item, const char *message,
+                   uint32_t line, const char *file, void *user) {
+    (void)user;
+    int type = level <= 1 ? LOG_ERROR : level == 2 ? LOG_WARNING : LOG_INFO;
+    if (message) TraceLog(type, "%s: %s", tag ? tag : "sokol", message);
+    else TraceLog(type, "%s: error %u (%s:%u)", tag ? tag : "sokol", item, file ? file : "?", line);
+}
+
+// --- The loop ---
+
+static void release_all(void) {
+    for (int k = 0; k < KEY_SLOTS; k++) if (core.key_down[k]) { core.key_down[k] = 0; core.key_released[k] = 1; }
+    for (int b = 0; b < MOUSE_SLOTS; b++) if (core.mouse_down[b]) { core.mouse_down[b] = false; core.mouse_released[b] = true; }
+}
+
+static void on_event(const sapp_event *e) {
+    switch (e->type) {
+    case SAPP_EVENTTYPE_KEY_DOWN:
+        if (!key_ok((int)e->key_code)) break;
+        if (e->key_repeat) core.key_repeat[e->key_code] = 1;
+        else if (!core.key_down[e->key_code]) core.key_pressed[e->key_code] = 1;
+        core.key_down[e->key_code] = 1;
+        break;
+    case SAPP_EVENTTYPE_KEY_UP:
+        if (!key_ok((int)e->key_code)) break;
+        core.key_down[e->key_code] = 0;
+        core.key_released[e->key_code] = 1;
+        break;
+    case SAPP_EVENTTYPE_CHAR:
+        if (e->char_code >= 32 && e->char_code != 127 && core.char_count < CHAR_QUEUE)
+            core.chars[core.char_count++] = (int)e->char_code;
+        break;
+    case SAPP_EVENTTYPE_MOUSE_DOWN:
+        if (!button_ok((int)e->mouse_button)) break;
+        core.mouse_down[e->mouse_button] = true;
+        core.mouse_pressed[e->mouse_button] = true;
+        break;
+    case SAPP_EVENTTYPE_MOUSE_UP:
+        if (!button_ok((int)e->mouse_button)) break;
+        core.mouse_down[e->mouse_button] = false;
+        core.mouse_released[e->mouse_button] = true;
+        break;
+    case SAPP_EVENTTYPE_MOUSE_MOVE:
+        core.mouse_delta.x += e->mouse_dx;
+        core.mouse_delta.y += e->mouse_dy;
+        if (!sapp_mouse_locked()) core.mouse = (Vector2){ e->mouse_x, e->mouse_y };
+        break;
+    case SAPP_EVENTTYPE_MOUSE_SCROLL:
+        core.wheel += (e->scroll_y != 0) ? e->scroll_y : e->scroll_x;
+        break;
+    case SAPP_EVENTTYPE_UNFOCUSED:
+        release_all();          // no keys stay held while another window has them
+        break;
+    case SAPP_EVENTTYPE_QUIT_REQUESTED:
+        if (core.run.close_requested && !core.run.close_requested(core.run.user)) sapp_cancel_quit();
+        break;
+    default:
+        break;
+    }
+}
+
+static void clear_frame_input(void) {
+    memset(core.key_pressed, 0, sizeof core.key_pressed);
+    memset(core.key_released, 0, sizeof core.key_released);
+    memset(core.key_repeat, 0, sizeof core.key_repeat);
+    memset(core.mouse_pressed, 0, sizeof core.mouse_pressed);
+    memset(core.mouse_released, 0, sizeof core.mouse_released);
+    core.mouse_delta = (Vector2){ 0 };
+    core.wheel = 0;
+    core.char_count = 0;
+}
+
+static void on_init(void) {
+    core.opened = true;
+    rlc_gfx_init();
+    if (core.min_width > 0) rlc_platform_min_size(core.min_width, core.min_height);
+    core.last = stm_now();
+    core.fps_since = GetTime();
+    if (core.run.init) core.run.init(core.run.user);
+}
+
+static void on_frame(void) {
+    core.frame_time = (float)stm_sec(stm_laptime(&core.last));
+    core.fps_frames++;
+    double now = GetTime();
+    if (now - core.fps_since >= 0.5) {
+        core.fps = (int)(core.fps_frames / (now - core.fps_since) + 0.5);
+        core.fps_frames = 0;
+        core.fps_since = now;
+    }
+    rlc_gamepad_update();
+    if (core.exit_key != KEY_NULL && IsKeyPressed(core.exit_key)) sapp_request_quit();
+    if (core.run.frame) core.run.frame(core.run.user);
+    rlc_gfx_end_frame();
+    clear_frame_input();
+    if (core.run.should_quit && core.run.should_quit(core.run.user)) sapp_quit();
+}
+
+static void on_cleanup(void) {
+    if (core.run.cleanup) core.run.cleanup(core.run.user);
+    rlc_gfx_shutdown();
+    rlc_gamepad_shutdown();
+    core.opened = false;
+}
+
+int RLC_Run(const RLC_RunDesc *desc) {
+    if (!core.width) InitWindow(0, 0, "");
+    core.run = *desc;
+    float scale = rlc_platform_window_scale();
+    sapp_run(&(sapp_desc){
+        .init_cb = on_init,
+        .frame_cb = on_frame,
+        .cleanup_cb = on_cleanup,
+        .event_cb = on_event,
+        .width = (int)(core.width / scale + 0.5f),      // sokol multiplies by the scale again
+        .height = (int)(core.height / scale + 0.5f),
+        .sample_count = (core.flags & FLAG_MSAA_4X_HINT) ? 4 : 1,
+        .high_dpi = true,
+        .window_title = core.title,
+        .enable_clipboard = true,
+        .clipboard_size = 1 << 16,
+        .logger.func = rlc_sokol_log,
+    });
+    return 0;
+}

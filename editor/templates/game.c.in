@@ -1,20 +1,24 @@
-// @NAME@: the game. Starter code from the EndBullet editor: you fly the scene's main
-// camera around (WASD, Q/E, right mouse to look). Make it yours.
+// @NAME@: the game. Starter code from the EndBullet editor: if the main camera has a
+// FollowCamera, you walk its CharacterController around (the engine moves both, see
+// engine/character.h); otherwise you fly the camera (WASD, Q/E, right mouse to look).
+// Make it yours.
 //
 // Hot reload: the editor rebuilds and reloads this code while you play, keeping State.
 // Keep everything in State, and no pointers into this code there (see engine/game_api.h).
 #include "engine/game_api.h"
 #include "engine/scene.h"
 #include "engine/scene_render.h"
+#include "engine/character.h"
 #include "engine/terrain.h"
 #include <raylib.h>
 #include <raymath.h>
 #include <math.h>
 
 typedef struct {
-    ModelCache *models;          // the scene's models (an engine object: fine across reloads)
+    ModelCache *models;          // the host's models (host->models): fine across reloads
     Entity      camera;          // the camera the player moves
     float       yaw, pitch;      // where it looks, radians
+    bool        own_models;      // made here (an old host without host->models)
 } State;
 
 static Quaternion look(const State *s) {
@@ -24,7 +28,8 @@ static Quaternion look(const State *s) {
 
 static void start(void *state, GameHost *host) {
     State *s = state;
-    s->models = ModelCache_Create(host->project->root, true);
+    s->models = host->models ? host->models : ModelCache_Create(host->project->root, true);
+    s->own_models = !host->models;
     Scene_UpdateTransforms(host->world);
     s->camera = Scene_MainCamera(host->world, NULL);
     if (!s->camera) {                                   // a scene with no camera: make one
@@ -46,7 +51,11 @@ static void update(void *state, GameHost *host, float dt) {
     State *s = state;
     if (!host->in_editor && IsKeyPressed(KEY_ESCAPE)) { host->quit(); return; }
     CTransform *t = World_GetRaw(host->world, s->camera, World_FindComponent(host->world, "Transform"));
-    if (!t) return;
+    if (!t || World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera"))) {
+        Scene_Animate(host->world, dt);                 // a FollowCamera moves it (character.h)
+        Scene_UpdateTransforms(host->world);
+        return;
+    }
     if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         Vector2 md = GetMouseDelta();
         s->yaw -= md.x * 0.003f;
@@ -82,14 +91,27 @@ static void draw(void *state, GameHost *host) {
     if (host->terrain) Terrain_Draw(host->terrain, cam.position);
     else DrawGrid(40, 1.0f);
     Scene_Draw(host->world, s->models);
+    // Characters without a Model: a capsule, so you can see them
+    ComponentId cc = World_FindComponent(host->world, "CharacterController");
+    ComponentId mid = World_FindComponent(host->world, "Model");
+    for (Query q = World_Query(host->world, &cc, 1); Query_Next(&q);) {
+        if (World_Has(host->world, q.entity, mid)) continue;
+        const CCharacter *c = q.data[0];
+        Vector3 feet = Scene_WorldPosition(host->world, q.entity);
+        DrawCapsule(Vector3Add(feet, (Vector3){ 0, c->radius, 0 }), Vector3Add(feet, (Vector3){ 0, c->height - c->radius, 0 }),
+                    c->radius, 12, 6, (Color){ 230, 140, 60, 255 });
+    }
     EndMode3D();
-    DrawText("WASD: move   Q/E: down/up   right mouse: look   Shift: faster", 12, 12, 20, RAYWHITE);
+    if (World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera")))
+        DrawText("WASD: walk   Shift: run   Space: jump   right mouse: look", 12, 12, 20, RAYWHITE);
+    else
+        DrawText("WASD: move   Q/E: down/up   right mouse: look   Shift: faster", 12, 12, 20, RAYWHITE);
 }
 
 static void stop(void *state, GameHost *host) {
     (void)host;
     State *s = state;
-    ModelCache_Destroy(s->models);
+    if (s->own_models) ModelCache_Destroy(s->models);
 }
 
 static const GameAPI api = {

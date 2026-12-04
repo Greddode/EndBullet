@@ -1,7 +1,7 @@
 // The Files panel: the project folder as a tree, with assets marked by type.
 //
 //   click: select   double-click: open a folder, place a model, open a script or text file
-//   drag a model: into the viewport (placed where it lands) or onto an Inspector asset field
+//   drag a model or prefab: into the viewport (placed where it lands) or onto an Inspector asset field
 //   F2 / Rename, Del / Delete, New folder: an asset moves with its .meta, so its GUID and
 //   every reference to it survive. Meta files, the import cache, build folders and names
 //   starting with '.' are not shown.
@@ -68,12 +68,14 @@ static Kind kind_of(const char *rel, bool folder) {
     if (IsFileExtension(rel, ".lua")) return (Kind){ "LUA", (Color){ 190, 140, 240, 255 } };
     if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };
     if (IsFileExtension(rel, ".scene")) return (Kind){ "SCN", (Color){ 240, 130, 130, 255 } };
+    if (IsFileExtension(rel, ".prefab")) return (Kind){ "PFB", (Color){ 100, 200, 220, 255 } };
     if (IsFileExtension(rel, ".terrain")) return (Kind){ "TER", (Color){ 140, 190, 100, 255 } };
     (void)ext;
     return (Kind){ "", (Color){ 0 } };
 }
 
 static bool is_model(const char *rel) { return IsFileExtension(rel, ".glb;.gltf;.obj;.fbx;.iqm;.vox;.m3d"); }
+static bool placeable(const char *rel) { return is_model(rel) || IsFileExtension(rel, ".prefab"); }
 
 // ---------- Scanning ----------
 
@@ -254,7 +256,8 @@ static void do_new_folder(void) {
 
 static void place_model(const char *rel, Vector3 at) {
     if (!ed.world) return;
-    SceneEdit_Create(GetFileNameWithoutExt(rel), ENTITY_NULL, at, rel);   // stored as its GUID
+    if (IsFileExtension(rel, ".prefab")) PrefabEdit_Place(rel, at);
+    else SceneEdit_Create(GetFileNameWithoutExt(rel), ENTITY_NULL, at, rel);   // stored as its GUID
 }
 
 // ---------- Drag and drop ----------
@@ -284,7 +287,7 @@ void FilePanel_EndFrame(void) {
             Rectangle view;
             snprintf(payload, sizeof payload, "%s", drag);
             payload_frames = 2;                          // the Inspector looks during the next frame
-            if (is_model(drag) && Viewport_ScreenRect(&view) && CheckCollisionPointRec(GetMousePosition(), view)) {
+            if (placeable(drag) && Viewport_ScreenRect(&view) && CheckCollisionPointRec(GetMousePosition(), view)) {
                 Ray r = Viewport_MouseRay();               // dropped into the view: where it lands
                 Vector3 at = Viewport_PlacePoint();
                 if (ed.terrain && Terrain_Raycast(ed.terrain, r, 4000.0f, &at)) { /* on the ground */ }
@@ -375,7 +378,7 @@ void FilePanel_Panel(Rectangle area, void *user) {
             renaming = false;
             if (!it->folder) { snprintf(pressed, sizeof pressed, "%s", it->rel); press_at = m; }
             if (it->folder && (twice || m.x < x + 14)) { set_open(it->rel, !is_open(it->rel)); next_scan = 0; }
-            else if (twice && is_model(it->rel)) place_model(it->rel, Viewport_PlacePoint());
+            else if (twice && placeable(it->rel)) place_model(it->rel, Viewport_PlacePoint());
             else if (twice) open_external(it->rel);
         }
     }

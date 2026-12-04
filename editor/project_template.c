@@ -81,7 +81,8 @@ bool ProjectTemplate_Write(Project *p) {
            && write_one(p, "game_CMakeLists.txt.in", "game/CMakeLists.txt", slug)
            && write_one(p, "game.c.in", "game/game.c", slug)
            && write_one(p, "main.c.in", "game/main.c", slug)
-           && write_one(p, "gitignore.in", ".gitignore", slug);
+           && write_one(p, "gitignore.in", ".gitignore", slug)
+           && write_one(p, "spin.lua.in", "assets/scripts/spin.lua", slug);
     if (!ok) return false;
     char v[PROJECT_PATH_MAX];
     snprintf(v, sizeof v, "build/game/%s_game", slug);

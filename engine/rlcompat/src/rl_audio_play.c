@@ -1,0 +1,315 @@
+// Sound and music playback (raylib's audio device, Sound and Music) on sokol_audio, mixed in
+// sokol_audio's thread with pitch by linear resampling. A sound is decoded whole at load into
+// float stereo samples. Music (WAV, OGG, MP3, FLAC) streams: UpdateMusicStream decodes ahead
+// into a ring of a few seconds that the mixer reads from; other formats load whole.
+#include "rl_audio_stream.h"
+#include "sokol_audio.h"
+#include <math.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { float *samples; unsigned frames, rate; int refs; } Data;   // stereo frames
+
+struct rAudioBuffer {
+    Data *data;
+    double pos;                        // in frames of the data
+    float volume, pitch, pan;
+    bool playing, paused, looping;
+    struct rAudioBuffer *next;
+    RlcStream stream;                  // streamed music: data is a ring of RING frames
+    unsigned char *bytes;              // the file, when loaded here
+    unsigned long long written;        // frames decoded into the ring so far (pos counts the same way)
+    bool ended;                        // the decoder reached the end (and is not looping)
+};
+
+#define RING 65536
+
+static struct { bool ready; float master; struct rAudioBuffer *voices; atomic_flag lock; } A = { .master = 1.0f, .lock = ATOMIC_FLAG_INIT };
+
+static void lock(void)   { while (atomic_flag_test_and_set_explicit(&A.lock, memory_order_acquire)) {} }
+static void unlock(void) { atomic_flag_clear_explicit(&A.lock, memory_order_release); }
+
+static void mix(float *out, int frames, int channels) {
+    memset(out, 0, sizeof(float) * (size_t)frames * (size_t)channels);
+    lock();
+    int dev = saudio_sample_rate();
+    for (struct rAudioBuffer *v = A.voices; v; v = v->next) {
+        if (!v->playing || v->paused || !v->data->frames) continue;
+        Data *d = v->data;
+        double step = (double)d->rate / (dev > 0 ? dev : 44100) * v->pitch;
+        bool ring = v->stream.type != 0;
+        float gl = v->volume * A.master * (v->pan > 0 ? 1.0f - v->pan : 1.0f);
+        float gr = v->volume * A.master * (v->pan < 0 ? 1.0f + v->pan : 1.0f);
+        for (int f = 0; f < frames; f++) {
+            unsigned i, j;
+            if (ring) {
+                if (v->pos + 1 >= (double)v->written) { if (v->ended) v->playing = false; break; }   // or not decoded yet
+                i = (unsigned)((unsigned long long)v->pos % RING);
+                j = (i + 1) % RING;
+            } else {
+                if (v->pos >= d->frames) {
+                    if (!v->looping) { v->playing = false; v->pos = 0; break; }
+                    v->pos -= d->frames;
+                }
+                i = (unsigned)v->pos;
+                j = i + 1 < d->frames ? i + 1 : (v->looping ? 0 : i);
+            }
+            float t = (float)(v->pos - i);
+            float l = d->samples[i * 2] + (d->samples[j * 2] - d->samples[i * 2]) * t;
+            float r = d->samples[i * 2 + 1] + (d->samples[j * 2 + 1] - d->samples[i * 2 + 1]) * t;
+            if (channels == 1) out[f] += (l * gl + r * gr) * 0.5f;
+            else { out[f * channels] += l * gl; out[f * channels + 1] += r * gr; }
+            v->pos += step;
+        }
+    }
+    unlock();
+}
+
+void InitAudioDevice(void) {
+    if (A.ready) return;
+    saudio_setup(&(saudio_desc){ .sample_rate = 44100, .num_channels = 2, .stream_cb = mix,
+                                 .logger.func = rlc_sokol_log });
+    A.ready = saudio_isvalid();
+    if (A.ready) TRACELOG(LOG_INFO, "AUDIO: Device initialized successfully (%d Hz)", saudio_sample_rate());
+    else TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize the audio device");
+}
+
+void CloseAudioDevice(void) { if (A.ready) saudio_shutdown(); A.ready = false; }
+bool IsAudioDeviceReady(void) { return A.ready; }
+void SetMasterVolume(float volume) { A.master = volume; }
+float GetMasterVolume(void) { return A.master; }
+
+// --- Voices ---
+
+static float sample(const unsigned char *p, unsigned size) {
+    if (size == 8) return (*p - 128) / 128.0f;
+    if (size == 16) { short s; memcpy(&s, p, 2); return s / 32768.0f; }
+    float f; memcpy(&f, p, 4); return f;
+}
+
+static Data *data_from_wave(Wave w) {
+    if (!w.data || !w.frameCount || !w.channels || (w.sampleSize != 8 && w.sampleSize != 16 && w.sampleSize != 32)) return NULL;
+    Data *d = calloc(1, sizeof *d);
+    if (!d || !(d->samples = malloc(sizeof(float) * 2 * w.frameCount))) { free(d); return NULL; }
+    unsigned bytes = w.sampleSize / 8;
+    for (unsigned f = 0; f < w.frameCount; f++) {
+        const unsigned char *p = (const unsigned char *)w.data + (size_t)f * w.channels * bytes;
+        d->samples[f * 2] = sample(p, w.sampleSize);
+        d->samples[f * 2 + 1] = w.channels > 1 ? sample(p + bytes, w.sampleSize) : d->samples[f * 2];
+    }
+    d->frames = w.frameCount;
+    d->rate = w.sampleRate ? w.sampleRate : 44100;
+    d->refs = 1;
+    return d;
+}
+
+static AudioStream new_voice(Data *d, bool looping) {
+    AudioStream s = { 0 };
+    struct rAudioBuffer *v = d ? calloc(1, sizeof *v) : NULL;
+    if (!v) return s;
+    *v = (struct rAudioBuffer){ .data = d, .volume = 1.0f, .pitch = 1.0f, .looping = looping };
+    lock();
+    v->next = A.voices;
+    A.voices = v;
+    unlock();
+    s.buffer = v;
+    s.sampleRate = d->rate;
+    s.sampleSize = 32;
+    s.channels = 2;
+    return s;
+}
+
+static void free_voice(rAudioBuffer *v) {
+    if (!v) return;
+    lock();
+    for (struct rAudioBuffer **p = &A.voices; *p; p = &(*p)->next) if (*p == v) { *p = v->next; break; }
+    unlock();
+    if (--v->data->refs == 0) { free(v->data->samples); free(v->data); }
+    rlc_stream_close(&v->stream);
+    UnloadFileData(v->bytes);
+    free(v);
+}
+
+static void play(rAudioBuffer *v)  { if (v) { lock(); v->pos = 0; v->playing = true; v->paused = false; unlock(); } }
+static void stop(rAudioBuffer *v)  { if (v) { lock(); v->playing = false; v->pos = 0; unlock(); } }
+static void pause_(rAudioBuffer *v, bool p) { if (v) v->paused = p; }
+
+// --- Sound ---
+
+Sound LoadSoundFromWave(Wave wave) {
+    Data *d = data_from_wave(wave);
+    Sound s = { .stream = new_voice(d, false), .frameCount = d ? d->frames : 0 };
+    if (!s.stream.buffer && d) { free(d->samples); free(d); }
+    return s;
+}
+
+Sound LoadSound(const char *fileName) {
+    Wave w = LoadWave(fileName);
+    Sound s = LoadSoundFromWave(w);
+    UnloadWave(w);
+    return s;
+}
+
+Sound LoadSoundAlias(Sound source) {
+    Sound s = { 0 };
+    if (!source.stream.buffer) return s;
+    source.stream.buffer->data->refs++;
+    s.stream = new_voice(source.stream.buffer->data, false);
+    if (!s.stream.buffer) source.stream.buffer->data->refs--;
+    s.frameCount = source.frameCount;
+    return s;
+}
+
+bool IsSoundValid(Sound sound) { return sound.stream.buffer != NULL; }
+void UnloadSound(Sound sound) { free_voice(sound.stream.buffer); }
+void UnloadSoundAlias(Sound alias) { free_voice(alias.stream.buffer); }
+
+void UpdateSound(Sound sound, const void *data, int frameCount) {        // 32-bit float stereo
+    rAudioBuffer *v = sound.stream.buffer;
+    if (!v || !data || frameCount <= 0) return;
+    lock();
+    memcpy(v->data->samples, data, sizeof(float) * 2 * (size_t)((unsigned)frameCount < v->data->frames ? (unsigned)frameCount : v->data->frames));
+    unlock();
+}
+
+void PlaySound(Sound sound) { play(sound.stream.buffer); }
+void StopSound(Sound sound) { stop(sound.stream.buffer); }
+void PauseSound(Sound sound) { pause_(sound.stream.buffer, true); }
+void ResumeSound(Sound sound) { pause_(sound.stream.buffer, false); }
+bool IsSoundPlaying(Sound sound) { return sound.stream.buffer && sound.stream.buffer->playing && !sound.stream.buffer->paused; }
+void SetSoundVolume(Sound sound, float volume) { if (sound.stream.buffer) sound.stream.buffer->volume = volume; }
+void SetSoundPitch(Sound sound, float pitch) { if (sound.stream.buffer && pitch > 0) sound.stream.buffer->pitch = pitch; }
+void SetSoundPan(Sound sound, float pan) { if (sound.stream.buffer) sound.stream.buffer->pan = pan < -1 ? -1 : pan > 1 ? 1 : pan; }
+
+// --- Music ---
+
+// Decodes ahead until the ring is nearly full; at the end, starts over when looping
+static void fill(rAudioBuffer *v) {
+    while (!v->ended) {
+        lock();
+        unsigned long long read = (unsigned long long)v->pos;
+        unlock();
+        unsigned long long used = v->written > read ? v->written - read : 0;
+        if (used + 2048 >= RING) return;
+        unsigned at = (unsigned)(v->written % RING), n = (unsigned)(RING - 2048 - used);
+        if (n > RING - at) n = RING - at;
+        if (n > 8192) n = 8192;
+        unsigned got = rlc_stream_read(&v->stream, v->data->samples + (size_t)at * 2, n);
+        if (got == 0) {
+            if (!v->looping || v->stream.frames == 0) { v->ended = true; return; }
+            rlc_stream_seek(&v->stream, 0);
+            if (rlc_stream_read(&v->stream, v->data->samples + (size_t)at * 2, 1) == 0) { v->ended = true; return; }
+            got = 1;
+        }
+        lock();
+        v->written += got;
+        unlock();
+    }
+}
+
+// Puts the music at a frame of the file, and decodes ahead from there
+static void start_at(rAudioBuffer *v, unsigned long long frame) {
+    lock();
+    v->pos = (double)frame;
+    v->written = frame;
+    v->ended = false;
+    unlock();
+    rlc_stream_seek(&v->stream, frame);
+    fill(v);
+}
+
+static Music music_whole(Wave w) {
+    Data *d = data_from_wave(w);
+    UnloadWave(w);
+    Music m = { .stream = new_voice(d, true), .frameCount = d ? d->frames : 0, .looping = true };
+    if (!m.stream.buffer && d) { free(d->samples); free(d); }
+    return m;
+}
+
+static Music music_open(const char *type, const unsigned char *data, int size, unsigned char *owned) {
+    RlcStream st;
+    if (!rlc_stream_open(&st, type, data, size)) {         // QOA and others: decoded whole
+        Music m = music_whole(LoadWaveFromMemory(type, data, size));
+        UnloadFileData(owned);
+        return m;
+    }
+    Data *d = calloc(1, sizeof *d);
+    if (d && !(d->samples = calloc(RING * 2, sizeof(float)))) { free(d); d = NULL; }
+    if (!d) { rlc_stream_close(&st); UnloadFileData(owned); return (Music){ 0 }; }
+    d->frames = RING;
+    d->rate = st.rate;
+    d->refs = 1;
+    Music m = { .stream = new_voice(d, true), .frameCount = (unsigned)st.frames, .looping = true };
+    if (!m.stream.buffer) { free(d->samples); free(d); rlc_stream_close(&st); UnloadFileData(owned); return m; }
+    m.stream.buffer->stream = st;
+    m.stream.buffer->bytes = owned;
+    return m;
+}
+
+Music LoadMusicStream(const char *fileName) {
+    int size = 0;
+    unsigned char *data = LoadFileData(fileName, &size);
+    if (!data) return (Music){ 0 };
+    return music_open(GetFileExtension(fileName), data, size, data);
+}
+
+// As in raylib, the data must stay until UnloadMusicStream
+Music LoadMusicStreamFromMemory(const char *fileType, const unsigned char *data, int dataSize) {
+    return music_open(fileType, data, dataSize, NULL);
+}
+
+static bool streamed(rAudioBuffer *v) { return v && v->stream.type; }
+
+bool IsMusicValid(Music music) { return music.stream.buffer != NULL; }
+void UnloadMusicStream(Music music) { free_voice(music.stream.buffer); }
+bool IsMusicStreamPlaying(Music music) { return music.stream.buffer && music.stream.buffer->playing && !music.stream.buffer->paused; }
+void StopMusicStream(Music music) { stop(music.stream.buffer); }
+void PauseMusicStream(Music music) { pause_(music.stream.buffer, true); }
+void ResumeMusicStream(Music music) { pause_(music.stream.buffer, false); }
+void SetMusicVolume(Music music, float volume) { if (music.stream.buffer) music.stream.buffer->volume = volume; }
+void SetMusicPitch(Music music, float pitch) { if (music.stream.buffer && pitch > 0) music.stream.buffer->pitch = pitch; }
+void SetMusicPan(Music music, float pan) { if (music.stream.buffer) music.stream.buffer->pan = pan < -1 ? -1 : pan > 1 ? 1 : pan; }
+
+void PlayMusicStream(Music music) {
+    rAudioBuffer *v = music.stream.buffer;
+    if (!v) return;
+    v->looping = music.looping;
+    if (!streamed(v)) { play(v); return; }
+    start_at(v, 0);
+    v->playing = true;
+    v->paused = false;
+}
+
+void UpdateMusicStream(Music music) {
+    rAudioBuffer *v = music.stream.buffer;
+    if (!v) return;
+    v->looping = music.looping;
+    if (streamed(v) && v->playing) fill(v);
+}
+
+void SeekMusicStream(Music music, float position) {
+    rAudioBuffer *v = music.stream.buffer;
+    if (!v) return;
+    double f = (double)position * v->data->rate;
+    unsigned long long length = streamed(v) ? v->stream.frames : v->data->frames;
+    if (f < 0 || f >= (double)length) f = 0;
+    if (streamed(v)) { start_at(v, (unsigned long long)f); return; }
+    lock();
+    v->pos = f;
+    unlock();
+}
+
+float GetMusicTimeLength(Music music) {
+    rAudioBuffer *v = music.stream.buffer;
+    if (!v) return 0.0f;
+    return (float)(streamed(v) ? v->stream.frames : v->data->frames) / (float)v->data->rate;
+}
+
+float GetMusicTimePlayed(Music music) {
+    rAudioBuffer *v = music.stream.buffer;
+    if (!v) return 0.0f;
+    double pos = v->pos;
+    if (streamed(v) && v->stream.frames) pos = fmod(pos, (double)v->stream.frames);
+    return (float)(pos / v->data->rate);
+}

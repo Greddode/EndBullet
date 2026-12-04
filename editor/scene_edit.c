@@ -66,8 +66,8 @@ Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, cons
         CModel *m = World_AddRaw(ed.world, e, ed.ids.model);
         if (m) snprintf(m->path, sizeof m->path, "%s", AssetDB_RefFor(ed.assets, model));   // survives renames
     }
-    History_EndWorld("Create");
     Selection_Set(e);
+    History_EndWorld("Create");
     return e;
 }
 
@@ -80,8 +80,8 @@ Entity SceneEdit_CreateCamera(Vector3 world_pos) {
     Scene_SetWorldPosition(ed.world, e, world_pos);
     CCamera *c = World_AddRaw(ed.world, e, ed.ids.camera);
     if (c) c->main = first;
-    History_EndWorld("Create camera");
     Selection_Set(e);
+    History_EndWorld("Create camera");
     return e;
 }
 
@@ -100,8 +100,8 @@ Entity SceneEdit_CreateTerrain(void) {
     if (!e) return ENTITY_NULL;
     CTerrain *t = World_AddRaw(ed.world, e, ed.ids.terrain);     // "terrain/<scene name>.terrain"
     if (t) snprintf(t->path, sizeof t->path, "terrain/%s.terrain", GetFileNameWithoutExt(scene_rel()));
-    History_EndWorld("Create terrain");
     Selection_Set(e);
+    History_EndWorld("Create terrain");
     Editor_SyncTerrain();
     if (ed.terrain) Viewport_FocusOn(Terrain_Center(ed.terrain));
     return e;
@@ -113,8 +113,8 @@ void SceneEdit_DeleteSelected(void) {
     if (!n) return;
     History_BeginWorld();
     for (int i = 0; i < n; i++) Scene_DestroyTree(ed.world, roots[i]);
-    History_EndWorld(n == 1 ? "Delete" : "Delete several");
     Selection_Clear();
+    History_EndWorld(n == 1 ? "Delete" : "Delete several");
 }
 
 void SceneEdit_DuplicateSelected(void) {

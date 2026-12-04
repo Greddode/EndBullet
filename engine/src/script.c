@@ -3,6 +3,7 @@
 #include "engine/script.h"
 #include "engine/scene.h"
 #include "engine/log.h"
+#include "engine/assets.h"
 #include "script_internal.h"
 #include "lualib.h"
 #include <raylib.h>
@@ -121,9 +122,9 @@ static bool pcall(ScriptVM *vm, int nargs, int nresults) {
 // ---------- Sandbox ----------
 
 static int l_print(lua_State *L) {
+    int n = lua_gettop(L);               // before luaL_buffinit, which pushes a placeholder
     luaL_Buffer b;
     luaL_buffinit(L, &b);
-    int n = lua_gettop(L);
     for (int i = 1; i <= n; i++) {
         if (i > 1) luaL_addchar(&b, '\t');
         luaL_tolstring(L, i, NULL);
@@ -254,6 +255,10 @@ int    ScriptVM_RunningCount(const ScriptVM *vm) { return vm->run_count; }
 // ---------- Files ----------
 
 static const char *full_path(const ScriptVM *vm, const char *path, char *buf, size_t size) {
+    if (Asset_IsRef(path)) {                      // "guid:..." from the editor: the file's path now
+        const char *p = Assets_Resolve(vm->base, path);
+        if (p) path = p;
+    }
     if (!vm->base[0] || path[0] == '/' || (path[0] && path[1] == ':')) snprintf(buf, size, "%s", path);
     else snprintf(buf, size, "%s/%s", vm->base, path);
     return buf;
@@ -437,6 +442,22 @@ static void call_method(ScriptVM *vm, int idx, const char *name, bool with_dt, f
     lua_insert(L, -2);                   // function, self
     if (with_dt) lua_pushnumber(L, dt);
     if (!pcall(vm, with_dt ? 2 : 1, 0)) vm->run[idx].failed = true;
+}
+
+static int find_instance(ScriptVM *vm, Entity e);
+
+bool ScriptVM_CallMethod(ScriptVM *vm, Entity e, const char *method, Entity arg) {
+    int idx = find_instance(vm, e);
+    if (idx < 0) return false;
+    Instance *in = &vm->run[idx];
+    if (in->failed || in->self_ref == LUA_NOREF) return false;
+    lua_State *L = vm->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, in->self_ref);
+    if (lua_getfield(L, -1, method) != LUA_TFUNCTION) { lua_pop(L, 2); return false; }
+    lua_insert(L, -2);                   // function, self
+    Script_PushEntity(L, arg);
+    if (!pcall(vm, 2, 0)) { vm->run[idx].failed = true; return false; }
+    return true;
 }
 
 static void start_instance(ScriptVM *vm, int idx) {

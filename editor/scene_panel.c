@@ -119,9 +119,9 @@ static bool menu_item(Rectangle *r, const char *label) {
 }
 
 static void draw_menu(Rectangle area) {
-    const char *items[5];
+    const char *items[6];
     int n = 0;
-    if (menu_entity) { items[n++] = "Create child"; items[n++] = "Duplicate (Ctrl+D)"; items[n++] = "Rename (F2)"; items[n++] = "Delete (Del)"; }
+    if (menu_entity) { items[n++] = "Create child"; items[n++] = "Duplicate (Ctrl+D)"; items[n++] = "Rename (F2)"; items[n++] = "Delete (Del)"; items[n++] = "Save as prefab"; }
     else { items[n++] = "Create entity"; items[n++] = "Create camera"; items[n++] = "Create terrain"; }
     Rectangle r = { menu_pos.x, menu_pos.y, 220, (float)(n * ROW_H + 8) };
     if (r.x + r.width > area.x + area.width) r.x = area.x + area.width - r.width;
@@ -145,6 +145,7 @@ static void draw_menu(Rectangle area) {
     else if (chosen == 1) SceneEdit_DuplicateSelected();
     else if (chosen == 2) ScenePanel_StartRename(menu_entity);
     else if (chosen == 3) SceneEdit_DeleteSelected();
+    else if (chosen == 4) PrefabEdit_Save(menu_entity);
 }
 
 void ScenePanel_Panel(Rectangle area, void *user) {

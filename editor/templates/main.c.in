@@ -6,6 +6,7 @@
 #include "engine/log.h"
 #include "engine/pack.h"
 #include "engine/scene.h"
+#include "engine/game_runtime.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,7 @@ static void on_init(World *w) {
     if (terrain[0] && !t) Log_Error("Could not load the terrain %s", terrain);
     host = (GameHost){ .api_version = GAME_API_VERSION, .in_editor = false, .project = &project,
                        .terrain = t, .world = w, .width = GetScreenWidth(), .height = GetScreenHeight(), .quit = quit };
+    GameRuntime_Start(&host, NULL);                  // Lua scripts and physics (game_runtime.h)
     state = calloc(1, api->state_size);
     api->start(state, &host);
 }
@@ -39,7 +41,9 @@ static void on_update(World *w, float dt) {
     (void)w;
     host.width = GetScreenWidth();
     host.height = GetScreenHeight();
+    GameRuntime_PreUpdate(&host, dt);
     api->update(state, &host, dt);
+    GameRuntime_PostUpdate(&host, dt);
 }
 
 static void on_draw(World *w) {
@@ -50,6 +54,7 @@ static void on_draw(World *w) {
 static void on_shutdown(World *w) {
     (void)w;
     api->stop(state, &host);
+    GameRuntime_Stop(&host);
     free(state);
     Terrain_Free(host.terrain);
     Terrain_UnloadShared();

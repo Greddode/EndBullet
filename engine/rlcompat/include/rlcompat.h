@@ -1,0 +1,20 @@
+#ifndef RLCOMPAT_H
+#define RLCOMPAT_H
+// The raylib compatibility layer's own API (see ../README.md). raylib's loop belongs to the
+// caller; sokol_app's loop calls back into the program instead, so App_Run hands its loop
+// body over through RLC_Run. InitWindow only records the window's settings.
+#include <stdbool.h>
+
+typedef struct {
+    void (*init)(void *user);             // the window and graphics are ready
+    void (*frame)(void *user);            // one loop pass: update, then BeginDrawing..EndDrawing
+    void (*cleanup)(void *user);          // before the window closes
+    bool (*close_requested)(void *user);  // close button or Alt+F4; false keeps running; NULL closes
+    bool (*should_quit)(void *user);      // asked after each frame; true ends the loop
+    void *user;
+} RLC_RunDesc;
+
+// Opens the window that InitWindow described and runs until it closes. Returns 0.
+int RLC_Run(const RLC_RunDesc *desc);
+
+#endif

@@ -25,13 +25,18 @@
 // Pointers to engine objects (the terrain, entities in the World) are fine: the engine
 // is not reloaded.
 //
+// JOBS. The host has started the job threads (jobs.h): a game may use Jobs_Run,
+// Jobs_ParallelFor and World_QueryParallel, as long as every job it starts has finished
+// (Jobs_Wait) before its function returns, since a reload can follow. Lua runs on the main
+// thread only: do not call scripts from a job.
+//
 // COMPONENT TYPES. A game lists its component types (reflected structs, see reflect.h) in
 // 'types'. The host copies them into the engine (Reflect_Own) and registers them in its
 // World, so the editor can show and add them, scene files keep them, and a rebuild that
 // changes a struct carries existing data over field by field. In start(), find the ids
 // by name: World_FindComponent(host->world, "Health"). Do not register them yourself.
 
-#define GAME_API_VERSION 2
+#define GAME_API_VERSION 4
 
 #if defined(_WIN32)
     #define GAME_EXPORT __declspec(dllexport)
@@ -47,6 +52,10 @@ typedef struct GameHost {
     World    *world;            // fresh for each session
     int       width, height;    // pixels the game draws into this frame
     void    (*quit)(void);      // leave the game: the program ends, or the editor stops Play
+    // Runtime services (game_runtime.h), made by the host; each may be NULL:
+    struct ScriptVM     *scripts;   // runs the world's Script components (script.h)
+    struct PhysicsWorld *physics;   // simulates its Colliders and RigidBodies (physics.h)
+    struct ModelCache   *models;    // models for mesh colliders; a game may draw with it too
 } GameHost;
 
 typedef struct GameAPI {

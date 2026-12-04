@@ -2,6 +2,7 @@
 // Runs without a window.
 #include "test.h"
 #include "engine/physics.h"
+#include "engine/jobs.h"
 #include "engine/scene.h"
 #include "engine/terrain.h"
 #include <raymath.h>
@@ -259,8 +260,49 @@ TEST(mesh_collider) {
     for (int i = 0; i < 180; i++) Physics_Simulate(p, 1.0f / 60);   // the ball lands on it
     CTransform *bt = World_Get(w, ball, CTransform, World_FindComponent(w, "Transform"));
     CHECK_NEAR(bt->position.y, 1.5f, 0.05);
+    // A dynamic body with a Mesh collider falls as its fitted box
+    CCollider rock = mc;
+    rock.half_extents = (Vector3){ 0.5f, 0.5f, 0.5f };
+    Entity r = add(w, ids, (Vector3){ -5, 4, 0 }, rock);
+    make_body(w, ids, r, 1);
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 180; i++) Physics_Simulate(p, 1.0f / 60);
+    CHECK_NEAR(World_Get(w, r, CTransform, World_FindComponent(w, "Transform"))->position.y, 1.5f, 0.05);
     Physics_Destroy(p);
     World_Destroy(w);
+}
+
+// A pile of bodies stepped with worker threads ends exactly where one thread puts it
+static void drop_pile(Vector3 *out, int n) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    add(w, ids, (Vector3){ 0, -0.5f, 0 }, box((Vector3){ 30, 0.5f, 30 }));
+    Entity e[256];
+    for (int i = 0; i < n; i++) {
+        e[i] = add(w, ids, (Vector3){ (float)(i % 8) * 1.1f - 4, 1.0f + (float)(i / 8) * 1.2f, (float)(i % 3) * 0.3f },
+                   i % 2 ? sphere(0.5f) : box((Vector3){ 0.5f, 0.5f, 0.5f }));
+        make_body(w, ids, e[i], 1);
+    }
+    Scene_UpdateTransforms(w);
+    for (int s = 0; s < 240; s++) Physics_Simulate(p, 1.0f / 60);
+    ComponentId tid = World_FindComponent(w, "Transform");
+    for (int i = 0; i < n; i++) out[i] = World_Get(w, e[i], CTransform, tid)->position;
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
+TEST(threads_match_one_thread) {
+    enum { N = 96 };
+    Vector3 one[N], many[N];
+    drop_pile(one, N);
+    Jobs_Init(4);
+    drop_pile(many, N);
+    Jobs_Shutdown();
+    int same = 0;
+    for (int i = 0; i < N; i++) same += memcmp(&one[i], &many[i], sizeof one[i]) == 0;
+    CHECK_EQ_INT(same, N);
+    CHECK(one[0].y < 2.0f);                                   // it did fall
 }
 
 int main(void) {
@@ -272,5 +314,6 @@ int main(void) {
     RUN(tilted_box_settles);
     RUN(character);
     RUN(mesh_collider);
+    RUN(threads_match_one_thread);
     return TEST_RESULT();
 }

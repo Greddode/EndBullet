@@ -102,6 +102,27 @@ static void SendUseTextures(void);
 // Vertex: project the texture along whichever world axis the triangle faces most (its normal
 // is the same at all three corners, so the whole triangle uses one axis). Marching cubes
 // makes arbitrary triangles with no texture coordinates; this gives every one of them some.
+#if defined(RLC_HLSL)
+static const char *VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matModel; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
+    "struct vs_out { float3 fragPos : TEXCOORD0; float2 fragUV : TEXCOORD1; float4 fragColor : COLOR0; float fragLight : TEXCOORD2;\n"
+    "                nointerpolation int fragTile : TEXCOORD3; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    o.fragPos = mul(matModel, float4(i.vertexPosition, 1.0)).xyz;\n"
+    "    float3 p = o.fragPos + 0.5;\n"
+    "    float3 n = abs(i.vertexNormal);\n"
+    "    if (n.y >= n.x && n.y >= n.z) o.fragUV = p.xz;\n"
+    "    else if (n.x >= n.z)         o.fragUV = float2(p.z, -p.y);\n"
+    "    else                         o.fragUV = float2(p.x, -p.y);\n"
+    "    o.fragColor = i.vertexColor;\n"
+    "    o.fragLight = i.vertexTexCoord.y;\n"
+    "    o.fragTile  = (int)floor(i.vertexTexCoord.x + 0.5);\n"
+    "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
+    "    return o;\n"
+    "}\n";
+#else
 static const char *VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
@@ -119,8 +140,33 @@ static const char *VS =
     "    fragTile  = int(floor(vertexTexCoord.x + 0.5));\n"
     "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
     "}\n";
+#endif
 
 // Fragment: one atlas lookup, then the light, then distance fog.
+#if defined(RLC_HLSL)
+static const char *FS =
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float3 camPos; float3 fogColor; float2 fogRange; float4 atlasInfo; int useTextures; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "struct ps_in { float3 fragPos : TEXCOORD0; float2 fragUV : TEXCOORD1; float4 fragColor : COLOR0; float fragLight : TEXCOORD2;\n"
+    "               nointerpolation int fragTile : TEXCOORD3; };\n"
+    "float4 main(ps_in i) : SV_Target0 {\n"
+    "    float2 t  = i.fragUV * atlasInfo.x;\n"
+    "    float2 dx = ddx(t), dy = ddy(t);\n"
+    "    float lod = clamp(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)), 0.0, atlasInfo.w);\n"
+    "    float4 base = i.fragColor;\n"
+    "    if (useTextures != 0 && i.fragTile >= 0) {\n"
+    "        float  inset = 0.5 * exp2(ceil(lod));\n"
+    "        float2 local = clamp(frac(i.fragUV) * atlasInfo.x, float2(inset, inset), float2(atlasInfo.x - inset, atlasInfo.x - inset));\n"
+    "        int    cols  = (int)atlasInfo.y;\n"
+    "        float2 cell  = float2(i.fragTile % cols, i.fragTile / cols);\n"
+    "        float4 tex   = texture0.SampleLevel(texture0_smp, (cell * atlasInfo.x + local) / atlasInfo.z, lod);\n"
+    "        base = float4(tex.rgb * i.fragLight, i.fragColor.a);\n"
+    "    }\n"
+    "    float4 c = base * colDiffuse;\n"
+    "    float f = clamp((distance(i.fragPos, camPos) - fogRange.x) / max(fogRange.y - fogRange.x, 0.001), 0.0, 1.0);\n"
+    "    return float4(lerp(c.rgb, fogColor, f), c.a);\n"
+    "}\n";
+#else
 static const char *FS =
     "#version 330\n"
     "in vec3 fragPos; in vec2 fragUV; in vec4 fragColor; in float fragLight; flat in int fragTile;\n"
@@ -148,6 +194,7 @@ static const char *FS =
     "    float f = clamp((distance(fragPos, camPos) - fogRange.x) / max(fogRange.y - fogRange.x, 0.001), 0.0, 1.0);\n"
     "    finalColor = vec4(mix(c.rgb, fogColor, f), c.a);\n"
     "}\n";
+#endif
 
 bool Voxel_InitRenderer(void) {
     if (shader_ready) return true;

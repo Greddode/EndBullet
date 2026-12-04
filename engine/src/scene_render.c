@@ -423,11 +423,7 @@ int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
 
 // ---------- Animation ----------
 
-#if RAYLIB_VERSION_MAJOR >= 6
 #define ANIM_FRAME_TIME (1.0f / 60.0f)     // raylib 6 (and fbx_model.c) sample clips at 60 a second
-#else
-#define ANIM_FRAME_TIME 0.017f
-#endif
 
 
 int ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips) {
@@ -469,11 +465,7 @@ static void pose(CacheEntry *e, const CAnimator *a) {
     float last = (float)(anim->keyframeCount - 1), at = a->time / ANIM_FRAME_TIME;
     if (a->loop) { at = last > 0 ? fmodf(at, last) : 0; if (at < 0) at += last; }
     else at = Clamp(at, 0, last);
-#if RAYLIB_VERSION_MAJOR >= 6
     UpdateModelAnimation(e->model, *anim, at);
-#else
-    UpdateModelAnimation(e->model, *anim, (int)at);
-#endif
     e->posed = true;
 }
 
@@ -520,6 +512,30 @@ bool ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, 
 // Models are lit by the terrain's sun and ambient light (Terrain_SetLighting), so they sit
 // in the world instead of looking flat. Their texture, material color and vertex colors
 // are kept; a mesh with no normals gets the full light.
+#if defined(RLC_HLSL)
+static const char *MODEL_VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matNormal; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
+    "    o.normal = mul(matNormal, float4(i.vertexNormal, 0.0)).xyz;\n"
+    "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
+    "    return o;\n"
+    "}\n";
+static const char *MODEL_FS =
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float3 sunDir; float3 sunColor; float3 ambient; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; };\n"
+    "float4 main(ps_in i) : SV_Target0 {\n"
+    "    float4 c = texture0.Sample(texture0_smp, i.uv) * colDiffuse * i.color;\n"
+    "    if (c.a < 0.02) discard;\n"
+    "    float d = 1.0;\n"
+    "    if (dot(i.normal, i.normal) > 1e-6) d = max(dot(normalize(i.normal), -normalize(sunDir)), 0.0);\n"
+    "    return float4(c.rgb * (ambient + sunColor * d), c.a);\n"
+    "}\n";
+#else
 static const char *MODEL_VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
@@ -543,6 +559,7 @@ static const char *MODEL_FS =
     "    if (dot(normal, normal) > 1e-6) d = max(dot(normalize(normal), -normalize(sunDir)), 0.0);\n"
     "    finalColor = vec4(c.rgb * (ambient + sunColor * d), c.a);\n"
     "}\n";
+#endif
 
 static Shader model_shader;
 static int    loc_sun_dir, loc_sun, loc_ambient;

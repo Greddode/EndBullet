@@ -3,6 +3,7 @@
 #include "engine/savefile.h"
 #include "engine/log.h"
 #include "asset_import.h"
+#include "engine/jobs.h"
 #include "path_util.h"
 #include "cJSON.h"
 #include <raylib.h>
@@ -33,6 +34,13 @@ struct AssetDB {
     int           imports;
     AssetChangeFn fn;
     void         *user;
+    // While scanning, imports wait in a batch and run on the job threads; the events of
+    // what they import wait for them (scan, flush_imports)
+    bool          batching;
+    struct ImportTask *tasks;
+    int           task_count, task_cap;
+    struct Later { char guid[ASSET_GUID_LEN + 1]; AssetEvent ev; } *later;
+    int           later_count, later_cap;
 };
 
 // ---------- Small helpers ----------
@@ -204,6 +212,19 @@ static Entry *add_entry(AssetDB *db, const char *guid, const char *rel) {
 }
 
 static void report(AssetDB *db, AssetEvent ev, const AssetInfo *a) {
+    if (db->batching && ev != ASSET_REMOVED) {
+        if (db->later_count == db->later_cap) {
+            int cap = db->later_cap ? db->later_cap * 2 : 64;
+            struct Later *n = realloc(db->later, (size_t)cap * sizeof *n);
+            if (!n) return;
+            db->later = n;
+            db->later_cap = cap;
+        }
+        struct Later *l = &db->later[db->later_count++];
+        memcpy(l->guid, a->guid, sizeof l->guid);
+        l->ev = ev;
+        return;
+    }
     if (db->fn) db->fn(ev, a, db->user);
 }
 
@@ -356,6 +377,81 @@ static bool write_meta(const AssetDB *db, const char *meta_rel, const char *guid
 
 // ---------- Importing ----------
 
+// One import waiting in the batch: the file is read; the work (parsing it) runs on any thread
+struct ImportTask {
+    char           guid[ASSET_GUID_LEN + 1];
+    char          *full;
+    unsigned char *data;
+    size_t         size;
+    AssetInfo      info;      // what the importer found (its deps are the task's until taken)
+    char           err[256];
+};
+
+static bool queue_import(AssetDB *db, const Entry *e, const char *full, unsigned char *data, size_t n) {
+    if (db->task_count == db->task_cap) {
+        int cap = db->task_cap ? db->task_cap * 2 : 32;
+        struct ImportTask *t = realloc(db->tasks, (size_t)cap * sizeof *t);
+        if (!t) return false;
+        db->tasks = t;
+        db->task_cap = cap;
+    }
+    char *f = dup_str(full);
+    if (!f) return false;
+    struct ImportTask *t = &db->tasks[db->task_count++];
+    memset(t, 0, sizeof *t);
+    memcpy(t->guid, e->info.guid, sizeof t->guid);
+    t->full = f;
+    t->data = data;
+    t->size = n;
+    t->info.type = e->info.type;
+    return true;
+}
+
+static void import_batch(void *data, int begin, int end, int thread) {
+    AssetDB *db = data;
+    (void)thread;
+    for (int i = begin; i < end; i++) {
+        struct ImportTask *t = &db->tasks[i];
+        t->info.imported = AssetImport_Run(t->info.type, t->full, db->root, t->data, t->size, &t->info, t->err, sizeof t->err);
+    }
+}
+
+// Runs the batched imports (in parallel), stores what they found, then sends the events
+// that waited for them
+static void flush_imports(AssetDB *db) {
+    Jobs_ParallelFor(db->task_count, 1, import_batch, db);
+    for (int i = 0; i < db->task_count; i++) {
+        struct ImportTask *t = &db->tasks[i];
+        Entry *e = find_guid(db, t->guid);
+        if (e) {
+            AssetInfo keep = e->info;                   // guid, path, type
+            e->info = t->info;
+            memcpy(e->info.guid, keep.guid, sizeof keep.guid);
+            e->info.path = keep.path;
+            e->info.type = keep.type;
+            e->info.error = "";
+            set_error(e, t->err);
+            if (t->err[0]) Log_Error("Assets: %s: %s", e->path, t->err);
+            db->imports++;
+            store_record(db, e);
+        } else {
+            for (int d = 0; d < t->info.dep_count; d++) free((char *)t->info.deps[d]);
+            free(t->info.deps);
+        }
+        free(t->full);
+        free(t->data);
+    }
+    db->task_count = 0;
+    bool was = db->batching;
+    db->batching = false;
+    for (int i = 0; i < db->later_count; i++) {
+        Entry *e = find_guid(db, db->later[i].guid);
+        if (e) report(db, db->later[i].ev, &e->info);
+    }
+    db->later_count = 0;
+    db->batching = was;
+}
+
 // Brings an entry up to date with its file: from the cache when the file is unchanged,
 // else by importing it. Sets e->changed when the contents differ from what was known.
 static void refresh(AssetDB *db, Entry *e, uint64_t settings, bool force) {
@@ -398,6 +494,7 @@ static void refresh(AssetDB *db, Entry *e, uint64_t settings, bool force) {
     e->changed = e->changed || hash != e->hash || !r || hash != rhash;
     e->hash = hash;
     clear_import(e);
+    if (db->batching && queue_import(db, e, fullbuf, data, n)) return;    // data is the task's now
     char err[256];
     e->info.imported = AssetImport_Run(e->info.type, fullbuf, db->root, data, n, &e->info, err, sizeof err);
     free(data);
@@ -463,8 +560,18 @@ static int scan(AssetDB *db, bool report_events) {
     List files = { 0 }, metas = { 0 }, pending = { 0 };
     list_files(db, &files, &metas);
     int events = 0;
+    db->batching = true;
     for (int i = 0; i < db->count; i++) db->e[i].seen = db->e[i].changed = false;
     char meta_rel[PATH_UTIL_MAX + 8];
+
+    // Files already known at their path go first, so a copy made with its meta never takes
+    // the original's GUID, whatever order the folder lists them in
+    for (int i = 0, k = 0; i < files.n; i++)
+        if (find_rel(db, files.v[i])) {
+            char *t = files.v[i];
+            memmove(files.v + k + 1, files.v + k, (size_t)(i - k) * sizeof *files.v);
+            files.v[k++] = t;
+        }
 
     for (int i = 0; i < files.n; i++) {
         const char *rel = files.v[i];
@@ -573,6 +680,8 @@ static int scan(AssetDB *db, bool report_events) {
         if (report_events) { report(db, existed ? ASSET_MOVED : ASSET_ADDED, &e->info); events++; }
     }
 
+    flush_imports(db);                                  // dependencies below need what they found
+
     // Gone: dropped (their metas, if left, may be taken over by a renamed file later).
     for (int i = 0; i < db->count;) {
         if (db->e[i].seen) { i++; continue; }
@@ -597,6 +706,8 @@ static int scan(AssetDB *db, bool report_events) {
         refresh(db, e, e->settings, true);
         if (report_events) { report(db, ASSET_CHANGED, &e->info); events++; }
     }
+    flush_imports(db);
+    db->batching = false;
     list_free(&files);
     list_free(&metas);
     list_free(&pending);
@@ -649,6 +760,8 @@ void AssetDB_Close(AssetDB *db) {
     save_cache(db);
     for (int i = 0; i < db->count; i++) free_entry(&db->e[i]);
     free(db->e);
+    free(db->tasks);
+    free(db->later);
     cJSON_Delete(db->cache);
     free(db);
 }
