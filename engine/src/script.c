@@ -3,6 +3,7 @@
 #include "engine/script.h"
 #include "engine/scene.h"
 #include "engine/log.h"
+#include "engine/assets.h"
 #include "script_internal.h"
 #include "lualib.h"
 #include <raylib.h>
@@ -254,6 +255,10 @@ int    ScriptVM_RunningCount(const ScriptVM *vm) { return vm->run_count; }
 // ---------- Files ----------
 
 static const char *full_path(const ScriptVM *vm, const char *path, char *buf, size_t size) {
+    if (Asset_IsRef(path)) {                      // "guid:..." from the editor: the file's path now
+        const char *p = Assets_Resolve(vm->base, path);
+        if (p) path = p;
+    }
     if (!vm->base[0] || path[0] == '/' || (path[0] && path[1] == ':')) snprintf(buf, size, "%s", path);
     else snprintf(buf, size, "%s/%s", vm->base, path);
     return buf;
