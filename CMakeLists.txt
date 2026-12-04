@@ -17,15 +17,25 @@ if (EB_TOP_LEVEL)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
 
-find_package(raylib QUIET)
-if (NOT raylib_FOUND)
-    include(FetchContent)
-    FetchContent_Declare(raylib
-        GIT_REPOSITORY https://github.com/raysan5/raylib.git
-        GIT_TAG 5.5)
-    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)    # one raylib shared by editor, engine and game module
-    FetchContent_MakeAvailable(raylib)
+# The platform under the engine: raylib, or sokol through the raylib compatibility layer
+# (engine/rlcompat, in progress: only its smoke test links so far)
+set(EB_BACKEND raylib CACHE STRING "Platform layer: raylib or sokol")
+set_property(CACHE EB_BACKEND PROPERTY STRINGS raylib sokol)
+if (EB_BACKEND STREQUAL "sokol")
+    find_package(Threads REQUIRED)
+    add_subdirectory(engine/rlcompat ${CMAKE_BINARY_DIR}/rlcompat)
+    add_library(raylib ALIAS rlcompat)
+else()
+    find_package(raylib QUIET)
+    if (NOT raylib_FOUND)
+        include(FetchContent)
+        FetchContent_Declare(raylib
+            GIT_REPOSITORY https://github.com/raysan5/raylib.git
+            GIT_TAG 5.5)
+        set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)    # one raylib shared by editor, engine and game module
+        FetchContent_MakeAvailable(raylib)
+    endif()
 endif()
 
 # Built at build/engine and build/editor whether this is the top project or not,

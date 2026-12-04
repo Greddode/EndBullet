@@ -2,10 +2,26 @@
 #define RL_INTERNAL_H
 // Shared by the raylib compatibility layer's files (see ../README.md).
 #include "raylib.h"
+#include <stdint.h>
 
 #define TRACELOG(level, ...) TraceLog(level, __VA_ARGS__)
 #define MAX_FILEPATH_LENGTH 4096
 
 static inline char tolower_ascii(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+
+// rl_core.c: sokol's log lines go through TraceLog
+void rlc_sokol_log(const char *tag, uint32_t level, uint32_t item, const char *message,
+                   uint32_t line, const char *file, void *user);
+
+// rl_gfx.c: graphics start and stop with the window; end_frame finishes a frame that did
+// not reach EndDrawing
+void rlc_gfx_init(void);
+void rlc_gfx_shutdown(void);
+void rlc_gfx_end_frame(void);
+
+// rl_sokol.c: platform calls sokol_app has no API for
+void rlc_platform_warp_mouse(int x, int y);
+void rlc_platform_min_size(int width, int height);
+float rlc_platform_window_scale(void);
 
 #endif

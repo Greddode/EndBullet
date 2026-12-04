@@ -7,10 +7,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"   // vendored: sinfl's unused helpers
+#endif
 #define SDEFL_IMPLEMENTATION
 #include "sdefl.h"
 #define SINFL_IMPLEMENTATION
 #include "sinfl.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
