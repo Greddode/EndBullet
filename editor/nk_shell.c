@@ -56,6 +56,7 @@ void NkShell_Init(const Config *settings) {
     ctx = snk_new_frame();               // a context to style; the real first frame starts later
     load_font();
     nk_style_set_font(ctx, &atlas.fonts->handle);
+    nk_style_hide_cursor(ctx);           // the system cursor shows (sokol_app sets its shape); no drawn copy
 }
 
 void NkShell_Event(const void *ev) { if (ctx) snk_handle_event(ev); }
