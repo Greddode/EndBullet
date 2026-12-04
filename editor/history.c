@@ -1,70 +1,121 @@
 #include "editor.h"
+#include "command.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Undo history: one list of steps and a position in it. A new step after some undos drops
-// the undone ones. Old steps are dropped once the list holds too many or too much memory.
+// Undo history: the editor's commands (command.c holds the steps). Each step keeps the
+// selection before and after it.
 //
-// Three kinds of step:
-//   terrain    a brush stroke or import (the engine's TerrainUndo record)
-//   values     component bytes before and after, for one or more (entity, component)
-//              pairs. Edits made while one mouse press lasts (dragging a number, moving
-//              with the gizmo) merge into one step.
-//   world      a copy of the whole World before and after a change to its structure
-//              (create, delete, duplicate, reparent, add or remove a component). Copies
-//              keep entity handles, so value steps around them stay valid. It also
-//              keeps the selection before and after, and any project file the change
-//              wrote (a prefab), so undo puts those back too.
+// Commands so far:
+//   Terrain   a brush stroke or import (the engine's TerrainUndo record)
+//   Change    component bytes before and after, for one (entity, component). Edits made
+//             while one mouse press lasts (dragging a number, moving with the gizmo) or
+//             while typing join one step.
+//   World     a copy of the whole World before and after a change to its structure
+//             (create, delete, duplicate, reparent, add or remove a component), and any
+//             project file the change wrote (a prefab). Copies keep entity handles, so
+//             value steps around them stay valid.
 //
 // Nothing is recorded while playing: Play mode puts the scene back as it was on Stop
 // (play.c), so changes made meanwhile are not steps.
 
-#define MAX_STEPS  256
-#define MAX_PICKED 64          // selected entities kept with a world step
-#define MAX_BYTES  (512LL << 20)
+#define MAX_PICKED 64          // selected entities kept with a step
+
+typedef struct { int n; Entity e[MAX_PICKED]; } Picked;
+
+static void save_selection(void *out) {
+    Picked *p = out;
+    p->n = Selection_Count() < MAX_PICKED ? Selection_Count() : MAX_PICKED;
+    for (int i = 0; i < p->n; i++) p->e[i] = Selection_Get(i);
+}
+
+static void load_selection(const void *in) {
+    const Picked *p = in;
+    Selection_Clear();
+    for (int i = 0; i < p->n; i++) if (World_IsAlive(ed.world, p->e[i])) Selection_Add(p->e[i]);
+}
+
+void History_Init(void) {
+    Command_SetContext(sizeof(Picked), save_selection, load_selection);
+}
+
+static unsigned press_id;           // counts left-mouse presses (joining)
+
+void History_Frame(void) {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) press_id++;
+}
+
+// ---------- Terrain ----------
+
+static bool terrain_redo(void *d) {
+    if (ed.terrain) Terrain_Redo(ed.terrain, *(TerrainUndo **)d);
+    return true;
+}
+static void terrain_undo(void *d) { if (ed.terrain) Terrain_Undo(ed.terrain, *(TerrainUndo **)d); }
+static void terrain_free(void *d) { Terrain_FreeUndo(*(TerrainUndo **)d); }
+static long long terrain_bytes(const void *d) { return Terrain_UndoBytes(*(TerrainUndo *const *)d); }
+
+static const CommandType terrain_cmd = { "Terrain", NULL, terrain_redo, terrain_undo, NULL, terrain_free, terrain_bytes };
+
+void History_Push(TerrainUndo *u) {
+    if (!u) return;
+    if (Play_IsPlaying()) { Terrain_FreeUndo(u); return; }
+    Command_Record(&terrain_cmd, &u, sizeof u, false);
+}
+
+// ---------- Component values ----------
 
 typedef struct {
     Entity      entity;
     ComponentId component;
     unsigned    size;
+    unsigned    press;
     unsigned char *before, *after;
 } ValueEdit;
 
-typedef enum { STEP_TERRAIN, STEP_VALUES, STEP_WORLD } StepKind;
+static void value_put(const ValueEdit *v, const unsigned char *bytes) {
+    void *data = World_GetRaw(ed.world, v->entity, v->component);
+    if (data) memcpy(data, bytes, v->size);
+}
+static bool value_redo(void *d) { value_put(d, ((ValueEdit *)d)->after); return true; }
+static void value_undo(void *d) { value_put(d, ((ValueEdit *)d)->before); }
+static bool value_merge(void *d, const void *next) {
+    ValueEdit *v = d;
+    const ValueEdit *n = next;
+    if (v->entity != n->entity || v->component != n->component || v->size != n->size) return false;
+    memcpy(v->after, n->after, v->size);
+    v->press = n->press;
+    return true;
+}
+static void value_free(void *d) { ValueEdit *v = d; free(v->before); free(v->after); }
+static long long value_bytes(const void *d) { return 2LL * ((const ValueEdit *)d)->size; }
+
+static const CommandType value_cmd = { "Change", NULL, value_redo, value_undo, value_merge, value_free, value_bytes };
+
+void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size) {
+    if (!size || memcmp(before, after, size) == 0 || Play_IsPlaying()) return;
+    ed.dirty = true;
+    const ValueEdit *last = Command_Last(&value_cmd);
+    bool join = last && ((last->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing());
+    ValueEdit v = { e, c, size, press_id, malloc(size), malloc(size) };
+    if (!v.before || !v.after) { free(v.before); free(v.after); return; }
+    memcpy(v.before, before, size);
+    memcpy(v.after, after, size);
+    Command_Record(&value_cmd, &v, sizeof v, join);
+}
+
+// ---------- World copies (structure changes) ----------
 
 typedef struct {
-    StepKind kind;
-    char     label[32];
-    TerrainUndo *terrain;
-    ValueEdit *values; int value_count, value_cap; unsigned press;   // STEP_VALUES
-    World *world_before, *world_after;                               // STEP_WORLD
-    Entity picked_before[MAX_PICKED], picked_after[MAX_PICKED];
-    int    picked_before_n, picked_after_n;
+    World *before, *after;
     char  *file;                                  // project-relative, or NULL
     char  *file_before, *file_after;              // its text (NULL: it did not exist)
     long long bytes;
-} Step;
+} WorldEdit;
 
-static Step steps[MAX_STEPS];
-static int count;      // steps held
-static int pos;        // steps currently applied (count - pos can be redone)
-static unsigned press_id;           // counts left-mouse presses (merging)
 static World *pending_before;       // History_BeginWorld .. History_EndWorld
-static Entity pending_picked[MAX_PICKED];
-static int    pending_picked_n;
 static char  *pending_file, *pending_file_before, *pending_file_after;
-
-static int save_selection(Entity *out) {
-    int n = Selection_Count() < MAX_PICKED ? Selection_Count() : MAX_PICKED;
-    for (int i = 0; i < n; i++) out[i] = Selection_Get(i);
-    return n;
-}
-
-static void load_selection(const Entity *in, int n) {
-    Selection_Clear();
-    for (int i = 0; i < n; i++) if (World_IsAlive(ed.world, in[i])) Selection_Add(in[i]);
-}
 
 static char *dup_text(const char *t) {
     if (!t) return NULL;
@@ -78,89 +129,42 @@ static void drop_pending_file(void) {
     pending_file = pending_file_before = pending_file_after = NULL;
 }
 
-static void free_step(Step *s) {
-    if (s->terrain) Terrain_FreeUndo(s->terrain);
-    for (int i = 0; i < s->value_count; i++) { free(s->values[i].before); free(s->values[i].after); }
-    free(s->values);
-    if (s->world_before) World_Destroy(s->world_before);
-    if (s->world_after) World_Destroy(s->world_after);
-    free(s->file); free(s->file_before); free(s->file_after);
-    memset(s, 0, sizeof *s);
+static void use_world(const World *w) {
+    World *copy = World_Clone(w);
+    if (!copy) return;
+    World_Destroy(ed.world);
+    ed.world = copy;
+    Play_ApplyGameTypes(ed.world);       // the copy may predate a rebuild of the game
+    Selection_Validate();
 }
 
-static long long total_bytes(void) {
-    long long b = 0;
-    for (int i = 0; i < count; i++) b += steps[i].kind == STEP_TERRAIN ? Terrain_UndoBytes(steps[i].terrain) : steps[i].bytes;
-    return b;
-}
-
-static void drop_oldest(void) {
-    free_step(&steps[0]);
-    memmove(steps, steps + 1, (size_t)(count - 1) * sizeof *steps);
-    memset(&steps[count - 1], 0, sizeof *steps);
-    count--; pos--;
-}
-
-// Room for one more step at the end (drops redo steps and the oldest if full)
-static Step *new_step(StepKind kind, const char *label) {
-    while (count > pos) free_step(&steps[--count]);
-    if (count == MAX_STEPS) drop_oldest();
-    Step *s = &steps[count++];
-    memset(s, 0, sizeof *s);
-    s->kind = kind;
-    snprintf(s->label, sizeof s->label, "%s", label ? label : "");
-    pos = count;
-    return s;
-}
-
-static void trim(void) { while (count > 1 && total_bytes() > MAX_BYTES) drop_oldest(); }
-
-void History_Frame(void) {
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) press_id++;
-}
-
-void History_Push(TerrainUndo *u) {
-    if (u && Play_IsPlaying()) { Terrain_FreeUndo(u); return; }
-    if (!u) return;
-    new_step(STEP_TERRAIN, "Terrain")->terrain = u;
-    trim();
-}
-
-void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size) {
-    if (!size || memcmp(before, after, size) == 0 || Play_IsPlaying()) return;
-    ed.dirty = true;
-    Step *s = pos > 0 ? &steps[pos - 1] : NULL;
-    bool merge = s && pos == count && s->kind == STEP_VALUES &&
-                 ((s->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing());   // one drag, or typing
-    if (merge) {
-        for (int i = 0; i < s->value_count; i++) {
-            ValueEdit *v = &s->values[i];
-            if (v->entity == e && v->component == c && v->size == size) { memcpy(v->after, after, size); return; }
-        }
-    } else {
-        s = new_step(STEP_VALUES, "Change");
-        s->press = press_id;
+static void world_apply(const WorldEdit *w, bool undo) {
+    use_world(undo ? w->before : w->after);
+    if (w->file) {
+        const char *text = undo ? w->file_before : w->file_after;
+        const char *path = Project_Path(&ed.project, w->file);
+        if (text) SaveFileText(path, (char *)text);
+        else remove(path);
+        AssetDB_Poll(ed.assets);
+        Files_Refresh();
     }
-    if (s->value_count == s->value_cap) {
-        int cap = s->value_cap ? s->value_cap * 2 : 4;
-        ValueEdit *nv = realloc(s->values, (size_t)cap * sizeof *nv);
-        if (!nv) return;
-        s->values = nv; s->value_cap = cap;
-    }
-    ValueEdit v = { e, c, size, malloc(size), malloc(size) };
-    if (!v.before || !v.after) { free(v.before); free(v.after); return; }
-    memcpy(v.before, before, size);
-    memcpy(v.after, after, size);
-    s->values[s->value_count++] = v;
-    s->bytes += 2LL * size + (long long)sizeof v;
-    trim();
 }
+static bool world_redo(void *d) { world_apply(d, false); return true; }
+static void world_undo(void *d) { world_apply(d, true); }
+static void world_free(void *d) {
+    WorldEdit *w = d;
+    World_Destroy(w->before); World_Destroy(w->after);
+    free(w->file); free(w->file_before); free(w->file_after);
+}
+static long long world_bytes(const void *d) { return ((const WorldEdit *)d)->bytes; }
+
+static const CommandType world_cmd = { "World", NULL, world_redo, world_undo, NULL, world_free, world_bytes };
 
 void History_BeginWorld(void) {
     if (pending_before) World_Destroy(pending_before);
     drop_pending_file();
     pending_before = ed.world && !Play_IsPlaying() ? World_Clone(ed.world) : NULL;
-    pending_picked_n = save_selection(pending_picked);
+    Command_Begin(NULL);
 }
 
 void History_File(const char *rel, const char *before, const char *after) {
@@ -175,92 +179,48 @@ void History_CancelWorld(void) {
     if (pending_before) World_Destroy(pending_before);
     pending_before = NULL;
     drop_pending_file();
+    Command_Cancel();
 }
 
 void History_EndWorld(const char *label) {
-    if (!pending_before || !ed.world) return;
-    World *after = World_Clone(ed.world);
-    if (!after) { World_Destroy(pending_before); pending_before = NULL; return; }
-    Step *s = new_step(STEP_WORLD, label);
-    s->world_before = pending_before;
-    s->world_after = after;
-    memcpy(s->picked_before, pending_picked, sizeof pending_picked);
-    s->picked_before_n = pending_picked_n;
-    s->picked_after_n = save_selection(s->picked_after);
-    s->file = pending_file; s->file_before = pending_file_before; s->file_after = pending_file_after;
+    World *after = pending_before && ed.world ? World_Clone(ed.world) : NULL;
+    if (!after) { History_CancelWorld(); return; }
+    WorldEdit w = { pending_before, after, pending_file, pending_file_before, pending_file_after, 0 };
+    pending_before = NULL;
     pending_file = pending_file_before = pending_file_after = NULL;
     // A rough size: what the entities and their components take
-    s->bytes = 2LL * (World_SlotCount(after) * 16LL);
+    w.bytes = 2LL * (World_SlotCount(after) * 16LL);
     for (int i = 0; i < World_ComponentTypeCount(after); i++) {
         const TypeInfo *t = World_ComponentType(after, (ComponentId)i);
-        if (t) s->bytes += 2LL * World_ComponentCount(after, (ComponentId)i) * (t->size + 8);
+        if (t) w.bytes += 2LL * World_ComponentCount(after, (ComponentId)i) * (t->size + 8);
     }
-    pending_before = NULL;
+    Command_Record(&world_cmd, &w, sizeof w, false);
+    Command_End(label);
     ed.dirty = true;
-    trim();
 }
 
+// ---------- Undo and redo ----------
+
 void History_Clear(void) {
-    for (int i = 0; i < count; i++) free_step(&steps[i]);
-    count = pos = 0;
+    Command_Clear();
     if (pending_before) World_Destroy(pending_before);
     pending_before = NULL;
     drop_pending_file();
 }
 
-bool History_CanUndo(void) { return pos > 0; }
-bool History_CanRedo(void) { return pos < count; }
-
-static void use_world(const World *w) {
-    World *copy = World_Clone(w);
-    if (!copy) return;
-    World_Destroy(ed.world);
-    ed.world = copy;
-    Play_ApplyGameTypes(ed.world);       // the copy may predate a rebuild of the game
-    Selection_Validate();
-}
-
-static void apply(Step *s, bool undo) {
-    switch (s->kind) {
-    case STEP_TERRAIN:
-        if (!ed.terrain) return;
-        if (undo) Terrain_Undo(ed.terrain, s->terrain); else Terrain_Redo(ed.terrain, s->terrain);
-        break;
-    case STEP_VALUES:
-        for (int k = 0; k < s->value_count; k++) {
-            ValueEdit *v = &s->values[undo ? s->value_count - 1 - k : k];
-            void *data = World_GetRaw(ed.world, v->entity, v->component);
-            if (data) memcpy(data, undo ? v->before : v->after, v->size);
-        }
-        break;
-    case STEP_WORLD:
-        use_world(undo ? s->world_before : s->world_after);
-        if (undo) load_selection(s->picked_before, s->picked_before_n);
-        else load_selection(s->picked_after, s->picked_after_n);
-        if (s->file) {
-            const char *text = undo ? s->file_before : s->file_after;
-            const char *path = Project_Path(&ed.project, s->file);
-            if (text) SaveFileText(path, (char *)text);
-            else remove(path);
-            AssetDB_Poll(ed.assets);
-            Files_Refresh();
-        }
-        break;
-    }
-    ed.dirty = true;
-}
+bool History_CanUndo(void) { return Command_CanUndo(); }
+bool History_CanRedo(void) { return Command_CanRedo(); }
+const char *History_UndoLabel(void) { return Command_UndoLabel(); }
+const char *History_RedoLabel(void) { return Command_RedoLabel(); }
 
 bool History_Undo(void) {
-    if (pos == 0) return false;
-    apply(&steps[--pos], true);
+    if (!Command_Undo()) return false;
+    ed.dirty = true;
     return true;
 }
 
 bool History_Redo(void) {
-    if (pos == count) return false;
-    apply(&steps[pos++], false);
+    if (!Command_Redo()) return false;
+    ed.dirty = true;
     return true;
 }
-
-const char *History_UndoLabel(void) { return pos > 0 ? steps[pos - 1].label : ""; }
-const char *History_RedoLabel(void) { return pos < count ? steps[pos].label : ""; }

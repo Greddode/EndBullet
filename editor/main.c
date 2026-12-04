@@ -342,6 +342,7 @@ void Editor_NewProjectFolder(const char *location, const char *name, char *out, 
 
 static void on_init(World *w) {
     (void)w;
+    History_Init();
     Panels_Init();
     settings_locate();
     Config_Load(&settings, settings_path);

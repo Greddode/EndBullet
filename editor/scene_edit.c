@@ -60,7 +60,7 @@ Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, cons
     if (!ed.world) return ENTITY_NULL;
     History_BeginWorld();
     Entity e = Scene_Create(ed.world, name, parent);
-    if (!e) return ENTITY_NULL;
+    if (!e) { History_CancelWorld(); return ENTITY_NULL; }
     Scene_SetWorldPosition(ed.world, e, world_pos);
     if (model && model[0]) {
         CModel *m = World_AddRaw(ed.world, e, ed.ids.model);
@@ -76,7 +76,7 @@ Entity SceneEdit_CreateCamera(Vector3 world_pos) {
     bool first = Scene_MainCamera(ed.world, NULL) == ENTITY_NULL;
     History_BeginWorld();
     Entity e = Scene_Create(ed.world, "Camera", ENTITY_NULL);
-    if (!e) return ENTITY_NULL;
+    if (!e) { History_CancelWorld(); return ENTITY_NULL; }
     Scene_SetWorldPosition(ed.world, e, world_pos);
     CCamera *c = World_AddRaw(ed.world, e, ed.ids.camera);
     if (c) c->main = first;
@@ -97,7 +97,7 @@ Entity SceneEdit_CreateTerrain(void) {
     }
     History_BeginWorld();
     Entity e = Scene_Create(ed.world, "Terrain", ENTITY_NULL);
-    if (!e) return ENTITY_NULL;
+    if (!e) { History_CancelWorld(); return ENTITY_NULL; }
     CTerrain *t = World_AddRaw(ed.world, e, ed.ids.terrain);     // "terrain/<scene name>.terrain"
     if (t) snprintf(t->path, sizeof t->path, "terrain/%s.terrain", GetFileNameWithoutExt(scene_rel()));
     Selection_Set(e);

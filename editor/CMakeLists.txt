@@ -25,3 +25,22 @@ endif()
 if (WIN32 AND NOT MSVC)                                   # MinGW flags; MSVC builds a console program
     target_link_options(ebeditor PRIVATE -static $<$<CONFIG:Release>:-mwindows>)
 endif()
+
+# Tests for editor modules that stand on their own (editor/tests/test_*.c, each with the
+# module it tests: test_<module>.c builds with <module>.c).
+if (EB_BUILD_TESTS)
+    file(GLOB EDITOR_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.c)
+    foreach(src ${EDITOR_TESTS})
+        get_filename_component(name ${src} NAME_WE)
+        string(REPLACE "test_" "" module ${name})
+        add_executable(editor_${name} ${src} ${CMAKE_CURRENT_SOURCE_DIR}/${module}.c)
+        target_include_directories(editor_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/../engine/tests)
+        if (MSVC)
+            target_compile_options(editor_${name} PRIVATE /W4)
+        else()
+            target_compile_options(editor_${name} PRIVATE -Wall -Wextra)
+        endif()
+        add_test(NAME editor_${name} COMMAND editor_${name})
+    endforeach()
+endif()

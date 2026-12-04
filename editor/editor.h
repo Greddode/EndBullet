@@ -128,6 +128,7 @@ const char *Play_Setting(int which);              // 0 library, 1 build command,
 void Play_ApplyGameTypes(World *w);                  // the game's component types into w
 
 // ---------- history.c ----------
+void History_Init(void);                          // once, at startup
 void History_Frame(void);                         // once per frame (tracks mouse presses)
 void History_Push(TerrainUndo *u);                // takes ownership
 // A component's bytes before and after a change (merged while one drag or typing lasts)
