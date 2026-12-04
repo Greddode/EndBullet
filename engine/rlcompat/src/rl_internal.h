@@ -23,6 +23,11 @@ void rlc_gfx_end_frame(void);
 void rlc_gamepad_update(void);
 void rlc_gamepad_shutdown(void);
 
+// rl_input.c: key queue, touch and gestures (e is a const sapp_event *)
+void rlc_input_event(const void *e);
+void rlc_input_frame_start(void);
+void rlc_input_frame_end(void);
+
 // rl_sokol.c: platform calls sokol_app has no API for
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int width, int height);

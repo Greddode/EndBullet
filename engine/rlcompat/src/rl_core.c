@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #define KEY_SLOTS    512
 #define MOUSE_SLOTS  3
@@ -26,10 +27,10 @@ static struct {
     unsigned char key_down[KEY_SLOTS], key_pressed[KEY_SLOTS], key_released[KEY_SLOTS], key_repeat[KEY_SLOTS];
     int chars[CHAR_QUEUE], char_count;
     bool mouse_down[MOUSE_SLOTS], mouse_pressed[MOUSE_SLOTS], mouse_released[MOUSE_SLOTS];
-    Vector2 mouse, mouse_delta;
-    float wheel;
+    Vector2 mouse, mouse_delta, mouse_offset, mouse_scale;
+    Vector2 wheel;
     FilePathList dropped;      // files dropped on the window, kept until UnloadDroppedFiles
-} core = { .exit_key = KEY_ESCAPE };
+} core = { .exit_key = KEY_ESCAPE, .mouse_scale = { 1.0f, 1.0f } };
 
 static void timer_setup(void) {
     if (core.timer_ready) return;
@@ -126,11 +127,17 @@ bool IsMouseButtonDown(int b)     { return button_ok(b) && core.mouse_down[b]; }
 bool IsMouseButtonUp(int b)       { return !IsMouseButtonDown(b); }
 bool IsMouseButtonPressed(int b)  { return button_ok(b) && core.mouse_pressed[b]; }
 bool IsMouseButtonReleased(int b) { return button_ok(b) && core.mouse_released[b]; }
-Vector2 GetMousePosition(void) { return core.mouse; }
+// As raylib: (position + offset) * scale
+Vector2 GetMousePosition(void) {
+    return (Vector2){ (core.mouse.x + core.mouse_offset.x) * core.mouse_scale.x, (core.mouse.y + core.mouse_offset.y) * core.mouse_scale.y };
+}
 Vector2 GetMouseDelta(void) { return core.mouse_delta; }
-int   GetMouseX(void) { return (int)core.mouse.x; }
-int   GetMouseY(void) { return (int)core.mouse.y; }
-float GetMouseWheelMove(void) { return core.wheel; }
+int   GetMouseX(void) { return (int)GetMousePosition().x; }
+int   GetMouseY(void) { return (int)GetMousePosition().y; }
+float GetMouseWheelMove(void) { return fabsf(core.wheel.x) > fabsf(core.wheel.y) ? core.wheel.x : core.wheel.y; }
+Vector2 GetMouseWheelMoveV(void) { return core.wheel; }
+void SetMouseOffset(int offsetX, int offsetY) { core.mouse_offset = (Vector2){ (float)offsetX, (float)offsetY }; }
+void SetMouseScale(float scaleX, float scaleY) { core.mouse_scale = (Vector2){ scaleX, scaleY }; }
 
 void rlc_sokol_log(const char *tag, uint32_t level, uint32_t item, const char *message,
                    uint32_t line, const char *file, void *user) {
@@ -149,6 +156,7 @@ static void release_all(void) {
 
 static void on_event(const sapp_event *e) {
     if (core.run.event) core.run.event(e, core.run.user);
+    rlc_input_event(e);
     switch (e->type) {
     case SAPP_EVENTTYPE_KEY_DOWN:
         if (!key_ok((int)e->key_code)) break;
@@ -181,7 +189,8 @@ static void on_event(const sapp_event *e) {
         if (!sapp_mouse_locked()) core.mouse = (Vector2){ e->mouse_x, e->mouse_y };
         break;
     case SAPP_EVENTTYPE_MOUSE_SCROLL:
-        core.wheel += (e->scroll_y != 0) ? e->scroll_y : e->scroll_x;
+        core.wheel.x += e->scroll_x;
+        core.wheel.y += e->scroll_y;
         break;
     case SAPP_EVENTTYPE_FILES_DROPPED: {
         UnloadDroppedFiles(core.dropped);            // an unread earlier drop is replaced
@@ -230,7 +239,8 @@ static void clear_frame_input(void) {
     memset(core.mouse_pressed, 0, sizeof core.mouse_pressed);
     memset(core.mouse_released, 0, sizeof core.mouse_released);
     core.mouse_delta = (Vector2){ 0 };
-    core.wheel = 0;
+    core.wheel = (Vector2){ 0 };
+    rlc_input_frame_end();
     core.char_count = 0;
 }
 
@@ -253,6 +263,7 @@ static void on_frame(void) {
         core.fps_since = now;
     }
     rlc_gamepad_update();
+    rlc_input_frame_start();
     if (core.exit_key != KEY_NULL && IsKeyPressed(core.exit_key)) sapp_request_quit();
     if (core.run.frame) core.run.frame(core.run.user);
     rlc_gfx_end_frame();
