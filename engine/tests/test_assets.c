@@ -1,5 +1,6 @@
 // Assets: GUIDs in meta files, importing, the import cache, renames, change polling, export.
 #include "test.h"
+#include "engine/jobs.h"
 #include "test_files.h"
 #include "engine/assets.h"
 #include "engine/export.h"
@@ -135,6 +136,7 @@ static void on_change(AssetEvent ev, const AssetInfo *a, void *user) {
 }
 
 TEST(poll_sees_changes) {
+    added = changed = removed = moved = model_changed = 0;
     AssetDB *db = AssetDB_Open(PROJ);
     AssetDB_SetCallback(db, on_change, NULL);
     CHECK_EQ_INT(AssetDB_Poll(db), 0);
@@ -306,5 +308,13 @@ int main(void) {
     RUN(poll_sees_changes);
     RUN(export_packs_assets_and_index);
     RUN(imports_obj_and_fbx);
+    // Again with worker threads: imports run in parallel and must find the same
+    Jobs_Init(3);
+    RUN(imports_every_type);
+    RUN(reopening_uses_the_cache);
+    RUN(renamed_files_keep_their_guid);
+    RUN(poll_sees_changes);
+    RUN(imports_obj_and_fbx);
+    Jobs_Shutdown();
     return TEST_RESULT();
 }

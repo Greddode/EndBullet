@@ -17,6 +17,7 @@ typedef struct {
     bool (*on_close_requested)(World *w);
 } AppConfig;
 
+// Opens the window, starts the job threads (jobs.h), runs the loop, and stops both at the end.
 int  App_Run(const AppConfig *cfg);
 void App_RequestQuit(void);   // the loop ends after the current frame
 

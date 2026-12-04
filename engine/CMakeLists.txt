@@ -49,6 +49,8 @@ function(engine_target name kind)
     endif()
     if(MSVC)
         target_compile_options(${name} PRIVATE /W4)
+        # <stdatomic.h> (jobs.h, used by games too): Visual Studio 2022 17.5 or newer
+        target_compile_options(${name} PUBLIC /experimental:c11atomics)
     else()
         target_compile_options(${name} PRIVATE -Wall -Wextra)
     endif()
