@@ -27,6 +27,8 @@ typedef struct {
     char samplers[MAX_SAMPLERS][64];
     unsigned sampler_tex[MAX_SAMPLERS];   // SetShaderValueTexture
     sg_shader_stage sampler_stage[MAX_SAMPLERS];
+    bool sampler_cube[MAX_SAMPLERS];      // samplerCube / TextureCube
+    int sampler_map[MAX_SAMPLERS];        // the material map it samples (SetShaderValue with SHADER_UNIFORM_SAMPLER2D), or -1
     int sampler_reg[MAX_SAMPLERS];        // HLSL: Texture2D at register tN, its SamplerState at sN
     int ns;
     int semantic[MAX_ATTRS];              // sokol attribute i reads raylib attribute semantic[i]
@@ -45,6 +47,7 @@ extern const sg_vertex_format RLC_ATTR_FORMATS[MAX_ATTRS];
 
 Shd *rlc_shader(unsigned id);
 Shd *rlc_shader_default(int **locs);
+unsigned rlc_shader_texture(const Shd *s, int k, unsigned want);   // want, or white of the sampler's kind if it does not fit
 void rlc_shader_put(Shd *s, int loc, const void *value, int bytes);   // a uniform's value (bytes: tightly packed)
 void rlc_shader_init(void);
 void rlc_shader_shutdown(void);

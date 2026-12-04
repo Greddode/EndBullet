@@ -16,6 +16,7 @@ typedef struct {
     int anisotropy;
     unsigned char *pending;             // RGBA8 pixels not on the GPU yet (see rlc_texture_ready)
     bool want_mipmaps;
+    bool cube;                          // a cubemap (six RGBA8 faces, on the GPU from the start)
     // render targets
     bool target;
     sg_pixel_format format;             // a render texture's colour format (0: RGBA8)
@@ -25,6 +26,7 @@ typedef struct {
 
 RlcTexture *rlc_texture(unsigned id);           // NULL for an unknown id
 bool rlc_texture_ready(unsigned id);            // puts pending pixels on the GPU
+unsigned rlc_white_cube(void);                 // a white cubemap, for cube samplers given none
 unsigned rlc_white_texture(void);               // the 1x1 white texture (rlGetTextureIdDefault)
 void rlc_textures_init(void);
 void rlc_textures_shutdown(void);

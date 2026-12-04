@@ -118,7 +118,7 @@ static unsigned char *read_pixels(const RlcTexture *t) {
     size_t size = (size_t)t->width * (size_t)t->height * 4;
     unsigned char *px = malloc(size);
     if (!px) return NULL;
-    if (t->format && t->format != SG_PIXELFORMAT_RGBA8) { free(px); return NULL; }   // only RGBA8 reads back
+    if (t->cube || (t->format && t->format != SG_PIXELFORMAT_RGBA8)) { free(px); return NULL; }   // only 2D RGBA8 reads back
     if (t->pending) memcpy(px, t->pending, size);
     else if (!rlc_platform_read_texture(t->image, t->width, t->height, px)) { free(px); return NULL; }
     return px;
@@ -137,6 +137,43 @@ void rlc_textures_shutdown(void) {
 }
 
 unsigned rlc_white_texture(void) { return T.white; }
+
+unsigned rlc_white_cube(void) {
+    static unsigned id;
+    if (rlc_texture(id) && rlc_texture(id)->cube) return id;
+    unsigned char white[6 * 4];
+    memset(white, 255, sizeof white);
+    return id = rlLoadTextureCubemap(white, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+}
+
+// --- Cubemaps: six square faces one after another (+X, -X, +Y, -Y, +Z, -Z), as raylib takes
+// them; made RGBA8 with one mip level ---
+
+unsigned int rlLoadTextureCubemap(const void *data, int size, int format, int mipmapCount) {
+    (void)mipmapCount;
+    if (size <= 0) return 0;
+    Image faces = data ? ImageCopy((Image){ (void *)data, size, size * 6, 1, format }) : GenImageColor(size, size * 6, BLANK);
+    if (faces.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(&faces, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    if (!faces.data || faces.format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) { UnloadImage(faces); return 0; }
+    unsigned id = new_slot();
+    RlcTexture *t = id ? rlc_texture(id) : NULL;
+    if (t) {
+        t->width = t->height = size;
+        t->mipmaps = 1;
+        t->cube = true;
+        t->min_filter = t->mag_filter = SG_FILTER_LINEAR;
+        t->mip_filter = SG_FILTER_NEAREST;
+        t->wrap_u = t->wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+        t->image = sg_make_image(&(sg_image_desc){ .type = SG_IMAGETYPE_CUBE, .width = size, .height = size, .num_slices = 6,
+                                                   .pixel_format = SG_PIXELFORMAT_RGBA8,
+                                                   .data = { faces.data, (size_t)size * (size_t)size * 4 * 6 } });
+        t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
+        make_sampler(t);
+    }
+    UnloadImage(faces);
+    return id;
+}
+
 unsigned int rlGetTextureIdDefault(void) { return T.white; }
 
 Texture2D LoadTextureFromImage(Image image) {
@@ -188,7 +225,7 @@ void rlUnloadTexture(unsigned int id) { UnloadTexture((Texture2D){ .id = id }); 
 
 void GenTextureMipmaps(Texture2D *texture) {
     RlcTexture *t = rlc_texture(texture->id);
-    if (!t || t->target) return;
+    if (!t || t->target || t->cube) return;          // (a cubemap keeps its one level)
     if (!t->pending) {
         rlDrawRenderBatchActive();
         t->pending = read_pixels(t);
@@ -264,7 +301,7 @@ void rlTextureParameters(unsigned int id, int param, int value) {
 void UpdateTextureRec(Texture2D texture, Rectangle rec, const void *pixels) {
     RlcTexture *t = rlc_texture(texture.id);
     if (!t || !pixels) return;
-    if (t->target) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] A render texture's pixels cannot be updated", texture.id); return; }
+    if (t->target || t->cube) { TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] A render texture's or cubemap's pixels cannot be updated", texture.id); return; }
     int x0 = (int)rec.x, y0 = (int)rec.y, w = (int)rec.width, h = (int)rec.height;
     if (x0 < 0 || y0 < 0 || w <= 0 || h <= 0 || x0 + w > t->width || y0 + h > t->height) {
         TRACELOG(LOG_WARNING, "TEXTURE: [ID %u] Update rectangle is out of bounds", texture.id);
@@ -638,5 +675,110 @@ void DrawTextureNPatch(Texture2D texture, NPatchInfo nPatchInfo, Rectangle dstre
 
         rlSetTexture(0);
     }
+}
+
+// Load cubemap from image, multiple image cubemap layouts supported
+TextureCubemap LoadTextureCubemap(Image image, int layout)
+{
+    TextureCubemap cubemap = { 0 };
+
+    if (layout == CUBEMAP_LAYOUT_AUTO_DETECT) // Try to automatically guess layout type
+    {
+        // Check image width/height to determine the type of cubemap provided
+        if (image.width > image.height)
+        {
+            if ((image.width/6) == image.height) { layout = CUBEMAP_LAYOUT_LINE_HORIZONTAL; cubemap.width = image.width/6; }
+            else if ((image.width/4) == (image.height/3)) { layout = CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE; cubemap.width = image.width/4; }
+        }
+        else if (image.height > image.width)
+        {
+            if ((image.height/6) == image.width) { layout = CUBEMAP_LAYOUT_LINE_VERTICAL; cubemap.width = image.height/6; }
+            else if ((image.width/3) == (image.height/4)) { layout = CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR; cubemap.width = image.width/3; }
+        }
+    }
+    else
+    {
+        if (layout == CUBEMAP_LAYOUT_LINE_VERTICAL) cubemap.width = image.height/6;
+        if (layout == CUBEMAP_LAYOUT_LINE_HORIZONTAL) cubemap.width = image.width/6;
+        if (layout == CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR) cubemap.width = image.width/3;
+        if (layout == CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE) cubemap.width = image.width/4;
+    }
+
+    cubemap.height = cubemap.width;
+
+    // Layout provided or already auto-detected
+    if (layout != CUBEMAP_LAYOUT_AUTO_DETECT)
+    {
+        int size = cubemap.width;
+
+        Image faces = { 0 };                // Vertical column image
+        Rectangle faceRecs[6] = { 0 };      // Face source rectangles
+
+        for (int i = 0; i < 6; i++) faceRecs[i] = (Rectangle){ 0, 0, (float)size, (float)size };
+
+        if (layout == CUBEMAP_LAYOUT_LINE_VERTICAL)
+        {
+            faces = ImageCopy(image);       // Image data already follows expected convention
+        }
+        /*else if (layout == CUBEMAP_LAYOUT_PANORAMA)
+        {
+            // TODO: Implement panorama by converting image to square faces...
+            // REF: https://github.com/denivip/panorama/blob/master/panorama.cpp
+        } */
+        else
+        {
+            if (layout == CUBEMAP_LAYOUT_LINE_HORIZONTAL) for (int i = 0; i < 6; i++) faceRecs[i].x = (float)size*i;
+            else if (layout == CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR)
+            {
+                faceRecs[0].x = (float)size; faceRecs[0].y = (float)size;
+                faceRecs[1].x = (float)size; faceRecs[1].y = (float)size*3;
+                faceRecs[2].x = (float)size; faceRecs[2].y = 0;
+                faceRecs[3].x = (float)size; faceRecs[3].y = (float)size*2;
+                faceRecs[4].x = 0; faceRecs[4].y = (float)size;
+                faceRecs[5].x = (float)size*2; faceRecs[5].y = (float)size;
+            }
+            else if (layout == CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE)
+            {
+                faceRecs[0].x = (float)size*2; faceRecs[0].y = (float)size;
+                faceRecs[1].x = 0; faceRecs[1].y = (float)size;
+                faceRecs[2].x = (float)size; faceRecs[2].y = 0;
+                faceRecs[3].x = (float)size; faceRecs[3].y = (float)size*2;
+                faceRecs[4].x = (float)size; faceRecs[4].y = (float)size;
+                faceRecs[5].x = (float)size*3; faceRecs[5].y = (float)size;
+            }
+
+            // Convert image data to 6 faces in a vertical column, that's the optimum layout for loading
+            // NOTE: Image formatting does not work with compressed textures
+            faces = GenImageColor(size, size*6, MAGENTA);
+            ImageFormat(&faces, image.format);
+
+            Image mipmapped = ImageCopy(image);
+            if (image.mipmaps > 1)
+            {
+                ImageMipmaps(&mipmapped);
+                ImageMipmaps(&faces);
+            }
+
+            for (int i = 0; i < 6; i++) ImageDrawImagePro(&faces, mipmapped, faceRecs[i], (Rectangle){ 0, (float)size*i, (float)size, (float)size }, (Vector2){ 0 }, 0.0f, WHITE);
+
+            UnloadImage(mipmapped);
+        }
+
+        // NOTE: Cubemap data is expected to be provided as 6 images in a single data array,
+        // one after the other (that's a vertical image), following convention: +X, -X, +Y, -Y, +Z, -Z
+        cubemap.id = rlLoadTextureCubemap(faces.data, size, faces.format, faces.mipmaps);
+
+        if (cubemap.id != 0)
+        {
+            cubemap.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;   // as rlLoadTextureCubemap keeps it
+            cubemap.mipmaps = 1;
+        }
+        else TRACELOG(LOG_WARNING, "IMAGE: Failed to load cubemap image");
+
+        UnloadImage(faces);
+    }
+    else TRACELOG(LOG_WARNING, "IMAGE: Failed to detect cubemap image layout");
+
+    return cubemap;
 }
 

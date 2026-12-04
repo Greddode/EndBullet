@@ -233,8 +233,11 @@ void DrawMesh(Mesh mesh, Material material, Matrix transform) {
         int loc = locs[SHADER_LOC_MAP_DIFFUSE + i];
         if (material.maps[i].texture.id > 0 && loc >= SAMPLER_LOC && loc < SAMPLER_LOC + s->ns) tex[loc - SAMPLER_LOC] = material.maps[i].texture.id;
     }
+    for (int k = 0; material.maps && k < s->ns; k++)                     // SetShaderValue(..., map, SHADER_UNIFORM_SAMPLER2D)
+        if (s->sampler_map[k] >= 0 && s->sampler_map[k] < MAX_MATERIAL_MAPS && material.maps[s->sampler_map[k]].texture.id > 0)
+            tex[k] = material.maps[s->sampler_map[k]].texture.id;
     for (int k = 0; k < s->ns; k++) {
-        if (!rlc_texture_ready(tex[k])) { tex[k] = rlc_white_texture(); rlc_texture_ready(tex[k]); }
+        tex[k] = rlc_shader_texture(s, k, tex[k]);
         RlcTexture *t = rlc_texture(tex[k]);
         bind.views[k] = t->view;
         bind.samplers[k] = t->sampler;

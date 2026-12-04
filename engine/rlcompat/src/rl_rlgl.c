@@ -368,7 +368,7 @@ static void put_matrix(Shd *s, int loc, Matrix m) { rlc_shader_put(s, loc, Matri
 
 // The uniforms rlgl sets when a user shader draws the batch, its textures (texture0 is the
 // command's) and the one-value buffers for attributes the batch lacks; then applies them
-static void user_uniforms(Shd *s, const Cmd *c, RlcTarget t, RlcTexture *tex, sg_bindings *bind) {
+static void user_uniforms(Shd *s, const Cmd *c, RlcTarget t, sg_bindings *bind) {
     const Mats *m = &B.mvps[c->mvp];
     int *locs = B.locs;
     put_matrix(s, locs[SHADER_LOC_MATRIX_MVP], rlc_clip(m->mvp, t));
@@ -381,12 +381,8 @@ static void user_uniforms(Shd *s, const Cmd *c, RlcTarget t, RlcTexture *tex, sg
     rlc_shader_put(s, locs[SHADER_LOC_COLOR_DIFFUSE], white, 16);
     int diffuse = locs[SHADER_LOC_MAP_DIFFUSE] >= SAMPLER_LOC ? locs[SHADER_LOC_MAP_DIFFUSE] - SAMPLER_LOC : 0;
     for (int k = 0; k < s->ns; k++) {
-        RlcTexture *x = tex;
-        if (k != diffuse) {
-            unsigned id = s->sampler_tex[k] ? s->sampler_tex[k] : rlc_white_texture();
-            if (!rlc_texture_ready(id)) { id = rlc_white_texture(); rlc_texture_ready(id); }
-            x = rlc_texture(id);
-        }
+        unsigned id = k == diffuse ? c->tex : s->sampler_tex[k] ? s->sampler_tex[k] : rlc_white_texture();
+        RlcTexture *x = rlc_texture(rlc_shader_texture(s, k, id));
         bind->views[k] = x->view;
         bind->samplers[k] = x->sampler;
     }
@@ -411,13 +407,14 @@ void rlDrawRenderBatchActive(void) {
         int prim = c->lines ? 2 : 3;
         if (!rlc_texture_ready(c->tex)) continue;
         RlcTexture *tex = rlc_texture(c->tex);
+        if (tex->cube) { rlc_texture_ready(rlc_white_texture()); tex = rlc_texture(rlc_white_texture()); }   // the batch samples 2D
         Shd *s = B.user_shader ? rlc_shader(B.user_shader) : NULL;
         sg_apply_pipeline(s ? shader_pipeline(s, c, t) : pipeline(c, t));
         if (c->scissor) sg_apply_scissor_rect(c->sx, c->sy, c->sw, c->sh, !t.flipped);   // flipped: as GL would
         else if (scissor_on) sg_apply_scissor_rect(0, 0, t.width, t.height, true);
         scissor_on = c->scissor;
         sg_bindings bind = { .views[0] = tex->view, .samplers[0] = tex->sampler };
-        if (s) user_uniforms(s, c, t, tex, &bind);
+        if (s) user_uniforms(s, c, t, &bind);
         else sg_apply_uniforms(0, &(sg_range){ MatrixToFloatV(rlc_clip(B.mvps[c->mvp].mvp, t)).v, 64 });
         for (int done = 0; done < c->count;) {
             int pos = c->first + done;

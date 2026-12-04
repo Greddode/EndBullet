@@ -57,7 +57,7 @@ What sokol cannot do, so rlcompat does not pretend to:
   BeginVrStereoMode (the batch has no per-eye viewports; LoadVrStereoConfig works).
 - Flags fixed when the window opens (vsync, MSAA, resizable, high DPI, transparent, mouse
   passthrough, interlaced) only warn in SetWindowState. Borderless windowed is fullscreen.
-- LoadTextureCubemap is missing: shaders sample sampler2D only.
+- Cubemaps (LoadTextureCubemap, samplerCube in GLSL, TextureCube in HLSL) are RGBA8 with one mip level; they cannot be read back, updated or given mipmaps.
 - rlgl's GL object calls are missing: vertex arrays and attribute setup, framebuffers,
   shader programs and uniforms by GL location, shader buffers and compute, stereo, point and
   line sizes, smooth lines, colour masks, texture slots, raw vertex-array draws and the render

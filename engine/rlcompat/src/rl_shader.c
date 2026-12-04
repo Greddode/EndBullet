@@ -72,11 +72,13 @@ static Uniform *add_uniform(Shd *s, const char *name, sg_uniform_type type, int 
     return u;
 }
 
-static void add_sampler(Shd *s, const char *name, sg_shader_stage stage, int reg) {
+static void add_sampler(Shd *s, const char *name, sg_shader_stage stage, int reg, bool cube) {
     for (int i = 0; i < s->ns; i++) if (strcmp(s->samplers[i], name) == 0) return;
     if (s->ns == MAX_SAMPLERS) return;
     snprintf(s->samplers[s->ns], 64, "%s", name);
     s->sampler_stage[s->ns] = stage;
+    s->sampler_cube[s->ns] = cube;
+    s->sampler_map[s->ns] = -1;
     s->sampler_reg[s->ns++] = reg;
 }
 
@@ -129,7 +131,7 @@ static void parse_glsl(Shd *s, char *text, bool vertex) {
             bool known = false;
             for (int i = 0; i < s->nu; i++) if (strcmp(s->u[i].name, name) == 0) known = true;
             if (known) continue;
-            if (strcmp(type, "sampler2D") == 0) { add_sampler(s, name, SG_SHADERSTAGE_FRAGMENT, 0); continue; }
+            if (strcmp(type, "sampler2D") == 0 || strcmp(type, "samplerCube") == 0) { add_sampler(s, name, SG_SHADERSTAGE_FRAGMENT, 0, type[7] == 'C'); continue; }
             sg_uniform_type ut;
             int size;
             if (!glsl_type(type, &ut, &size)) { TRACELOG(LOG_WARNING, "SHADER: uniform %s %s is not supported", type, name); continue; }
@@ -247,13 +249,14 @@ static bool parse_hlsl(Shd *s, const char *text, sg_shader_stage stage) {
             int end = parse_cbuffer(s, &k, i, stage);
             if (end < 0) ok = false;
             else i = end;
-        } else if (tok_is(&k, i, "Texture2D")) {
+        } else if (tok_is(&k, i, "Texture2D") || tok_is(&k, i, "TextureCube")) {
+            bool cube = tok_is(&k, i, "TextureCube");
             int j = i + 1;
             if (tok_is(&k, j, "<")) { while (j < k.n && !tok_is(&k, j, ">")) j++; j++; }
             if (j >= k.n) break;
             int reg = read_register(&k, j + 1, 't');
-            if (reg < 0) { TRACELOG(LOG_WARNING, "SHADER: Texture2D %s needs a register(tN)", k.t[j]); ok = false; break; }
-            add_sampler(s, k.t[j], stage, reg);
+            if (reg < 0) { TRACELOG(LOG_WARNING, "SHADER: Texture %s needs a register(tN)", k.t[j]); ok = false; break; }
+            add_sampler(s, k.t[j], stage, reg, cube);
         } else if (stage == SG_SHADERSTAGE_VERTEX && tok_is(&k, i + 1, ":") && i + 2 < k.n && attr_of(k.t[i]) >= 0 && s->na < MAX_ATTRS) {
             const char *sem = k.t[i + 2];
             size_t len = strlen(sem), d = len;
@@ -326,7 +329,7 @@ static sg_shader_desc describe(const Shd *s, const char *vs, const char *fs) {
             (sg_glsl_shader_uniform){ .type = s->u[i].type, .array_count = (uint16_t)s->u[i].count, .glsl_name = s->u[i].name };
 #endif
     for (int i = 0; i < s->ns; i++) {
-        d.views[i].texture = (sg_shader_texture_view){ .stage = s->sampler_stage[i], .image_type = SG_IMAGETYPE_2D,
+        d.views[i].texture = (sg_shader_texture_view){ .stage = s->sampler_stage[i], .image_type = s->sampler_cube[i] ? SG_IMAGETYPE_CUBE : SG_IMAGETYPE_2D,
                                                        .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
                                                        .hlsl_register_t_n = (uint8_t)s->sampler_reg[i] };
         d.samplers[i] = (sg_shader_sampler){ .stage = s->sampler_stage[i], .sampler_type = SG_SAMPLERTYPE_FILTERING,
@@ -407,6 +410,14 @@ void UnloadShader(Shader shader) {
 
 // --- Values ---
 
+unsigned rlc_shader_texture(const Shd *s, int k, unsigned want) {
+    RlcTexture *t = rlc_texture(want);
+    if (t && t->cube == s->sampler_cube[k] && rlc_texture_ready(want)) return want;
+    unsigned white = s->sampler_cube[k] ? rlc_white_cube() : rlc_white_texture();
+    rlc_texture_ready(white);
+    return white;
+}
+
 void rlc_shader_put(Shd *s, int loc, const void *value, int bytes) {
     if (!s || !value || loc < 0 || loc >= s->nu) return;
     for (int i = loc; i >= 0; i = s->u[i].twin) {
@@ -434,7 +445,11 @@ void SetShaderValue(Shader shader, int locIndex, const void *value, int uniformT
 }
 
 void SetShaderValueV(Shader shader, int locIndex, const void *value, int uniformType, int count) {
-    if (uniformType == SHADER_UNIFORM_SAMPLER2D) return;          // texture units: bound by the material
+    Shd *s = rlc_shader(shader.id);
+    if (uniformType == SHADER_UNIFORM_SAMPLER2D) {                // as raylib: the sampler reads that material map
+        if (s && value && locIndex >= SAMPLER_LOC && locIndex < SAMPLER_LOC + s->ns) s->sampler_map[locIndex - SAMPLER_LOC] = *(const int *)value;
+        return;
+    }
     rlc_shader_put(rlc_shader(shader.id), locIndex, value, type_size(uniformType) * (count > 0 ? count : 1));
 }
 
