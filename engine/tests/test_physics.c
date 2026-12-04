@@ -6,6 +6,7 @@
 #include "engine/terrain.h"
 #include <raymath.h>
 #include <stdlib.h>
+#include <string.h>
 
 static Entity add(World *w, PhysicsIds ids, Vector3 pos, CCollider col) {
     Entity e = Scene_Create(w, "e", ENTITY_NULL);
@@ -225,6 +226,43 @@ TEST(tilted_box_settles) {
     World_Destroy(w);
 }
 
+// A 10 x 10 floor quad facing up (two triangles), and a mesh source that hands it out
+static const Vector3 FLOOR[6] = { { -5, 0, -5 }, { -5, 0, 5 }, { 5, 0, 5 }, { -5, 0, -5 }, { 5, 0, 5 }, { 5, 0, -5 } };
+static bool floor_source(const char *path, const Vector3 **tris, int *count, void *user) {
+    (void)user;
+    if (strcmp(path, "floor.glb") != 0) return false;
+    *tris = FLOOR;
+    *count = 2;
+    return true;
+}
+
+TEST(mesh_collider) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    Physics_SetMeshSource(p, floor_source, NULL);
+    CCollider mc = { .shape = PHYS_SHAPE_MESH, .layer = 1, .mask = PHYS_LAYER_ALL };
+    strcpy(mc.mesh, "floor.glb");
+    Entity ground = add(w, ids, (Vector3){ 0, 1, 0 }, mc);
+    CTransform *t = World_Get(w, ground, CTransform, World_FindComponent(w, "Transform"));
+    t->scale = (Vector3){ 2, 1, 2 };                       // 20 x 20 now
+    Entity ball = add(w, ids, (Vector3){ 8, 5, 0 }, sphere(0.5f));
+    make_body(w, ids, ball, 1);
+    Scene_UpdateTransforms(w);
+    Physics_Sync(p);
+    CHECK_EQ_INT(Physics_GetStats(p).colliders, 3);
+    PhysicsHit h;
+    CHECK(Physics_Raycast(p, (Vector3){ 9, 10, 9 }, (Vector3){ 0, -1, 0 }, 100, NULL, &h));
+    CHECK(h.entity == ground);
+    CHECK_NEAR(h.point.y, 1, 1e-4);
+    CHECK(!Physics_Raycast(p, (Vector3){ 11, 10, 0 }, (Vector3){ 0, -1, 0 }, 100, NULL, &h));
+    for (int i = 0; i < 180; i++) Physics_Simulate(p, 1.0f / 60);   // the ball lands on it
+    CTransform *bt = World_Get(w, ball, CTransform, World_FindComponent(w, "Transform"));
+    CHECK_NEAR(bt->position.y, 1.5f, 0.05);
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(shape_tests);
     RUN(world_queries);
@@ -233,5 +271,6 @@ int main(void) {
     RUN(body_on_terrain);
     RUN(tilted_box_settles);
     RUN(character);
+    RUN(mesh_collider);
     return TEST_RESULT();
 }

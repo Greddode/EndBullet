@@ -22,6 +22,7 @@ typedef struct {
 
 PShape  pshape_from_public(const PhysicsShape *s);
 PShape  pshape_triangle(Vector3 a, Vector3 b, Vector3 c);   // reorders so the normal faces up (y >= 0)
+PShape  pshape_triangle_wound(Vector3 a, Vector3 b, Vector3 c);   // keeps the winding (mesh colliders)
 void    pshape_bounds(const PShape *s, Vector3 *mn, Vector3 *mx);
 static inline bool pshape_is_round(const PShape *s) { return s->type == PS_SPHERE || s->type == PS_CAPSULE; }
 
@@ -74,7 +75,9 @@ typedef struct PBody PBody;     // physics_body.c
 
 struct PhysicsWorld {
     World        *world;
-    ComponentId   collider_id, body_id, transform_id, world_id, hierarchy_id;
+    ComponentId   collider_id, body_id, transform_id, world_id, hierarchy_id, model_id;
+    PhysicsMeshFn mesh_fn;
+    void         *mesh_user;
     const Terrain *terrain;
     uint32_t      terrain_layer;
 

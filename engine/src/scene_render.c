@@ -181,6 +181,8 @@ typedef struct {
     bool        warned;        // already logged as missing/bad
     BoundingBox bounds;        // local
     long        mtime;         // of the file when last loaded, 0 if it did not exist
+    Vector3    *tris;          // ModelCache_Triangles, made when first asked for
+    int         tri_count;
 } CacheEntry;
 
 struct ModelCache {
@@ -239,6 +241,9 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     char full[1024];
     full_path(c, e->path, full, sizeof full);
     if (e->loaded) { UnloadModel(e->model); e->loaded = false; }
+    free(e->tris);
+    e->tris = NULL;
+    e->tri_count = 0;
     bool exists = Vfs_Exists(full);
     e->mtime = exists ? Vfs_ModTime(full) : 0;
     e->bounds = EMPTY_BOX;
@@ -299,6 +304,7 @@ void ModelCache_Destroy(ModelCache *c) {
         CacheEntry *e = c->slots[i];
         if (!e) continue;
         if (e->loaded) UnloadModel(e->model);
+        free(e->tris);
         free(e->path);
         free(e);
     }
@@ -351,6 +357,44 @@ void ModelCache_Reload(ModelCache *c, const char *path) {
 }
 
 int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
+
+static void make_triangles(CacheEntry *e) {
+    const Model *m = &e->model;
+    int total = 0;
+    for (int i = 0; i < m->meshCount; i++)
+        if (m->meshes[i].vertices) total += m->meshes[i].indices ? m->meshes[i].triangleCount : m->meshes[i].vertexCount / 3;
+    if (total <= 0 || !(e->tris = malloc((size_t)total * 3 * sizeof(Vector3)))) return;
+    int n = 0;
+    for (int i = 0; i < m->meshCount; i++) {
+        const Mesh *mesh = &m->meshes[i];
+        if (!mesh->vertices) continue;
+        int count = mesh->indices ? mesh->triangleCount : mesh->vertexCount / 3;
+        for (int t = 0; t < count; t++)
+            for (int k = 0; k < 3; k++) {
+                int vi = mesh->indices ? mesh->indices[3 * t + k] : 3 * t + k;
+                if (vi >= mesh->vertexCount) vi = 0;
+                const float *v = &mesh->vertices[3 * vi];
+                e->tris[3 * n + k] = Vector3Transform((Vector3){ v[0], v[1], v[2] }, m->transform);
+            }
+        n += count;
+    }
+    e->tri_count = n;
+}
+
+int ModelCache_Triangles(ModelCache *c, const char *path, const Vector3 **tris) {
+    *tris = NULL;
+    if (!c || !c->gpu) return 0;
+    CacheEntry *e = entry_of(c, path);
+    if (!e || !e->loaded) return 0;
+    if (!e->tris) make_triangles(e);
+    *tris = e->tris;
+    return e->tri_count;
+}
+
+bool ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, void *cache) {
+    *count = ModelCache_Triangles(cache, path, tris);
+    return *count > 0;
+}
 
 // ---------- Drawing ----------
 

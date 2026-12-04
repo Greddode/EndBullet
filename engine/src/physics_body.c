@@ -117,6 +117,7 @@ void bodies_gather(PhysicsWorld *p) {
     }
     for (int i = 0; i < p->col_count; i++) {
         PCollider *c = &p->cols[i];
+        if (c->shape.type == PS_TRIANGLE) continue;          // mesh colliders are static
         CRigidBody *rb = World_GetRaw(p->world, c->e, p->body_id);
         if (!rb) continue;
         PBody *b = &p->bodies[p->body_count];

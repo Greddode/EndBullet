@@ -280,7 +280,7 @@ void Viewport_Render(Terrain *t) {
     BeginMode3D(cam);
     if (t) Terrain_Draw(t, cam.position);
     else DrawGrid(40, 10.0f);
-    if (ed.world) draw_scene();
+    if (ed.world) { draw_scene(); ColliderView_Draw(); }
     if (t && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(t);
     if (ed.tool == TOOL_SELECT) Gizmo_Draw3D(cam);
     EndMode3D();

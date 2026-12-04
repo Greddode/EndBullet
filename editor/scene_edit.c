@@ -1,4 +1,7 @@
 #include "editor.h"
+#include "engine/physics.h"
+#include <raymath.h>
+#include <math.h>
 #include "engine/log.h"
 #include "engine/savefile.h"
 #include "cJSON.h"
@@ -17,6 +20,7 @@ void SceneEdit_Open(void) {
     SceneEdit_Close();
     ed.world = World_Create();
     ed.ids = Scene_Register(ed.world);
+    Physics_Register(ed.world);          // Collider and RigidBody, so they load and can be added
     Play_ApplyGameTypes(ed.world);       // the game's types, so its components load and can be added
     const char *path = Project_Path(&ed.project, scene_rel());
     if (FileExists(path)) {
@@ -144,7 +148,16 @@ bool SceneEdit_Reparent(Entity child, Entity parent, Entity before) {
 void SceneEdit_AddComponent(Entity e, ComponentId c) {
     if (!ed.world || World_Has(ed.world, e, c)) return;
     History_BeginWorld();
-    World_AddRaw(ed.world, e, c);
+    void *data = World_AddRaw(ed.world, e, c);
+    const TypeInfo *t = World_ComponentType(ed.world, c);
+    const CModel *m = World_GetRaw(ed.world, e, ed.ids.model);
+    if (data && t && strcmp(t->name, "Collider") == 0 && m && m->path[0]) {   // a new collider fits the model's box
+        CCollider *cc = data;
+        BoundingBox b = ModelCache_Bounds(ed.models, m->path);
+        cc->half_extents = Vector3Scale(Vector3Subtract(b.max, b.min), 0.5f);
+        cc->offset = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
+        cc->radius = fmaxf(cc->half_extents.x, fmaxf(cc->half_extents.y, cc->half_extents.z));
+    }
     History_EndWorld("Add component");
 }
 

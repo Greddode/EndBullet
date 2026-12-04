@@ -18,7 +18,15 @@
 //   - a sphere's radius is scaled by the largest of the three axis scales;
 //   - a capsule runs along local Y: half_height (the straight part, without the caps) is
 //     scaled by the Y scale, the radius by the larger of the X and Z scales.
+//   - a mesh is the triangles of a model, put through the whole world matrix (exact).
 // So a uniformly scaled collider is always exact, and a non-uniform one never shrinks.
+//
+// MESH colliders are always static (a RigidBody on the same entity is ignored) and take
+// their triangles from the mesh source (Physics_SetMeshSource): the collider's 'mesh'
+// model, or the entity's own Model when that is empty. Their triangles are one-sided, like
+// the terrain's: they push out of the side their winding faces (counter-clockwise seen from
+// outside), so a closed mesh is solid. Every triangle is placed again on each Sync, so give
+// a big model a simpler 'mesh' (a low-poly collision model) where it matters.
 //
 // A collider is STATIC unless its entity also has a RigidBody. Static colliders may still be
 // moved by the game (a door, an NPC's capsule): Physics_Sync picks up the new place.
@@ -44,6 +52,7 @@ typedef enum {
     PHYS_SHAPE_SPHERE,
     PHYS_SHAPE_CAPSULE,
     PHYS_SHAPE_BOX,
+    PHYS_SHAPE_MESH,
     PHYS_SHAPE_COUNT
 } PhysicsShapeType;
 
@@ -62,6 +71,7 @@ typedef struct {
     bool     is_trigger;     // overlap queries only: rays, sweeps, characters and bodies pass through
     uint32_t layer;          // the layers it is on (bits)
     uint32_t mask;           // the layers it collides with (rigid bodies)
+    char     mesh[128];      // mesh: the model to take triangles from ("" = the entity's Model)
 } CCollider;
 
 // "RigidBody" in files and in the editor. Needs a Collider on the same entity. The body's
@@ -105,6 +115,9 @@ PhysicsShape PhysicsShape_Sphere(Vector3 centre, float radius);
 PhysicsShape PhysicsShape_Capsule(Vector3 a, Vector3 b, float radius);
 PhysicsShape PhysicsShape_Box(Vector3 centre, Quaternion rotation, Vector3 half_extents);
 BoundingBox  PhysicsShape_Bounds(const PhysicsShape *s);
+// A (non-mesh) collider's shape in world space, for an entity with world matrix 'world',
+// as the physics world sees it. A Mesh collider gives a zero-radius sphere at its offset.
+PhysicsShape Physics_ColliderShape(const CCollider *c, Matrix world);
 
 typedef struct {
     Entity  entity;      // ENTITY_NULL when the terrain was hit
@@ -161,6 +174,13 @@ World        *Physics_World(const PhysicsWorld *p);
 // The terrain to collide with (NULL = none). It is read live, so brush edits count at once.
 void          Physics_SetTerrain(PhysicsWorld *p, const Terrain *t, uint32_t layer);
 const Terrain *Physics_Terrain(const PhysicsWorld *p);
+
+// Where Mesh colliders get their triangles: fn fills *tris with 3 * *count vertices (the
+// model's own space) for a model path and returns false when it has none. The array must
+// stay valid until the next call for that path. ModelCache_PhysicsMesh (scene_render.h)
+// is one, with the ModelCache as 'user'. Without a source, Mesh colliders are left out.
+typedef bool (*PhysicsMeshFn)(const char *path, const Vector3 **tris, int *count, void *user);
+void          Physics_SetMeshSource(PhysicsWorld *p, PhysicsMeshFn fn, void *user);
 
 // Re-reads every Collider (and RigidBody) from the ECS. Needs current WorldTransforms
 // (an entity with no WorldTransform uses its Transform as a world transform).

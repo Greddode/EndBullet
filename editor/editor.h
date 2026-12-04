@@ -59,6 +59,7 @@ void Viewport_Frame(Terrain *t);                  // camera move + pick (before 
 void Viewport_Panel(Rectangle content, void *user);   // dock panel callback
 void Viewport_Render(Terrain *t);                 // the 3D scene into the view's texture
 void Viewport_FocusOn(Vector3 target);
+void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
 bool Viewport_Hovered(void);                      // the mouse is over the 3D view, nothing in front
 bool Viewport_Flying(void);                       // right mouse held: keys move the camera
 Ray  Viewport_MouseRay(void);

@@ -18,7 +18,7 @@
       .fields = (fields_), .field_count = (int)(sizeof(fields_) / sizeof((fields_)[0])), \
       .defaults = (defaults_) }
 
-static const char *const shape_names[] = { "Sphere", "Capsule", "Box" };
+static const char *const shape_names[] = { "Sphere", "Capsule", "Box", "Mesh" };
 
 static const FieldInfo collider_fields[] = {
     REFLECT_FIELD(CCollider, shape, FIELD_ENUM, .enum_names = shape_names, .enum_count = PHYS_SHAPE_COUNT),
@@ -30,6 +30,7 @@ static const FieldInfo collider_fields[] = {
     REFLECT_FIELD(CCollider, is_trigger, FIELD_BOOL, .tooltip = "Found by overlap queries; nothing collides with it"),
     REFLECT_FIELD(CCollider, layer, FIELD_U32, .tooltip = "Layer bits it is on"),
     REFLECT_FIELD(CCollider, mask, FIELD_U32, .tooltip = "Layer bits a rigid body collides with"),
+    REFLECT_FIELD(CCollider, mesh, FIELD_ASSET, .tooltip = "Mesh: the model whose triangles collide (empty: this entity's Model)"),
 };
 static const CCollider collider_defaults = {
     .shape = PHYS_SHAPE_BOX, .radius = 0.5f, .half_height = 0.5f, .half_extents = { 0.5f, 0.5f, 0.5f },
@@ -76,6 +77,7 @@ PhysicsWorld *Physics_Create(World *w) {
     p->transform_id = World_FindComponent(w, "Transform");
     p->world_id     = World_FindComponent(w, "WorldTransform");
     p->hierarchy_id = World_FindComponent(w, "Hierarchy");
+    p->model_id     = World_FindComponent(w, "Model");
     p->terrain_layer = PHYS_LAYER_DEFAULT;
     p->gravity = (Vector3){ 0, -9.81f, 0 };
     return p;
@@ -99,6 +101,11 @@ void Physics_SetTerrain(PhysicsWorld *p, const Terrain *t, uint32_t layer) {
 }
 
 const Terrain *Physics_Terrain(const PhysicsWorld *p) { return p->terrain; }
+
+void Physics_SetMeshSource(PhysicsWorld *p, PhysicsMeshFn fn, void *user) {
+    p->mesh_fn = fn;
+    p->mesh_user = user;
+}
 
 PhysicsStats Physics_GetStats(const PhysicsWorld *p) {
     PhysicsStats s = { 0 };
@@ -176,6 +183,20 @@ static PShape world_shape(const CCollider *cc, Matrix m) {
         break;
     }
     return s;
+}
+
+PhysicsShape Physics_ColliderShape(const CCollider *cc, Matrix m) {
+    if (cc->shape == PHYS_SHAPE_MESH) return PhysicsShape_Sphere(Vector3Transform(cc->offset, m), 0);
+    PShape s = world_shape(cc, m);
+    switch (s.type) {
+    case PS_CAPSULE: return PhysicsShape_Capsule(s.a, s.b, s.r);
+    case PS_BOX: {
+        Matrix r = { s.ax[0].x, s.ax[1].x, s.ax[2].x, 0, s.ax[0].y, s.ax[1].y, s.ax[2].y, 0,
+                     s.ax[0].z, s.ax[1].z, s.ax[2].z, 0, 0, 0, 0, 1 };
+        return PhysicsShape_Box(s.c, QuaternionFromMatrix(r), s.he);
+    }
+    default: return PhysicsShape_Sphere(s.a, s.r);
+    }
 }
 
 // ---------- Bounding volume tree ----------
@@ -349,27 +370,52 @@ bool filter_accepts(const PhysicsWorld *p, const PhysicsFilter *f, const PCollid
 
 // ---------- Sync ----------
 
+// One slot in p->cols for the next collider; notes whether its bounds moved since last time
+static PCollider *next_col(PhysicsWorld *p, int *n, bool *moved, Entity e, const CCollider *cc, PShape shape) {
+    if (!grow((void **)&p->cols, &p->col_cap, *n + 1, sizeof(PCollider))) return NULL;
+    bool had = *n < p->prev_count;               // this slot held a collider last time
+    PCollider *c = &p->cols[(*n)++];
+    Vector3 omn = had ? c->mn : (Vector3){ 0 }, omx = had ? c->mx : (Vector3){ 0 };
+    c->e = e;
+    c->shape = shape;
+    pshape_bounds(&c->shape, &c->mn, &c->mx);
+    c->layer = cc->layer;
+    c->mask = cc->mask;
+    c->trigger = cc->is_trigger;
+    c->body = -1;
+    if (had && !*moved && (omn.x != c->mn.x || omn.y != c->mn.y || omn.z != c->mn.z ||
+                           omx.x != c->mx.x || omx.y != c->mx.y || omx.z != c->mx.z)) *moved = true;
+    return c;
+}
+
+// A Mesh collider: one triangle collider each
+static void add_mesh(PhysicsWorld *p, int *n, bool *moved, Entity e, const CCollider *cc, Matrix m) {
+    const char *path = cc->mesh;
+    if (!path[0] && p->model_id) {
+        const CModel *model = World_GetRaw(p->world, e, p->model_id);
+        path = model ? model->path : "";
+    }
+    const Vector3 *v = NULL;
+    int count = 0;
+    if (!p->mesh_fn || !path[0] || !p->mesh_fn(path, &v, &count, p->mesh_user) || !v) return;
+    Matrix off = MatrixMultiply(MatrixTranslate(cc->offset.x, cc->offset.y, cc->offset.z), m);
+    for (int i = 0; i < count; i++) {
+        Vector3 a = Vector3Transform(v[3 * i], off), b = Vector3Transform(v[3 * i + 1], off),
+                c = Vector3Transform(v[3 * i + 2], off);
+        if (!next_col(p, n, moved, e, cc, pshape_triangle_wound(a, b, c))) return;
+    }
+}
+
 void Physics_Sync(PhysicsWorld *p) {
     World *w = p->world;
-    int total = (int)World_ComponentCount(w, p->collider_id);
-    if (!grow((void **)&p->cols, &p->col_cap, total, sizeof(PCollider))) return;
     int n = 0;
     bool moved = false;
     ComponentId ids[1] = { p->collider_id };
-    for (Query q = World_Query(w, ids, 1); Query_Next(&q) && n < total;) {
+    for (Query q = World_Query(w, ids, 1); Query_Next(&q);) {
         const CCollider *cc = q.data[0];
-        bool had = n < p->prev_count;            // this slot held a collider last time
-        PCollider *c = &p->cols[n++];
-        Vector3 omn = had ? c->mn : (Vector3){ 0 }, omx = had ? c->mx : (Vector3){ 0 };
-        c->e = q.entity;
-        c->shape = world_shape(cc, entity_matrix(p, q.entity));
-        pshape_bounds(&c->shape, &c->mn, &c->mx);
-        c->layer = cc->layer;
-        c->mask = cc->mask;
-        c->trigger = cc->is_trigger;
-        c->body = -1;
-        if (had && !moved && (omn.x != c->mn.x || omn.y != c->mn.y || omn.z != c->mn.z ||
-                       omx.x != c->mx.x || omx.y != c->mx.y || omx.z != c->mx.z)) moved = true;
+        Matrix m = entity_matrix(p, q.entity);
+        if (cc->shape == PHYS_SHAPE_MESH) add_mesh(p, &n, &moved, q.entity, cc, m);
+        else if (!next_col(p, &n, &moved, q.entity, cc, world_shape(cc, m))) break;
     }
     p->col_count = n;
     bodies_gather(p);

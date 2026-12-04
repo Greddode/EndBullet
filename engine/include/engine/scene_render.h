@@ -38,6 +38,12 @@ void         ModelCache_ReloadChanged(ModelCache *c);
 // Loads one again even if its own file did not change (a texture or buffer it reads did).
 void         ModelCache_Reload(ModelCache *c, const char *path);
 int          ModelCache_Count(const ModelCache *c);          // paths in the cache
+// The model's triangles in its own space (its transform included): 3 * count vertices,
+// valid until the model is reloaded or the cache destroyed. 0 when gpu = false or the
+// file is missing or bad.
+int          ModelCache_Triangles(ModelCache *c, const char *path, const Vector3 **tris);
+// The same as a PhysicsMeshFn (physics.h), with the cache as 'user'.
+bool         ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, void *cache);
 
 // Draws every entity with Model + WorldTransform in its tint (a Model with path "" is
 // not drawn). Call between BeginMode3D and EndMode3D. Does nothing when gpu = false.

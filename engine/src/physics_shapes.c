@@ -49,6 +49,16 @@ PShape pshape_from_public(const PhysicsShape *s) {
     return p;
 }
 
+PShape pshape_triangle_wound(Vector3 a, Vector3 b, Vector3 c) {
+    PShape p = { 0 };
+    p.type = PS_TRIANGLE;
+    Vector3 n = vcross(vsub(b, a), vsub(c, a));
+    float l = vlen(n);
+    p.a = a; p.b = b; p.c = c;
+    p.n = l > EPS ? vmul(n, 1.0f / l) : (Vector3){ 0, 1, 0 };
+    return p;
+}
+
 PShape pshape_triangle(Vector3 a, Vector3 b, Vector3 c) {
     PShape p = { 0 };
     p.type = PS_TRIANGLE;
