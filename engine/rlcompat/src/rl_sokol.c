@@ -10,6 +10,7 @@
 #include "sokol_glue.h"
 #include "sokol_time.h"
 #include "sokol_log.h"
+#include "sokol_audio.h"
 // (not rl_gfx.h: raylib.h's Font and the X11 headers' Font collide)
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int w, int h);

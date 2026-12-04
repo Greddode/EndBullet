@@ -32,6 +32,8 @@ Done:
   layout; new ones are found every two seconds), XInput on Windows, rumble on both
 - `src/rl_model.c`: raylib's models, materials, glTF loading and CPU-skinned animation
 - `src/rl_audio.c`, `src/rl_audio_libs.c`: raylib's wave loading and its decoders
+- `src/rl_audio_play.c`: the audio device, Sound and Music on sokol_audio (PulseAudio, WASAPI).
+  Music is decoded whole at load, not streamed; UpdateMusicStream has nothing to do
 
 Differences from raylib: windows are sized in pixels like raylib's, and GetWindowScaleDPI
 gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). SetGamepadMappings does nothing: buttons
@@ -67,5 +69,3 @@ terrain, voxel and model shaders do). The HLSL is read by these rules:
 
 Render textures are drawn upside down there, so their rows lie as OpenGL leaves them and
 code that draws one with a negative source height shows it the right way up on both.
-
-Not there yet: sound playback (InitAudioDevice, Sound, Music); waves load and decode.
