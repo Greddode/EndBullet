@@ -84,7 +84,8 @@ struct PackWriter {
 };
 
 static void writer_fail(PackWriter *w, const char *fmt, const char *arg) {
-    snprintf(w->error, sizeof w->error, fmt, arg);
+    if (snprintf(w->error, sizeof w->error, fmt, arg) >= (int)sizeof w->error)
+        memcpy(w->error + sizeof w->error - 4, "...", 4);  // a long path: keep the message, mark the cut
     Log_Error("Pack: %s", w->error);
 }
 

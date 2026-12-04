@@ -39,8 +39,8 @@ TEST(documents_round_trip) {
         "[[], {}, [[]], {\"a\": {}}]",
         "{\"a\": 1, \"b\": [1, 2, {\"a\": 2, \"c\": null}], \"c\": \"x\", \"\": \"empty key\"}",
         "{\"dup\": 1, \"dup\": 2}",
-        "{\"format\": 1, \"entities\": [{\"id\": 1, \"components\": {\"Transform\": {\"position\": [0.5, 2, -3.25],"
-        " \"rotation\": [0, 0, 0, 1], \"scale\": [1, 1, 1]}, \"Name\": {\"text\": \"Rock\"}}, \"parent\": 0}]}",
+        ("{\"format\": 1, \"entities\": [{\"id\": 1, \"components\": {\"Transform\": {\"position\": [0.5, 2, -3.25],"
+        " \"rotation\": [0, 0, 0, 1], \"scale\": [1, 1, 1]}, \"Name\": {\"text\": \"Rock\"}}, \"parent\": 0}]}"),   // one string, split over two lines
     };
     for (size_t i = 0; i < sizeof docs / sizeof *docs; i++) {
         cJSON *j = cJSON_Parse(docs[i]);

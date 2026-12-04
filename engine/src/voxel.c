@@ -92,7 +92,6 @@ bool Voxel_IsCube(VoxelMaterial id)                     { return id < VOXEL_MAT_
 static Shader    shader;
 static bool      shader_ready = false;
 static Texture2D atlas;
-static int       atlas_tile_px, atlas_cols;
 static bool      atlas_ready = false;
 static int       loc_cam, loc_fog_color, loc_fog_range, loc_atlas, loc_use_tex;
 static bool      textures_on = true;
@@ -217,7 +216,7 @@ void Voxel_ShutdownRenderer(void) {
 }
 
 void Voxel_SetAtlas(Texture2D tex, int tile_px, int cols) {
-    atlas = tex; atlas_tile_px = tile_px; atlas_cols = cols;
+    atlas = tex;
     atlas_ready = shader_ready && tex.id != 0;
     if (!shader_ready) return;
     float info[4] = { (float)tile_px, (float)cols, (float)tex.width, log2f((float)tile_px) };

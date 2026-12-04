@@ -38,7 +38,7 @@ static void list_dir(void) {
 }
 
 static void go_to(const char *path) {
-    if (!path[0] || !DirectoryExists(path)) return;
+    if (!path[0] || strlen(path) >= sizeof cur || !DirectoryExists(path)) return;
     snprintf(cur, sizeof cur, "%s", path);
     size_t n = strlen(cur);
     while (n > 1 && (cur[n - 1] == '/' || cur[n - 1] == '\\')) cur[--n] = '\0';

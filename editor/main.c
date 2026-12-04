@@ -51,9 +51,10 @@ static void settings_locate(void) {
 }
 
 static void recent_add(const char *folder) {
+    if (strlen(folder) >= CONFIG_VALUE_MAX) return;      // a config value can't hold it; a cut path would be wrong
     char list[MAX_RECENT][CONFIG_VALUE_MAX];
     int n = 0;
-    snprintf(list[n++], CONFIG_VALUE_MAX, "%s", folder);
+    memcpy(list[n++], folder, strlen(folder) + 1);
     char key[16];
     for (int i = 0; i < MAX_RECENT && n < MAX_RECENT; i++) {
         snprintf(key, sizeof key, "recent%d", i);

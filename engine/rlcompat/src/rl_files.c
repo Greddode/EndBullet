@@ -12,6 +12,7 @@
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"   // vendored: sinfl's unused helpers
+#pragma GCC diagnostic ignored "-Wunused-parameter"   // vendored: sdefl's sdefl_fnd
 #endif
 #define SDEFL_IMPLEMENTATION
 #include "sdefl.h"

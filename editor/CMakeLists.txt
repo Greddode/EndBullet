@@ -22,6 +22,6 @@ else()
     target_compile_options(ebeditor PRIVATE -Wall -Wextra)
 endif()
 
-if (WIN32)
+if (WIN32 AND NOT MSVC)                                   # MinGW flags; MSVC builds a console program
     target_link_options(ebeditor PRIVATE -static $<$<CONFIG:Release>:-mwindows>)
 endif()

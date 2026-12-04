@@ -124,7 +124,7 @@ static bool write_text(const char *path, const char *text) {
 
 static const char *full_of(const AssetDB *db, const char *rel) {
     static char buf[PATH_UTIL_MAX * 2 + 2];
-    snprintf(buf, sizeof buf, "%s/%s", db->root, rel);
+    if (snprintf(buf, sizeof buf, "%s/%s", db->root, rel) >= (int)sizeof buf) buf[0] = '\0';   // too long: no path, not a wrong one
     return buf;
 }
 

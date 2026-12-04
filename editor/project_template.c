@@ -27,7 +27,7 @@ static void slug_of(const char *name, char *out, size_t cap) {
     if (clash) {                                           // a CMake target of the engine's, or no name
         char copy[64];
         snprintf(copy, sizeof copy, "%s", out);
-        snprintf(out, cap, "my_%s", copy[0] ? copy : "game");
+        snprintf(out, cap, "my_%.60s", copy[0] ? copy : "game");
     }
 }
 
