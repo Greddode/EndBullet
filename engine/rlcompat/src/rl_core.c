@@ -160,6 +160,7 @@ static void on_event(const sapp_event *e) {
     if (core.run.event) core.run.event(e, core.run.user);
     rlc_input_event(e);
     rlc_window_event(e);
+    rlc_automation_event(e);
     switch (e->type) {
     case SAPP_EVENTTYPE_KEY_DOWN:
         if (!key_ok((int)e->key_code)) break;
@@ -221,6 +222,25 @@ static void on_event(const sapp_event *e) {
     }
 }
 
+// --- Input set by automation playback, as the events would ---
+
+void rlc_core_key(int key, bool down) {
+    if (!key_ok(key)) return;
+    if (down && !core.key_down[key]) core.key_pressed[key] = 1;
+    if (!down && core.key_down[key]) core.key_released[key] = 1;
+    core.key_down[key] = down;
+}
+
+void rlc_core_button(int b, bool down) {
+    if (!button_ok(b)) return;
+    if (down && !core.mouse_down[b]) core.mouse_pressed[b] = true;
+    if (!down && core.mouse_down[b]) core.mouse_released[b] = true;
+    core.mouse_down[b] = down;
+}
+
+void rlc_core_mouse(float x, float y) { core.mouse = (Vector2){ x, y }; }
+void rlc_core_wheel(float x, float y) { core.wheel = (Vector2){ x, y }; }
+
 // Dropped files, as raylib: IsFileDropped stays true until UnloadDroppedFiles
 bool IsFileDropped(void) { return core.dropped.count > 0; }
 
@@ -245,6 +265,7 @@ static void clear_frame_input(void) {
     core.wheel = (Vector2){ 0 };
     rlc_input_frame_end();
     rlc_window_frame_end();
+    rlc_automation_frame_end();
     core.char_count = 0;
 }
 

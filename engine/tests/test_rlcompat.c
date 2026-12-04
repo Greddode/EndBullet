@@ -4,6 +4,7 @@
 #include <raylib.h>
 #include <raymath.h>
 #include <string.h>
+#include <stdio.h>
 
 TEST(collision_2d) {
     CHECK(CheckCollisionRecs((Rectangle){ 0, 0, 10, 10 }, (Rectangle){ 5, 5, 10, 10 }));
@@ -94,6 +95,30 @@ TEST(audio) {
     UnloadAudioStream(st);
 }
 
+TEST(automation) {
+    AutomationEventList list = LoadAutomationEventList(NULL);
+    CHECK(list.capacity > 0);
+    list.events[0] = (AutomationEvent){ 3, 2, { 65, 0, 0, 0 } };   // INPUT_KEY_DOWN, key A, frame 3
+    list.count = 1;
+    CHECK(ExportAutomationEventList(list, "test_rlcompat_events.rae"));
+    AutomationEventList back = LoadAutomationEventList("test_rlcompat_events.rae");
+    CHECK_EQ_INT(back.count, 1);
+    CHECK_EQ_INT(back.events[0].frame, 3);
+    CHECK_EQ_INT(back.events[0].params[0], 65);
+    UnloadAutomationEventList(back);
+    UnloadAutomationEventList(list);
+    remove("test_rlcompat_events.rae");
+}
+
+TEST(data) {
+    int n = 0;
+    char *b64 = EncodeDataBase64((const unsigned char *)"hello", 5, &n);
+    CHECK(b64 && strcmp(b64, "aGVsbG8=") == 0);
+    MemFree(b64);
+    CHECK_EQ_INT(ComputeCRC32((unsigned char *)"hello", 5), 0x3610a686);
+    CHECK(IsPathAbsolute("/tmp") && !IsPathAbsolute("a/b"));
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(collision_2d);
@@ -102,5 +127,7 @@ int main(void) {
     RUN(random);
     RUN(camera);
     RUN(audio);
+    RUN(automation);
+    RUN(data);
     return TEST_RESULT();
 }

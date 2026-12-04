@@ -35,6 +35,15 @@ void rlc_window_opened(unsigned flags);
 unsigned rlc_config_flags(void);                // rl_core.c: SetConfigFlags' flags
 void rlc_core_size(int w, int h);               // rl_core.c: the size a window not yet open gets
 
+// rl_core.c: input set by automation playback (rl_automation.c)
+void rlc_core_key(int key, bool down);
+void rlc_core_button(int button, bool down);
+void rlc_core_mouse(float x, float y);
+void rlc_core_wheel(float x, float y);
+// rl_automation.c: recording from events, the frame count
+void rlc_automation_event(const void *e);
+void rlc_automation_frame_end(void);
+
 // rl_sokol.c: platform calls sokol_app has no API for
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int width, int height);

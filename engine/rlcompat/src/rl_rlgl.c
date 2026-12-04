@@ -344,6 +344,9 @@ Matrix rlGetMatrixTransform(void) { return B.transform_required ? B.transform : 
 void rlSetMatrixModelview(Matrix m) { B.modelview = m; B.dirty = true; }
 void rlSetMatrixProjection(Matrix m) { B.projection = m; B.dirty = true; }
 void rlViewport(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; }  // always the whole target
+// OpenGL 4.3 core is what sokol asks for; Direct3D 11 (shader model 5) gives the same features
+int rlGetVersion(void) { return RL_OPENGL_43; }
+
 Matrix rlc_matrix_mvp(void) { return MatrixMultiply(B.modelview, B.projection); }
 
 // --- Drawing the batch ---
