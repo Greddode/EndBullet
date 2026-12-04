@@ -48,9 +48,9 @@ static sg_color to_sg(Color c) { return (sg_color){ c.r / 255.0f, c.g / 255.0f, 
 RlcTarget rlc_pass_target(void) {
     RlcTexture *t = gfx.target ? rlc_texture(gfx.target) : NULL;
 #if defined(SOKOL_D3D11)
-    if (t) return (RlcTarget){ t->width, t->height, 1, SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, true };
+    if (t) return (RlcTarget){ t->width, t->height, 1, t->format ? t->format : SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, true };
 #else
-    if (t) return (RlcTarget){ t->width, t->height, 1, SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, false };
+    if (t) return (RlcTarget){ t->width, t->height, 1, t->format ? t->format : SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, false };
 #endif
     sg_environment env = sglue_environment();
     return (RlcTarget){ sapp_width(), sapp_height(), env.defaults.sample_count,

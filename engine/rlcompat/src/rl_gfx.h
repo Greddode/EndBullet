@@ -18,6 +18,7 @@ typedef struct {
     bool want_mipmaps;
     // render targets
     bool target;
+    sg_pixel_format format;             // a render texture's colour format (0: RGBA8)
     sg_image depth;
     sg_view color_att, depth_att;
 } RlcTexture;
