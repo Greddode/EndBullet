@@ -33,7 +33,8 @@ Done:
 - `src/rl_model.c`: raylib's models, materials, glTF loading and CPU-skinned animation
 - `src/rl_audio.c`, `src/rl_audio_libs.c`: raylib's wave loading and its decoders
 - `src/rl_audio_play.c`: the audio device, Sound and Music on sokol_audio (PulseAudio, WASAPI).
-  Music is decoded whole at load, not streamed; UpdateMusicStream has nothing to do
+  Music streams (WAV, OGG, MP3, FLAC; `src/rl_audio_stream.c`) through a ring that
+  UpdateMusicStream keeps filled, so call it every frame as with raylib; QOA loads whole
 
 Differences from raylib: windows are sized in pixels like raylib's, and GetWindowScaleDPI
 gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). SetGamepadMappings does nothing: buttons
