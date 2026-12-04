@@ -28,6 +28,13 @@ void rlc_input_event(const void *e);
 void rlc_input_frame_start(void);
 void rlc_input_frame_end(void);
 
+// rl_window.c: window state from events; applies the config flags once the window opens
+void rlc_window_event(const void *e);
+void rlc_window_frame_end(void);
+void rlc_window_opened(unsigned flags);
+unsigned rlc_config_flags(void);                // rl_core.c: SetConfigFlags' flags
+void rlc_core_size(int w, int h);               // rl_core.c: the size a window not yet open gets
+
 // rl_sokol.c: platform calls sokol_app has no API for
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int width, int height);

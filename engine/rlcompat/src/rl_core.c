@@ -42,6 +42,8 @@ static void timer_setup(void) {
 // --- Window ---
 
 void SetConfigFlags(unsigned int flags) { core.flags |= flags; }
+unsigned rlc_config_flags(void) { return core.flags; }
+void rlc_core_size(int w, int h) { if (w > 0) core.width = w; if (h > 0) core.height = h; }
 
 void InitWindow(int width, int height, const char *title) {
     core.width = width > 0 ? width : 1280;
@@ -157,6 +159,7 @@ static void release_all(void) {
 static void on_event(const sapp_event *e) {
     if (core.run.event) core.run.event(e, core.run.user);
     rlc_input_event(e);
+    rlc_window_event(e);
     switch (e->type) {
     case SAPP_EVENTTYPE_KEY_DOWN:
         if (!key_ok((int)e->key_code)) break;
@@ -241,6 +244,7 @@ static void clear_frame_input(void) {
     core.mouse_delta = (Vector2){ 0 };
     core.wheel = (Vector2){ 0 };
     rlc_input_frame_end();
+    rlc_window_frame_end();
     core.char_count = 0;
 }
 
@@ -248,6 +252,7 @@ static void on_init(void) {
     core.opened = true;
     rlc_gfx_init();
     if (core.min_width > 0) rlc_platform_min_size(core.min_width, core.min_height);
+    rlc_window_opened(core.flags);
     core.last = stm_now();
     core.fps_since = GetTime();
     if (core.run.init) core.run.init(core.run.user);

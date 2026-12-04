@@ -11,6 +11,8 @@
 #include "sokol_time.h"
 #include "sokol_log.h"
 #include "sokol_audio.h"
+#include "rl_platform.h"
+#include <stdio.h>
 // (not rl_gfx.h: raylib.h's Font and the X11 headers' Font collide)
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int w, int h);
@@ -37,15 +39,24 @@ void rlc_platform_warp_mouse(int x, int y) {
 
 #if defined(_SAPP_WIN32)
 // sokol_app's window procedure has no hook for WM_GETMINMAXINFO, so ours wraps it
-static struct { WNDPROC next; int w, h; } win_min;
+static struct { WNDPROC next; int w, h, max_w, max_h; } win_min;
 
 static LRESULT CALLBACK min_size_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_GETMINMAXINFO && win_min.w > 0) {
-        RECT r = { 0, 0, win_min.w, win_min.h };              // client size to window size
-        AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+    if (msg == WM_GETMINMAXINFO && (win_min.w > 0 || win_min.max_w > 0)) {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
-        mm->ptMinTrackSize.x = r.right - r.left;
-        mm->ptMinTrackSize.y = r.bottom - r.top;
+        DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), ex = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (win_min.w > 0) {
+            RECT r = { 0, 0, win_min.w, win_min.h };          // client size to window size
+            AdjustWindowRectEx(&r, style, FALSE, ex);
+            mm->ptMinTrackSize.x = r.right - r.left;
+            mm->ptMinTrackSize.y = r.bottom - r.top;
+        }
+        if (win_min.max_w > 0) {
+            RECT r = { 0, 0, win_min.max_w, win_min.max_h };
+            AdjustWindowRectEx(&r, style, FALSE, ex);
+            mm->ptMaxTrackSize.x = r.right - r.left;
+            mm->ptMaxTrackSize.y = r.bottom - r.top;
+        }
         return 0;
     }
     return CallWindowProcW(win_min.next, hwnd, msg, wp, lp);
@@ -101,6 +112,310 @@ float rlc_platform_window_scale(void) {
     return dpi > 0 ? dpi / 96.0f : 1.0f;
 #else
     return 1.0f;
+#endif
+}
+
+// --- Window management sokol_app has no API for (rl_window.c): X11 through EWMH/Motif hints,
+// Win32 through its window calls (untested: no Windows build here yet) ---
+
+#if defined(_SAPP_LINUX)
+#include <dlfcn.h>
+static bool x11_ok(void) { return _sapp.x11.display && _sapp.x11.window; }
+
+static Atom x11_atom(const char *name) { return XInternAtom(_sapp.x11.display, name, False); }
+
+// Asks the window manager to add (1) or remove (0) up to two _NET_WM_STATE atoms
+static void x11_wm_state(long action, const char *a, const char *b) {
+    XEvent ev = { 0 };
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = _sapp.x11.window;
+    ev.xclient.message_type = x11_atom("_NET_WM_STATE");
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = action;
+    ev.xclient.data.l[1] = (long)x11_atom(a);
+    ev.xclient.data.l[2] = b ? (long)x11_atom(b) : 0;
+    ev.xclient.data.l[3] = 1;
+    XSendEvent(_sapp.x11.display, DefaultRootWindow(_sapp.x11.display), False,
+               SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+    XFlush(_sapp.x11.display);
+}
+
+static bool x11_has_state(const char *name) {
+    Atom type, want = x11_atom(name);
+    int format;
+    unsigned long n = 0, after;
+    unsigned char *data = NULL;
+    bool found = false;
+    if (XGetWindowProperty(_sapp.x11.display, _sapp.x11.window, x11_atom("_NET_WM_STATE"), 0, 64, False, XA_ATOM,
+                           &type, &format, &n, &after, &data) == Success && data) {
+        for (unsigned long i = 0; i < n; i++) if (((Atom *)data)[i] == want) found = true;
+        XFree(data);
+    }
+    return found;
+}
+#endif
+
+void rlc_platform_max_size(int w, int h) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return;
+    XSizeHints *hints = XAllocSizeHints();
+    long supplied = 0;
+    XGetWMNormalHints(_sapp.x11.display, _sapp.x11.window, hints, &supplied);
+    if (w > 0 && h > 0) { hints->flags |= PMaxSize; hints->max_width = w; hints->max_height = h; }
+    else hints->flags &= ~PMaxSize;
+    XSetWMNormalHints(_sapp.x11.display, _sapp.x11.window, hints);
+    XFree(hints);
+    XFlush(_sapp.x11.display);
+#elif defined(_SAPP_WIN32)
+    win_min.max_w = w;
+    win_min.max_h = h;
+    if (!win_min.next && _sapp.win32.hwnd) win_min.next = (WNDPROC)SetWindowLongPtrW(_sapp.win32.hwnd, GWLP_WNDPROC, (LONG_PTR)min_size_proc);
+#else
+    (void)w; (void)h;
+#endif
+}
+
+// The client area's size
+void rlc_platform_set_size(int w, int h) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return;
+    XResizeWindow(_sapp.x11.display, _sapp.x11.window, (unsigned)w, (unsigned)h);
+    XFlush(_sapp.x11.display);
+#elif defined(_SAPP_WIN32)
+    if (!_sapp.win32.hwnd) return;
+    RECT r = { 0, 0, w, h };
+    AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(_sapp.win32.hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(_sapp.win32.hwnd, GWL_EXSTYLE));
+    SetWindowPos(_sapp.win32.hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#else
+    (void)w; (void)h;
+#endif
+}
+
+// The client area's top-left corner on the desktop
+bool rlc_platform_get_position(int *x, int *y) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return false;
+    Window child;
+    return XTranslateCoordinates(_sapp.x11.display, _sapp.x11.window, DefaultRootWindow(_sapp.x11.display), 0, 0, x, y, &child) != 0;
+#elif defined(_SAPP_WIN32)
+    POINT p = { 0, 0 };
+    if (!_sapp.win32.hwnd || !ClientToScreen(_sapp.win32.hwnd, &p)) return false;
+    *x = p.x;
+    *y = p.y;
+    return true;
+#else
+    (void)x; (void)y;
+    return false;
+#endif
+}
+
+void rlc_platform_set_position(int x, int y) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return;
+    XMoveWindow(_sapp.x11.display, _sapp.x11.window, x, y);
+    XFlush(_sapp.x11.display);
+#elif defined(_SAPP_WIN32)
+    if (!_sapp.win32.hwnd) return;
+    RECT r = { x, y, x, y };            // client corner to window corner
+    AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(_sapp.win32.hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(_sapp.win32.hwnd, GWL_EXSTYLE));
+    SetWindowPos(_sapp.win32.hwnd, NULL, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+#else
+    (void)x; (void)y;
+#endif
+}
+
+// RLC_WIN_*: maximize, minimize, restore, hide, show, focus
+void rlc_platform_window(int what) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return;
+    Display *d = _sapp.x11.display;
+    Window w = _sapp.x11.window;
+    switch (what) {
+    case RLC_WIN_MAXIMIZE: x11_wm_state(1, "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ"); break;
+    case RLC_WIN_MINIMIZE: XIconifyWindow(d, w, DefaultScreen(d)); break;
+    case RLC_WIN_RESTORE:
+        XMapRaised(d, w);
+        x11_wm_state(0, "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ");
+        break;
+    case RLC_WIN_HIDE: XUnmapWindow(d, w); break;
+    case RLC_WIN_SHOW: XMapRaised(d, w); break;
+    case RLC_WIN_FOCUS: {
+        XEvent ev = { 0 };
+        ev.xclient.type = ClientMessage;
+        ev.xclient.window = w;
+        ev.xclient.message_type = x11_atom("_NET_ACTIVE_WINDOW");
+        ev.xclient.format = 32;
+        ev.xclient.data.l[0] = 1;
+        XSendEvent(d, DefaultRootWindow(d), False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+        XRaiseWindow(d, w);
+        break;
+    }
+    default: break;
+    }
+    XFlush(d);
+#elif defined(_SAPP_WIN32)
+    HWND h = _sapp.win32.hwnd;
+    if (!h) return;
+    switch (what) {
+    case RLC_WIN_MAXIMIZE: ShowWindow(h, SW_MAXIMIZE); break;
+    case RLC_WIN_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
+    case RLC_WIN_RESTORE: ShowWindow(h, SW_RESTORE); break;
+    case RLC_WIN_HIDE: ShowWindow(h, SW_HIDE); break;
+    case RLC_WIN_SHOW: ShowWindow(h, SW_SHOW); break;
+    case RLC_WIN_FOCUS: SetForegroundWindow(h); SetFocus(h); break;
+    default: break;
+    }
+#else
+    (void)what;
+#endif
+}
+
+bool rlc_platform_maximized(void) {
+#if defined(_SAPP_LINUX)
+    return x11_ok() && x11_has_state("_NET_WM_STATE_MAXIMIZED_VERT") && x11_has_state("_NET_WM_STATE_MAXIMIZED_HORZ");
+#elif defined(_SAPP_WIN32)
+    return _sapp.win32.hwnd && IsZoomed(_sapp.win32.hwnd);
+#else
+    return false;
+#endif
+}
+
+void rlc_platform_topmost(bool on) {
+#if defined(_SAPP_LINUX)
+    if (x11_ok()) x11_wm_state(on ? 1 : 0, "_NET_WM_STATE_ABOVE", NULL);
+#elif defined(_SAPP_WIN32)
+    if (_sapp.win32.hwnd) SetWindowPos(_sapp.win32.hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#else
+    (void)on;
+#endif
+}
+
+void rlc_platform_decorated(bool on) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return;
+    struct { unsigned long flags, functions, decorations; long input_mode; unsigned long status; } hints = { 2, 0, on ? 1u : 0u, 0, 0 };
+    Atom a = x11_atom("_MOTIF_WM_HINTS");
+    XChangeProperty(_sapp.x11.display, _sapp.x11.window, a, a, 32, PropModeReplace, (unsigned char *)&hints, 5);
+    XFlush(_sapp.x11.display);
+#elif defined(_SAPP_WIN32)
+    HWND h = _sapp.win32.hwnd;
+    if (!h) return;
+    LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
+    style = on ? ((style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW) : ((style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+    SetWindowLongPtrW(h, GWL_STYLE, style);
+    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+#else
+    (void)on;
+#endif
+}
+
+void rlc_platform_opacity(float opacity) {
+#if defined(_SAPP_LINUX)
+    if (!x11_ok()) return;
+    unsigned long value = (unsigned long)(opacity * 4294967295.0);
+    if (opacity >= 1.0f) XDeleteProperty(_sapp.x11.display, _sapp.x11.window, x11_atom("_NET_WM_WINDOW_OPACITY"));
+    else XChangeProperty(_sapp.x11.display, _sapp.x11.window, x11_atom("_NET_WM_WINDOW_OPACITY"), XA_CARDINAL, 32,
+                         PropModeReplace, (unsigned char *)&value, 1);
+    XFlush(_sapp.x11.display);
+#elif defined(_SAPP_WIN32)
+    HWND h = _sapp.win32.hwnd;
+    if (!h) return;
+    LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    if (opacity >= 1.0f) SetWindowLongPtrW(h, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
+    else {
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(h, 0, (BYTE)(opacity * 255.0f), LWA_ALPHA);
+    }
+#else
+    (void)opacity;
+#endif
+}
+
+void *rlc_platform_handle(void) {
+#if defined(_SAPP_LINUX)
+    return (void *)(uintptr_t)_sapp.x11.window;      // as raylib: the X11 Window, cast
+#elif defined(_SAPP_WIN32)
+    return (void *)_sapp.win32.hwnd;
+#else
+    return NULL;
+#endif
+}
+
+// --- Monitors: XRandR 1.5 (loaded at run time, so it is no build dependency), or Win32 ---
+
+#if defined(_SAPP_LINUX)
+typedef struct { Atom name; Bool primary, automatic; int noutput, x, y, width, height, mwidth, mheight; void *outputs; } RlcXRRMonitorInfo;
+typedef RlcXRRMonitorInfo *(*RlcGetMonitors)(Display *, Window, Bool, int *);
+typedef void (*RlcFreeMonitors)(RlcXRRMonitorInfo *);
+typedef void *(*RlcGetScreenInfo)(Display *, Window);
+typedef short (*RlcConfigCurrentRate)(void *);
+typedef void (*RlcFreeScreenConfigInfo)(void *);
+#elif defined(_SAPP_WIN32)
+typedef struct { RlcMonitor *out; int max, n; } MonEnum;
+static BOOL CALLBACK mon_proc(HMONITOR m, HDC dc, LPRECT r, LPARAM lp) {
+    (void)dc; (void)r;
+    MonEnum *e = (MonEnum *)lp;
+    if (e->n >= e->max) return FALSE;
+    MONITORINFOEXA info = { .cbSize = sizeof info };
+    if (!GetMonitorInfoA(m, (MONITORINFO *)&info)) return TRUE;
+    RlcMonitor *o = &e->out[e->n++];
+    memset(o, 0, sizeof *o);
+    o->x = info.rcMonitor.left;
+    o->y = info.rcMonitor.top;
+    o->width = info.rcMonitor.right - info.rcMonitor.left;
+    o->height = info.rcMonitor.bottom - info.rcMonitor.top;
+    DEVMODEA mode = { .dmSize = sizeof mode };
+    if (EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) o->refresh = (int)mode.dmDisplayFrequency;
+    HDC mdc = CreateDCA(info.szDevice, NULL, NULL, NULL);
+    if (mdc) { o->mm_width = GetDeviceCaps(mdc, HORZSIZE); o->mm_height = GetDeviceCaps(mdc, VERTSIZE); DeleteDC(mdc); }
+    snprintf(o->name, sizeof o->name, "%s", info.szDevice);
+    return TRUE;
+}
+#endif
+
+int rlc_platform_monitors(RlcMonitor *out, int max) {
+#if defined(_SAPP_LINUX)
+    static void *lib;
+    static bool tried;
+    if (!_sapp.x11.display) return 0;
+    if (!tried) { tried = true; lib = dlopen("libXrandr.so.2", RTLD_LAZY); if (!lib) lib = dlopen("libXrandr.so", RTLD_LAZY); }
+    Display *d = _sapp.x11.display;
+    Window root = DefaultRootWindow(d);
+    int rate = 0;
+    if (lib) {
+        RlcGetScreenInfo info = (RlcGetScreenInfo)dlsym(lib, "XRRGetScreenInfo");
+        RlcConfigCurrentRate cur = (RlcConfigCurrentRate)dlsym(lib, "XRRConfigCurrentRate");
+        RlcFreeScreenConfigInfo freeinfo = (RlcFreeScreenConfigInfo)dlsym(lib, "XRRFreeScreenConfigInfo");
+        void *conf = info ? info(d, root) : NULL;
+        if (conf && cur) rate = cur(conf);
+        if (conf && freeinfo) freeinfo(conf);
+        RlcGetMonitors get = (RlcGetMonitors)dlsym(lib, "XRRGetMonitors");
+        RlcFreeMonitors release = (RlcFreeMonitors)dlsym(lib, "XRRFreeMonitors");
+        int n = 0;
+        RlcXRRMonitorInfo *m = get ? get(d, root, True, &n) : NULL;
+        if (m) {
+            int k = 0;
+            for (int i = 0; i < n && k < max; i++, k++) {
+                out[k] = (RlcMonitor){ m[i].x, m[i].y, m[i].width, m[i].height, m[i].mwidth, m[i].mheight, rate, "" };
+                char *name = m[i].name ? XGetAtomName(d, m[i].name) : NULL;
+                snprintf(out[k].name, sizeof out[k].name, "%s", name ? name : "");
+                if (name) XFree(name);
+            }
+            if (release) release(m);
+            if (k > 0) return k;
+        }
+    }
+    if (max < 1) return 0;                 // no XRandR: the whole X screen as one monitor
+    int s = DefaultScreen(d);
+    out[0] = (RlcMonitor){ 0, 0, DisplayWidth(d, s), DisplayHeight(d, s), DisplayWidthMM(d, s), DisplayHeightMM(d, s), rate, "X11 screen" };
+    return 1;
+#elif defined(_SAPP_WIN32)
+    MonEnum e = { out, max, 0 };
+    EnumDisplayMonitors(NULL, NULL, mon_proc, (LPARAM)&e);
+    return e.n;
+#else
+    (void)out; (void)max;
+    return 0;
 #endif
 }
 
