@@ -165,12 +165,16 @@ static void apply_drag(Ray ray) {
 
 bool Gizmo_Frame(Camera3D cam, Ray mouse, bool hovered) {
     Entity e = Selection_Primary();
-    if (!e || !ed.world) { hot = active = -1; return false; }
+    if (!e || !ed.world) {
+        if (active >= 0) History_End();
+        hot = active = -1;
+        return false;
+    }
     origin = Scene_WorldPosition(ed.world, e);
     size = Vector3Distance(cam.position, origin) * 0.16f;
     if (size < 0.05f) size = 0.05f;
     if (active >= 0) {
-        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) { active = -1; return true; }
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) { active = -1; History_End(); return true; }
         apply_drag(mouse);
         Scene_UpdateTransforms(ed.world);
         return true;
@@ -178,6 +182,8 @@ bool Gizmo_Frame(Camera3D cam, Ray mouse, bool hovered) {
     hot = hovered ? pick_handle(mouse) : -1;
     if (hot >= 0 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         active = hot;
+        static const char *labels[] = { "Move", "Rotate", "Scale" };
+        History_Begin(labels[mode]);              // the whole drag is one step
         begin_drag(mouse);
         return true;
     }

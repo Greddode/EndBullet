@@ -134,6 +134,8 @@ void History_Init(void);                          // once, at startup
 void History_Frame(void);                         // once per frame (tracks mouse presses)
 void History_Push(TerrainUndo *u);                // takes ownership
 // A component's bytes before and after a change (merged while one drag or typing lasts)
+void History_Begin(const char *label);            // what follows, up to History_End, is one step
+void History_End(void);
 void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size);
 void History_BeginWorld(void);                    // before a structure change ...
 void History_EndWorld(const char *label);         // ... and after it: one undo step

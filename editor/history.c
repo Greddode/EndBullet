@@ -101,7 +101,8 @@ void History_Values(Entity e, ComponentId c, const void *before, const void *aft
     if (!size || memcmp(before, after, size) == 0 || Play_IsPlaying()) return;
     ed.dirty = true;
     const ValueEdit *last = Command_Last(&value_cmd);
-    bool join = last && ((last->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing());
+    bool join = Command_InTransaction() ||
+                (last && ((last->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing()));   // one drag, or typing
     ValueEdit v = { e, c, size, press_id, malloc(size), malloc(size) };
     if (!v.before || !v.after) { free(v.before); free(v.after); return; }
     memcpy(v.before, before, size);
@@ -198,6 +199,9 @@ void History_EndWorld(const char *label) {
 }
 
 // ---------- Undo and redo ----------
+
+void History_Begin(const char *label) { Command_Begin(label); }
+void History_End(void) { Command_End(NULL); }
 
 void History_Clear(void) {
     Command_Clear();

@@ -124,6 +124,7 @@ static void select_tool(Terrain *t) {
     if (shift && t && Terrain_Raycast(t, ray, 8000.0f, &ground)) {
         // Place: a copy of the selected entity (or a new one) where the ground was clicked
         if (Selection_Primary()) {
+            History_Begin("Place");                       // the copy and its move: one step
             Entity src = Selection_Primary();
             Selection_Set(src);
             SceneEdit_DuplicateSelected();
@@ -133,6 +134,7 @@ static void select_tool(Terrain *t) {
                 Scene_SetWorldPosition(ed.world, Selection_Primary(), ground);
                 if (tr) History_Values(Selection_Primary(), ed.ids.transform, &before, tr, sizeof *tr);
             }
+            History_End();
         } else {
             SceneEdit_Create("Entity", ENTITY_NULL, ground, NULL);
         }

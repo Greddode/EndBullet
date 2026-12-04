@@ -19,13 +19,13 @@ struct EntityDelta {
 typedef struct { ComponentId id; unsigned size; } Head;
 
 #define MAX_COMPONENTS 256
-#define ALIGN(n) (((n) + 15) & ~(size_t)15)
+#define REC_ALIGN(n) (((n) + 15) & ~(size_t)15)
 
 static size_t record_size(const World *w, const ComponentId *ids, int n) {
-    size_t s = ALIGN(sizeof(int));
+    size_t s = REC_ALIGN(sizeof(int));
     for (int i = 0; i < n; i++) {
         const TypeInfo *t = World_ComponentType(w, ids[i]);
-        s += ALIGN(sizeof(Head)) + ALIGN(t ? t->size : 0);
+        s += REC_ALIGN(sizeof(Head)) + REC_ALIGN(t ? t->size : 0);
     }
     return s;
 }
@@ -38,15 +38,15 @@ static unsigned char *take_record(const World *w, Entity e, size_t *out_size) {
     unsigned char *r = calloc(1, size), *p = r;
     if (!r) return NULL;
     *(int *)p = n;
-    p += ALIGN(sizeof(int));
+    p += REC_ALIGN(sizeof(int));
     for (int i = 0; i < n; i++) {
         const TypeInfo *t = World_ComponentType(w, ids[i]);
         Head h = { ids[i], t ? (unsigned)t->size : 0 };
         memcpy(p, &h, sizeof h);
-        p += ALIGN(sizeof(Head));
+        p += REC_ALIGN(sizeof(Head));
         const void *data = World_GetRaw(w, e, ids[i]);
         if (data && h.size) memcpy(p, data, h.size);
-        p += ALIGN(h.size);
+        p += REC_ALIGN(h.size);
     }
     *out_size = size;
     return r;
@@ -107,12 +107,12 @@ long long EntityDelta_Bytes(const EntityDelta *d) { return d ? d->bytes + (long 
 
 static bool in_record(const unsigned char *r, ComponentId id) {
     int n = *(const int *)r;
-    const unsigned char *p = r + ALIGN(sizeof(int));
+    const unsigned char *p = r + REC_ALIGN(sizeof(int));
     for (int i = 0; i < n; i++) {
         Head h;
         memcpy(&h, p, sizeof h);
         if (h.id == id) return true;
-        p += ALIGN(sizeof(Head)) + ALIGN(h.size);
+        p += REC_ALIGN(sizeof(Head)) + REC_ALIGN(h.size);
     }
     return false;
 }
@@ -124,14 +124,14 @@ static void put_record(World *w, Entity e, const unsigned char *r) {
     for (int i = 0; i < nh && i < MAX_COMPONENTS; i++)
         if (!in_record(r, have[i])) World_Remove(w, e, have[i]);
     int n = *(const int *)r;
-    const unsigned char *p = r + ALIGN(sizeof(int));
+    const unsigned char *p = r + REC_ALIGN(sizeof(int));
     for (int i = 0; i < n; i++) {
         Head h;
         memcpy(&h, p, sizeof h);
-        p += ALIGN(sizeof(Head));
+        p += REC_ALIGN(sizeof(Head));
         void *data = World_AddRaw(w, e, h.id);
         if (data && h.size) memcpy(data, p, h.size);
-        p += ALIGN(h.size);
+        p += REC_ALIGN(h.size);
     }
 }
 
