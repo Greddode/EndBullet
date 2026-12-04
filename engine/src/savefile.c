@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define SAVEFILE_MAGIC    "EBSV"
+#define SAVEFILE_MAGIC_LB "LBSV"     // the same format, written before the engine was renamed
 #define SAVEFILE_VERSION  1
 #define HEADER_BYTES      8          // magic + version
 #define SECTION_HEADER    8          // tag + length
@@ -131,6 +132,7 @@ SaveFile *SaveFile_Load(const char *path) {
     if (ok) memcpy(sf->data, data, got);
     Vfs_Free(data);
     sf->len = (int)size;
+    if (ok && memcmp(sf->data, SAVEFILE_MAGIC_LB, 4) == 0) memcpy(sf->data, SAVEFILE_MAGIC, 4);   // reads as ours
     if (!ok || memcmp(sf->data, SAVEFILE_MAGIC, 4) != 0) {
         Log_Error("Save: %s is not a save file", path);
         SaveFile_Free(sf);
