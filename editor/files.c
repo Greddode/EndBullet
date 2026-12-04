@@ -206,6 +206,82 @@ void Files_Delete(void) {
     rescan();
 }
 
+static bool copy_file(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb");
+    if (!in) return false;
+    FILE *out = fopen(to, "wb");
+    if (!out) { fclose(in); return false; }
+    char buf[1 << 16];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, n, out) != n) { ok = false; break; }
+    if (ferror(in)) ok = false;
+    fclose(in);
+    if (fclose(out) != 0) ok = false;
+    if (!ok) remove(to);
+    return ok;
+}
+
+static bool is_link(const char *full) {
+#ifndef _WIN32
+    struct stat st;
+    return lstat(full, &st) == 0 && S_ISLNK(st.st_mode);
+#else
+    (void)full; return false;
+#endif
+}
+
+// from (absolute) into to (absolute, not there yet); a folder with all in it but links and metas
+static bool copy_tree(const char *from, const char *to) {
+    if (is_link(from)) return true;
+    if (!DirectoryExists(from)) return IsFileExtension(from, ".meta") || copy_file(from, to);
+    if (!SaveFile_MakeFolder(to)) return false;
+    FilePathList list = LoadDirectoryFiles(from);
+    bool ok = true;
+    for (unsigned i = 0; i < list.count; i++) {
+        char dst[PATH_MAX_ * 2];
+        if (snprintf(dst, sizeof dst, "%s/%s", to, GetFileName(list.paths[i])) >= (int)sizeof dst) { ok = false; continue; }
+        ok = copy_tree(list.paths[i], dst) && ok;
+    }
+    UnloadDirectoryFiles(list);
+    return ok;
+}
+
+int Files_Import(char **paths, int count, const char *folder) {
+    if (!ed.has_project) return 0;
+    int copied = 0;
+    for (int i = 0; i < count; i++) {
+        const char *src = paths[i];
+        const char *name = GetFileName(src);
+        if (!name[0] || IsFileExtension(src, ".meta")) continue;
+        // a free name: "rock.glb", then "rock 2.glb", ...
+        char base[256], ext[64] = "", rel[PATH_MAX_];
+        bool folder_src = DirectoryExists(src);
+        const char *dot = folder_src ? NULL : strrchr(name, '.');
+        if (dot && dot != name) { snprintf(ext, sizeof ext, "%s", dot); snprintf(base, sizeof base, "%.*s", (int)(dot - name), name); }
+        else snprintf(base, sizeof base, "%s", name);
+        bool found = false;
+        for (int n = 1; n < 1000 && !found; n++) {
+            if (snprintf(rel, sizeof rel, "%s%s%s%s%s", folder, folder[0] ? "/" : "", base, n > 1 ? TextFormat(" %d", n) : "", ext) >= (int)sizeof rel) break;
+            found = !FileExists(full_of(rel)) && !DirectoryExists(full_of(rel));
+        }
+        if (!found) { Log_Error("Files: no room for %s", name); continue; }
+        char dst[PATH_MAX_ * 2];
+        snprintf(dst, sizeof dst, "%s", full_of(rel));
+        size_t sl = strlen(src);
+        if (folder_src && strncmp(dst, src, sl) == 0 && (dst[sl] == '/' || dst[sl] == '\\')) {
+            Log_Error("Files: cannot copy %s into itself", name); continue;
+        }
+        if (copy_tree(src, dst)) { Log_Info("Files: imported %s", rel); copied++; }
+        else Log_Error("Files: could not copy all of %s", src);
+        snprintf(selected, sizeof selected, "%s", rel);
+    }
+    if (folder[0]) set_open(folder, true);
+    AssetDB_Poll(ed.assets);
+    rescan();
+    return copied;
+}
+
 bool Files_NewFolder(void) {
     char base[PATH_MAX_];
     if (!selected[0]) base[0] = '\0';

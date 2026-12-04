@@ -5,6 +5,7 @@
 #include "sokol_app.h"
 #include "sokol_time.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define KEY_SLOTS    512
@@ -27,6 +28,7 @@ static struct {
     bool mouse_down[MOUSE_SLOTS], mouse_pressed[MOUSE_SLOTS], mouse_released[MOUSE_SLOTS];
     Vector2 mouse, mouse_delta;
     float wheel;
+    FilePathList dropped;      // files dropped on the window, kept until UnloadDroppedFiles
 } core = { .exit_key = KEY_ESCAPE };
 
 static void timer_setup(void) {
@@ -181,6 +183,21 @@ static void on_event(const sapp_event *e) {
     case SAPP_EVENTTYPE_MOUSE_SCROLL:
         core.wheel += (e->scroll_y != 0) ? e->scroll_y : e->scroll_x;
         break;
+    case SAPP_EVENTTYPE_FILES_DROPPED: {
+        UnloadDroppedFiles(core.dropped);            // an unread earlier drop is replaced
+        int n = sapp_get_num_dropped_files();
+        core.dropped.paths = calloc((size_t)(n > 0 ? n : 1), sizeof *core.dropped.paths);
+        for (int i = 0; i < n && core.dropped.paths; i++) {
+            const char *p = sapp_get_dropped_file_path(i);
+            size_t len = strlen(p) + 1;
+            char *copy = malloc(len);
+            if (!copy) break;
+            memcpy(copy, p, len);
+            core.dropped.paths[core.dropped.count++] = copy;
+        }
+        core.mouse = (Vector2){ e->mouse_x, e->mouse_y };   // where they were dropped
+        break;
+    }
     case SAPP_EVENTTYPE_UNFOCUSED:
         release_all();          // no keys stay held while another window has them
         break;
@@ -190,6 +207,20 @@ static void on_event(const sapp_event *e) {
     default:
         break;
     }
+}
+
+// Dropped files, as raylib: IsFileDropped stays true until UnloadDroppedFiles
+bool IsFileDropped(void) { return core.dropped.count > 0; }
+
+FilePathList LoadDroppedFiles(void) {
+    FilePathList l = core.dropped;
+    core.dropped = (FilePathList){ 0 };            // the caller owns them now
+    return l;
+}
+
+void UnloadDroppedFiles(FilePathList files) {
+    for (unsigned i = 0; i < files.count; i++) free(files.paths[i]);
+    free(files.paths);
 }
 
 static void clear_frame_input(void) {
@@ -251,6 +282,9 @@ int RLC_Run(const RLC_RunDesc *desc) {
         .high_dpi = true,
         .window_title = core.title,
         .enable_clipboard = true,
+        .enable_dragndrop = true,
+        .max_dropped_files = 64,
+        .max_dropped_file_path_length = 4096,
         .clipboard_size = 1 << 16,
         .logger.func = rlc_sokol_log,
     });

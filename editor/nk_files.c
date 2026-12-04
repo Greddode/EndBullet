@@ -6,6 +6,7 @@
 #include "nk_shell.h"
 #include "editor.h"
 #include "nk_config.h"
+#include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +23,8 @@ static char   pressed[1024], drag[1024];   // a file the mouse went down on; bei
 static Vector2 press_at;
 static char   dropped[1024];               // dropped outside the view, for NkFiles_TakeDrop
 static unsigned dropped_frame;
+static char   drop_folder[1024];           // files from outside dropped on this row go here
+static bool   drop_on_row;
 
 static void start_rename(void) {
     if (!Files_Selected()[0]) return;
@@ -43,7 +46,16 @@ static bool pressed_in(struct nk_context *ctx, struct nk_rect r) {
     return b->clicked && b->down && NK_INBOX(p.x, p.y, r.x, r.y, r.w, r.h) && NK_INBOX(p.x, p.y, clip.x, clip.y, clip.w, clip.h);
 }
 
+// Where files from outside were dropped, in Nuklear's units ("drop" false: none this frame)
+static struct nk_vec2 os_drop_point(bool *drop) {
+    *drop = IsFileDropped();
+    Vector2 m = GetMousePosition(), dpi = GetWindowScaleDPI();
+    return nk_vec2(m.x / dpi.x, m.y / dpi.y);
+}
+
 static void row(struct nk_context *ctx, const FileItem *it) {
+    bool drop;
+    struct nk_vec2 at = os_drop_point(&drop);
     bool sel = strcmp(it->rel, Files_Selected()) == 0;
     Color c;
     const char *tag = Files_Tag(it->rel, it->folder, &c);
@@ -53,6 +65,12 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     if (tag[0]) nk_layout_row_template_push_static(ctx, 36);
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_end(ctx);
+    struct nk_rect first = nk_widget_bounds(ctx);
+    if (drop && at.y >= first.y && at.y < first.y + ROW) {           // a folder takes them in, a file next to it
+        if (it->folder) snprintf(drop_folder, sizeof drop_folder, "%s", it->rel);
+        else { const char *s = strrchr(it->rel, '/'); snprintf(drop_folder, sizeof drop_folder, "%.*s", s ? (int)(s - it->rel) : 0, it->rel); }
+        drop_on_row = true;
+    }
     nk_spacer(ctx);
 
     struct nk_rect arrow = nk_widget_bounds(ctx);
@@ -106,12 +124,27 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     }
 
     int n = Files_Count();
+    drop_on_row = false;
     for (int i = 0; i < n; i++) row(ctx, Files_At(i));
     if (!n) nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+
+    // Files dragged in from the system's file manager are copied into the project
+    bool drop;
+    struct nk_vec2 at = os_drop_point(&drop);
+    struct nk_rect win = nk_window_get_bounds(ctx);
+    if (drop && NK_INBOX(at.x, at.y, win.x, win.y, win.w, win.h)) {
+        FilePathList list = LoadDroppedFiles();
+        Files_Import(list.paths, (int)list.count, drop_on_row ? drop_folder : "");
+        UnloadDroppedFiles(list);
+    }
 }
 
 // After the UI is drawn: a file being dragged follows the mouse, and drops into the view
 void NkFiles_DragFrame(void) {
+    if (IsFileDropped()) {                          // not taken by the Files panel
+        UnloadDroppedFiles(LoadDroppedFiles());
+        if (ed.has_project) Log_Info("Files: drop files on the Files panel to add them to the project");
+    }
     bool down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     if (pressed[0] && !drag[0] && down && Vector2Distance(press_at, GetMousePosition()) > 6)
         snprintf(drag, sizeof drag, "%s", pressed);
