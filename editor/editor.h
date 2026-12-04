@@ -51,6 +51,10 @@ bool Editor_CreateProject(const char *folder, const char *name);
 void Editor_CloseProject(void);
 bool Editor_Save(void);
 void Editor_Quit(void);                         // asks about unsaved changes first
+void Editor_Close(void);                        // the project (asks first, too)
+bool Editor_CreateProject(const char *folder, const char *name);
+const char *Editor_Recent(int i);               // recently opened project folders ("" past the end)
+void Editor_NewProjectFolder(const char *location, const char *name, char *out, size_t size);   // location/name, made safe
 void Editor_Undo(void);
 void Editor_Redo(void);
 void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears undo

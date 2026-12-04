@@ -290,6 +290,7 @@ static void ask_or_run(Pending what) {
 static bool modal_open(void) { return pending != PENDING_NONE; }
 
 void Editor_Quit(void) { ask_or_run(PENDING_QUIT); }
+void Editor_Close(void) { ask_or_run(PENDING_CLOSE); }
 void Editor_Undo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Undo(); } }
 void Editor_Redo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Redo(); } }
 
@@ -466,6 +467,20 @@ static void shortcuts(void) {
 
 // ---------- Start screen ----------
 
+const char *Editor_Recent(int i) {
+    char key[16];
+    snprintf(key, sizeof key, "recent%d", i);
+    return i >= 0 && i < MAX_RECENT ? Config_Get(&settings, key, "") : "";
+}
+
+void Editor_NewProjectFolder(const char *location, const char *name, char *out, size_t size) {
+    out[0] = '\0';
+    if (!location[0] || !name[0]) return;
+    snprintf(out, size, "%s/%s", location, name);       // the project gets a folder of its own
+    size_t at = strlen(location) + 1;
+    for (char *f = out + (at < size ? at : size - 1); *f; f++) if (*f == '/' || *f == '\\' || *f == ':') *f = '_';
+}
+
 static char open_path[PROJECT_PATH_MAX], new_path[PROJECT_PATH_MAX], new_name[PROJECT_NAME_MAX] = "My Game";
 static bool open_editing, new_path_editing, new_name_editing;
 
@@ -486,10 +501,8 @@ static void start_screen(void) {
 
     Col_Heading(&c, "Recent");
     int shown = 0;
-    char key[16];
     for (int i = 0; i < MAX_RECENT; i++) {
-        snprintf(key, sizeof key, "recent%d", i);
-        const char *p = Config_Get(&settings, key, "");
+        const char *p = Editor_Recent(i);
         if (!p[0]) continue;
         char copy[CONFIG_VALUE_MAX];
         snprintf(copy, sizeof copy, "%s", p);              // opening rewrites the list
@@ -506,11 +519,8 @@ static void start_screen(void) {
     row = Col_Row(&c, ROW_H + 4);
     Ed_TextIn("Name", (Rectangle){ row.x, row.y, 90, row.height }, Ed_Color(TEXT_COLOR_NORMAL));
     Ed_TextBox((Rectangle){ row.x + 90, row.y, row.width - 220, row.height }, new_name, sizeof new_name, &new_name_editing);
-    char folder[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 2] = "";
-    if (new_path[0] && new_name[0]) {                    // the project gets a folder of its own
-        snprintf(folder, sizeof folder, "%s/%s", new_path, new_name);
-        for (char *f = folder + strlen(new_path) + 1; *f; f++) if (*f == '/' || *f == '\\' || *f == ':') *f = '_';
-    }
+    char folder[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 2];
+    Editor_NewProjectFolder(new_path, new_name, folder, sizeof folder);
     bool create = GuiButton((Rectangle){ row.x + row.width - 120, row.y, 120, row.height }, "Create") && folder[0];
     char hint[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 64];
     snprintf(hint, sizeof hint, folder[0] ? "Makes %s, with starter game code and a camera" : "Pick a location and a name", folder);

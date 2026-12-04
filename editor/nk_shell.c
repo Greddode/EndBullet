@@ -71,6 +71,7 @@ static void menu_bar(float width) {
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         if (nk_menu_item_label(ctx, "Save", NK_TEXT_LEFT) && ed.has_project) Editor_Save();
+        if (nk_menu_item_label(ctx, "Close project", NK_TEXT_LEFT) && ed.has_project) Editor_Close();
         if (nk_menu_item_label(ctx, "Quit", NK_TEXT_LEFT)) Editor_Quit();
         nk_menu_end(ctx);
     }
@@ -205,7 +206,8 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     frame_number++;
     ctx = snk_new_frame();
     menu_bar(w);
-    NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
+    if (ed.has_project) NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
+    else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     RLC_BeginScreenPass();

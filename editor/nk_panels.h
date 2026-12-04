@@ -10,4 +10,5 @@ void NkInspector_Panel(struct nk_context *ctx, void *user);  // nk_inspector.c
 void NkTerrainTools_Panel(struct nk_context *ctx, void *user); // nk_terrain.c
 void NkTerrain_Panel(struct nk_context *ctx, void *user);    // nk_terrain.c
 void NkGame_Panel(struct nk_context *ctx, void *user);       // nk_game.c
+void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h);   // nk_start.c: no project open
 #endif

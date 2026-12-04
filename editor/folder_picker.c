@@ -67,6 +67,27 @@ void FolderPicker_Open(const char *t, char *out, size_t cap) {
 }
 
 bool FolderPicker_IsOpen(void) { return open; }
+const char *FolderPicker_Title(void) { return title; }
+const char *FolderPicker_Current(void) { return cur; }
+int  FolderPicker_Count(void) { return count; }
+const char *FolderPicker_Name(int i) { return i >= 0 && i < count ? dirs[i] : ""; }
+bool FolderPicker_IsProject(int i) { return i >= 0 && i < count && is_project[i]; }
+void FolderPicker_Enter(int i) {
+    if (i < 0 || i >= count) return;
+    char p[PROJECT_PATH_MAX * 2];
+    snprintf(p, sizeof p, "%s/%s", cur, dirs[i]);
+    go_to(p);
+}
+void FolderPicker_Up(void) {
+    char parent[PROJECT_PATH_MAX];
+    snprintf(parent, sizeof parent, "%s", GetPrevDirectoryPath(cur));
+    go_to(parent);
+}
+void FolderPicker_Home(void) { go_to(home()); }
+void FolderPicker_Close(bool select) {
+    if (select && target) snprintf(target, target_cap, "%s", cur);
+    open = false;
+}
 
 void FolderPicker_Draw(void) {
     if (!open) return;
@@ -75,12 +96,8 @@ void FolderPicker_Draw(void) {
     Rectangle r = { (GetScreenWidth() - W) / 2, (GetScreenHeight() - H) / 2, W, H };
     GuiPanel(r, title);
     float x = r.x + 12, y = r.y + 34, w = W - 24;
-    if (GuiButton((Rectangle){ x, y, 60, ROW_H }, "Up")) {
-        char parent[PROJECT_PATH_MAX];
-        snprintf(parent, sizeof parent, "%s", GetPrevDirectoryPath(cur));
-        go_to(parent);
-    }
-    if (GuiButton((Rectangle){ x + 66, y, 70, ROW_H }, "Home")) go_to(home());
+    if (GuiButton((Rectangle){ x, y, 60, ROW_H }, "Up")) FolderPicker_Up();
+    if (GuiButton((Rectangle){ x + 66, y, 70, ROW_H }, "Home")) FolderPicker_Home();
     Ed_TextIn(cur, (Rectangle){ x + 146, y, w - 146, ROW_H }, Ed_Color(TEXT_COLOR_NORMAL));
     y += ROW_H + 8;
 
@@ -101,9 +118,6 @@ void FolderPicker_Draw(void) {
     if (picked[0]) go_to(picked);                       // a click opens the folder
 
     float by = r.y + H - ROW_H - 12;
-    if (GuiButton((Rectangle){ r.x + W - 252, by, 120, ROW_H }, "Select this folder")) {
-        snprintf(target, target_cap, "%s", cur);
-        open = false;
-    }
-    if (GuiButton((Rectangle){ r.x + W - 126, by, 114, ROW_H }, "Cancel") || IsKeyPressed(KEY_ESCAPE)) open = false;
+    if (GuiButton((Rectangle){ r.x + W - 252, by, 120, ROW_H }, "Select this folder")) FolderPicker_Close(true);
+    if (GuiButton((Rectangle){ r.x + W - 126, by, 114, ROW_H }, "Cancel") || IsKeyPressed(KEY_ESCAPE)) FolderPicker_Close(false);
 }
