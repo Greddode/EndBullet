@@ -34,6 +34,23 @@ void rlc_platform_warp_mouse(int x, int y) {
 #endif
 }
 
+#if defined(_SAPP_WIN32)
+// sokol_app's window procedure has no hook for WM_GETMINMAXINFO, so ours wraps it
+static struct { WNDPROC next; int w, h; } win_min;
+
+static LRESULT CALLBACK min_size_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_GETMINMAXINFO && win_min.w > 0) {
+        RECT r = { 0, 0, win_min.w, win_min.h };              // client size to window size
+        AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+        MINMAXINFO *mm = (MINMAXINFO *)lp;
+        mm->ptMinTrackSize.x = r.right - r.left;
+        mm->ptMinTrackSize.y = r.bottom - r.top;
+        return 0;
+    }
+    return CallWindowProcW(win_min.next, hwnd, msg, wp, lp);
+}
+#endif
+
 // The smallest size the player may resize the window to (raylib SetWindowMinSize)
 void rlc_platform_min_size(int w, int h) {
 #if defined(_SAPP_LINUX)
@@ -46,8 +63,13 @@ void rlc_platform_min_size(int w, int h) {
     hints->min_height = h;
     XSetWMNormalHints(_sapp.x11.display, _sapp.x11.window, hints);
     XFree(hints);
+#elif defined(_SAPP_WIN32)
+    if (!_sapp.win32.hwnd) return;                          // untested: no Windows build here yet
+    win_min.w = w;
+    win_min.h = h;
+    if (!win_min.next) win_min.next = (WNDPROC)SetWindowLongPtrW(_sapp.win32.hwnd, GWLP_WNDPROC, (LONG_PTR)min_size_proc);
 #else
-    (void)w; (void)h;       // Windows: needs WM_GETMINMAXINFO in sokol's window procedure (to do)
+    (void)w; (void)h;
 #endif
 }
 
@@ -81,18 +103,13 @@ float rlc_platform_window_scale(void) {
 #endif
 }
 
-// --- GPU calls sokol_gfx has no API for (OpenGL; D3D11 to do) ---
+// --- GPU calls sokol_gfx has no API for ---
 
-void rlc_platform_wire(bool on) {
 #if defined(SOKOL_GLCORE)
-    glPolygonMode(GL_FRONT_AND_BACK, on ? GL_LINE : GL_FILL);
-#else
-    (void)on;
-#endif
-}
+
+void rlc_platform_wire(bool on) { glPolygonMode(GL_FRONT_AND_BACK, on ? GL_LINE : GL_FILL); }
 
 bool rlc_platform_read_texture(sg_image img, int w, int h, unsigned char *rgba) {
-#if defined(SOKOL_GLCORE)
     (void)w; (void)h;
     sg_gl_image_info info = sg_gl_query_image_info(img);
     if (!info.tex[0]) return false;
@@ -101,16 +118,11 @@ bool rlc_platform_read_texture(sg_image img, int w, int h, unsigned char *rgba) 
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     sg_reset_state_cache();                 // sokol's idea of the bound texture is stale now
     return glGetError() == GL_NO_ERROR;
-#else
-    (void)img; (void)w; (void)h; (void)rgba;
-    return false;
-#endif
 }
 
 // The back buffer: inside a frame, what is drawn so far; between frames, in practice the
 // frame just shown (as with raylib)
 bool rlc_platform_read_screen(int w, int h, unsigned char *rgba) {
-#if defined(SOKOL_GLCORE)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);      // the window (WGL and GLX)
     glReadBuffer(GL_BACK);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -127,8 +139,95 @@ bool rlc_platform_read_screen(int w, int h, unsigned char *rgba) {
     free(tmp);
     for (size_t i = 3; i < (size_t)w * (size_t)h * 4; i += 4) rgba[i] = 255;
     return true;
-#else
-    (void)w; (void)h; (void)rgba;
-    return false;
-#endif
 }
+
+#elif defined(SOKOL_D3D11)
+// Untested: no Windows build here yet. C calls COM methods through lpVtbl.
+
+static ID3D11RasterizerState *wire_state;
+
+// sokol sets the rasterizer state at every sg_apply_pipeline, so switching back needs nothing
+void rlc_platform_wire(bool on) {
+    ID3D11Device *dev = (ID3D11Device *)sg_d3d11_device();
+    ID3D11DeviceContext *ctx = (ID3D11DeviceContext *)sg_d3d11_device_context();
+    if (!on || !dev || !ctx) return;
+    if (!wire_state) {
+        D3D11_RASTERIZER_DESC d = { .FillMode = D3D11_FILL_WIREFRAME, .CullMode = D3D11_CULL_NONE,
+                                    .DepthClipEnable = TRUE, .MultisampleEnable = TRUE };
+        if (FAILED(dev->lpVtbl->CreateRasterizerState(dev, &d, &wire_state))) return;
+    }
+    ctx->lpVtbl->RSSetState(ctx, wire_state);
+}
+
+// Copies the first mip of a texture (resolving it first if multisampled) into RGBA rows,
+// top row first
+static bool read_tex2d(ID3D11Texture2D *src, int w, int h, unsigned char *rgba) {
+    ID3D11Device *dev = (ID3D11Device *)sg_d3d11_device();
+    ID3D11DeviceContext *ctx = (ID3D11DeviceContext *)sg_d3d11_device_context();
+    if (!src || !dev || !ctx) return false;
+    D3D11_TEXTURE2D_DESC td;
+    src->lpVtbl->GetDesc(src, &td);
+    if ((int)td.Width < w || (int)td.Height < h) return false;
+    bool bgra = td.Format == DXGI_FORMAT_B8G8R8A8_UNORM || td.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    ID3D11Texture2D *resolved = NULL, *staging = NULL;
+    ID3D11Resource *from = (ID3D11Resource *)src;
+    if (td.SampleDesc.Count > 1) {
+        D3D11_TEXTURE2D_DESC rd = td;
+        rd.SampleDesc.Count = 1;
+        rd.SampleDesc.Quality = 0;
+        rd.MipLevels = 1;
+        rd.BindFlags = 0;
+        rd.MiscFlags = 0;
+        if (FAILED(dev->lpVtbl->CreateTexture2D(dev, &rd, NULL, &resolved))) return false;
+        ctx->lpVtbl->ResolveSubresource(ctx, (ID3D11Resource *)resolved, 0, (ID3D11Resource *)src, 0, td.Format);
+        from = (ID3D11Resource *)resolved;
+    }
+    D3D11_TEXTURE2D_DESC sd = td;
+    sd.MipLevels = 1;
+    sd.ArraySize = 1;
+    sd.SampleDesc.Count = 1;
+    sd.SampleDesc.Quality = 0;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    sd.MiscFlags = 0;
+    bool ok = SUCCEEDED(dev->lpVtbl->CreateTexture2D(dev, &sd, NULL, &staging));
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (ok) {
+        ctx->lpVtbl->CopySubresourceRegion(ctx, (ID3D11Resource *)staging, 0, 0, 0, 0, from, 0, NULL);
+        ok = SUCCEEDED(ctx->lpVtbl->Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &m));
+    }
+    if (ok) {
+        for (int y = 0; y < h; y++) {
+            const unsigned char *row = (const unsigned char *)m.pData + (size_t)y * m.RowPitch;
+            unsigned char *out = rgba + (size_t)y * (size_t)w * 4;
+            memcpy(out, row, (size_t)w * 4);
+            if (bgra) for (int x = 0; x < w; x++) { unsigned char t = out[x * 4]; out[x * 4] = out[x * 4 + 2]; out[x * 4 + 2] = t; }
+        }
+        ctx->lpVtbl->Unmap(ctx, (ID3D11Resource *)staging, 0);
+    }
+    if (staging) staging->lpVtbl->Release(staging);
+    if (resolved) resolved->lpVtbl->Release(resolved);
+    return ok;
+}
+
+bool rlc_platform_read_texture(sg_image img, int w, int h, unsigned char *rgba) {
+    return read_tex2d((ID3D11Texture2D *)sg_d3d11_query_image_info(img).tex2d, w, h, rgba);
+}
+
+// What the window's render target holds: inside a frame, what is drawn so far. Between
+// frames that is the last frame with MSAA on; without it, a flip swap chain may have
+// discarded it.
+bool rlc_platform_read_screen(int w, int h, unsigned char *rgba) {
+    ID3D11RenderTargetView *rtv = (ID3D11RenderTargetView *)sapp_d3d11_get_render_view();
+    if (!rtv) return false;
+    ID3D11Resource *res = NULL;
+    rtv->lpVtbl->GetResource(rtv, &res);
+    if (!res) return false;
+    bool ok = read_tex2d((ID3D11Texture2D *)res, w, h, rgba);
+    res->lpVtbl->Release(res);
+    for (size_t i = 3; ok && i < (size_t)w * (size_t)h * 4; i += 4) rgba[i] = 255;
+    return ok;
+}
+
+#endif

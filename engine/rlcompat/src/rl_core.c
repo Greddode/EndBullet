@@ -130,14 +130,6 @@ int   GetMouseX(void) { return (int)core.mouse.x; }
 int   GetMouseY(void) { return (int)core.mouse.y; }
 float GetMouseWheelMove(void) { return core.wheel; }
 
-// --- Gamepads: sokol_app has none (to do: a small gamepad module of our own) ---
-
-bool  IsGamepadAvailable(int pad) { (void)pad; return false; }
-bool  IsGamepadButtonDown(int pad, int b) { (void)pad; (void)b; return false; }
-bool  IsGamepadButtonPressed(int pad, int b) { (void)pad; (void)b; return false; }
-bool  IsGamepadButtonReleased(int pad, int b) { (void)pad; (void)b; return false; }
-float GetGamepadAxisMovement(int pad, int axis) { (void)pad; (void)axis; return 0; }
-
 void rlc_sokol_log(const char *tag, uint32_t level, uint32_t item, const char *message,
                    uint32_t line, const char *file, void *user) {
     (void)user;
@@ -228,6 +220,7 @@ static void on_frame(void) {
         core.fps_frames = 0;
         core.fps_since = now;
     }
+    rlc_gamepad_update();
     if (core.exit_key != KEY_NULL && IsKeyPressed(core.exit_key)) sapp_request_quit();
     if (core.run.frame) core.run.frame(core.run.user);
     rlc_gfx_end_frame();
@@ -238,6 +231,7 @@ static void on_frame(void) {
 static void on_cleanup(void) {
     if (core.run.cleanup) core.run.cleanup(core.run.user);
     rlc_gfx_shutdown();
+    rlc_gamepad_shutdown();
     core.opened = false;
 }
 

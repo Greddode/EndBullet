@@ -51,6 +51,17 @@ static struct {
 
 // --- Shader ---
 
+#if defined(RLC_HLSL)
+static const char *VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
+    "struct vs_in { float3 pos : POSITION; float2 uv : TEXCOORD0; float4 color : COLOR0; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float4 color : COLOR0; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) { vs_out o; o.uv = i.uv; o.color = i.color; o.pos = mul(mvp, float4(i.pos, 1.0)); return o; }\n";
+static const char *FS =
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float4 color : COLOR0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { return texture0.Sample(texture0_smp, i.uv) * i.color; }\n";
+#else
 static const char *VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec4 vertexColor;\n"
@@ -63,6 +74,7 @@ static const char *FS =
     "uniform sampler2D texture0;\n"
     "out vec4 finalColor;\n"
     "void main() { finalColor = texture(texture0, fragTexCoord) * fragColor; }\n";
+#endif
 
 void rlc_batch_init(void) {
     memset(&B, 0, sizeof B);
@@ -74,10 +86,11 @@ void rlc_batch_init(void) {
     B.z2d = -1.0f;
     B.dirty = true;
     B.shader = sg_make_shader(&(sg_shader_desc){
-        .vertex_func.source = VS,
-        .fragment_func.source = FS,
-        .attrs = { [0] = { .glsl_name = "vertexPosition" }, [1] = { .glsl_name = "vertexTexCoord" },
-                   [2] = { .glsl_name = "vertexColor" } },
+        .vertex_func = { .source = VS, .d3d11_target = "vs_5_0" },
+        .fragment_func = { .source = FS, .d3d11_target = "ps_5_0" },
+        .attrs = { [0] = { .glsl_name = "vertexPosition", .hlsl_sem_name = "POSITION" },
+                   [1] = { .glsl_name = "vertexTexCoord", .hlsl_sem_name = "TEXCOORD" },
+                   [2] = { .glsl_name = "vertexColor", .hlsl_sem_name = "COLOR" } },
         .uniform_blocks[0] = { .stage = SG_SHADERSTAGE_VERTEX, .size = 64, .layout = SG_UNIFORMLAYOUT_NATIVE,
                                .glsl_uniforms[0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "mvp" } },
         .views[0].texture = { .stage = SG_SHADERSTAGE_FRAGMENT, .image_type = SG_IMAGETYPE_2D,
@@ -96,7 +109,8 @@ void rlc_batch_shutdown(void) {
 
 static sg_pipeline pipeline(const Cmd *c, RlcTarget t) {
     uint32_t key = (uint32_t)c->lines | (uint32_t)c->depth_test << 1 | (uint32_t)c->depth_write << 2 |
-                   (uint32_t)c->cull << 3 | (uint32_t)t.color << 4 | (uint32_t)t.depth << 12 | (uint32_t)t.sample_count << 20;
+                   (uint32_t)c->cull << 3 | (uint32_t)t.color << 4 | (uint32_t)t.depth << 12 | (uint32_t)t.sample_count << 20 |
+                   (uint32_t)t.flipped << 28;
     for (int i = 0; i < B.npipes; i++) if (B.pipes[i].key == key) return B.pipes[i].pip;
     sg_pipeline p = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = B.shader,
@@ -104,7 +118,7 @@ static sg_pipeline pipeline(const Cmd *c, RlcTarget t) {
                           [2].format = SG_VERTEXFORMAT_UBYTE4N },
         .primitive_type = c->lines ? SG_PRIMITIVETYPE_LINES : SG_PRIMITIVETYPE_TRIANGLES,
         .cull_mode = c->cull ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
-        .face_winding = SG_FACEWINDING_CCW,
+        .face_winding = t.flipped ? SG_FACEWINDING_CW : SG_FACEWINDING_CCW,
         .depth = { .pixel_format = t.depth, .compare = c->depth_test ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS,
                    .write_enabled = c->depth_test && c->depth_write },
         .colors[0] = { .pixel_format = t.color, .blend = { .enabled = true,
@@ -313,10 +327,10 @@ void rlDrawRenderBatchActive(void) {
         if (!rlc_texture_ready(c->tex)) continue;
         RlcTexture *tex = rlc_texture(c->tex);
         sg_apply_pipeline(pipeline(c, t));
-        if (c->scissor) sg_apply_scissor_rect(c->sx, c->sy, c->sw, c->sh, true);
+        if (c->scissor) sg_apply_scissor_rect(c->sx, c->sy, c->sw, c->sh, !t.flipped);   // flipped: as GL would
         else if (scissor_on) sg_apply_scissor_rect(0, 0, t.width, t.height, true);
         scissor_on = c->scissor;
-        sg_apply_uniforms(0, &(sg_range){ MatrixToFloatV(B.mvps[c->mvp]).v, 64 });
+        sg_apply_uniforms(0, &(sg_range){ MatrixToFloatV(rlc_clip(B.mvps[c->mvp], t)).v, 64 });
         for (int done = 0; done < c->count;) {
             int pos = c->first + done;
             if (!buf.id || chunk_end - pos < prim) {         // upload the next stretch of vertices

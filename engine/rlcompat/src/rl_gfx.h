@@ -32,10 +32,12 @@ void rlc_textures_shutdown(void);
 typedef struct {
     int width, height, sample_count;
     sg_pixel_format color, depth;
+    bool flipped;                               // D3D11 render texture: drawn upside down (see rl_gfx.c)
 } RlcTarget;
 
 void rlc_pass_ensure(void);                     // begins the current target's pass if needed
 RlcTarget rlc_pass_target(void);
+Matrix rlc_clip(Matrix m, RlcTarget t);          // a projection (or mvp) for the backend's clip space
 
 // --- rl_rlgl.c: the immediate-mode batch (raylib's rlgl) ---
 void rlc_batch_init(void);

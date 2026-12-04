@@ -46,10 +46,30 @@ static sg_color to_sg(Color c) { return (sg_color){ c.r / 255.0f, c.g / 255.0f, 
 
 RlcTarget rlc_pass_target(void) {
     RlcTexture *t = gfx.target ? rlc_texture(gfx.target) : NULL;
-    if (t) return (RlcTarget){ t->width, t->height, 1, SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH };
+#if defined(SOKOL_D3D11)
+    if (t) return (RlcTarget){ t->width, t->height, 1, SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, true };
+#else
+    if (t) return (RlcTarget){ t->width, t->height, 1, SG_PIXELFORMAT_RGBA8, SG_PIXELFORMAT_DEPTH, false };
+#endif
     sg_environment env = sglue_environment();
     return (RlcTarget){ sapp_width(), sapp_height(), env.defaults.sample_count,
-                        env.defaults.color_format, env.defaults.depth_format };
+                        env.defaults.color_format, env.defaults.depth_format, false };
+}
+
+// raylib's matrices make OpenGL's clip space. D3D11 wants depth 0..1 instead of -1..1; and a
+// render texture there is drawn upside down, so its rows lie as GL leaves them and code that
+// draws one flipped (as raylib's examples do) shows it the right way up.
+Matrix rlc_clip(Matrix m, RlcTarget t) {
+#if defined(SOKOL_D3D11)
+    Matrix fix = MatrixIdentity();
+    fix.m10 = 0.5f;                             // z' = (z + w) / 2
+    fix.m14 = 0.5f;
+    if (t.flipped) fix.m5 = -1.0f;
+    return MatrixMultiply(m, fix);
+#else
+    (void)t;
+    return m;
+#endif
 }
 
 void rlc_pass_ensure(void) {

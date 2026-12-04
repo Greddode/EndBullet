@@ -63,6 +63,44 @@ static float    fog_density = 0.0f;
 static bool     wireframe;
 static int      tiles_drawn;
 
+// (Direct3D 11 builds take the HLSL version: see engine/rlcompat/README.md for its rules)
+#if defined(RLC_HLSL)
+static const char *VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    o.uv = i.vertexTexCoord; o.normal = i.vertexNormal; o.splat = i.vertexColor; o.world = i.vertexPosition;\n"
+    "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
+    "    return o;\n"
+    "}\n";
+
+static const char *FS =
+    "cbuffer fs_params : register(b0) {\n"
+    "    float4 layerTint[4]; float4 layerTiling;\n"
+    "    float3 sunDir; float3 sunColor; float3 ambient;\n"
+    "    float3 viewPos; float3 fogColor; float fogDensity;\n"
+    "};\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
+    "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
+    "Texture2D texture3 : register(t3); SamplerState texture3_smp : register(s3);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; };\n"
+    "float4 main(ps_in i) : SV_Target0 {\n"
+    "    float4 w = i.splat; float s = w.r + w.g + w.b + w.a;\n"
+    "    w = s > 0.0 ? w / s : float4(1.0, 0.0, 0.0, 0.0);\n"
+    "    float3 c = texture0.Sample(texture0_smp, i.uv * layerTiling.x).rgb * layerTint[0].rgb * w.r\n"
+    "             + texture1.Sample(texture1_smp, i.uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
+    "             + texture2.Sample(texture2_smp, i.uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
+    "             + texture3.Sample(texture3_smp, i.uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
+    "    float3 n = normalize(i.normal);\n"
+    "    float d = max(dot(n, -normalize(sunDir)), 0.0);\n"
+    "    float3 lit = c * (ambient + sunColor * d);\n"
+    "    float f = 1.0 - exp(-fogDensity * length(viewPos - i.world));\n"
+    "    return float4(lerp(lit, fogColor, saturate(f)), 1.0);\n"
+    "}\n";
+#else
 static const char *VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
@@ -95,6 +133,7 @@ static const char *FS =
     "    float f = 1.0 - exp(-fogDensity * length(viewPos - world));\n"
     "    finalColor = vec4(mix(lit, fogColor, clamp(f, 0.0, 1.0)), 1.0);\n"
     "}\n";
+#endif
 
 static void shader_init(void) {
     if (shader_ready) return;

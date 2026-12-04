@@ -25,18 +25,20 @@ Done:
 - `src/rl_image.c`, `src/rl_shapes.c`, `src/rl_font.c`: raylib's own image, shape and text
   code (zlib licence), on stb_image, stb_image_write, stb_truetype and stb_rect_pack
 - `src/rl_sokol.c`: the sokol implementations, plus what sokol has no API for: mouse warp,
-  minimum window size, the desktop scale, and (OpenGL only so far) wireframe and reading
-  textures and the screen back
-- `src/rl_mesh.c`: meshes (one buffer per attribute; changed ones stream when drawn), shaders
-  (GLSL parsed for its `in` attributes and uniforms, which sokol then finds by name), DrawMesh
+  minimum window size, the desktop scale, wireframe and reading textures and the screen back
+- `src/rl_mesh.c`: meshes (one buffer per attribute; changed ones stream when drawn), DrawMesh
+- `src/rl_shader.c`: shaders: the source is read for its vertex inputs, uniforms and textures
+  (GLSL on OpenGL, HLSL on Direct3D 11), values are kept per shader and applied at each draw
+- `src/rl_gamepad.c`: gamepads: evdev on Linux (any pad that follows the kernel's gamepad
+  layout; new ones are found every two seconds), XInput on Windows, rumble on both
 - `src/rl_model.c`: raylib's models, materials, glTF loading and CPU-skinned animation
 - `src/rl_audio.c`, `src/rl_audio_libs.c`: raylib's wave loading and its decoders
 
 Differences from raylib: windows are sized in pixels like raylib's, and GetWindowScaleDPI
-gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). No gamepads yet.
+gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). SetGamepadMappings does nothing: buttons
+follow the kernel's and XInput's fixed layouts.
 Every texture is RGBA8 on the GPU. Shapes use the white texture (id 1), not the default
-font's corner. ImageFormat drops an image's mipmaps. The minimum window size works on Linux
-only so far. Windows is untested.
+font's corner. ImageFormat drops an image's mipmaps. Windows is untested, Direct3D 11 most of all.
 
 Vendored: `include/` (raylib 6.2 headers, zlib), `external/` (sdefl, sinfl with added
 output bounds checks, stb_truetype, stb_rect_pack, stb_image_write, dr_wav/mp3/flac,
@@ -46,4 +48,25 @@ stb_vorbis, qoa; stb_image comes from `../third_party/stb`) and
 Models load glTF only. Shader uniforms go into up to 8 blocks of 16; sampler2D is the only
 texture type. Animation skins on the CPU.
 
-Left: gamepads; the minimum window size on Windows; D3D11; then switching the default.
+## Direct3D 11
+
+`-DEB_GFX=d3d11` (Windows only) builds on Direct3D 11 instead of OpenGL, and defines
+`RLC_HLSL`: shaders given to LoadShader are then HLSL (shader model 5, entry point `main`), and
+code with its own shaders picks its HLSL source under `#if defined(RLC_HLSL)` (the engine's
+terrain, voxel and model shaders do). The HLSL is read by these rules:
+
+- Uniforms live in `cbuffer`s, each with a `register(bN)`. Types: float, int, uint and bool
+  (1 to 4 wide), and `float4x4`; arrays of them. No `packoffset`, no `row_major`. A uniform
+  may be in a cbuffer of each stage: setting it sets both.
+- Matrices are column-major, so `mul(mvp, float4(pos, 1.0))` is GLSL's `mvp * vec4(pos, 1.0)`.
+- Vertex inputs are struct members named as raylib names them, with any semantic:
+  `float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal
+  : NORMAL; float4 vertexColor : COLOR0;` (also vertexTangent, vertexTexCoord2).
+- Each `Texture2D name : register(tN)` is sampled with a `SamplerState` at `register(sN)`;
+  name them `texture0`... as raylib does.
+- Put `SV_Position` last in the vertex output, so the pixel shader's input can leave it out.
+
+Render textures are drawn upside down there, so their rows lie as OpenGL leaves them and
+code that draws one with a negative source height shows it the right way up on both.
+
+Left: switching the default.

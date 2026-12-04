@@ -19,6 +19,10 @@ void rlc_gfx_init(void);
 void rlc_gfx_shutdown(void);
 void rlc_gfx_end_frame(void);
 
+// rl_gamepad.c: polled at the start of each frame; shutdown stops rumble and closes devices
+void rlc_gamepad_update(void);
+void rlc_gamepad_shutdown(void);
+
 // rl_sokol.c: platform calls sokol_app has no API for
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int width, int height);
