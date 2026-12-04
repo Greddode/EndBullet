@@ -12,9 +12,10 @@
 #include <math.h>
 
 typedef struct {
-    ModelCache *models;          // the scene's models (an engine object: fine across reloads)
+    ModelCache *models;          // the host's models (host->models): fine across reloads
     Entity      camera;          // the camera the player moves
     float       yaw, pitch;      // where it looks, radians
+    bool        own_models;      // made here (an old host without host->models)
 } State;
 
 static Quaternion look(const State *s) {
@@ -24,7 +25,8 @@ static Quaternion look(const State *s) {
 
 static void start(void *state, GameHost *host) {
     State *s = state;
-    s->models = ModelCache_Create(host->project->root, true);
+    s->models = host->models ? host->models : ModelCache_Create(host->project->root, true);
+    s->own_models = !host->models;
     Scene_UpdateTransforms(host->world);
     s->camera = Scene_MainCamera(host->world, NULL);
     if (!s->camera) {                                   // a scene with no camera: make one
@@ -89,7 +91,7 @@ static void draw(void *state, GameHost *host) {
 static void stop(void *state, GameHost *host) {
     (void)host;
     State *s = state;
-    ModelCache_Destroy(s->models);
+    if (s->own_models) ModelCache_Destroy(s->models);
 }
 
 static const GameAPI api = {

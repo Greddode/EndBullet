@@ -37,6 +37,7 @@ struct PBody {
 
 typedef struct {
     int     a, b;               // bodies; b = -1 for a static collider or the terrain
+    Entity  other;              // what a touches (ENTITY_NULL: the terrain)
     Vector3 n;                  // pushes a out of b
     Vector3 ra, rb, t1, t2;
     float   depth, mu, target;
@@ -259,7 +260,7 @@ typedef struct {
 } GatherCtx;
 
 static void add_contacts(GatherCtx *g, const PShape *other, int other_body, float other_friction,
-                         float other_restitution) {
+                         float other_restitution, Entity other_e) {
     PhysicsContact pc[MAX_PER_PAIR];
     PBody *a = &g->p->bodies[g->bi];
     float margin = g->margin;
@@ -271,6 +272,7 @@ static void add_contacts(GatherCtx *g, const PShape *other, int other_body, floa
         memset(c, 0, sizeof *c);
         c->a = g->bi;
         c->b = other_body;
+        c->other = other_e;
         c->n = pc[i].normal;
         c->depth = pc[i].depth;
         c->ra = Vector3Subtract(pc[i].point, a->x);
@@ -288,7 +290,7 @@ static bool gather_visit(const PhysicsWorld *cp, int ci, void *user) {
     const PCollider *ac = &p->cols[a->col], *oc = &p->cols[ci];
     if (ci == a->col || oc->trigger || !(oc->layer & ac->mask)) return true;
     if (oc->body < 0) {
-        add_contacts(g, &oc->shape, -1, 0.6f, 0.0f);
+        add_contacts(g, &oc->shape, -1, 0.6f, 0.0f, oc->e);
         return true;
     }
     PBody *o = &p->bodies[oc->body];
@@ -297,15 +299,15 @@ static bool gather_visit(const PhysicsWorld *cp, int ci, void *user) {
     if (o->rb->mass > 0 && o->rb->sleeping) {
         // A moving body wakes a sleeping one; it joins in from the next step
         if (a->rb->sleep_time == 0) { o->rb->sleeping = false; o->rb->sleep_time = 0; }
-        add_contacts(g, &oc->shape, -1, o->rb->friction, o->rb->restitution);
+        add_contacts(g, &oc->shape, -1, o->rb->friction, o->rb->restitution, oc->e);
         return true;
     }
-    add_contacts(g, &oc->shape, oc->body, o->rb->friction, o->rb->restitution);
+    add_contacts(g, &oc->shape, oc->body, o->rb->friction, o->rb->restitution, oc->e);
     return true;
 }
 
 static bool gather_tri(const PShape *tri, void *user) {
-    add_contacts(user, tri, -1, 0.6f, 0.0f);
+    add_contacts(user, tri, -1, 0.6f, 0.0f, ENTITY_NULL);
     return true;
 }
 
@@ -482,8 +484,26 @@ int Physics_Step(PhysicsWorld *p, float frame_dt, float step, int max_steps) {
 }
 
 void Physics_SetGravity(PhysicsWorld *p, Vector3 g) { p->gravity = g; }
+Vector3 Physics_Gravity(const PhysicsWorld *p) { return p->gravity; }
 
 void Physics_WakeBody(PhysicsWorld *p, Entity e) {
     CRigidBody *rb = World_GetRaw(p->world, e, p->body_id);
     if (rb) { rb->sleeping = false; rb->sleep_time = 0; }
+}
+
+int Physics_Touches(const PhysicsWorld *p, PhysicsTouch *out, int max) {
+    const Solver *s = p->solver;
+    int n = 0;
+    for (int i = 0; s && i < s->count; i++) {
+        const Contact *c = &s->c[i];
+        if (c->depth < -0.01f || c->a < 0 || c->a >= p->body_count) continue;   // only near, not touching
+        PhysicsTouch t = { p->bodies[c->a].e, c->other, c->other == ENTITY_NULL };
+        bool seen = false;
+        for (int k = 0; k < n && k < max && !seen; k++)
+            seen = (out[k].a == t.a && out[k].b == t.b) || (out[k].a == t.b && out[k].b == t.a);
+        if (seen) continue;
+        if (n < max) out[n] = t;
+        n++;
+    }
+    return n;
 }

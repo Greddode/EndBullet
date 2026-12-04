@@ -98,6 +98,9 @@ int       ScriptVM_ReloadChanged(ScriptVM *vm);
 // lost its Script, was disabled or changed path. Scripts added during the call start next time.
 void      ScriptVM_Update(ScriptVM *vm, float dt);
 void      ScriptVM_StopAll(ScriptVM *vm);           // stop(self) on every running script
+// Calls method(self, arg) on e's running script, if it has that method (arg nil when
+// ENTITY_NULL). False if it has no running script, no such method, or the call failed.
+bool      ScriptVM_CallMethod(ScriptVM *vm, Entity e, const char *method, Entity arg);
 int       ScriptVM_RunningCount(const ScriptVM *vm);
 
 // ---------- Inspection ----------

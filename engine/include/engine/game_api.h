@@ -31,7 +31,7 @@
 // changes a struct carries existing data over field by field. In start(), find the ids
 // by name: World_FindComponent(host->world, "Health"). Do not register them yourself.
 
-#define GAME_API_VERSION 3
+#define GAME_API_VERSION 4
 
 #if defined(_WIN32)
     #define GAME_EXPORT __declspec(dllexport)
@@ -47,8 +47,10 @@ typedef struct GameHost {
     World    *world;            // fresh for each session
     int       width, height;    // pixels the game draws into this frame
     void    (*quit)(void);      // leave the game: the program ends, or the editor stops Play
-    struct ScriptVM *scripts;   // runs the world's Script components (script.h): the host
-                                // calls ScriptVM_Update just before update(); may be NULL
+    // Runtime services (game_runtime.h), made by the host; each may be NULL:
+    struct ScriptVM     *scripts;   // runs the world's Script components (script.h)
+    struct PhysicsWorld *physics;   // simulates its Colliders and RigidBodies (physics.h)
+    struct ModelCache   *models;    // models for mesh colliders; a game may draw with it too
 } GameHost;
 
 typedef struct GameAPI {

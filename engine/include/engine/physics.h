@@ -281,6 +281,12 @@ void Physics_Simulate(PhysicsWorld *p, float dt);
 // ran. 'step' 1/60 is a good start.
 int  Physics_Step(PhysicsWorld *p, float frame_dt, float step, int max_steps);
 void Physics_SetGravity(PhysicsWorld *p, Vector3 g);    // default (0, -9.81, 0)
+Vector3 Physics_Gravity(const PhysicsWorld *p);
+
+// What the bodies touched in the last simulation step: each pair once (b is ENTITY_NULL
+// with terrain = true for the ground). Writes up to max; returns how many there are.
+typedef struct { Entity a, b; bool terrain; } PhysicsTouch;
+int  Physics_Touches(const PhysicsWorld *p, PhysicsTouch *out, int max);
 void Physics_WakeBody(PhysicsWorld *p, Entity e);
 
 #endif

@@ -1,5 +1,5 @@
 #include "editor.h"
-#include "engine/script.h"
+#include "engine/game_runtime.h"
 #include "build_runner.h"
 #include "game_module.h"
 #include "raygui.h"
@@ -79,13 +79,9 @@ static void session_start(void) {
         state = NULL;
         return;
     }
-    // Lua: the world's Script components, with limits so a runaway script cannot hang the editor
+    // Lua scripts and physics, with limits so a runaway script cannot hang the editor
     ScriptVMOptions limits = { .memory_limit = 256u << 20, .instruction_limit = 100000000u };
-    host.scripts = ScriptVM_Create(host.world, &limits);
-    if (host.scripts) {
-        ScriptVM_SetBaseDir(host.scripts, ed.project.root);
-        ScriptVM_SetTerrain(host.scripts, host.terrain);
-    }
+    GameRuntime_Start(&host, &limits);
     TerrainTool_ResetStroke();
     playing = true;
     quit_asked = false;
@@ -96,7 +92,7 @@ static void session_start(void) {
 static void session_end(bool call_stop) {
     if (!playing) return;
     if (call_stop && mod_loaded) mod.api->stop(state, &host);
-    ScriptVM_Destroy(host.scripts);                       // stop(self) on each script, before the world goes
+    GameRuntime_Stop(&host);                              // stop(self) on each script, before the world goes
     free(state);
     state = NULL;
     Terrain_Free(host.terrain);
@@ -229,12 +225,9 @@ void Play_Frame(float dt, int view_w, int view_h) {
     if (playing) {
         host.width = view_w;
         host.height = view_h;
-        if (host.scripts) {
-            static double next_reload;
-            if (GetTime() >= next_reload) { next_reload = GetTime() + 0.5; ScriptVM_ReloadChanged(host.scripts); }   // hot reload
-            ScriptVM_Update(host.scripts, dt);
-        }
+        GameRuntime_PreUpdate(&host, dt);                 // scripts (and their hot reload)
         mod.api->update(state, &host, dt);
+        GameRuntime_PostUpdate(&host, dt);                // physics
         if (quit_asked) session_end(true);
     }
 }
