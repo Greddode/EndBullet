@@ -1,4 +1,6 @@
 #include "editor.h"
+#include "engine/draw3d.h"
+#include "engine/render.h"
 #include <rlgl.h>
 #include <raymath.h>
 #include <math.h>
@@ -15,7 +17,7 @@
 
 static Camera3D cam;
 static float yaw = -2.35f, pitch = -0.45f, speed = 30.0f;
-static RenderTexture2D rt;
+static RenderImage rt;               // the view is drawn here (a render target)
 static Rectangle rect;              // where the view is on screen this frame
 static bool has_rect, hovered, flying, panning;
 static bool area_mouse_free;        // the Viewport panel reports the view's area (Viewport_SetArea)
@@ -37,7 +39,7 @@ void Viewport_Init(void) {
 }
 
 void Viewport_Shutdown(void) {
-    if (rt.id) UnloadRenderTexture(rt);
+    Render_FreeImage(rt);
     rt.id = 0;
 }
 
@@ -64,7 +66,7 @@ Vector3 Viewport_PlacePoint(void) {
     return Vector3Add(cam.position, Vector3Scale(forward(), 10.0f));
 }
 
-Texture2D Viewport_Texture(void) { return rt.texture; }
+RenderImage Viewport_Image(void) { return rt; }
 
 void Viewport_SetArea(Rectangle pixels, bool mouse_free) {
     rect = pixels;
@@ -227,9 +229,9 @@ static void draw_camera(Matrix m, const CCamera *cam, Color c) {
     Vector3 mid = Vector3Add(eye, Vector3Scale(f, d)), corner[4];
     for (int i = 0; i < 4; i++)
         corner[i] = Vector3Add(mid, Vector3Add(Vector3Scale(x, (i == 0 || i == 3) ? -w : w), Vector3Scale(y, i < 2 ? h : -h)));
-    for (int i = 0; i < 4; i++) { DrawLine3D(eye, corner[i], c); DrawLine3D(corner[i], corner[(i + 1) % 4], c); }
-    DrawLine3D(Vector3Add(mid, Vector3Scale(y, h)), Vector3Add(mid, Vector3Scale(y, h * 1.4f)), c);   // which way is up
-    if (cam->main) DrawSphere(eye, 0.06f, c);
+    for (int i = 0; i < 4; i++) { Draw3D_Line(eye, corner[i], c); Draw3D_Line(corner[i], corner[(i + 1) % 4], c); }
+    Draw3D_Line(Vector3Add(mid, Vector3Scale(y, h)), Vector3Add(mid, Vector3Scale(y, h * 1.4f)), c);   // which way is up
+    if (cam->main) Draw3D_Sphere(eye, 0.06f, c);
 }
 
 static void draw_scene(void) {
@@ -244,33 +246,38 @@ static void draw_scene(void) {
                            : (Color){ 60, 70, 90, 200 };
         const CCamera *camc = World_GetRaw(ed.world, q.entity, ed.ids.camera);
         if (camc) draw_camera(((const CWorldTransform *)q.data[0])->matrix, camc, selected ? c : (Color){ 230, 230, 240, 255 });
-        else DrawBoundingBox(b, c);
+        else Draw3D_WireBox(b, c);
         Entity parent = Scene_Parent(ed.world, q.entity);
-        if (selected && parent) DrawLine3D(Scene_WorldPosition(ed.world, q.entity), Scene_WorldPosition(ed.world, parent), c);
+        if (selected && parent) Draw3D_Line(Scene_WorldPosition(ed.world, q.entity), Scene_WorldPosition(ed.world, parent), c);
     }
 }
 
 void Viewport_Render(Terrain *t) {
     if (!has_rect) return;
     int w = (int)rect.width, h = (int)rect.height;
-    if (!rt.id || rt.texture.width != w || rt.texture.height != h) {
-        if (rt.id) UnloadRenderTexture(rt);
-        rt = LoadRenderTexture(w, h);
+    RenderImageInfo info = Render_ImageInfo(rt);
+    if (!rt.id || info.width != w || info.height != h) {
+        Render_FreeImage(rt);
+        rt = Render_MakeTarget(w, h, RENDER_FORMAT_RGBA8);
     }
-    rlSetClipPlanes(0.1, 6000.0);      // big terrains reach well past the default 1 km
-    BeginTextureMode(rt);
+    rlSetClipPlanes(0.1, 6000.0);      // a game's camera too: big terrains reach well past the default 1 km
+    Render_SetTarget(rt);
     if (Play_IsPlaying()) {
         Play_Draw(w, h);
-        EndTextureMode();
+        Render_SetTarget((RenderImage){ 0 });
         return;
     }
-    ClearBackground(SKY);
-    BeginMode3D(cam);
+    Render_Clear(SKY);
+    Render_SetView(MatrixLookAt(cam.position, cam.target, cam.up));
+    Render_SetProjection(MatrixPerspective(cam.fovy * DEG2RAD, (double)w / (double)(h > 0 ? h : 1), 0.1, 6000.0));
+    RenderState flat = Render_GetState(), deep = flat;
+    deep.depth_test = true;
+    Render_SetState(deep);
     if (t) Terrain_Draw(t, cam.position);
-    else DrawGrid(40, 10.0f);
+    else Draw3D_Grid(40, 10.0f);
     if (ed.world) { draw_scene(); ColliderView_Draw(); }
     if (t && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(t);
     if (ed.tool == TOOL_SELECT) Gizmo_Draw3D(cam);
-    EndMode3D();
-    EndTextureMode();
+    Render_SetState(flat);
+    Render_SetTarget((RenderImage){ 0 });
 }

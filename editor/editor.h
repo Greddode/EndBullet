@@ -2,6 +2,7 @@
 #define EDITOR_EDITOR_H
 #include <stdbool.h>
 #include <raylib.h>
+#include "engine/render.h"
 #include "engine/project.h"
 #include "engine/terrain.h"
 #include "engine/scene.h"
@@ -82,7 +83,7 @@ void Viewport_Size(int *w, int *h);
 bool Viewport_ScreenRect(Rectangle *out);         // where the view is on screen (false if hidden)
 // For the Viewport panel (nk_viewport.c), which draws the view:
 void Viewport_SetArea(Rectangle pixels, bool mouse_free); // where the view is, and whether nothing covers the mouse
-Texture2D Viewport_Texture(void);                 // what Viewport_Render drew (GL rows: bottom first)
+RenderImage Viewport_Image(void);                 // what Viewport_Render drew (a render target)
 void Viewport_Status(char *out, size_t size);     // FPS, tiles, fly speed
 const char *Viewport_Hint(void);                  // the mouse and key help line (NULL while flying)
 void Viewport_SetTool(EditorTool tool);

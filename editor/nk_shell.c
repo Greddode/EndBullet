@@ -4,7 +4,7 @@
 #include "engine/config.h"
 #include "editor.h"
 #include "engine/app.h"
-#include "rlcompat.h"
+#include "engine/render.h"
 #include "ui_font.h"
 #include "nk_config.h"
 #include "sokol_app.h"
@@ -216,7 +216,8 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
-    RLC_BeginScreenPass();
+    if (Render_Target().id) Render_SetTarget((RenderImage){ 0 });
+    Render_BeginNative();                           // the screen's pass, for sokol_nuklear
     snk_render(sapp_width(), sapp_height());
     // sokol_nuklear leaves its viewport (scaled by the DPI factor) and clip set; raylib's
     // draws after it (the dragged file's name) need the plain screen again

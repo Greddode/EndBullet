@@ -1,6 +1,7 @@
 #include "editor.h"
+#include "engine/draw3d.h"
+#include "engine/render.h"
 #include <raymath.h>
-#include <rlgl.h>
 #include <math.h>
 #include <string.h>
 
@@ -193,8 +194,9 @@ bool Gizmo_Frame(Camera3D cam, Ray mouse, bool hovered) {
 void Gizmo_Draw3D(Camera3D cam) {
     (void)cam;
     if (!Selection_Primary() || !ed.world) return;
-    rlDrawRenderBatchActive();
-    rlDisableDepthTest();
+    RenderState saved = Render_GetState(), over = saved;
+    over.depth_test = false;                      // the handles show through everything
+    Render_SetState(over);
     for (int a = 0; a < 3; a++) {
         bool lit = a == active || (active < 0 && a == hot);
         Color c = lit ? (Color){ 250, 220, 60, 255 } : AXIS_COLORS[a];
@@ -205,17 +207,16 @@ void Gizmo_Draw3D(Camera3D cam) {
             for (int k = 1; k <= 48; k++) {
                 float ang = k * 2 * PI / 48;
                 Vector3 p = Vector3Add(origin, Vector3Add(Vector3Scale(u, cosf(ang) * size), Vector3Scale(v, sinf(ang) * size)));
-                DrawLine3D(prev, p, c);
+                Draw3D_Line(prev, p, c);
                 prev = p;
             }
         } else {
             Vector3 tip = Vector3Add(origin, Vector3Scale(AXES[a], size));
-            DrawCylinderEx(origin, tip, size * 0.012f, size * 0.012f, 6, c);
-            if (mode == GIZMO_MOVE) DrawCylinderEx(tip, Vector3Add(tip, Vector3Scale(AXES[a], size * 0.18f)), size * 0.05f, 0, 10, c);
-            else DrawCube(tip, size * 0.08f, size * 0.08f, size * 0.08f, c);
+            Draw3D_Cylinder(origin, tip, size * 0.012f, size * 0.012f, 6, c);
+            if (mode == GIZMO_MOVE) Draw3D_Cylinder(tip, Vector3Add(tip, Vector3Scale(AXES[a], size * 0.18f)), size * 0.05f, 0, 10, c);
+            else Draw3D_Cube(tip, (Vector3){ size * 0.08f, size * 0.08f, size * 0.08f }, c);
         }
     }
-    DrawSphere(origin, size * 0.03f, RAYWHITE);
-    rlDrawRenderBatchActive();
-    rlEnableDepthTest();
+    Draw3D_Sphere(origin, size * 0.03f, RAYWHITE);
+    Render_SetState(saved);
 }

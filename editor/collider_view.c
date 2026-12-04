@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "engine/draw3d.h"
 #include "engine/physics.h"
 #include <raymath.h>
 #include <math.h>
@@ -17,7 +18,7 @@ static void circle(Vector3 c, Vector3 a, Vector3 b, float r, bool half, Color co
     for (int i = 1; i <= steps; i++) {
         float t = 2.0f * PI * (float)i / (float)N;
         Vector3 p = Vector3Add(c, Vector3Add(Vector3Scale(a, r * cosf(t)), Vector3Scale(b, r * sinf(t))));
-        DrawLine3D(prev, p, col);
+        Draw3D_Line(prev, p, col);
         prev = p;
     }
 }
@@ -40,7 +41,7 @@ static void draw_capsule(Vector3 a, Vector3 b, float r, Color col) {
     circle(b, x, z, r, false, col);
     Vector3 side[4] = { x, z, Vector3Negate(x), Vector3Negate(z) };
     for (int i = 0; i < 4; i++)
-        DrawLine3D(Vector3Add(a, Vector3Scale(side[i], r)), Vector3Add(b, Vector3Scale(side[i], r)), col);
+        Draw3D_Line(Vector3Add(a, Vector3Scale(side[i], r)), Vector3Add(b, Vector3Scale(side[i], r)), col);
     circle(b, x, up, r, true, col);
     circle(b, z, up, r, true, col);
     circle(a, x, Vector3Negate(up), r, true, col);
@@ -57,7 +58,7 @@ static void draw_box(const PhysicsShape *s, Color c) {
                Vector3Add(Vector3Scale(ax[1], (i & 2) ? 1.0f : -1.0f), Vector3Scale(ax[2], (i & 4) ? 1.0f : -1.0f))));
     for (int i = 0; i < 8; i++)
         for (int b = 1; b < 8; b <<= 1)
-            if (!(i & b)) DrawLine3D(k[i], k[i | b], c);
+            if (!(i & b)) Draw3D_Line(k[i], k[i | b], c);
 }
 
 static void draw_mesh(ModelCache *models, const CCollider *cc, const char *model_path, Matrix m, Color c) {
@@ -67,7 +68,7 @@ static void draw_mesh(ModelCache *models, const CCollider *cc, const char *model
     for (int i = 0; i < n; i++) {
         Vector3 a = Vector3Transform(v[3 * i], m), b = Vector3Transform(v[3 * i + 1], m),
                 d = Vector3Transform(v[3 * i + 2], m);
-        DrawLine3D(a, b, c); DrawLine3D(b, d, c); DrawLine3D(d, a, c);
+        Draw3D_Line(a, b, c); Draw3D_Line(b, d, c); Draw3D_Line(d, a, c);
     }
 }
 

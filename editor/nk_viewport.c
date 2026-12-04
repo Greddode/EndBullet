@@ -3,7 +3,6 @@
 #include "nk_shell.h"
 #include "editor.h"
 #include "nk_config.h"
-#include "rlcompat.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include "sokol_nuklear.h"
@@ -12,25 +11,26 @@
 
 #define BAR_H 30
 
-static RenderTexture2D shown;          // the view with its rows turned top first, as Nuklear samples
+static RenderImage shown;              // the view with its rows turned top first, as Nuklear samples
 static snk_image_t img;
 static unsigned img_view;              // the sg_view img was made for
 static unsigned drawn_frame;           // the shell frame the panel last drew in
 
 void NkViewport_Render(void) {
     if (drawn_frame + 1 < NkShell_FrameNumber()) Viewport_SetArea((Rectangle){ 0 }, false);   // tab hidden or closed
-    Texture2D src = Viewport_Texture();
-    if (!src.id) return;
-    if (!shown.id || shown.texture.width != src.width || shown.texture.height != src.height) {
-        if (shown.id) UnloadRenderTexture(shown);
-        shown = LoadRenderTexture(src.width, src.height);
+    RenderImage src = Viewport_Image();
+    RenderImageInfo si = Render_ImageInfo(src), di = Render_ImageInfo(shown);
+    if (!si.width) return;
+    if (!shown.id || di.width != si.width || di.height != si.height) {
+        Render_FreeImage(shown);
+        shown = Render_MakeTarget(si.width, si.height, RENDER_FORMAT_RGBA8);
     }
-    // Drawn without raylib's usual flip: the rows land the other way round, top first
-    BeginTextureMode(shown);
-    DrawTextureRec(src, (Rectangle){ 0, 0, (float)src.width, (float)src.height }, (Vector2){ 0, 0 }, WHITE);
-    EndTextureMode();
-    unsigned view = 0, smp = 0;
-    if (!RLC_TextureHandles(shown.texture.id, &view, &smp) || view == img_view) return;
+    // Drawn as its rows lie: they land the other way round, top first
+    Render_SetTarget(shown);
+    Render_DrawImage(src, (Rectangle){ 0, 0, (float)si.width, (float)si.height }, WHITE);
+    Render_SetTarget((RenderImage){ 0 });
+    uint32_t view = 0, smp = 0;
+    if (!Render_NativeImage(shown, &view, &smp) || view == img_view) return;
     if (img_view) snk_destroy_image(img);
     img = snk_make_image(&(snk_image_desc_t){ .texture_view = { view }, .sampler = { smp } });
     img_view = view;
@@ -39,7 +39,7 @@ void NkViewport_Render(void) {
 void NkViewport_Shutdown(void) {
     if (img_view) snk_destroy_image(img);
     img_view = 0;
-    if (shown.id) UnloadRenderTexture(shown);
+    Render_FreeImage(shown);
     shown.id = 0;
 }
 

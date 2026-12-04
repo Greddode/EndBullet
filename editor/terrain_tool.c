@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "engine/draw3d.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <math.h>
@@ -82,7 +83,7 @@ static void ring(Terrain *t, float r, Color c) {
         float a = (float)i / N * 2.0f * PI;
         float x = hit.x + cosf(a) * r, z = hit.z + sinf(a) * r;
         Vector3 p = { x, Terrain_HeightAt(t, x, z) + 0.2f, z };
-        if (i > 0) DrawLine3D(prev, p, c);
+        if (i > 0) Draw3D_Line(prev, p, c);
         prev = p;
     }
 }
@@ -93,7 +94,7 @@ void TerrainTool_Draw3D(Terrain *t) {
     c = ColorBrightness(c, 0.3f);
     ring(t, set.radius, c);
     if (set.falloff < 0.98f) ring(t, set.radius * (1.0f - set.falloff), Fade(c, 0.6f));
-    DrawLine3D(hit, Vector3Add(hit, Vector3Scale(Terrain_NormalAt(t, hit.x, hit.z), 2.0f)), c);
+    Draw3D_Line(hit, Vector3Add(hit, Vector3Scale(Terrain_NormalAt(t, hit.x, hit.z), 2.0f)), c);
 }
 
 void TerrainTool_CreateNew(void) {
