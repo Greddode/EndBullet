@@ -29,6 +29,9 @@
 #include <windows.h>
 #include <direct.h>
 #define stat _stat
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#endif
 #else
 #include <dirent.h>
 #include <unistd.h>

@@ -423,6 +423,17 @@ int rlc_platform_monitors(RlcMonitor *out, int max) {
 
 #if defined(SOKOL_GLCORE)
 
+#if defined(_WIN32)
+// OpenGL 1.1 calls and names sokol_gfx's Windows loader leaves out: opengl32.dll exports them
+#define GL_FRONT_AND_BACK 0x0408
+#define GL_LINE           0x1B01
+#define GL_FILL           0x1B02
+#define GL_PACK_ALIGNMENT 0x0D05
+__declspec(dllimport) void GL_APIENTRY glPolygonMode(GLenum face, GLenum mode);
+__declspec(dllimport) void GL_APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, void *pixels);
+__declspec(dllimport) void GL_APIENTRY glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void *pixels);
+#endif
+
 void rlc_platform_wire(bool on) { glPolygonMode(GL_FRONT_AND_BACK, on ? GL_LINE : GL_FILL); }
 
 bool rlc_platform_read_texture(sg_image img, int w, int h, unsigned char *rgba) {
