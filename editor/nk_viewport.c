@@ -55,6 +55,16 @@ static void text(struct nk_command_buffer *canvas, const struct nk_user_font *fo
     nk_draw_text(canvas, nk_rect(r.x + 4, r.y + 3, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), nk_rgb(235, 238, 242));
 }
 
+// Another window's open popup (a menu) is under the mouse. Docked windows never overlap, so
+// that is the only thing over the view; whether this window has focus does not matter
+// (Nuklear focuses on left clicks only, and the right button flies).
+static bool covered(const struct nk_context *ctx) {
+    for (const struct nk_window *w = ctx->begin; w; w = w->next)
+        if (w != ctx->current && w->popup.active && w->popup.win &&
+            nk_input_is_mouse_hovering_rect(&ctx->input, w->popup.win->bounds)) return true;
+    return false;
+}
+
 void NkViewport_Panel(struct nk_context *ctx, void *user) {
     (void)user;
     drawn_frame = NkShell_FrameNumber();
@@ -81,11 +91,11 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     }
     nk_layout_space_end(ctx);
 
-    // Where the mouse may act on the scene: over the view, this window on top, not on a button
+    // Where the mouse may act on the scene: over the view, not under a menu, not on a button
     const struct nk_input *in = &ctx->input;
     struct nk_rect play_abs = nk_rect(area.x + play.x, area.y + play.y, play.w, play.h);
     struct nk_rect tools_abs = nk_rect(area.x + tools.x, area.y + tools.y, tools.w, tools.h);
-    bool free = ctx->active == ctx->current && nk_input_is_mouse_hovering_rect(in, area) &&
+    bool free = !covered(ctx) && nk_input_is_mouse_hovering_rect(in, area) &&
                 !nk_input_is_mouse_hovering_rect(in, play_abs) && (playing || !nk_input_is_mouse_hovering_rect(in, tools_abs));
     float dpi = sapp_dpi_scale();
     Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, free);
