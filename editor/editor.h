@@ -21,6 +21,8 @@
 //   folder_picker.c the Browse folder list (its model)
 //   panels.c        the Log's lines
 //   history.c       undo and redo (terrain strokes, value edits, structure changes)
+//   command.c       the undo history: commands and transactions (stands alone)
+//   entity_delta.c  what a structure change did to the entities, to undo and redo it
 //   selection.c     the selected entities
 //   scene_edit.c    the edited scene (World) and changes to its structure
 //   prefab_edit.c   saving, placing, applying and reverting prefabs
@@ -36,7 +38,7 @@ typedef struct {
     bool     has_project;
     Project  project;
     Terrain *terrain;
-    World   *world;               // the edited scene (replaced by undo/redo of structure changes)
+    World   *world;               // the edited scene
     SceneIds ids;                 // its core component ids
     ModelCache *models;           // the project's models, for drawing and picking
     AssetDB    *assets;           // the project's assets (GUIDs, imports), polled for changes

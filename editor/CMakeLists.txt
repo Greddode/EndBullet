@@ -36,6 +36,7 @@ if (EB_BUILD_TESTS)
         add_executable(editor_${name} ${src} ${CMAKE_CURRENT_SOURCE_DIR}/${module}.c)
         target_include_directories(editor_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                                    ${CMAKE_CURRENT_SOURCE_DIR}/../engine/tests)
+        target_link_libraries(editor_${name} PRIVATE engine)
         if (MSVC)
             target_compile_options(editor_${name} PRIVATE /W4)
         else()

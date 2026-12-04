@@ -1,5 +1,6 @@
 #include "editor.h"
 #include "command.h"
+#include "entity_delta.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,10 +13,13 @@
 //   Change    component bytes before and after, for one (entity, component). Edits made
 //             while one mouse press lasts (dragging a number, moving with the gizmo) or
 //             while typing join one step.
-//   World     a copy of the whole World before and after a change to its structure
-//             (create, delete, duplicate, reparent, add or remove a component), and any
-//             project file the change wrote (a prefab). Copies keep entity handles, so
-//             value steps around them stay valid.
+//   Structure the entities a change to the scene's structure touched (create, delete,
+//             duplicate, reparent, add or remove a component), before and after, and any
+//             project file the change wrote (a prefab). Entities come back under the same
+//             handles, so value steps around them stay valid.
+//
+// The history holds component bytes, so it is cleared when the game's types are reloaded
+// (play.c): their sizes may have changed.
 //
 // Nothing is recorded while playing: Play mode puts the scene back as it was on Stop
 // (play.c), so changes made meanwhile are not steps.
@@ -105,16 +109,15 @@ void History_Values(Entity e, ComponentId c, const void *before, const void *aft
     Command_Record(&value_cmd, &v, sizeof v, join);
 }
 
-// ---------- World copies (structure changes) ----------
+// ---------- Structure changes ----------
 
 typedef struct {
-    World *before, *after;
+    EntityDelta *delta;
     char  *file;                                  // project-relative, or NULL
     char  *file_before, *file_after;              // its text (NULL: it did not exist)
-    long long bytes;
 } WorldEdit;
 
-static World *pending_before;       // History_BeginWorld .. History_EndWorld
+static World *pending_before;       // History_BeginWorld .. History_EndWorld (a scratch copy)
 static char  *pending_file, *pending_file_before, *pending_file_after;
 
 static char *dup_text(const char *t) {
@@ -129,17 +132,9 @@ static void drop_pending_file(void) {
     pending_file = pending_file_before = pending_file_after = NULL;
 }
 
-static void use_world(const World *w) {
-    World *copy = World_Clone(w);
-    if (!copy) return;
-    World_Destroy(ed.world);
-    ed.world = copy;
-    Play_ApplyGameTypes(ed.world);       // the copy may predate a rebuild of the game
-    Selection_Validate();
-}
-
 static void world_apply(const WorldEdit *w, bool undo) {
-    use_world(undo ? w->before : w->after);
+    EntityDelta_Apply(ed.world, w->delta, undo);
+    Selection_Validate();
     if (w->file) {
         const char *text = undo ? w->file_before : w->file_after;
         const char *path = Project_Path(&ed.project, w->file);
@@ -153,13 +148,21 @@ static bool world_redo(void *d) { world_apply(d, false); return true; }
 static void world_undo(void *d) { world_apply(d, true); }
 static void world_free(void *d) {
     WorldEdit *w = d;
-    World_Destroy(w->before); World_Destroy(w->after);
+    EntityDelta_Free(w->delta);
     free(w->file); free(w->file_before); free(w->file_after);
 }
-static long long world_bytes(const void *d) { return ((const WorldEdit *)d)->bytes; }
+static long long world_bytes(const void *d) {
+    const WorldEdit *w = d;
+    long long b = EntityDelta_Bytes(w->delta);
+    if (w->file_before) b += (long long)strlen(w->file_before);
+    if (w->file_after) b += (long long)strlen(w->file_after);
+    return b;
+}
 
-static const CommandType world_cmd = { "World", NULL, world_redo, world_undo, NULL, world_free, world_bytes };
+static const CommandType world_cmd = { "Structure", NULL, world_redo, world_undo, NULL, world_free, world_bytes };
 
+// A structure change is found by comparing the World with a copy taken before it; only
+// the entities that differ are kept (entity_delta.c).
 void History_BeginWorld(void) {
     if (pending_before) World_Destroy(pending_before);
     drop_pending_file();
@@ -183,17 +186,12 @@ void History_CancelWorld(void) {
 }
 
 void History_EndWorld(const char *label) {
-    World *after = pending_before && ed.world ? World_Clone(ed.world) : NULL;
-    if (!after) { History_CancelWorld(); return; }
-    WorldEdit w = { pending_before, after, pending_file, pending_file_before, pending_file_after, 0 };
+    EntityDelta *d = pending_before && ed.world ? EntityDelta_Diff(pending_before, ed.world) : NULL;
+    if (!d || (EntityDelta_IsEmpty(d) && !pending_file)) { EntityDelta_Free(d); History_CancelWorld(); return; }
+    WorldEdit w = { d, pending_file, pending_file_before, pending_file_after };
+    World_Destroy(pending_before);
     pending_before = NULL;
     pending_file = pending_file_before = pending_file_after = NULL;
-    // A rough size: what the entities and their components take
-    w.bytes = 2LL * (World_SlotCount(after) * 16LL);
-    for (int i = 0; i < World_ComponentTypeCount(after); i++) {
-        const TypeInfo *t = World_ComponentType(after, (ComponentId)i);
-        if (t) w.bytes += 2LL * World_ComponentCount(after, (ComponentId)i) * (t->size + 8);
-    }
     Command_Record(&world_cmd, &w, sizeof w, false);
     Command_End(label);
     ed.dirty = true;

@@ -143,6 +143,7 @@ static void load_module(void) {
     // The game's component types are copied into the engine first, so the old library
     // can go; the edited scene (and a running game's world) take the new descriptions.
     Game_ApplyTypes(fresh.api, ed.world);
+    if (mod_loaded) History_Clear();     // its steps hold component bytes of the old types
     if (!mod_loaded) {
         mod = fresh;
         mod_loaded = true;
