@@ -243,6 +243,40 @@ Entity World_CreateEntity(World *w) {
     return e;
 }
 
+// Brings back an entity under a handle it had before (undo of a delete): its slot must be
+// free. Slots past the end are added, the ones skipped over become free.
+bool World_CreateEntityAt(World *w, Entity e) {
+    uint32_t index = Entity_Index(e);
+    if (e == ENTITY_NULL || index == 0) return false;
+    if (index >= w->slot_count) {
+        uint32_t cap = w->slot_cap;
+        if (!grow((void **)&w->slots, &cap, index + 1, sizeof *w->slots)) return false;
+        uint32_t gcap = w->slot_cap;
+        if (!grow((void **)&w->gens, &gcap, cap, sizeof *w->gens)) return false;
+        w->slot_cap = cap;
+        if (!grow((void **)&w->free_slots, &w->free_cap, w->free_count + (index - w->slot_count), sizeof *w->free_slots))
+            return false;
+        for (uint32_t i = w->slot_count; i < index; i++) {
+            w->slots[i] = ENTITY_NULL;
+            w->gens[i] = 0;
+            w->free_slots[w->free_count++] = i;
+        }
+        w->slot_count = index + 1;
+    } else {
+        if (w->slots[index] != ENTITY_NULL) return false;
+        uint32_t k = 0;
+        while (k < w->free_count && w->free_slots[k] != index) k++;
+        if (k < w->free_count) {             // (not there if growing the free list once failed)
+            memmove(w->free_slots + k, w->free_slots + k + 1, (w->free_count - k - 1) * sizeof *w->free_slots);
+            w->free_count--;
+        }
+    }
+    w->gens[index] = (uint16_t)Entity_Generation(e);
+    w->slots[index] = e;
+    w->alive++;
+    return true;
+}
+
 bool World_IsAlive(const World *w, Entity e) {
     uint32_t i = Entity_Index(e);
     return e != ENTITY_NULL && i < w->slot_count && w->slots[i] == e;

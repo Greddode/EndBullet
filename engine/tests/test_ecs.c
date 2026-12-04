@@ -205,9 +205,34 @@ TEST(many_entities) {
     CHECK_EQ_INT(World_ComponentCount(w, TAG), (N + 6) / 7);
 }
 
+TEST(create_at_brings_handles_back) {
+    fresh();
+    Entity a = World_CreateEntity(w), b = World_CreateEntity(w);
+    World_DestroyEntity(w, a);
+    CHECK(!World_CreateEntityAt(w, b));                   // b's slot is taken
+    CHECK(World_CreateEntityAt(w, a));                    // undo of a's delete
+    CHECK(World_IsAlive(w, a));
+    CHECK(World_GetRaw(w, a, POS) == NULL);
+    CHECK_EQ_INT(World_EntityCount(w), 2);
+    Entity c = World_CreateEntity(w);                     // a's slot is no longer free
+    CHECK(c != a && Entity_Index(c) != Entity_Index(a));
+    // A slot past the end (undo of creates, then redo of a later one): the gap becomes free
+    Entity far = (Entity)((3u << ENTITY_INDEX_BITS) | (Entity_Index(c) + 3));
+    CHECK(World_CreateEntityAt(w, far));
+    CHECK(World_IsAlive(w, far));
+    CHECK_EQ_INT(World_EntityCount(w), 4);
+    Entity d = World_CreateEntity(w), e = World_CreateEntity(w);
+    CHECK(Entity_Index(d) > Entity_Index(c) && Entity_Index(d) < Entity_Index(far));
+    CHECK(Entity_Index(e) > Entity_Index(c) && Entity_Index(e) < Entity_Index(far));
+    World_DestroyEntity(w, far);
+    CHECK(!World_IsAlive(w, far));
+    CHECK(!World_CreateEntityAt(w, ENTITY_NULL));
+}
+
 int main(void) {
     RUN(registration);
     RUN(entities_and_generations);
+    RUN(create_at_brings_handles_back);
     RUN(add_get_remove_defaults);
     RUN(packed_after_removals);
     RUN(queries);

@@ -52,6 +52,7 @@ World   *World_Clone(const World *w);      // same entities (same handles) and c
 
 Entity   World_CreateEntity(World *w);     // ENTITY_NULL if the world is full
 void     World_DestroyEntity(World *w, Entity e);   // removes all its components
+bool     World_CreateEntityAt(World *w, Entity e);  // that handle again (its slot must be free)
 bool     World_IsAlive(const World *w, Entity e);
 uint32_t World_EntityCount(const World *w);
 // Every live entity: for (uint32_t i = 0; i < World_SlotCount(w); i++) { Entity e = World_EntityInSlot(w, i); if (e) ... }
