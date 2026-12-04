@@ -4,8 +4,14 @@
 // through sokol_nuklear. The first step of moving the editor off raygui; see
 // docs/plans/nuklear-editor.md.
 #include "engine/config.h"
+#include <stdbool.h>
 void NkShell_Init(const Config *settings);   // after the window opens; reads the layout
 void NkShell_Event(const void *ev);  // each sapp_event (AppConfig.on_event)
-void NkShell_Frame(void);            // inside BeginDrawing..EndDrawing, after the rest is drawn
+// Inside BeginDrawing..EndDrawing, after the rest is drawn. With ask_save, a dialog asks
+// whether to save first; the answer comes back once.
+typedef enum { NK_SAVE_NONE, NK_SAVE_YES, NK_SAVE_NO, NK_SAVE_CANCEL } NkSaveAnswer;
+NkSaveAnswer NkShell_Frame(bool ask_save);
+bool NkShell_TextEditing(void);      // a Nuklear text field has the keyboard
+unsigned NkShell_FrameNumber(void);
 void NkShell_Shutdown(Config *settings);     // writes the layout
 #endif

@@ -6,6 +6,7 @@
 #include "nk_panels.h"
 #include "editor.h"
 #include "nk_config.h"
+#include "nk_shell.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,9 @@ static Entity last_click_entity;
 static Entity hover_row;
 static struct nk_rect hover_rect, list_clip;
 static float list_bottom;
+static unsigned hovered_frame;       // the last frame the mouse was over the panel
+
+bool NkScene_Hovered(void) { return hovered_frame && hovered_frame + 1 >= NkShell_FrameNumber(); }
 
 static bool is_folded(Entity e) {
     for (int i = 0; i < folded_count; i++) if (folded[i] == e) return true;
@@ -193,5 +197,6 @@ void NkScene_Panel(struct nk_context *ctx, void *user) {
     menu(ctx);
 
     bool hovered = nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx));
+    if (hovered) hovered_frame = NkShell_FrameNumber();
     if (hovered && !rename_entity && Selection_Primary() && IsKeyPressed(KEY_F2)) start_rename(Selection_Primary());
 }

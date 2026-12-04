@@ -58,10 +58,12 @@ static bool struct_fields(Column *c, const TypeInfo *t, void *obj, int depth) {
         if (f->flags & FIELD_HIDDEN) continue;
         char label[64];
         pretty(f->name, label, sizeof label);
-        for (int k = 0; k < (f->count > 1 ? (int)f->count : 1); k++) {
+        int n = f->count > 1 ? (int)f->count : 1;
+        size_t elem = f->size / (uint32_t)n;           // (size is the whole array's)
+        for (int k = 0; k < n; k++) {
             char l[80];
-            if (f->count > 1) snprintf(l, sizeof l, "%s %d", label, k); else snprintf(l, sizeof l, "%s", label);
-            changed |= field_editor(c, f, (char *)obj + f->offset + (size_t)k * f->size, l, depth);
+            if (n > 1) snprintf(l, sizeof l, "%s %d", label, k); else snprintf(l, sizeof l, "%s", label);
+            changed |= field_editor(c, f, (char *)obj + f->offset + (size_t)k * elem, l, depth);
         }
     }
     return changed;

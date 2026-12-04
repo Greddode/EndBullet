@@ -4,6 +4,7 @@
 //   ebeditor <folder>        open that project straight away
 //   --play                   start Play mode once the project is open
 //   --nuklear                the Nuklear interface (work in progress; see nk_shell.h)
+//   --select <name>          select the top-level entity with that name once open (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 #include "editor.h"
@@ -14,6 +15,7 @@
 #include "folder_picker.h"
 #include "dock.h"
 #include "nk_shell.h"
+#include "nk_panels.h"
 #include "raygui.h"
 #include "engine/app.h"
 #include "engine/config.h"
@@ -35,6 +37,7 @@ static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
 static bool        play_on_open;          // --play
 static bool        use_nuklear;           // --nuklear: the Nuklear shell (nk_shell.c)
+static const char *select_name;           // --select
 static Config settings;
 static char   settings_path[PROJECT_PATH_MAX + 16];
 static int    panel_view, panel_scene, panel_inspect, panel_tools, panel_terrain, panel_project, panel_log, panel_game, panel_files;
@@ -286,6 +289,10 @@ static void ask_or_run(Pending what) {
 
 static bool modal_open(void) { return pending != PENDING_NONE; }
 
+void Editor_Quit(void) { ask_or_run(PENDING_QUIT); }
+void Editor_Undo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Undo(); } }
+void Editor_Redo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Redo(); } }
+
 static void draw_modal(void) {
     if (!modal_open()) return;
     float W = 520, H = 170;
@@ -345,8 +352,8 @@ static void do_action(int a) {
     case ACT_SAVE:  Editor_Save(); break;
     case ACT_CLOSE: ask_or_run(PENDING_CLOSE); break;
     case ACT_QUIT:  ask_or_run(PENDING_QUIT); break;
-    case ACT_UNDO:  if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Undo(); } break;
-    case ACT_REDO:  if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Redo(); } break;
+    case ACT_UNDO:  Editor_Undo(); break;
+    case ACT_REDO:  Editor_Redo(); break;
     case ACT_PLAY:  Play_Toggle(); break;
     case ACT_EXPORT: if (!Play_IsPlaying()) export_game(); break;
     case ACT_TEXT_BIGGER:
@@ -450,7 +457,7 @@ static void shortcuts(void) {
     if (ctrl && IsKeyPressed(KEY_Z)) do_action(shift ? ACT_REDO : ACT_UNDO);
     if (ctrl && IsKeyPressed(KEY_Y)) do_action(ACT_REDO);
     TerrainTool_HandleKeys();
-    bool over_scene = Viewport_Hovered() || ScenePanel_Hovered();
+    bool over_scene = Viewport_Hovered() || ScenePanel_Hovered() || (use_nuklear && NkScene_Hovered());
     if (over_scene && !Play_IsPlaying() && ed.tool == TOOL_SELECT) {
         if (IsKeyPressed(KEY_DELETE) && !FilePanel_Hovered()) SceneEdit_DeleteSelected();
         if (ctrl && IsKeyPressed(KEY_D)) SceneEdit_DuplicateSelected();
@@ -539,6 +546,9 @@ static void on_init(World *w) {
 
     snprintf(open_path, sizeof open_path, "%s", Config_Get(&settings, "recent0", ""));
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
+    if (select_name && ed.world)
+        for (Entity e = Scene_FirstRoot(ed.world); e; e = Scene_NextSibling(ed.world, e))
+            if (strcmp(Scene_Name(ed.world, e), select_name) == 0) { Selection_Set(e); break; }
     if (use_nuklear) NkShell_Init(&settings);
     Log_Info("%s ready", EDITOR_NAME);
 }
@@ -596,6 +606,9 @@ static void on_draw(World *w) {
 // --nuklear: the Nuklear shell instead of the raygui interface (raygui goes once every panel has moved)
 static void nk_update(World *w, float dt) {
     (void)w; (void)dt;
+    Ed_FrameStart();
+    History_Frame();
+    shortcuts();
     update_title();
     static int frames;
     if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
@@ -604,7 +617,12 @@ static void nk_update(World *w, float dt) {
 static void nk_draw(World *w) {
     (void)w;
     ClearBackground(Ed_Color(BACKGROUND_COLOR));
-    NkShell_Frame();
+    switch (NkShell_Frame(modal_open())) {
+    case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
+    case NK_SAVE_NO:   ed.dirty = false; run_pending(); break;
+    case NK_SAVE_CANCEL: pending = PENDING_NONE; break;
+    default: break;
+    }
 }
 
 static bool on_close_requested(World *w) {
@@ -631,6 +649,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
         else if (strcmp(argv[i], "--nuklear") == 0) use_nuklear = true;
+        else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else start_folder = argv[i];
     }
     SetConfigFlags(FLAG_MSAA_4X_HINT);

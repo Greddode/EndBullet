@@ -50,6 +50,9 @@ bool Editor_OpenProject(const char *folder);
 bool Editor_CreateProject(const char *folder, const char *name);
 void Editor_CloseProject(void);
 bool Editor_Save(void);
+void Editor_Quit(void);                         // asks about unsaved changes first
+void Editor_Undo(void);
+void Editor_Redo(void);
 void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears undo
 void Editor_SyncTerrain(void);                    // follows the scene's Terrain entity (each frame)
 bool Editor_TextEditing(void);                    // a text box has the keyboard
@@ -163,7 +166,7 @@ void   PrefabEdit_Revert(Entity instance);         // back to the prefab (keeps 
 
 // ---------- scene_panel.c / inspector.c ----------
 void ScenePanel_Panel(Rectangle content, void *user);
-bool ScenePanel_Hovered(void);
+bool ScenePanel_Hovered(void);                    // (or its Nuklear twin, nk_scene.c)
 void ScenePanel_StartRename(Entity e);
 void Inspector_Panel(Rectangle content, void *user);
 

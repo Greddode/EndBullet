@@ -1,5 +1,6 @@
 #include "editor.h"
 #include "ui_font.h"
+#include "nk_shell.h"
 #include "raygui.h"
 #include <math.h>
 #include <stdio.h>
@@ -46,7 +47,7 @@ Color Ed_Color(int property) { return GetColor((unsigned)GuiGetStyle(DEFAULT, pr
 
 static bool editing_now, editing_last;
 
-bool Editor_TextEditing(void) { return editing_last || editing_now; }
+bool Editor_TextEditing(void) { return editing_last || editing_now || NkShell_TextEditing(); }
 
 void Ed_FrameStart(void) { editing_last = editing_now; editing_now = false; }
 

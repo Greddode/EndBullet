@@ -16,7 +16,7 @@
 #define MENU_H   30
 #define FONT_PX  15
 #define LAYOUT_KEY     "nk.layout"
-#define DEFAULT_LAYOUT "v0.76(h0.20(scene|files,h0.76(viewport,project)),log)"
+#define DEFAULT_LAYOUT "v0.76(h0.18(scene|files,h0.68(viewport,inspector|project)),log)"
 
 static struct nk_context *ctx;
 static struct nk_font_atlas atlas;
@@ -25,6 +25,7 @@ static sg_view font_view;
 static sg_sampler font_smp;
 static snk_image_t font_snk;
 static bool show_about;
+static unsigned frame_number;
 static int  panel_count;
 
 // Inter (generated/ui_font.h), baked at the screen's pixel density; Nuklear lays text out
@@ -57,7 +58,8 @@ void NkShell_Init(const Config *settings) {
     ctx = snk_new_frame();               // a context to style; the real first frame starts later
     load_font();
     nk_style_set_font(ctx, &atlas.fonts->handle);
-    nk_style_hide_cursor(ctx);           // the system cursor shows (sokol_app sets its shape); no drawn copy
+    nk_style_hide_cursor(ctx);
+    ctx->style.property.padding = nk_vec2(2, 4);   // narrow number boxes keep room for the value           // the system cursor shows (sokol_app sets its shape); no drawn copy
 }
 
 void NkShell_Event(const void *ev) { if (ctx) snk_handle_event(ev); }
@@ -65,11 +67,20 @@ void NkShell_Event(const void *ev) { if (ctx) snk_handle_event(ev); }
 static void menu_bar(float width) {
     if (!nk_begin(ctx, "menubar", nk_rect(0, 0, width, MENU_H), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BACKGROUND)) { nk_end(ctx); return; }
     nk_menubar_begin(ctx);
-    nk_layout_row_static(ctx, MENU_H - 8, 60, 3);
+    nk_layout_row_static(ctx, MENU_H - 8, 60, 4);
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         if (nk_menu_item_label(ctx, "Save", NK_TEXT_LEFT) && ed.has_project) Editor_Save();
-        if (nk_menu_item_label(ctx, "Quit", NK_TEXT_LEFT)) App_RequestQuit();
+        if (nk_menu_item_label(ctx, "Quit", NK_TEXT_LEFT)) Editor_Quit();
+        nk_menu_end(ctx);
+    }
+    if (nk_menu_begin_label(ctx, "Edit", NK_TEXT_LEFT, nk_vec2(220, 200))) {
+        nk_layout_row_dynamic(ctx, 24, 1);
+        char undo[96], redo[96];
+        snprintf(undo, sizeof undo, "Undo %s", History_CanUndo() ? History_UndoLabel() : "");
+        snprintf(redo, sizeof redo, "Redo %s", History_CanRedo() ? History_RedoLabel() : "");
+        if (nk_menu_item_label(ctx, undo, NK_TEXT_LEFT)) Editor_Undo();
+        if (nk_menu_item_label(ctx, redo, NK_TEXT_LEFT)) Editor_Redo();
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 200))) {
@@ -152,20 +163,51 @@ static void add_panels(const Config *settings) {
     NkDock_Add("scene", "Scene", NkScene_Panel, NULL);
     NkDock_Add("files", "Files", NkFiles_Panel, NULL);
     NkDock_Add("viewport", "Viewport", viewport_panel, NULL);
+    NkDock_Add("inspector", "Inspector", NkInspector_Panel, NULL);
     NkDock_Add("project", "Project", project_panel, NULL);
     panel_count = NkDock_Add("log", "Log", log_panel, NULL) + 1;
     if (!NkDock_SetLayout(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT))) NkDock_SetLayout(DEFAULT_LAYOUT);
 }
 
-void NkShell_Frame(void) {
+// "Save changes before closing?" over everything
+static NkSaveAnswer save_question(float w, float h) {
+    NkSaveAnswer answer = NK_SAVE_NONE;
+    struct nk_rect r = nk_rect(w / 2 - 230, h / 2 - 80, 460, 150);
+    if (nk_begin(ctx, "Unsaved changes", r, NK_WINDOW_BORDER | NK_WINDOW_TITLE | NK_WINDOW_NO_SCROLLBAR)) {
+        nk_layout_row_dynamic(ctx, 24, 1);
+        nk_label(ctx, "Save changes before closing?", NK_TEXT_LEFT);
+        nk_label_colored(ctx, "Unsaved changes will be lost otherwise.", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_layout_row_dynamic(ctx, 30, 3);
+        if (nk_button_label(ctx, "Save")) answer = NK_SAVE_YES;
+        if (nk_button_label(ctx, "Don't save")) answer = NK_SAVE_NO;
+        if (nk_button_label(ctx, "Cancel") || IsKeyPressed(KEY_ESCAPE)) answer = NK_SAVE_CANCEL;
+    }
+    nk_end(ctx);
+    nk_window_set_focus(ctx, "Unsaved changes");     // on top, and the only thing taking clicks
+    return answer;
+}
+
+bool NkShell_TextEditing(void) {
+    if (!ctx) return false;
+    for (struct nk_window *win = ctx->begin; win; win = win->next)
+        if (win->edit.active) return true;
+    return false;
+}
+
+unsigned NkShell_FrameNumber(void) { return frame_number; }
+
+NkSaveAnswer NkShell_Frame(bool ask_save) {
     float dpi = sapp_dpi_scale();
     float w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
+    frame_number++;
     ctx = snk_new_frame();
     menu_bar(w);
     NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
+    NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     RLC_BeginScreenPass();
     snk_render(sapp_width(), sapp_height());
+    return answer;
 }
 
 void NkShell_Shutdown(Config *settings) {
