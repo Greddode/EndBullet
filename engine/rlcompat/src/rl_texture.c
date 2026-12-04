@@ -174,6 +174,8 @@ void UnloadTexture(Texture2D texture) {
     memset(t, 0, sizeof *t);
 }
 
+void rlUnloadTexture(unsigned int id) { UnloadTexture((Texture2D){ .id = id }); }
+
 void GenTextureMipmaps(Texture2D *texture) {
     RlcTexture *t = rlc_texture(texture->id);
     if (!t || t->target) return;

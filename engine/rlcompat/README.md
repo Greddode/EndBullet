@@ -6,9 +6,8 @@ later), so the engine can drop raylib without rewriting its callers.
 
 Build it with `-DEB_BACKEND=sokol` (the default stays `raylib` until the layer is complete).
 Its objects go into the engine libraries; `raylib` then names the `rlcompat` interface target.
-For now only `rlcompat_smoke` links (the engine still needs meshes, models and shaders): run
-`rlcompat_smoke [seconds] [screenshot.png]` to see 2D and 3D shapes, textures, text and a
-render texture. `SMOKE_TTF=<font file>` adds a TrueType font, `SMOKE_NO_MSAA=1` turns MSAA off.
+The engine, the editor and the tests all build and run on it. `rlcompat_smoke [seconds]
+[screenshot.png]` shows 2D and 3D shapes, a mesh, textures, text and a render texture. `SMOKE_TTF=<font file>` adds a TrueType font, `SMOKE_NO_MSAA=1` turns MSAA off.
 
 Done:
 - `src/rl_files.c`: files, folders, paths, logging, memory, raw-DEFLATE compression
@@ -28,6 +27,10 @@ Done:
 - `src/rl_sokol.c`: the sokol implementations, plus what sokol has no API for: mouse warp,
   minimum window size, the desktop scale, and (OpenGL only so far) wireframe and reading
   textures and the screen back
+- `src/rl_mesh.c`: meshes (one buffer per attribute; changed ones stream when drawn), shaders
+  (GLSL parsed for its `in` attributes and uniforms, which sokol then finds by name), DrawMesh
+- `src/rl_model.c`: raylib's models, materials, glTF loading and CPU-skinned animation
+- `src/rl_audio.c`, `src/rl_audio_libs.c`: raylib's wave loading and its decoders
 
 Differences from raylib: windows are sized in pixels like raylib's, and GetWindowScaleDPI
 gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). No gamepads yet.
@@ -40,5 +43,7 @@ output bounds checks, stb_truetype, stb_rect_pack, stb_image_write, dr_wav/mp3/f
 stb_vorbis, qoa; stb_image comes from `../third_party/stb`) and
 `../third_party/sokol` (pinned, see its VERSION.txt).
 
-Left: meshes, models, materials and shaders (GLSL parsed for its attributes and uniforms);
-model animation; audio decoding; gamepads; D3D11; then switching the default.
+Models load glTF only. Shader uniforms go into up to 8 blocks of 16; sampler2D is the only
+texture type. Animation skins on the CPU.
+
+Left: gamepads; the minimum window size on Windows; D3D11; then switching the default.

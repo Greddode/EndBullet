@@ -16,6 +16,7 @@ static const char *shot;
 static Texture2D checker;
 static RenderTexture2D scene;
 static Font ttf;
+static Model cube;
 
 static void init(void *u) {
     (void)u;
@@ -27,6 +28,7 @@ static void init(void *u) {
     GenTextureMipmaps(&checker);
     SetTextureFilter(checker, TEXTURE_FILTER_TRILINEAR);
     scene = LoadRenderTexture(320, 240);
+    cube = LoadModelFromMesh(GenMeshCube(1, 1, 1));   // a mesh through the default shader
     const char *font = getenv("SMOKE_TTF");                  // e.g. editor/fonts/Inter-Medium.ttf
     if (font) { ttf = LoadFontEx(font, 28, NULL, 0); SetTextureFilter(ttf.texture, TEXTURE_FILTER_BILINEAR); }
 }
@@ -53,6 +55,7 @@ static void frame(void *u) {
     DrawCylinderEx((Vector3){ -2, 0, 0 }, (Vector3){ -2, 1.5f, 0 }, 0.4f, 0.2f, 12, YELLOW);
     DrawBoundingBox((BoundingBox){ { -3, 0, -1 }, { 3, 2, 1 } }, WHITE);
     DrawLine3D((Vector3){ 0, 0, 0 }, (Vector3){ 0, 3, 0 }, PURPLE);
+    DrawModel(cube, (Vector3){ 0, 0.5f, 2 }, 1.0f, BLUE);
     EndMode3D();
     EndTextureMode();
 
@@ -78,6 +81,7 @@ static bool should_quit(void *u) { (void)u; return GetTime() > seconds; }
 static void cleanup(void *u) {
     (void)u;
     UnloadRenderTexture(scene);
+    UnloadModel(cube);
     if (ttf.texture.id) UnloadFont(ttf);
     UnloadTexture(checker);
     TraceLog(LOG_INFO, "smoke: %d frames, %d fps", frames, GetFPS());

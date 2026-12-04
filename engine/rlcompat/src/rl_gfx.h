@@ -48,6 +48,11 @@ bool rlc_state_depth_write(void);
 bool rlc_state_cull(void);
 bool rlc_state_wire(void);
 
+// --- rl_mesh.c: meshes and shaders ---
+void rlc_mesh_init(void);
+void rlc_mesh_shutdown(void);
+void rlc_mesh_frame_end(void);                  // after sg_commit: the streamed buffers are free again
+
 // rl_font.c: the built-in font, made on first use
 void LoadFontDefault(void);
 void UnloadFontDefault(void);

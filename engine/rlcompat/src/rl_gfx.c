@@ -20,13 +20,23 @@ void rlc_gfx_init(void) {
     sg_setup(&(sg_desc){
         .environment = sglue_environment(),
         .logger.func = rlc_sokol_log,
+        // Room for whole game worlds: a mesh has up to 7 buffers, a texture an image, a view
+        // and a sampler (sokol's defaults suit small demos)
+        .buffer_pool_size = 65000,
+        .image_pool_size = 8192,
+        .view_pool_size = 16384,
+        .sampler_pool_size = 8192,
+        .shader_pool_size = 256,
+        .pipeline_pool_size = 2048,
     });
     rlc_textures_init();
     rlc_batch_init();
+    rlc_mesh_init();
 }
 
 void rlc_gfx_shutdown(void) {
     UnloadFontDefault();
+    rlc_mesh_shutdown();
     rlc_batch_shutdown();
     rlc_textures_shutdown();
     sg_shutdown();
@@ -94,6 +104,7 @@ void EndDrawing(void) {
     gfx.in_pass = false;
     sg_commit();
     rlc_batch_frame_end();
+    rlc_mesh_frame_end();
     gfx.committed = true;
 }
 

@@ -564,6 +564,15 @@ static int scan(AssetDB *db, bool report_events) {
     for (int i = 0; i < db->count; i++) db->e[i].seen = db->e[i].changed = false;
     char meta_rel[PATH_UTIL_MAX + 8];
 
+    // Files already known at their path go first, so a copy made with its meta never takes
+    // the original's GUID, whatever order the folder lists them in
+    for (int i = 0, k = 0; i < files.n; i++)
+        if (find_rel(db, files.v[i])) {
+            char *t = files.v[i];
+            memmove(files.v + k + 1, files.v + k, (size_t)(i - k) * sizeof *files.v);
+            files.v[k++] = t;
+        }
+
     for (int i = 0; i < files.n; i++) {
         const char *rel = files.v[i];
         snprintf(meta_rel, sizeof meta_rel, "%s.meta", rel);

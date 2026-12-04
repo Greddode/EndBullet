@@ -19,14 +19,14 @@ endif()
 add_library(rlcompat_objs OBJECT ${RLCOMPAT_SOURCES})
 set_target_properties(rlcompat_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(rlcompat_objs PUBLIC rlcompat)
-target_include_directories(rlcompat_objs PRIVATE src external ${SOKOL_DIR} ../third_party/stb)
-# sokol's implementation (rl_sokol.c) is vendored code: not ours to keep warning-free
+target_include_directories(rlcompat_objs PRIVATE src external ${SOKOL_DIR} ../third_party/stb ../third_party/cgltf)
+# sokol's and the audio decoders' implementations are vendored code: not ours to keep warning-free
 if(MSVC)
     target_compile_options(rlcompat_objs PRIVATE /W4)
-    set_source_files_properties(src/rl_sokol.c PROPERTIES COMPILE_OPTIONS "/w")
+    set_source_files_properties(src/rl_sokol.c src/rl_audio_libs.c PROPERTIES COMPILE_OPTIONS "/w")
 else()
     target_compile_options(rlcompat_objs PRIVATE -Wall -Wextra)
-    set_source_files_properties(src/rl_sokol.c PROPERTIES COMPILE_OPTIONS "-w")
+    set_source_files_properties(src/rl_sokol.c src/rl_audio_libs.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
 # A window that clears to a changing colour and logs input; Esc or 5 seconds closes it.
