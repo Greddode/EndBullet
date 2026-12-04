@@ -2152,3 +2152,154 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
     return animations;
 }
 
+
+// Draw a model wires (with texture if set)
+void DrawModelWires(Model model, Vector3 position, float scale, Color tint)
+{
+    rlEnableWireMode();
+
+    DrawModel(model, position, scale, tint);
+
+    rlDisableWireMode();
+}
+
+// Draw a model wires with custom transform
+void DrawModelWiresEx(Model model, Vector3 position, Vector3 rotationAxis, float rotationAngle, Vector3 scale, Color tint)
+{
+    rlEnableWireMode();
+
+    DrawModelEx(model, position, rotationAxis, rotationAngle, scale, tint);
+
+    rlDisableWireMode();
+}
+
+// Update model animation data (bone matrices) for a specific pose,
+// defined by two different animations at specific frames blended together
+// NOTE 1: Request frames could be fractional, using a lerp interpolation between two frames
+static void UpdateModelAnimationBonesEx(Model model, ModelAnimation animA, float frameA, ModelAnimation animB, float frameB, float blend)
+{
+    if (model.boneMatrices == NULL) return;
+
+    if ((animA.keyframeCount > 0) && (animA.keyframePoses != NULL) &&
+        (animB.keyframeCount > 0) && (animB.keyframePoses != NULL) &&
+        (blend >= 0.0f) && (blend <= 1.0f))
+    {
+        // Inter-frame interpolation values for first animation
+        int currentFrameA = (int)frameA%animA.keyframeCount;
+        int nextFrameA = currentFrameA + 1;
+        float blendA = frameA - currentFrameA;
+        blendA = Clamp(blendA, 0.0f, 1.0f);
+        if (currentFrameA >= animA.keyframeCount) currentFrameA = currentFrameA%animA.keyframeCount;
+        if (nextFrameA >= animA.keyframeCount) nextFrameA = nextFrameA%animA.keyframeCount;
+
+        // Inter-frame interpolation values for second animation
+        int currentFrameB = (int)frameB%animB.keyframeCount;
+        int nextFrameB = currentFrameB + 1;
+        float blendB = frameB - currentFrameB;
+        blendB = Clamp(blendB, 0.0f, 1.0f);
+        if (currentFrameB >= animB.keyframeCount) currentFrameB = currentFrameB%animB.keyframeCount;
+        if (nextFrameB >= animB.keyframeCount) nextFrameB = nextFrameB%animB.keyframeCount;
+
+        Matrix bindPoseMatrix = { 0 };
+        Matrix currentPoseMatrix = { 0 };
+
+        for (unsigned int boneIndex = 0; boneIndex < model.skeleton.boneCount; boneIndex++)
+        {
+            // Get frame-interpolation for first animation
+            Vector3 frameATranslation = Vector3Lerp(
+                animA.keyframePoses[currentFrameA][boneIndex].translation,
+                animA.keyframePoses[nextFrameA][boneIndex].translation, blendA);
+            Quaternion frameARotation = QuaternionSlerp(
+                animA.keyframePoses[currentFrameA][boneIndex].rotation,
+                animA.keyframePoses[nextFrameA][boneIndex].rotation, blendA);
+            Vector3 frameAScale = Vector3Lerp(
+                animA.keyframePoses[currentFrameA][boneIndex].scale,
+                animA.keyframePoses[nextFrameA][boneIndex].scale, blendA);
+
+            // Get frame-interpolation for second animation
+            Vector3 frameBTranslation = Vector3Lerp(
+                animB.keyframePoses[currentFrameB][boneIndex].translation,
+                animB.keyframePoses[nextFrameB][boneIndex].translation, blendB);
+            Quaternion frameBRotation = QuaternionSlerp(
+                animB.keyframePoses[currentFrameB][boneIndex].rotation,
+                animB.keyframePoses[nextFrameB][boneIndex].rotation, blendB);
+            Vector3 frameBScale = Vector3Lerp(
+                animB.keyframePoses[currentFrameB][boneIndex].scale,
+                animB.keyframePoses[nextFrameB][boneIndex].scale, blendB);
+
+            // Compute interpolated pose between both animations frames
+            // NOTE: Storing animation frame data in model.currentPose
+            model.currentPose[boneIndex].translation = Vector3Lerp(frameATranslation, frameBTranslation, blend);
+            model.currentPose[boneIndex].rotation = QuaternionSlerp(frameARotation, frameBRotation, blend);
+            model.currentPose[boneIndex].scale = Vector3Lerp(frameAScale, frameBScale, blend);
+
+            // Compute runtime bone matrix from model current pose
+            //-----------------------------------------------------------------------------------
+            Transform *bindPoseTransform = &model.skeleton.bindPose[boneIndex];
+            bindPoseMatrix = MatrixMultiply(
+                MatrixMultiply(MatrixScale(bindPoseTransform->scale.x, bindPoseTransform->scale.y, bindPoseTransform->scale.z),
+                    QuaternionToMatrix(bindPoseTransform->rotation)),
+                MatrixTranslate(bindPoseTransform->translation.x, bindPoseTransform->translation.y, bindPoseTransform->translation.z));
+
+            Transform *currentPoseTransform = &model.currentPose[boneIndex];
+            currentPoseMatrix = MatrixMultiply(
+                MatrixMultiply(MatrixScale(currentPoseTransform->scale.x, currentPoseTransform->scale.y, currentPoseTransform->scale.z),
+                    QuaternionToMatrix(currentPoseTransform->rotation)),
+                MatrixTranslate(currentPoseTransform->translation.x, currentPoseTransform->translation.y, currentPoseTransform->translation.z));
+
+            model.boneMatrices[boneIndex] = MatrixMultiply(MatrixInvert(bindPoseMatrix), currentPoseMatrix);
+            //-----------------------------------------------------------------------------------
+
+            /*
+            Vector3 outATranslation = animA.keyframePoses[currentFrameA][boneIndex].translation;
+            Quaternion outARotation = animA.keyframePoses[currentFrameA][boneIndex].rotation;
+            Vector3 outAScale = animA.keyframePoses[currentFrameA][boneIndex].scale;
+
+            Vector3 outBTranslation = animB.keyframePoses[currentFrameB][boneIndex].translation;
+            Quaternion outBRotation = animB.keyframePoses[currentFrameB][boneIndex].rotation;
+            Vector3 outBScale = animB.keyframePoses[currentFrameB][boneIndex].scale;
+
+            // Invert bind pose transformation
+            Vector3 invBindTranslation = Vector3RotateByQuaternion(
+                Vector3Negate(model.skeleton.bindPose[boneIndex].translation),
+                QuaternionInvert(model.skeleton.bindPose[boneIndex].rotation));
+            Quaternion invBindRotation = QuaternionInvert(model.skeleton.bindPose[boneIndex].rotation);
+            Vector3 invBindScale = Vector3Divide((Vector3){ 1.0f, 1.0f, 1.0f }, model.skeleton.bindPose[boneIndex].scale);
+
+            Vector3 boneTranslation = Vector3Add(Vector3RotateByQuaternion(
+                Vector3Multiply(model.currentPose[boneIndex].scale, invBindTranslation),
+                    model.currentPose[boneIndex].rotation),
+                    model.currentPose[boneIndex].translation);
+            Quaternion boneRotation = QuaternionMultiply(model.currentPose[boneIndex].rotation, invBindRotation);
+            Vector3 boneScale = Vector3Multiply(model.currentPose[boneIndex].scale, invBindScale);
+
+            model.boneMatrices[boneIndex] = MatrixMultiply(
+                MatrixMultiply(QuaternionToMatrix(boneRotation),
+                    MatrixTranslate(boneTranslation.x, boneTranslation.y, boneTranslation.z)),
+                MatrixScale(boneScale.x, boneScale.y, boneScale.z));
+            */
+        }
+    }
+}
+
+// Update model animation data (vertex buffers / bone matrices) for a specific pose,
+// defined by two different animations at specific frames blended together
+// NOTE 1: Request frames could be fractional, using a lerp interpolation between two frames
+// NOTE 2: Updated vertex animation data is uploaded to GPU in case of CPU skinning,
+// for GPU skinning, bone matrices are uploaded to shader on DrawModelEx()
+void UpdateModelAnimationEx(Model model, ModelAnimation animA, float frameA, ModelAnimation animB, float frameB, float blend)
+{
+    if (model.boneMatrices == NULL) return;
+
+    if ((animA.keyframeCount > 0) && (animA.keyframePoses != NULL) &&
+        (animB.keyframeCount > 0) && (animB.keyframePoses != NULL) &&
+        (blend >= 0.0f) && (blend <= 1.0f))
+    {
+        UpdateModelAnimationBonesEx(model, animA, frameA, animB, frameB, blend);
+
+        // CPU skinning, updates CPU buffers and uploads them to GPU (if available)
+        // NOTE: Fallback in case GPU skinning is not supported or enabled
+        UpdateModelAnimationVertexBuffers(model);
+    }
+}
+

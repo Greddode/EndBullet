@@ -64,6 +64,10 @@ static void free_buffer(unsigned id) {
     memset(b, 0, sizeof *b);
 }
 
+unsigned int rlLoadVertexBuffer(const void *buffer, int size, bool dynamic) { (void)dynamic; return new_buffer(buffer, size, false); }
+unsigned int rlLoadVertexBufferElement(const void *buffer, int size, bool dynamic) { (void)dynamic; return new_buffer(buffer, size, true); }
+void rlUnloadVertexBuffer(unsigned int vboId) { free_buffer(vboId); }
+
 void rlUpdateVertexBuffer(unsigned int bufferId, const void *data, int dataSize, int offset) {
     Buf *b = buffer(bufferId);
     if (!b || !data || offset < 0 || dataSize <= 0 || offset + dataSize > b->size) return;
@@ -242,4 +246,11 @@ void DrawMesh(Mesh mesh, Material material, Matrix transform) {
     if (rlc_state_wire()) rlc_platform_wire(true);
     sg_draw(0, ib ? mesh.triangleCount * 3 : mesh.vertexCount, 1);
     if (rlc_state_wire()) rlc_platform_wire(false);
+}
+
+// One draw per instance: the result raylib's instancing gives with a shader that uses the
+// transform, without its speed. Shaders that read an instanceTransform attribute are not
+// supported (rl_shader.c knows raylib's per-vertex attributes only).
+void DrawMeshInstanced(Mesh mesh, Material material, const Matrix *transforms, int instances) {
+    for (int i = 0; transforms && i < instances; i++) DrawMesh(mesh, material, transforms[i]);
 }
