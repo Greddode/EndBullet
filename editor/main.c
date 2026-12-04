@@ -539,7 +539,7 @@ static void on_init(World *w) {
 
     snprintf(open_path, sizeof open_path, "%s", Config_Get(&settings, "recent0", ""));
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
-    if (use_nuklear) NkShell_Init();
+    if (use_nuklear) NkShell_Init(&settings);
     Log_Info("%s ready", EDITOR_NAME);
 }
 
@@ -616,7 +616,7 @@ static bool on_close_requested(World *w) {
 
 static void on_shutdown(World *w) {
     (void)w;
-    NkShell_Shutdown();
+    NkShell_Shutdown(&settings);
     Dock_SaveLayout(&settings);
     Config_Save(&settings, settings_path, "EndBullet Editor settings");
     Play_Shutdown();

@@ -1,0 +1,22 @@
+#ifndef NK_DOCK_H
+#define NK_DOCK_H
+// Docking for the Nuklear editor: a binary tree of splits whose leaves are tab stacks of
+// panels. Each leaf is one Nuklear window; the strips between them drag to resize.
+// A layout is saved as one line, for example  v0.75(h0.22(scene,*project|files),log)
+//   h = side by side, v = one above the other, the number = the first child's share,
+//   a leaf = panel ids joined by |, * marks the shown tab (else the first).
+#include <stdbool.h>
+#include <stddef.h>
+struct nk_context;
+struct nk_rect;
+
+typedef void (*NkDockDraw)(struct nk_context *ctx, void *user);
+
+int  NkDock_Add(const char *id, const char *title, NkDockDraw draw, void *user);  // a panel's index
+bool NkDock_SetLayout(const char *line);          // false (layout unchanged) if it doesn't parse
+void NkDock_Layout(char *out, size_t size);       // the current layout as one line
+const char *NkDock_Title(int panel);
+bool NkDock_IsOpen(int panel);
+void NkDock_SetOpen(int panel, bool open);        // closed: off its tab stack; open: back in one
+void NkDock_Frame(struct nk_context *ctx, float x, float y, float w, float h);
+#endif

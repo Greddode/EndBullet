@@ -1,4 +1,6 @@
 #include "nk_shell.h"
+#include "nk_dock.h"
+#include "engine/config.h"
 #include "editor.h"
 #include "engine/app.h"
 #include "rlcompat.h"
@@ -8,13 +10,12 @@
 #include "sokol_gfx.h"
 #include "sokol_nuklear.h"
 #include <stdio.h>
+#include <string.h>
 
-// Panels sit in fixed places for now; the docking layer (docs/plans/nuklear-editor.md)
-// replaces that.
 #define MENU_H   30
-#define LEFT_W   300
-#define BOTTOM_H 200
 #define FONT_PX  15
+#define LAYOUT_KEY     "nk.layout"
+#define DEFAULT_LAYOUT "v0.76(h0.20(scene,h0.76(viewport,project)),log)"
 
 static struct nk_context *ctx;
 static struct nk_font_atlas atlas;
@@ -22,7 +23,8 @@ static sg_image font_img;
 static sg_view font_view;
 static sg_sampler font_smp;
 static snk_image_t font_snk;
-static bool show_scene = true, show_log = true, show_about;
+static bool show_about;
+static int  panel_count;
 
 // Inter (generated/ui_font.h), baked at the screen's pixel density; Nuklear lays text out
 // at FONT_PX, so it stays sharp on high-DPI screens.
@@ -44,7 +46,11 @@ static void load_font(void) {
     font->handle.height = FONT_PX;
 }
 
-void NkShell_Init(void) {
+static void add_panels(const Config *settings);
+
+void NkShell_Init(const Config *settings) {
+    add_panels(settings);
+
     snk_setup(&(snk_desc_t){ .dpi_scale = sapp_dpi_scale(), .sample_count = sapp_sample_count(),
                              .enable_set_mouse_cursor = true });   // (its default font stays: snk_shutdown expects it)
     ctx = snk_new_frame();               // a context to style; the real first frame starts later
@@ -66,8 +72,10 @@ static void menu_bar(float width) {
     }
     if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
-        nk_checkbox_label(ctx, "Scene", &show_scene);
-        nk_checkbox_label(ctx, "Log", &show_log);
+        for (int p = 0; p < panel_count; p++) {
+            bool open = NkDock_IsOpen(p);
+            if (nk_checkbox_label(ctx, NkDock_Title(p), &open)) NkDock_SetOpen(p, open);
+        }
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "Help", NK_TEXT_LEFT, nk_vec2(180, 200))) {
@@ -99,28 +107,57 @@ static void scene_tree(Entity e) {
     }
 }
 
-static void scene_panel(struct nk_rect r) {
-    if (nk_begin(ctx, "Scene", r, NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
-        nk_window_set_bounds(ctx, "Scene", r);
-        if (ed.world) scene_tree(Scene_FirstRoot(ed.world));
-        else { nk_layout_row_dynamic(ctx, 22, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); }
-    }
-    nk_end(ctx);
+static void scene_panel(struct nk_context *c, void *user) {
+    (void)c; (void)user;
+    if (ed.world) scene_tree(Scene_FirstRoot(ed.world));
+    else { nk_layout_row_dynamic(ctx, 22, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); }
 }
 
-static void log_panel(struct nk_rect r) {
-    if (nk_begin(ctx, "Log", r, NK_WINDOW_BORDER | NK_WINDOW_TITLE)) {
-        nk_window_set_bounds(ctx, "Log", r);
-        nk_layout_row_dynamic(ctx, 18, 1);
-        int n = Panels_LogCount();
-        for (int age = n - 1; age >= 0; age--) {
-            bool error;
-            const char *line = Panels_LogLine(age, &error);
-            if (error) nk_label_colored(ctx, line, NK_TEXT_LEFT, nk_rgb(240, 110, 100));
-            else nk_label(ctx, line, NK_TEXT_LEFT);
-        }
+static void log_panel(struct nk_context *c, void *user) {
+    (void)c; (void)user;
+    nk_layout_row_dynamic(ctx, 18, 1);
+    int n = Panels_LogCount();
+    for (int age = n - 1; age >= 0; age--) {
+        bool error;
+        const char *line = Panels_LogLine(age, &error);
+        if (error) nk_label_colored(ctx, line, NK_TEXT_LEFT, nk_rgb(240, 110, 100));
+        else nk_label(ctx, line, NK_TEXT_LEFT);
     }
-    nk_end(ctx);
+}
+
+static void viewport_panel(struct nk_context *c, void *user) {
+    (void)c; (void)user;
+    nk_layout_row_dynamic(ctx, 22, 1);
+    nk_label(ctx, "The 3D view moves here in a later step.", NK_TEXT_LEFT);
+}
+
+// A label and a text field bound to a char array
+static void field(const char *label, char *text, int size) {
+    nk_layout_row_begin(ctx, NK_DYNAMIC, 26, 2);
+    nk_layout_row_push(ctx, 0.3f);
+    nk_label(ctx, label, NK_TEXT_LEFT);
+    nk_layout_row_push(ctx, 0.7f);
+    nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, text, size, nk_filter_default);
+    nk_layout_row_end(ctx);
+}
+
+static void project_panel(struct nk_context *c, void *user) {
+    (void)c; (void)user;
+    if (!ed.has_project) { nk_layout_row_dynamic(ctx, 22, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); return; }
+    char name[sizeof ed.project.name], version[sizeof ed.project.version];
+    memcpy(name, ed.project.name, sizeof name);
+    memcpy(version, ed.project.version, sizeof version);
+    field("Name", ed.project.name, (int)sizeof ed.project.name);
+    field("Version", ed.project.version, (int)sizeof ed.project.version);
+    if (strcmp(name, ed.project.name) != 0 || strcmp(version, ed.project.version) != 0) ed.dirty = true;
+    nk_layout_row_dynamic(ctx, 22, 1);
+    nk_label(ctx, "Folder", NK_TEXT_LEFT);
+    nk_label_colored(ctx, ed.project.root, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_label(ctx, "Terrain", NK_TEXT_LEFT);
+    const char *terrain = ed.project.main_terrain[0] ? ed.project.main_terrain : (ed.world ? Scene_TerrainPath(ed.world, NULL) : "");
+    nk_label_colored(ctx, terrain[0] ? terrain : "(none)", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_layout_row_dynamic(ctx, 28, 1);
+    if (nk_button_label(ctx, ed.dirty ? "Save project (Ctrl+S)" : "Saved") && ed.dirty) Editor_Save();
 }
 
 static void about(float width) {
@@ -135,21 +172,30 @@ static void about(float width) {
     nk_end(ctx);
 }
 
+static void add_panels(const Config *settings) {
+    NkDock_Add("scene", "Scene", scene_panel, NULL);
+    NkDock_Add("viewport", "Viewport", viewport_panel, NULL);
+    NkDock_Add("project", "Project", project_panel, NULL);
+    panel_count = NkDock_Add("log", "Log", log_panel, NULL) + 1;
+    if (!NkDock_SetLayout(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT))) NkDock_SetLayout(DEFAULT_LAYOUT);
+}
+
 void NkShell_Frame(void) {
     float dpi = sapp_dpi_scale();
     float w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
     ctx = snk_new_frame();
     menu_bar(w);
-    float body = h - MENU_H;
-    if (show_scene) scene_panel(nk_rect(0, MENU_H, LEFT_W, show_log ? body - BOTTOM_H : body));
-    if (show_log) log_panel(nk_rect(0, h - BOTTOM_H, w, BOTTOM_H));
+    NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
     RLC_BeginScreenPass();
     snk_render(sapp_width(), sapp_height());
 }
 
-void NkShell_Shutdown(void) {
+void NkShell_Shutdown(Config *settings) {
     if (!ctx) return;
+    char layout[CONFIG_VALUE_MAX];
+    NkDock_Layout(layout, sizeof layout);
+    if (layout[0]) Config_Set(settings, LAYOUT_KEY, layout);
     nk_font_atlas_clear(&atlas);
     snk_destroy_image(font_snk);
     sg_destroy_sampler(font_smp);

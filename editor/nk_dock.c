@@ -1,0 +1,258 @@
+#include "nk_dock.h"
+#include "nk_config.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_PANELS 32
+#define MAX_NODES  64
+#define MAX_TABS   16
+#define GAP        5          // the splitter strip between two children
+#define MIN_SIZE   80         // no child gets smaller than this
+#define TAB_H      24
+
+typedef struct {
+    char id[32], title[48];
+    NkDockDraw draw;
+    void *user;
+    int leaf;                 // its tab stack, or -1 when closed
+} Panel;
+
+typedef struct {
+    bool used, split, vertical;
+    float ratio;
+    int a, b, parent;         // split: children; every node: parent (-1 at the root)
+    int tabs[MAX_TABS], count, active;
+    struct nk_rect r, bar;    // bar: the splitter strip
+} Node;
+
+static Panel panels[MAX_PANELS];
+static int   panel_count;
+static Node  nodes[MAX_NODES];
+static int   root = -1;
+static int   dragging = -1;   // the split whose strip is held
+
+static int node_new(int parent) {
+    for (int i = 0; i < MAX_NODES; i++)
+        if (!nodes[i].used) { nodes[i] = (Node){ .used = true, .parent = parent, .ratio = 0.5f }; return i; }
+    return -1;
+}
+
+static int panel_find(const char *id, size_t len) {
+    for (int i = 0; i < panel_count; i++)
+        if (strlen(panels[i].id) == len && strncmp(panels[i].id, id, len) == 0) return i;
+    return -1;
+}
+
+int NkDock_Add(const char *id, const char *title, NkDockDraw draw, void *user) {
+    if (panel_count == MAX_PANELS) return -1;
+    Panel *p = &panels[panel_count];
+    snprintf(p->id, sizeof p->id, "%s", id);
+    snprintf(p->title, sizeof p->title, "%s", title);
+    p->draw = draw;
+    p->user = user;
+    p->leaf = -1;
+    return panel_count++;
+}
+
+// ---------- The layout line ----------
+
+static int parse(const char **s, int parent) {
+    int n = node_new(parent);
+    if (n < 0) return -1;
+    Node *nd = &nodes[n];
+    if ((**s == 'h' || **s == 'v') && isdigit((unsigned char)(*s)[1])) {   // (a panel id never looks like h0)
+        nd->split = true;
+        nd->vertical = **s == 'v';
+        char *end;
+        nd->ratio = strtof(*s + 1, &end);
+        if (end == *s + 1 || *end != '(' || nd->ratio <= 0.0f || nd->ratio >= 1.0f) return -1;
+        *s = end + 1;
+        if ((nd->a = parse(s, n)) < 0 || **s != ',') return -1;
+        (*s)++;
+        if ((nd->b = parse(s, n)) < 0 || **s != ')') return -1;
+        (*s)++;
+        return n;
+    }
+    for (;;) {
+        bool active = **s == '*';
+        if (active) (*s)++;
+        size_t len = strcspn(*s, "|,)");
+        int p = panel_find(*s, len);
+        if (p >= 0 && panels[p].leaf < 0 && nd->count < MAX_TABS) {     // unknown ids are dropped
+            if (active) nd->active = nd->count;
+            nd->tabs[nd->count++] = p;
+            panels[p].leaf = n;
+        }
+        *s += len;
+        if (**s != '|') return n;
+        (*s)++;
+    }
+}
+
+static int first_leaf(int n) {
+    while (n >= 0 && nodes[n].split) n = nodes[n].a;
+    return n;
+}
+
+static void add_tab(int leaf, int p) {
+    Node *nd = &nodes[leaf];
+    if (nd->count == MAX_TABS) return;
+    nd->active = nd->count;
+    nd->tabs[nd->count++] = p;
+    panels[p].leaf = leaf;
+}
+
+bool NkDock_SetLayout(const char *line) {
+    Node saved_nodes[MAX_NODES];
+    int saved_leaf[MAX_PANELS];
+    memcpy(saved_nodes, nodes, sizeof nodes);
+    for (int i = 0; i < panel_count; i++) { saved_leaf[i] = panels[i].leaf; panels[i].leaf = -1; }
+    memset(nodes, 0, sizeof nodes);
+    const char *s = line;
+    int r = parse(&s, -1);
+    if (r < 0 || *s) {
+        memcpy(nodes, saved_nodes, sizeof nodes);
+        for (int i = 0; i < panel_count; i++) panels[i].leaf = saved_leaf[i];
+        return false;
+    }
+    root = r;
+    dragging = -1;
+    for (int i = 0; i < panel_count; i++)                 // panels the line leaves out
+        if (panels[i].leaf < 0) add_tab(first_leaf(root), i);
+    return true;
+}
+
+static void write_node(int n, char *out, size_t size, size_t *at) {
+    Node *nd = &nodes[n];
+    if (nd->split) {
+        *at += snprintf(out + *at, *at < size ? size - *at : 0, "%c%.2f(", nd->vertical ? 'v' : 'h', nd->ratio);
+        write_node(nd->a, out, size, at);
+        *at += snprintf(out + *at, *at < size ? size - *at : 0, ",");
+        write_node(nd->b, out, size, at);
+        *at += snprintf(out + *at, *at < size ? size - *at : 0, ")");
+        return;
+    }
+    for (int i = 0; i < nd->count; i++)
+        *at += snprintf(out + *at, *at < size ? size - *at : 0, "%s%s%s", i ? "|" : "",
+                        i == nd->active && i ? "*" : "", panels[nd->tabs[i]].id);
+}
+
+void NkDock_Layout(char *out, size_t size) {
+    size_t at = 0;
+    if (size) out[0] = 0;
+    if (root >= 0) write_node(root, out, size, &at);
+    if (at >= size) out[0] = 0;          // too long to keep: the default layout comes back
+}
+
+// ---------- Opening and closing ----------
+
+const char *NkDock_Title(int p) { return p >= 0 && p < panel_count ? panels[p].title : ""; }
+
+bool NkDock_IsOpen(int p) { return p >= 0 && p < panel_count && panels[p].leaf >= 0; }
+
+// A leaf left with no tabs goes, and its sibling takes the parent's place
+static void remove_leaf(int leaf) {
+    int parent = nodes[leaf].parent;
+    if (parent < 0) return;                          // the root stays, even empty
+    int sib = nodes[parent].a == leaf ? nodes[parent].b : nodes[parent].a;
+    int grand = nodes[parent].parent;
+    nodes[sib].parent = grand;
+    if (grand < 0) root = sib;
+    else if (nodes[grand].a == parent) nodes[grand].a = sib;
+    else nodes[grand].b = sib;
+    nodes[leaf].used = nodes[parent].used = false;
+    if (dragging == parent) dragging = -1;
+}
+
+void NkDock_SetOpen(int p, bool open) {
+    if (p < 0 || p >= panel_count || open == NkDock_IsOpen(p)) return;
+    if (open) { add_tab(first_leaf(root), p); return; }
+    Node *nd = &nodes[panels[p].leaf];
+    for (int i = 0; i < nd->count; i++)
+        if (nd->tabs[i] == p) { memmove(&nd->tabs[i], &nd->tabs[i + 1], (size_t)(nd->count - i - 1) * sizeof(int)); nd->count--; break; }
+    if (nd->active >= nd->count) nd->active = nd->count ? nd->count - 1 : 0;
+    int leaf = panels[p].leaf;
+    panels[p].leaf = -1;
+    if (nd->count == 0) remove_leaf(leaf);
+}
+
+// ---------- Each frame ----------
+
+static void place(int n, struct nk_rect r) {
+    Node *nd = &nodes[n];
+    nd->r = r;
+    if (!nd->split) return;
+    float total = nd->vertical ? r.h : r.w;
+    float first = (total - GAP) * nd->ratio;
+    if (nd->vertical) {
+        nd->bar = nk_rect(r.x, r.y + first, r.w, GAP);
+        place(nd->a, nk_rect(r.x, r.y, r.w, first));
+        place(nd->b, nk_rect(r.x, r.y + first + GAP, r.w, r.h - first - GAP));
+    } else {
+        nd->bar = nk_rect(r.x + first, r.y, GAP, r.h);
+        place(nd->a, nk_rect(r.x, r.y, first, r.h));
+        place(nd->b, nk_rect(r.x + first + GAP, r.y, r.w - first - GAP, r.h));
+    }
+}
+
+// Takes or lets go of a splitter strip and moves the held one; returns the strip to show a
+// resize cursor for (-1: none)
+static int splitters(struct nk_context *ctx) {
+    const struct nk_input *in = &ctx->input;
+    bool down = in->mouse.buttons[NK_BUTTON_LEFT].down;
+    if (!down) dragging = -1;
+    for (int n = 0; n < MAX_NODES && dragging < 0 && down; n++)
+        if (nodes[n].used && nodes[n].split && nk_input_has_mouse_click_down_in_rect(in, NK_BUTTON_LEFT, nodes[n].bar, nk_true))
+            dragging = n;
+    int hover = dragging;
+    for (int n = 0; n < MAX_NODES && hover < 0; n++)
+        if (nodes[n].used && nodes[n].split && nk_input_is_mouse_hovering_rect(in, nodes[n].bar)) hover = n;
+    if (dragging < 0) return hover;
+    Node *nd = &nodes[dragging];
+    float total = (nd->vertical ? nd->r.h : nd->r.w) - GAP;
+    float at = nd->vertical ? in->mouse.pos.y - nd->r.y : in->mouse.pos.x - nd->r.x;
+    if (total <= 2 * MIN_SIZE) return hover;
+    if (at < MIN_SIZE) at = MIN_SIZE;
+    if (at > total - MIN_SIZE) at = total - MIN_SIZE;
+    nd->ratio = at / total;
+    return hover;
+}
+
+static void leaf_window(struct nk_context *ctx, int n) {
+    Node *nd = &nodes[n];
+    char name[16];
+    snprintf(name, sizeof name, "dock%d", n);
+    nk_window_set_bounds(ctx, name, nd->r);          // before nk_begin, so a resize shows this frame
+    if (nk_begin(ctx, name, nd->r, NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR) && nd->count > 0) {
+        const struct nk_user_font *font = ctx->style.font;
+        nk_layout_row_begin(ctx, NK_STATIC, TAB_H, nd->count);
+        for (int i = 0; i < nd->count; i++) {
+            const char *title = panels[nd->tabs[i]].title;
+            nk_layout_row_push(ctx, font->width(font->userdata, font->height, title, (int)strlen(title)) + 24);
+            bool on = i == nd->active;
+            if (nk_selectable_label(ctx, title, NK_TEXT_CENTERED, &on) && on) nd->active = i;
+        }
+        nk_layout_row_end(ctx);
+        Panel *p = &panels[nd->tabs[nd->active]];
+        float body = nk_window_get_content_region(ctx).h - TAB_H - ctx->style.window.spacing.y;
+        nk_layout_row_dynamic(ctx, body > 1 ? body : 1, 1);
+        if (nk_group_begin_titled(ctx, p->id, "", 0)) {
+            p->draw(ctx, p->user);
+            nk_group_end(ctx);
+        }
+    }
+    nk_end(ctx);
+}
+
+void NkDock_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
+    if (root < 0) return;
+    place(root, nk_rect(x, y, w, h));
+    int hover = splitters(ctx);
+    place(root, nk_rect(x, y, w, h));                // again, with a dragged ratio
+    for (int n = 0; n < MAX_NODES; n++)
+        if (nodes[n].used && !nodes[n].split) leaf_window(ctx, n);
+    if (hover >= 0)                                  // after the windows, which reset it
+        ctx->style.cursor_active = ctx->style.cursors[nodes[hover].vertical ? NK_CURSOR_RESIZE_VERTICAL : NK_CURSOR_RESIZE_HORIZONTAL];
+}
