@@ -1,7 +1,10 @@
-// Sound and music playback (raylib's audio device, Sound and Music) on sokol_audio, mixed in
-// sokol_audio's thread with pitch by linear resampling. A sound is decoded whole at load into
-// float stereo samples. Music (WAV, OGG, MP3, FLAC) streams: UpdateMusicStream decodes ahead
-// into a ring of a few seconds that the mixer reads from; other formats load whole.
+// Sound and music playback (raylib's audio device, Sound, Music and AudioStream) on
+// sokol_audio, mixed in sokol_audio's thread with pitch by linear resampling. A sound is decoded
+// whole at load into float stereo samples. Music (WAV, OGG, MP3, FLAC) streams: UpdateMusicStream
+// decodes ahead into a ring of a few seconds that the mixer reads from; other formats load
+// whole. An AudioStream's PCM goes into the same kind of ring, from UpdateAudioStream or from
+// its callback in the mixer's thread. Processors get each voice's frames, or the whole mix, as
+// float stereo before volume and pan, as in raylib.
 #include "rl_audio_stream.h"
 #include "sokol_audio.h"
 #include <math.h>
@@ -21,48 +24,85 @@ struct rAudioBuffer {
     unsigned char *bytes;              // the file, when loaded here
     unsigned long long written;        // frames decoded into the ring so far (pos counts the same way)
     bool ended;                        // the decoder reached the end (and is not looping)
+    bool raw;                          // an AudioStream: frames come from UpdateAudioStream or the callback
+    unsigned in_size, in_channels;     // its PCM: bits per sample, channels
+    unsigned sub;                      // its buffer size in frames (raylib's sub-buffer)
+    AudioCallback callback;
+    struct rAudioProcessor *procs;
 };
+
+struct rAudioProcessor { AudioCallback process; struct rAudioProcessor *next; };
 
 #define RING 65536
 
-static struct { bool ready; float master; struct rAudioBuffer *voices; atomic_flag lock; } A = { .master = 1.0f, .lock = ATOMIC_FLAG_INIT };
+#define CHUNK 1024                     // frames mixed at a time
+
+static struct {
+    bool ready; float master; struct rAudioBuffer *voices; atomic_flag lock;
+    struct rAudioProcessor *mixed;     // AttachAudioMixedProcessor
+    int sub_default;                   // SetAudioStreamBufferSizeDefault
+    float voice[CHUNK * 2], acc[CHUNK * 2], pcm[CHUNK * 8];
+} A = { .master = 1.0f, .lock = ATOMIC_FLAG_INIT };
 
 static void lock(void)   { while (atomic_flag_test_and_set_explicit(&A.lock, memory_order_acquire)) {} }
 static void unlock(void) { atomic_flag_clear_explicit(&A.lock, memory_order_release); }
 
+static void raw_fill(rAudioBuffer *v);
+
+// Renders up to frames of a voice into A.voice (float stereo, before volume and pan); returns
+// how many it rendered
+static int render(rAudioBuffer *v, int frames, int dev) {
+    Data *d = v->data;
+    double step = (double)d->rate / (dev > 0 ? dev : 44100) * v->pitch;
+    bool ring = v->stream.type != 0 || v->raw;
+    int f = 0;
+    for (; f < frames; f++) {
+        unsigned i, j;
+        if (ring) {
+            if (v->pos + 1 >= (double)v->written) { if (v->ended) v->playing = false; break; }   // or not there yet
+            i = (unsigned)((unsigned long long)v->pos % RING);
+            j = (i + 1) % RING;
+        } else {
+            if (v->pos >= d->frames) {
+                if (!v->looping) { v->playing = false; v->pos = 0; break; }
+                v->pos -= d->frames;
+            }
+            i = (unsigned)v->pos;
+            j = i + 1 < d->frames ? i + 1 : (v->looping ? 0 : i);
+        }
+        float t = (float)(v->pos - i);
+        A.voice[f * 2] = d->samples[i * 2] + (d->samples[j * 2] - d->samples[i * 2]) * t;
+        A.voice[f * 2 + 1] = d->samples[i * 2 + 1] + (d->samples[j * 2 + 1] - d->samples[i * 2 + 1]) * t;
+        v->pos += step;
+    }
+    return f;
+}
+
+static void mix_chunk(float *out, int frames, int channels) {
+    int dev = saudio_sample_rate();
+    memset(A.acc, 0, sizeof(float) * 2 * (size_t)frames);
+    for (struct rAudioBuffer *v = A.voices; v; v = v->next) {
+        if (!v->playing || v->paused || !v->data->frames) continue;
+        if (v->raw && v->callback) raw_fill(v);
+        int n = render(v, frames, dev);
+        if (n <= 0) continue;
+        for (struct rAudioProcessor *p = v->procs; p; p = p->next) p->process(A.voice, (unsigned)n);
+        float gl = v->volume * A.master * (v->pan > 0 ? 1.0f - v->pan : 1.0f);
+        float gr = v->volume * A.master * (v->pan < 0 ? 1.0f + v->pan : 1.0f);
+        for (int f = 0; f < n; f++) { A.acc[f * 2] += A.voice[f * 2] * gl; A.acc[f * 2 + 1] += A.voice[f * 2 + 1] * gr; }
+    }
+    for (struct rAudioProcessor *p = A.mixed; p; p = p->next) p->process(A.acc, (unsigned)frames);
+    for (int f = 0; f < frames; f++) {
+        if (channels == 1) out[f] = (A.acc[f * 2] + A.acc[f * 2 + 1]) * 0.5f;
+        else { out[f * channels] = A.acc[f * 2]; out[f * channels + 1] = A.acc[f * 2 + 1]; }
+    }
+}
+
 static void mix(float *out, int frames, int channels) {
     memset(out, 0, sizeof(float) * (size_t)frames * (size_t)channels);
     lock();
-    int dev = saudio_sample_rate();
-    for (struct rAudioBuffer *v = A.voices; v; v = v->next) {
-        if (!v->playing || v->paused || !v->data->frames) continue;
-        Data *d = v->data;
-        double step = (double)d->rate / (dev > 0 ? dev : 44100) * v->pitch;
-        bool ring = v->stream.type != 0;
-        float gl = v->volume * A.master * (v->pan > 0 ? 1.0f - v->pan : 1.0f);
-        float gr = v->volume * A.master * (v->pan < 0 ? 1.0f + v->pan : 1.0f);
-        for (int f = 0; f < frames; f++) {
-            unsigned i, j;
-            if (ring) {
-                if (v->pos + 1 >= (double)v->written) { if (v->ended) v->playing = false; break; }   // or not decoded yet
-                i = (unsigned)((unsigned long long)v->pos % RING);
-                j = (i + 1) % RING;
-            } else {
-                if (v->pos >= d->frames) {
-                    if (!v->looping) { v->playing = false; v->pos = 0; break; }
-                    v->pos -= d->frames;
-                }
-                i = (unsigned)v->pos;
-                j = i + 1 < d->frames ? i + 1 : (v->looping ? 0 : i);
-            }
-            float t = (float)(v->pos - i);
-            float l = d->samples[i * 2] + (d->samples[j * 2] - d->samples[i * 2]) * t;
-            float r = d->samples[i * 2 + 1] + (d->samples[j * 2 + 1] - d->samples[i * 2 + 1]) * t;
-            if (channels == 1) out[f] += (l * gl + r * gr) * 0.5f;
-            else { out[f * channels] += l * gl; out[f * channels + 1] += r * gr; }
-            v->pos += step;
-        }
-    }
+    for (int done = 0; done < frames; done += CHUNK)
+        mix_chunk(out + (size_t)done * (size_t)channels, frames - done < CHUNK ? frames - done : CHUNK, channels);
     unlock();
 }
 
@@ -75,7 +115,11 @@ void InitAudioDevice(void) {
     else TRACELOG(LOG_WARNING, "AUDIO: Failed to initialize the audio device");
 }
 
-void CloseAudioDevice(void) { if (A.ready) saudio_shutdown(); A.ready = false; }
+void CloseAudioDevice(void) {
+    if (A.ready) saudio_shutdown();
+    A.ready = false;
+    while (A.mixed) { struct rAudioProcessor *p = A.mixed; A.mixed = p->next; free(p); }
+}
 bool IsAudioDeviceReady(void) { return A.ready; }
 void SetMasterVolume(float volume) { A.master = volume; }
 float GetMasterVolume(void) { return A.master; }
@@ -128,6 +172,7 @@ static void free_voice(rAudioBuffer *v) {
     if (--v->data->refs == 0) { free(v->data->samples); free(v->data); }
     rlc_stream_close(&v->stream);
     UnloadFileData(v->bytes);
+    while (v->procs) { struct rAudioProcessor *p = v->procs; v->procs = p->next; free(p); }
     free(v);
 }
 
@@ -313,3 +358,149 @@ float GetMusicTimePlayed(Music music) {
     if (streamed(v) && v->stream.frames) pos = fmod(pos, (double)v->stream.frames);
     return (float)(pos / v->data->rate);
 }
+
+// --- AudioStream: raw PCM into a ring of float stereo frames ---
+
+// Converts PCM frames of the stream's format into the ring (the caller holds the lock)
+static void raw_put(rAudioBuffer *v, const void *data, unsigned frames) {
+    unsigned bytes = v->in_size / 8;
+    for (unsigned f = 0; f < frames; f++) {
+        const unsigned char *p = (const unsigned char *)data + (size_t)f * v->in_channels * bytes;
+        float *o = v->data->samples + (size_t)(v->written % RING) * 2;
+        o[0] = sample(p, v->in_size);
+        o[1] = v->in_channels > 1 ? sample(p + bytes, v->in_size) : o[0];
+        v->written++;
+    }
+}
+
+static unsigned long long raw_queued(const rAudioBuffer *v) {
+    unsigned long long read = (unsigned long long)v->pos;
+    return v->written > read ? v->written - read : 0;
+}
+
+// In the mixer's thread: asks the callback for a buffer whenever one is free
+static void raw_fill(rAudioBuffer *v) {
+    unsigned max = (unsigned)(sizeof A.pcm / (v->in_channels * (v->in_size / 8)));
+    while (raw_queued(v) <= v->sub) {
+        unsigned n = v->sub < max ? v->sub : max;
+        v->callback(A.pcm, n);
+        raw_put(v, A.pcm, n);
+    }
+}
+
+void SetAudioStreamBufferSizeDefault(int size) { A.sub_default = size > 0 ? size : 0; }
+
+AudioStream LoadAudioStream(unsigned int sampleRate, unsigned int sampleSize, unsigned int channels) {
+    if ((sampleSize != 8 && sampleSize != 16 && sampleSize != 32) || channels == 0 || channels > 8 || sampleRate == 0) {
+        TRACELOG(LOG_WARNING, "STREAM: Format not supported");
+        return (AudioStream){ 0 };
+    }
+    Data *d = calloc(1, sizeof *d);
+    if (d && !(d->samples = calloc(RING * 2, sizeof(float)))) { free(d); d = NULL; }
+    if (!d) return (AudioStream){ 0 };
+    d->frames = RING;
+    d->rate = sampleRate;
+    d->refs = 1;
+    AudioStream s = new_voice(d, false);
+    rAudioBuffer *v = s.buffer;
+    if (!v) { free(d->samples); free(d); return s; }
+    unsigned sub = A.sub_default ? (unsigned)A.sub_default : 4096;
+    if (sub > RING / 2) sub = RING / 2;
+    lock();
+    v->raw = true;
+    v->in_size = sampleSize;
+    v->in_channels = channels;
+    v->sub = sub;
+    unlock();
+    s.sampleRate = sampleRate;
+    s.sampleSize = sampleSize;
+    s.channels = channels;
+    return s;
+}
+
+bool IsAudioStreamValid(AudioStream stream) { return stream.buffer != NULL; }
+void UnloadAudioStream(AudioStream stream) { free_voice(stream.buffer); }
+
+// Queues the frames (raylib fills one of two buffers; here they join the ring, up to its room)
+void UpdateAudioStream(AudioStream stream, const void *data, int frameCount) {
+    rAudioBuffer *v = stream.buffer;
+    if (!v || !v->raw || !data || frameCount <= 0) return;
+    lock();
+    unsigned long long room = RING - 2 - raw_queued(v);
+    unsigned n = (unsigned long long)frameCount < room ? (unsigned)frameCount : (unsigned)room;
+    if (n < (unsigned)frameCount) TRACELOG(LOG_WARNING, "STREAM: Buffer full, %u frames dropped", (unsigned)frameCount - n);
+    raw_put(v, data, n);
+    unlock();
+}
+
+// True while no more than one buffer's worth waits to be played, as raylib's free sub-buffer
+bool IsAudioStreamProcessed(AudioStream stream) {
+    rAudioBuffer *v = stream.buffer;
+    if (!v || !v->raw) return false;
+    lock();
+    bool r = raw_queued(v) <= v->sub;
+    unlock();
+    return r;
+}
+
+void PlayAudioStream(AudioStream stream) {
+    rAudioBuffer *v = stream.buffer;
+    if (!v) return;
+    lock();
+    if (!v->raw) v->pos = 0;            // a stream keeps what is queued
+    v->playing = true;
+    v->paused = false;
+    unlock();
+}
+
+void StopAudioStream(AudioStream stream) {
+    rAudioBuffer *v = stream.buffer;
+    if (!v) return;
+    lock();
+    v->playing = false;
+    if (v->raw) v->pos = (double)v->written;   // drops what was queued
+    else v->pos = 0;
+    unlock();
+}
+
+void PauseAudioStream(AudioStream stream) { pause_(stream.buffer, true); }
+void ResumeAudioStream(AudioStream stream) { pause_(stream.buffer, false); }
+bool IsAudioStreamPlaying(AudioStream stream) { return stream.buffer && stream.buffer->playing && !stream.buffer->paused; }
+void SetAudioStreamVolume(AudioStream stream, float volume) { if (stream.buffer) stream.buffer->volume = volume; }
+void SetAudioStreamPitch(AudioStream stream, float pitch) { if (stream.buffer && pitch > 0) stream.buffer->pitch = pitch; }
+void SetAudioStreamPan(AudioStream stream, float pan) { if (stream.buffer) stream.buffer->pan = pan < -1 ? -1 : pan > 1 ? 1 : pan; }
+
+void SetAudioStreamCallback(AudioStream stream, AudioCallback callback) {
+    rAudioBuffer *v = stream.buffer;
+    if (!v || !v->raw) return;
+    lock();
+    v->callback = callback;
+    unlock();
+}
+
+// --- Processors ---
+
+static void attach(struct rAudioProcessor **list, AudioCallback process) {
+    struct rAudioProcessor *p = process ? calloc(1, sizeof *p) : NULL;
+    if (!p) return;
+    p->process = process;
+    lock();
+    struct rAudioProcessor **end = list;
+    while (*end) end = &(*end)->next;
+    *end = p;
+    unlock();
+}
+
+static void detach(struct rAudioProcessor **list, AudioCallback process) {
+    lock();
+    for (struct rAudioProcessor **p = list; *p;) {
+        if ((*p)->process == process) { struct rAudioProcessor *gone = *p; *p = gone->next; free(gone); }
+        else p = &(*p)->next;
+    }
+    unlock();
+}
+
+void AttachAudioStreamProcessor(AudioStream stream, AudioCallback processor) { if (stream.buffer) attach(&stream.buffer->procs, processor); }
+void DetachAudioStreamProcessor(AudioStream stream, AudioCallback processor) { if (stream.buffer) detach(&stream.buffer->procs, processor); }
+void AttachAudioMixedProcessor(AudioCallback processor) { attach(&A.mixed, processor); }
+void DetachAudioMixedProcessor(AudioCallback processor) { detach(&A.mixed, processor); }

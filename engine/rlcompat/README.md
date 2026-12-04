@@ -35,6 +35,10 @@ Done:
 - `src/rl_audio_play.c`: the audio device, Sound and Music on sokol_audio (PulseAudio, WASAPI).
   Music streams (WAV, OGG, MP3, FLAC; `src/rl_audio_stream.c`) through a ring that
   UpdateMusicStream keeps filled, so call it every frame as with raylib; QOA loads whole
+- `src/rl_audio_play.c` also has AudioStream (UpdateAudioStream or a callback fills a ring;
+  IsAudioStreamProcessed is true while at most one buffer waits) and the audio processors
+- `src/rl_audio_wave.c`: WaveFormat (linear resampling, channel mixing: raylib uses miniaudio),
+  WaveCopy, WaveCrop, LoadWaveSamples
 
 Differences from raylib: windows are sized in pixels like raylib's, and GetWindowScaleDPI
 gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). SetGamepadMappings does nothing: buttons

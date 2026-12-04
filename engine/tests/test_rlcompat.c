@@ -1,4 +1,5 @@
-// rlcompat's CPU-side raylib functions: collision tests, text helpers, random numbers, cameras.
+// rlcompat's CPU-side raylib functions: collision tests, text helpers, random numbers, cameras,
+// wave conversion and audio stream queueing (no audio device needed).
 #include "test.h"
 #include <raylib.h>
 #include <raymath.h>
@@ -62,6 +63,37 @@ TEST(camera) {
     CHECK_NEAR(w.x, 3, 1e-4); CHECK_NEAR(w.y, 4, 1e-4);
 }
 
+TEST(audio) {
+    short pcm[100];
+    for (int i = 0; i < 100; i++) pcm[i] = (short)(i * 100);
+    Wave w = { 100, 22050, 16, 1, NULL };
+    w.data = MemAlloc(sizeof pcm);
+    memcpy(w.data, pcm, sizeof pcm);
+    WaveFormat(&w, 44100, 32, 2);
+    CHECK_EQ_INT(w.frameCount, 200);
+    CHECK_EQ_INT(w.channels, 2);
+    float *f = w.data;
+    CHECK_NEAR(f[20], 500 / 32768.0, 1e-4);       // frame 10 is the source's frame 5, both channels
+    CHECK_NEAR(f[21], f[20], 1e-6);
+    float *s = LoadWaveSamples(w);
+    CHECK_NEAR(s[20], f[20], 1e-6);
+    UnloadWaveSamples(s);
+    UnloadWave(w);
+
+    SetAudioStreamBufferSizeDefault(512);
+    AudioStream st = LoadAudioStream(44100, 16, 1);
+    CHECK(IsAudioStreamValid(st));
+    short buf[512] = { 0 };
+    CHECK(IsAudioStreamProcessed(st));
+    UpdateAudioStream(st, buf, 512);
+    CHECK(IsAudioStreamProcessed(st));           // one buffer queued: the other is free
+    UpdateAudioStream(st, buf, 512);
+    CHECK(!IsAudioStreamProcessed(st));
+    StopAudioStream(st);                         // drops what was queued
+    CHECK(IsAudioStreamProcessed(st));
+    UnloadAudioStream(st);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(collision_2d);
@@ -69,5 +101,6 @@ int main(void) {
     RUN(text);
     RUN(random);
     RUN(camera);
+    RUN(audio);
     return TEST_RESULT();
 }
