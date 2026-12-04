@@ -6,7 +6,7 @@
 #include "engine/noise.h"
 #include "cJSON.h"
 #include <raymath.h>
-#include <rlgl.h>
+#include "engine/render.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -51,10 +51,10 @@ struct TerrainUndo {
 
 // ---------- Shared drawing state ----------
 
-static Shader   shader;
+static RenderShader shader;
 static bool     shader_ready;
 static int      loc_tint, loc_tiling, loc_sun_dir, loc_sun, loc_ambient, loc_view, loc_fog, loc_fog_density;
-static Texture2D white;
+static int      tex_index[TERRAIN_LAYERS];   // where layer i's texture binds (texture0..3)
 static Vector3  sun_dir   = { -0.4f, -1.0f, -0.3f };
 static Vector3  sun_col   = { 1.0f, 0.95f, 0.85f };
 static Vector3  amb_col   = { 0.35f, 0.40f, 0.48f };
@@ -137,30 +137,27 @@ static const char *FS =
 
 static void shader_init(void) {
     if (shader_ready) return;
-    shader = LoadShaderFromMemory(VS, FS);
-    shader.locs[SHADER_LOC_MAP_DIFFUSE]   = GetShaderLocation(shader, "texture0");
-    shader.locs[SHADER_LOC_MAP_SPECULAR]  = GetShaderLocation(shader, "texture1");
-    shader.locs[SHADER_LOC_MAP_NORMAL]    = GetShaderLocation(shader, "texture2");
-    shader.locs[SHADER_LOC_MAP_ROUGHNESS] = GetShaderLocation(shader, "texture3");
-    loc_tint        = GetShaderLocation(shader, "layerTint");
-    loc_tiling      = GetShaderLocation(shader, "layerTiling");
-    loc_sun_dir     = GetShaderLocation(shader, "sunDir");
-    loc_sun         = GetShaderLocation(shader, "sunColor");
-    loc_ambient     = GetShaderLocation(shader, "ambient");
-    loc_view        = GetShaderLocation(shader, "viewPos");
-    loc_fog         = GetShaderLocation(shader, "fogColor");
-    loc_fog_density = GetShaderLocation(shader, "fogDensity");
+    shader = Render_LoadShader(VS, FS);
+    for (int i = 0; i < TERRAIN_LAYERS; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "texture%d", i);
+        tex_index[i] = Render_ShaderLocation(shader, name) - RENDER_IMAGE_LOC;
+    }
+    loc_tint        = Render_ShaderLocation(shader, "layerTint");
+    loc_tiling      = Render_ShaderLocation(shader, "layerTiling");
+    loc_sun_dir     = Render_ShaderLocation(shader, "sunDir");
+    loc_sun         = Render_ShaderLocation(shader, "sunColor");
+    loc_ambient     = Render_ShaderLocation(shader, "ambient");
+    loc_view        = Render_ShaderLocation(shader, "viewPos");
+    loc_fog         = Render_ShaderLocation(shader, "fogColor");
+    loc_fog_density = Render_ShaderLocation(shader, "fogDensity");
 
-    Image img = GenImageColor(1, 1, WHITE);
-    white = LoadTextureFromImage(img);
-    UnloadImage(img);
     shader_ready = true;
 }
 
 void Terrain_UnloadShared(void) {
     if (!shader_ready) return;
-    UnloadShader(shader);
-    UnloadTexture(white);
+    Render_FreeShader(shader);
     shader_ready = false;
 }
 
@@ -656,26 +653,23 @@ void Terrain_Draw(Terrain *t, Vector3 eye) {
         tint[i * 4 + 2] = t->layer_tint[i].b / 255.0f; tint[i * 4 + 3] = 1.0f;
         tiling[i] = t->layer_tiling[i];
     }
-    SetShaderValueV(shader, loc_tint, tint, SHADER_UNIFORM_VEC4, TERRAIN_LAYERS);
-    SetShaderValue(shader, loc_tiling, tiling, SHADER_UNIFORM_VEC4);
-    SetShaderValue(shader, loc_sun_dir, &sun_dir, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, loc_sun, &sun_col, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, loc_ambient, &amb_col, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, loc_view, &eye, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, loc_fog, &fog_col, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, loc_fog_density, &fog_density, SHADER_UNIFORM_FLOAT);
+    Render_SetUniform(shader, loc_tint, tint, (int)sizeof tint);
+    Render_SetUniform(shader, loc_tiling, tiling, (int)sizeof tiling);
+    Render_SetUniform(shader, loc_sun_dir, &sun_dir, 12);
+    Render_SetUniform(shader, loc_sun, &sun_col, 12);
+    Render_SetUniform(shader, loc_ambient, &amb_col, 12);
+    Render_SetUniform(shader, loc_view, &eye, 12);
+    Render_SetUniform(shader, loc_fog, &fog_col, 12);
+    Render_SetUniform(shader, loc_fog_density, &fog_density, 4);
 
-    Material mat = LoadMaterialDefault();
-    mat.shader = shader;
-    static const int map_of_layer[TERRAIN_LAYERS] = {
-        MATERIAL_MAP_ALBEDO, MATERIAL_MAP_METALNESS, MATERIAL_MAP_NORMAL, MATERIAL_MAP_ROUGHNESS };
-    for (int i = 0; i < TERRAIN_LAYERS; i++) {
-        mat.maps[map_of_layer[i]].texture = t->layer_tex[i].id ? t->layer_tex[i] : white;
-        mat.maps[map_of_layer[i]].color = WHITE;
-    }
+    RenderDraw d = { .shader = shader, .model = MatrixIdentity() };
+    for (int i = 0; i < TERRAIN_LAYERS; i++)
+        if (tex_index[i] >= 0 && tex_index[i] < RENDER_MAX_IMAGES) d.images[tex_index[i]].id = t->layer_tex[i].id;   // 0: white
 
-    rlDisableBackfaceCulling();        // skirts are seen from both sides
-    if (wireframe) rlEnableWireMode();
+    RenderState saved = Render_GetState(), st = saved;
+    st.cull = RENDER_CULL_NONE;        // skirts are seen from both sides
+    st.wire = wireframe;
+    Render_SetState(st);
     tiles_drawn = 0;
     float tile_m = TERRAIN_TILE * t->spacing;
     for (int tz = 0; tz < t->tiles; tz++) {
@@ -685,15 +679,16 @@ void Terrain_Draw(Terrain *t, Vector3 eye) {
             Vector3 c = { (tx + 0.5f) * tile_m, (tl->min_y + tl->max_y) * 0.5f, (tz + 0.5f) * tile_m };
             float dist = Vector3Distance(eye, c) / tile_m;
             int lod = dist < 3.0f ? 0 : dist < 6.0f ? 1 : dist < 12.0f ? 2 : 3;
-            DrawMesh(tl->mesh[lod], mat, MatrixIdentity());
+            const Mesh *m = &tl->mesh[lod];
+            if (!m->vboId) continue;
+            for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = m->vboId[a];   // raylib's locations are RenderAttr's
+            d.indices.id = m->vboId[6];                                                // RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES
+            d.count = m->triangleCount * 3;
+            Render_Draw(&d);
             tiles_drawn++;
         }
     }
-    if (wireframe) rlDisableWireMode();
-    rlEnableBackfaceCulling();
-    // The material is a stack copy around the shared shader and borrowed textures: only its
-    // own maps array is freed, never the shader (UnloadMaterial would unload it).
-    RL_FREE(mat.maps);
+    Render_SetState(saved);
 }
 
 // ---------- Saving ----------

@@ -8,7 +8,7 @@
 #include "model_cook.h"
 #include "cJSON.h"
 #include <raymath.h>
-#include <rlgl.h>
+#include "model_draw.h"
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -443,8 +443,8 @@ static void rest_pose(CacheEntry *e) {
     for (int k = 0; k < e->model.meshCount; k++) {
         Mesh *mesh = &e->model.meshes[k];
         if (!mesh->animVertices) continue;
-        rlUpdateVertexBuffer(mesh->vboId[0], mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
-        if (mesh->normals) rlUpdateVertexBuffer(mesh->vboId[2], mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_POSITION] }, mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        if (mesh->normals) Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_NORMAL] }, mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
     }
     e->posed = false;
 }
@@ -561,19 +561,19 @@ static const char *MODEL_FS =
     "}\n";
 #endif
 
-static Shader model_shader;
-static int    loc_sun_dir, loc_sun, loc_ambient;
+static RenderShader model_shader;
+static bool         model_shader_failed;
+static int          loc_sun_dir, loc_sun, loc_ambient;
 
 static bool model_shader_ready(void) {
-    if (model_shader.id == 0) {
-        model_shader = LoadShaderFromMemory(MODEL_VS, MODEL_FS);
-        if (!IsShaderValid(model_shader)) return false;
-        model_shader.locs[SHADER_LOC_MATRIX_NORMAL] = GetShaderLocation(model_shader, "matNormal");
-        loc_sun_dir = GetShaderLocation(model_shader, "sunDir");
-        loc_sun     = GetShaderLocation(model_shader, "sunColor");
-        loc_ambient = GetShaderLocation(model_shader, "ambient");
+    if (!model_shader.id && !model_shader_failed) {
+        model_shader = Render_LoadShader(MODEL_VS, MODEL_FS);
+        model_shader_failed = !model_shader.id;
+        loc_sun_dir = Render_ShaderLocation(model_shader, "sunDir");
+        loc_sun     = Render_ShaderLocation(model_shader, "sunColor");
+        loc_ambient = Render_ShaderLocation(model_shader, "ambient");
     }
-    return IsShaderValid(model_shader);
+    return Render_ShaderValid(model_shader);
 }
 
 void Scene_Draw(const World *w, ModelCache *c) {
@@ -582,9 +582,9 @@ void Scene_Draw(const World *w, ModelCache *c) {
     if (lit) {
         Vector3 dir, sun, amb;
         Terrain_GetLighting(&dir, &sun, &amb);
-        SetShaderValue(model_shader, loc_sun_dir, &dir, SHADER_UNIFORM_VEC3);
-        SetShaderValue(model_shader, loc_sun, &sun, SHADER_UNIFORM_VEC3);
-        SetShaderValue(model_shader, loc_ambient, &amb, SHADER_UNIFORM_VEC3);
+        Render_SetUniform(model_shader, loc_sun_dir, &dir, 12);
+        Render_SetUniform(model_shader, loc_sun, &sun, 12);
+        Render_SetUniform(model_shader, loc_ambient, &amb, 12);
     }
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
@@ -595,13 +595,7 @@ void Scene_Draw(const World *w, ModelCache *c) {
         if (!model) continue;
         CacheEntry *e = entry_of(c, m->path);
         if (e && e->loaded) pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
-        Model copy = *model;
-        copy.transform = MatrixMultiply(model->transform, ((const CWorldTransform *)q.data[1])->matrix);
-        Shader own[64];                                // the cache's models keep raylib's shader:
-        int n = copy.materialCount < 64 ? copy.materialCount : 64;   // swapped only to draw
-        for (int i = 0; lit && i < n; i++) { own[i] = copy.materials[i].shader; copy.materials[i].shader = model_shader; }
-        DrawModel(copy, (Vector3){ 0, 0, 0 }, 1.0f, m->tint);
-        for (int i = 0; lit && i < n; i++) copy.materials[i].shader = own[i];
+        ModelDraw(model, ((const CWorldTransform *)q.data[1])->matrix, m->tint, lit ? model_shader : (RenderShader){ 0 });
     }
 }
 

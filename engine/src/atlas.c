@@ -1,6 +1,6 @@
 #include "engine/atlas.h"
 #include "engine/log.h"
-#include <rlgl.h>
+#include "engine/render.h"
 #include <string.h>
 
 static bool PowerOfTwo(int v) { return v > 0 && (v & (v - 1)) == 0; }
@@ -71,8 +71,11 @@ void Atlas_Upload(Atlas *a, bool mipmaps) {
     if (mipmaps) {
         GenTextureMipmaps(&a->texture);
         // Close up: sharp pixels. Far away: smooth averages between mipmap levels.
-        rlTextureParameters(a->texture.id, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_NEAREST);
-        rlTextureParameters(a->texture.id, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_MIP_LINEAR);
+        RenderImage img = { a->texture.id };
+        RenderSampling smp = Render_GetSampling(img);
+        smp.mag = RENDER_FILTER_NEAREST;
+        smp.min = smp.mip = RENDER_FILTER_LINEAR;
+        Render_SetSampling(img, smp);
     } else {
         SetTextureFilter(a->texture, TEXTURE_FILTER_POINT);
     }

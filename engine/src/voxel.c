@@ -1,7 +1,8 @@
 #include "engine/voxel.h"
 #include "engine/log.h"
 #include "mc_table.h"
-#include <rlgl.h>
+#include "model_draw.h"
+#include <raymath.h>
 #include <math.h>
 #include <string.h>
 
@@ -89,7 +90,7 @@ bool Voxel_IsCube(VoxelMaterial id)                     { return id < VOXEL_MAT_
 
 // ---------- The renderer: one shader and one atlas for every chunk ----------
 
-static Shader    shader;
+static RenderShader shader;
 static bool      shader_ready = false;
 static Texture2D atlas;
 static bool      atlas_ready = false;
@@ -197,20 +198,20 @@ static const char *FS =
 
 bool Voxel_InitRenderer(void) {
     if (shader_ready) return true;
-    shader = LoadShaderFromMemory(VS, FS);
-    if (!IsShaderValid(shader)) { Log_Error("Voxel shader failed to compile"); return false; }
-    loc_cam       = GetShaderLocation(shader, "camPos");
-    loc_fog_color = GetShaderLocation(shader, "fogColor");
-    loc_fog_range = GetShaderLocation(shader, "fogRange");
-    loc_atlas     = GetShaderLocation(shader, "atlasInfo");
-    loc_use_tex   = GetShaderLocation(shader, "useTextures");
+    shader = Render_LoadShader(VS, FS);
+    if (!Render_ShaderValid(shader)) { Log_Error("Voxel shader failed to compile"); return false; }
+    loc_cam       = Render_ShaderLocation(shader, "camPos");
+    loc_fog_color = Render_ShaderLocation(shader, "fogColor");
+    loc_fog_range = Render_ShaderLocation(shader, "fogRange");
+    loc_atlas     = Render_ShaderLocation(shader, "atlasInfo");
+    loc_use_tex   = Render_ShaderLocation(shader, "useTextures");
     shader_ready  = true;
     Voxel_SetFog((Color){ 135, 190, 235, 255 }, 1e6f, 2e6f);   // no fog until the game sets some
     return true;
 }
 
 void Voxel_ShutdownRenderer(void) {
-    if (shader_ready) UnloadShader(shader);
+    if (shader_ready) Render_FreeShader(shader);
     shader_ready = false;
     atlas_ready  = false;
 }
@@ -220,7 +221,7 @@ void Voxel_SetAtlas(Texture2D tex, int tile_px, int cols) {
     atlas_ready = shader_ready && tex.id != 0;
     if (!shader_ready) return;
     float info[4] = { (float)tile_px, (float)cols, (float)tex.width, log2f((float)tile_px) };
-    SetShaderValue(shader, loc_atlas, info, SHADER_UNIFORM_VEC4);
+    Render_SetUniform(shader, loc_atlas, info, 16);
     SendUseTextures();
 }
 
@@ -228,7 +229,7 @@ void Voxel_SetAtlas(Texture2D tex, int tile_px, int cols) {
 // which costs less on very weak graphics chips.
 static void SendUseTextures(void) {
     int v = (textures_on && atlas_ready) ? 1 : 0;
-    if (shader_ready) SetShaderValue(shader, loc_use_tex, &v, SHADER_UNIFORM_INT);
+    if (shader_ready) Render_SetUniform(shader, loc_use_tex, &v, 4);
 }
 
 void Voxel_SetTexturesEnabled(bool on) { textures_on = on; SendUseTextures(); }
@@ -238,18 +239,18 @@ void Voxel_SetFog(Color c, float start, float end) {
     if (!shader_ready) return;
     float col[3]   = { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f };
     float range[2] = { start, end };
-    SetShaderValue(shader, loc_fog_color, col, SHADER_UNIFORM_VEC3);
-    SetShaderValue(shader, loc_fog_range, range, SHADER_UNIFORM_VEC2);
+    Render_SetUniform(shader, loc_fog_color, col, 12);
+    Render_SetUniform(shader, loc_fog_range, range, 8);
 }
 
 void Voxel_SetCamera(Vector3 eye) {
     if (!shader_ready) return;
     float p[3] = { eye.x, eye.y, eye.z };
-    SetShaderValue(shader, loc_cam, p, SHADER_UNIFORM_VEC3);
+    Render_SetUniform(shader, loc_cam, p, 12);
 }
 
 // Shrink to what was written, hand the arrays to a raylib Mesh, upload, and wrap in a Model
-// that draws with the voxel shader and the atlas.
+// that draws with the atlas (Chunk_Draw gives it the voxel shader).
 static Model MeshBuf_ToModel(MeshBuf *m) {
     Mesh mesh = { 0 };
     mesh.vertexCount   = m->count;
@@ -261,7 +262,6 @@ static Model MeshBuf_ToModel(MeshBuf *m) {
     m->v = NULL; m->col = NULL; m->uv = NULL; m->n = NULL;
     UploadMesh(&mesh, false);
     Model model = LoadModelFromMesh(mesh);   // the model now owns the mesh memory
-    if (shader_ready) model.materials[0].shader = shader;
     if (atlas_ready)  model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = atlas;
     return model;
 }
@@ -567,13 +567,13 @@ void Chunk_Remesh(Chunk *c) {
 void Chunk_Draw(const Chunk *c) {
     if (!c->has_model) return;
     Vector3 origin = { (float)(c->cx * CHUNK_N), (float)(c->cy * CHUNK_N), (float)(c->cz * CHUNK_N) };
-    DrawModel(c->model, origin, 1.0f, light);
+    ModelDraw(&c->model, MatrixTranslate(origin.x, origin.y, origin.z), light, shader_ready ? shader : (RenderShader){ 0 });
 }
 
 void Chunk_DrawLiquid(const Chunk *c) {
     if (!c->has_liquid) return;
     Vector3 origin = { (float)(c->cx * CHUNK_N), (float)(c->cy * CHUNK_N), (float)(c->cz * CHUNK_N) };
-    DrawModel(c->liquid, origin, 1.0f, light);
+    ModelDraw(&c->liquid, MatrixTranslate(origin.x, origin.y, origin.z), light, shader_ready ? shader : (RenderShader){ 0 });
 }
 
 void Chunk_Free(Chunk *c) {

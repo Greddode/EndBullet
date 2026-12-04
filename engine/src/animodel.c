@@ -3,7 +3,7 @@
 #include "third_party/cjson/cJSON.h"
 #include <math.h>
 #include <raymath.h>
-#include <rlgl.h>
+#include "model_draw.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -315,8 +315,8 @@ static void MoveMesh(Model *model, Matrix inv) {
             mesh->normals[3*i] = nrm.x; mesh->normals[3*i+1] = nrm.y; mesh->normals[3*i+2] = nrm.z;
             if (mesh->animNormals) { mesh->animNormals[3*i] = nrm.x; mesh->animNormals[3*i+1] = nrm.y; mesh->animNormals[3*i+2] = nrm.z; }
         }
-        rlUpdateVertexBuffer(mesh->vboId[0], mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
-        if (mesh->normals) rlUpdateVertexBuffer(mesh->vboId[2], mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_POSITION] }, mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        if (mesh->normals) Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_NORMAL] }, mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
     }
 }
 
@@ -441,8 +441,8 @@ BoundingBox AnimModel_Bounds(const AnimModel *m) {
 static void RestPose(AnimModel *m) {
     for (int k = 0; k < m->model.meshCount; k++) {
         Mesh *mesh = &m->model.meshes[k];
-        rlUpdateVertexBuffer(mesh->vboId[0], mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
-        if (mesh->normals) rlUpdateVertexBuffer(mesh->vboId[2], mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_POSITION] }, mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        if (mesh->normals) Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_NORMAL] }, mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
     }
     if (m->model.boneMatrices)                                  // the bones' pose is kept too
         for (int b = 0; b < BONE_COUNT(m->model); b++) m->model.boneMatrices[b] = MatrixIdentity();
@@ -464,6 +464,6 @@ void AnimModel_Draw(AnimModel *m, int clip, float time, bool loop, Matrix transf
     } else if (m->posed) {
         RestPose(m);
     }
-    m->model.transform = MatrixMultiply(m->fix, transform);    // the skeleton's parent first, then the world
-    DrawModel(m->model, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, tint);
+    m->model.transform = m->fix;                               // the skeleton's parent first, then the world
+    ModelDraw(&m->model, transform, tint, (RenderShader){ 0 });
 }

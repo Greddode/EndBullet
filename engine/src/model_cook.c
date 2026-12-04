@@ -3,7 +3,7 @@
 #include "engine/log.h"
 #include "engine/savefile.h"
 #include <raymath.h>
-#include <rlgl.h>
+#include "engine/render.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,7 +85,7 @@ static void texture_file(const char *dir, uint64_t hash, char *out, size_t size)
 }
 
 static uint64_t put_texture(const char *dir, Texture2D t) {
-    if (!t.id || t.id == rlGetTextureIdDefault()) return 0;
+    if (!t.id || t.id == Render_WhiteImage().id) return 0;
     Image img = LoadImageFromTexture(t);
     if (!img.data) return 0;
     ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);

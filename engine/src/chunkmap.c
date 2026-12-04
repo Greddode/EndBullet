@@ -3,7 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <rlgl.h>
+#include "engine/render.h"
 
 #define LOADS_PER_FRAME   1
 #define MESHES_PER_FRAME  2
@@ -296,12 +296,13 @@ void ChunkMap_Draw(ChunkMap *m, Camera3D cam) {
 
 void ChunkMap_DrawLiquids(const ChunkMap *m, Camera3D cam) {
     ViewCone v = MakeCone(cam);
-    rlDisableDepthMask();            // see-through: don't hide what lies behind
-    rlDisableBackfaceCulling();      // seen from above and from underwater alike
+    RenderState saved = Render_GetState(), see_through = saved;
+    see_through.depth_write = false;              // see-through: don't hide what lies behind
+    see_through.cull = RENDER_CULL_NONE;          // seen from above and from underwater alike
+    Render_SetState(see_through);
     for (int i = 0; i < m->count; i++)
         if (m->slots[i]->has_liquid && InCone(&v, m->slots[i])) Chunk_DrawLiquid(m->slots[i]);
-    rlEnableBackfaceCulling();
-    rlEnableDepthMask();
+    Render_SetState(saved);
 }
 
 void ChunkMap_Free(ChunkMap *m) {
