@@ -1,0 +1,73 @@
+// rlcompat's CPU-side raylib functions: collision tests, text helpers, random numbers, cameras.
+#include "test.h"
+#include <raylib.h>
+#include <raymath.h>
+#include <string.h>
+
+TEST(collision_2d) {
+    CHECK(CheckCollisionRecs((Rectangle){ 0, 0, 10, 10 }, (Rectangle){ 5, 5, 10, 10 }));
+    CHECK(!CheckCollisionRecs((Rectangle){ 0, 0, 10, 10 }, (Rectangle){ 11, 0, 5, 5 }));
+    Rectangle r = GetCollisionRec((Rectangle){ 0, 0, 10, 10 }, (Rectangle){ 5, 5, 10, 10 });
+    CHECK_NEAR(r.x, 5, 1e-6); CHECK_NEAR(r.width, 5, 1e-6);
+    CHECK(CheckCollisionCircles((Vector2){ 0, 0 }, 2, (Vector2){ 3, 0 }, 1.5f));
+    CHECK(CheckCollisionPointTriangle((Vector2){ 1, 1 }, (Vector2){ 0, 0 }, (Vector2){ 4, 0 }, (Vector2){ 0, 4 }));
+    Vector2 hit;
+    CHECK(CheckCollisionLines((Vector2){ 0, 0 }, (Vector2){ 2, 2 }, (Vector2){ 0, 2 }, (Vector2){ 2, 0 }, &hit));
+    CHECK_NEAR(hit.x, 1, 1e-5);
+}
+
+TEST(collision_3d) {
+    CHECK(CheckCollisionSpheres((Vector3){ 0 }, 1, (Vector3){ 1.5f, 0, 0 }, 1));
+    BoundingBox a = { { 0, 0, 0 }, { 1, 1, 1 } }, b = { { 2, 2, 2 }, { 3, 3, 3 } };
+    CHECK(!CheckCollisionBoxes(a, b));
+    CHECK(CheckCollisionBoxSphere(a, (Vector3){ 1.5f, 0.5f, 0.5f }, 0.6f));
+    RayCollision c = GetRayCollisionSphere((Ray){ { 0, 0, -5 }, { 0, 0, 1 } }, (Vector3){ 0 }, 1);
+    CHECK(c.hit);
+    CHECK_NEAR(c.distance, 4, 1e-4);
+}
+
+TEST(text) {
+    CHECK(strcmp(TextSubtext("Hello world", 6, 5), "world") == 0);
+    CHECK_EQ_INT(TextFindIndex("abcabc", "ca"), 2);
+    char *s = TextReplaceAlloc("a-b-c", "-", "+");
+    CHECK(s && strcmp(s, "a+b+c") == 0);
+    MemFree(s);
+    int n = 0;
+    char **parts = TextSplit("x,y,z", ',', &n);
+    CHECK_EQ_INT(n, 3);
+    CHECK(strcmp(parts[2], "z") == 0);
+    CHECK(strcmp(TextToUpper("abC"), "ABC") == 0);
+    CHECK(strcmp(TextToSnake("HelloWorld"), "hello_world") == 0);
+    CHECK_EQ_INT(GetCodepointCount("h\xc3\xa9"), 2);
+}
+
+TEST(random) {
+    SetRandomSeed(7);
+    for (int i = 0; i < 100; i++) { int v = GetRandomValue(-3, 3); CHECK(v >= -3 && v <= 3); }
+    int *seq = LoadRandomSequence(10, 0, 9);
+    int seen = 0;
+    for (int i = 0; i < 10; i++) seen |= 1 << seq[i];
+    CHECK_EQ_INT(seen, 0x3ff);                   // a sequence has no repeats
+    UnloadRandomSequence(seq);
+}
+
+TEST(camera) {
+    Camera cam = { { 0, 0, 10 }, { 0, 0, 0 }, { 0, 1, 0 }, 45, CAMERA_PERSPECTIVE };
+    Vector2 p = GetWorldToScreenEx((Vector3){ 0 }, cam, 200, 100);
+    CHECK_NEAR(p.x, 100, 1e-3); CHECK_NEAR(p.y, 50, 1e-3);
+    UpdateCameraPro(&cam, (Vector3){ 1, 0, 0 }, (Vector3){ 0 }, 0);   // one unit forward
+    CHECK_NEAR(cam.position.z, 9, 1e-4);
+    Camera2D c2 = { { 10, 10 }, { 0, 0 }, 0, 2 };
+    Vector2 w = GetScreenToWorld2D(GetWorldToScreen2D((Vector2){ 3, 4 }, c2), c2);
+    CHECK_NEAR(w.x, 3, 1e-4); CHECK_NEAR(w.y, 4, 1e-4);
+}
+
+int main(void) {
+    SetTraceLogLevel(LOG_WARNING);
+    RUN(collision_2d);
+    RUN(collision_3d);
+    RUN(text);
+    RUN(random);
+    RUN(camera);
+    return TEST_RESULT();
+}
