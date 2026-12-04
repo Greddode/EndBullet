@@ -36,9 +36,11 @@ jobs:
         config: [Debug, Release]
     steps:
       - uses: actions/checkout@v5
+      - uses: ilammy/msvc-dev-cmd@v1
+      # Ninja with -k 0: one run shows every file that fails, not just the first target's
       - name: Configure
-        run: cmake -S . -B build
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_C_COMPILER=cl
       - name: Build
-        run: cmake --build build --config ${{ matrix.config }} -j
+        run: cmake --build build -- -k 0
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure -j
+        run: ctest --test-dir build --output-on-failure -j

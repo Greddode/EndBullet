@@ -187,7 +187,7 @@ static Entity last_root(const World *w, Entity skip) {
 }
 
 // Takes e out of its sibling list (it keeps its children)
-static void unlink(World *w, Entity e) {
+static void sibling_unlink(World *w, Entity e) {
     CHierarchy *h = hier(w, e);
     if (!h) return;
     if (h->prev_sibling) hier(w, h->prev_sibling)->next_sibling = h->next_sibling;
@@ -242,7 +242,7 @@ bool Scene_SetParent(World *w, Entity child, Entity parent, Entity before, bool 
     if (parent && (!hier(w, parent) || parent == child || Scene_IsAncestor(w, child, parent))) return false;
     if (before == child) return true;
     Matrix world = Scene_WorldMatrix(w, child);
-    unlink(w, child);
+    sibling_unlink(w, child);
     link(w, child, parent, before);
     if (keep_world) {
         CTransform *t = World_GetRaw(w, child, World_FindComponent(w, "Transform"));
@@ -268,7 +268,7 @@ static void destroy_below(World *w, Entity e) {
 void Scene_DestroyTree(World *w, Entity root) {
     if (!World_IsAlive(w, root)) return;
     destroy_below(w, root);
-    unlink(w, root);
+    sibling_unlink(w, root);
     World_DestroyEntity(w, root);
 }
 

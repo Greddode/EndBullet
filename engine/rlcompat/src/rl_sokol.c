@@ -5,6 +5,20 @@
 #if !defined(SOKOL_GLCORE) && !defined(SOKOL_D3D11)
 #define SOKOL_GLCORE
 #endif
+#if defined(_WIN32)
+// raylib's ShowCursor (rl_core.c) and user32's share a name. sokol_app's calls find user32's
+// by name at run time, so the linker never pulls user32's in next to ours.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+static int rlc_user32_show_cursor(BOOL show) {
+    typedef int (WINAPI *ShowCursorFn)(BOOL);
+    static ShowCursorFn fn;
+    if (!fn) fn = (ShowCursorFn)(void *)GetProcAddress(GetModuleHandleA("user32.dll"), "ShowCursor");
+    return fn ? fn(show) : 0;
+}
+#define ShowCursor rlc_user32_show_cursor
+#endif
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
