@@ -33,6 +33,7 @@ void        Files_Info(char *out, size_t size, bool *error);   // about the sele
 void Files_Activate(const char *rel);
 void Files_Place(const char *rel, Vector3 at);
 void Files_Rename(const char *new_name);            // the selection
+void Files_Move(const char *rel, const char *folder); // into folder ("" the project), with its .meta
 void Files_Delete(void);                            // the selection, folders with everything in them
 bool Files_NewFolder(void);                         // next to (or in) the selection; then selected
 // Copies files and folders from outside (absolute paths) into folder (relative, "" the

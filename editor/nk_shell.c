@@ -211,7 +211,10 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     RLC_BeginScreenPass();
     snk_render(sapp_width(), sapp_height());
-    sg_apply_scissor_rect(0, 0, sapp_width(), sapp_height(), true);   // Nuklear's last clip would cut raylib's draws
+    // sokol_nuklear leaves its viewport (scaled by the DPI factor) and clip set; raylib's
+    // draws after it (the dragged file's name) need the plain screen again
+    sg_apply_viewport(0, 0, sapp_width(), sapp_height(), true);
+    sg_apply_scissor_rect(0, 0, sapp_width(), sapp_height(), true);
     if (ed.has_project) NkFiles_DragFrame();        // (raylib draws: on top of the UI)
     return answer;
 }

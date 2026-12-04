@@ -25,6 +25,9 @@ static char   dropped[1024];               // dropped outside the view, for NkFi
 static unsigned dropped_frame;
 static char   drop_folder[1024];           // files from outside dropped on this row go here
 static bool   drop_on_row;
+static unsigned panel_frame;              // when the Files panel was last drawn
+static bool   over_panel;                  // the mouse is over the Files panel (this frame)
+static char   move_folder[1024];           // a file dragged within it would move here
 
 static void start_rename(void) {
     if (!Files_Selected()[0]) return;
@@ -66,6 +69,13 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_end(ctx);
     struct nk_rect first = nk_widget_bounds(ctx);
+    struct nk_vec2 mouse = ctx->input.mouse.pos;
+    if (drag[0] && mouse.y >= first.y && mouse.y < first.y + ROW) {   // the folder a dragged file would go to
+        if (it->folder) snprintf(move_folder, sizeof move_folder, "%s", it->rel);
+        else { const char *s = strrchr(it->rel, '/'); snprintf(move_folder, sizeof move_folder, "%.*s", s ? (int)(s - it->rel) : 0, it->rel); }
+        if (strcmp(move_folder, drag) != 0)                           // show where it goes
+            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, ROW), 0, nk_rgba(70, 110, 160, 90));
+    }
     if (drop && at.y >= first.y && at.y < first.y + ROW) {           // a folder takes them in, a file next to it
         if (it->folder) snprintf(drop_folder, sizeof drop_folder, "%s", it->rel);
         else { const char *s = strrchr(it->rel, '/'); snprintf(drop_folder, sizeof drop_folder, "%.*s", s ? (int)(s - it->rel) : 0, it->rel); }
@@ -94,7 +104,8 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     if (!pressed_in(ctx, name)) return;
     bool twice = GetTime() - last_click < 0.35 && strcmp(last_click_rel, it->rel) == 0;
     Files_Select(it->rel);
-    if (!it->folder) { snprintf(pressed, sizeof pressed, "%s", it->rel); press_at = GetMousePosition(); }
+    snprintf(pressed, sizeof pressed, "%s", it->rel);                // files and folders can be dragged
+    press_at = GetMousePosition();
     snprintf(last_click_rel, sizeof last_click_rel, "%s", it->rel);
     last_click = GetTime();
     renaming = false;
@@ -126,6 +137,9 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
 
     int n = Files_Count();
     drop_on_row = false;
+    move_folder[0] = '\0';
+    panel_frame = NkShell_FrameNumber();
+    over_panel = nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx));
     for (int i = 0; i < n; i++) row(ctx, Files_At(i));
     if (!n) nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
 
@@ -157,7 +171,8 @@ void NkFiles_DragFrame(void) {
         DrawText(name, (int)m.x + 20, (int)m.y + 13, size, RAYWHITE);
     }
     if (!down) {
-        if (drag[0] && !Viewport_DropFile(drag)) {      // not into the view: a panel may take it
+        if (drag[0] && over_panel && NkShell_FrameNumber() == panel_frame) Files_Move(drag, move_folder);
+        else if (drag[0] && !Viewport_DropFile(drag)) {      // not into the view: a panel may take it
             snprintf(dropped, sizeof dropped, "%s", drag);
             dropped_frame = NkShell_FrameNumber();
         }

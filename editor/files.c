@@ -166,12 +166,8 @@ static void parent_of(const char *rel, char *out, size_t cap) {
     snprintf(out, cap, "%.*s", slash ? (int)(slash - rel) : 0, rel);
 }
 
-void Files_Rename(const char *name) {
-    if (!selected[0] || !name[0] || strcmp(name, GetFileName(selected)) == 0) return;
-    if (strpbrk(name, "/\\:") || name[0] == '.') { Log_Error("Files: \"%s\" is not a file name", name); return; }
-    char parent[PATH_MAX_], to[PATH_MAX_];
-    parent_of(selected, parent, sizeof parent);
-    if (snprintf(to, sizeof to, "%s%s%s", parent, parent[0] ? "/" : "", name) >= (int)sizeof to) { Log_Error("Files: name too long"); return; }
+// Moves or renames the selection to 'to' (relative), with its meta(s)
+static void move_selected(const char *to) {
     char src[PATH_MAX_ * 2], dst[PATH_MAX_ * 2];
     snprintf(src, sizeof src, "%s", full_of(selected));
     snprintf(dst, sizeof dst, "%s", full_of(to));
@@ -191,6 +187,29 @@ void Files_Rename(const char *name) {
     snprintf(selected, sizeof selected, "%s", to);
     AssetDB_Poll(ed.assets);
     rescan();
+}
+
+void Files_Rename(const char *name) {
+    if (!selected[0] || !name[0] || strcmp(name, GetFileName(selected)) == 0) return;
+    if (strpbrk(name, "/\\:") || name[0] == '.') { Log_Error("Files: \"%s\" is not a file name", name); return; }
+    char parent[PATH_MAX_], to[PATH_MAX_];
+    parent_of(selected, parent, sizeof parent);
+    if (snprintf(to, sizeof to, "%s%s%s", parent, parent[0] ? "/" : "", name) >= (int)sizeof to) { Log_Error("Files: name too long"); return; }
+    move_selected(to);
+}
+
+void Files_Move(const char *rel, const char *folder) {
+    char parent[PATH_MAX_], to[PATH_MAX_];
+    parent_of(rel, parent, sizeof parent);
+    if (strcmp(parent, folder) == 0) return;                          // already there
+    size_t n = strlen(rel);
+    if (strncmp(folder, rel, n) == 0 && (folder[n] == '\0' || folder[n] == '/')) {
+        Log_Error("Files: cannot move %s into itself", rel); return;
+    }
+    if (snprintf(to, sizeof to, "%s%s%s", folder, folder[0] ? "/" : "", GetFileName(rel)) >= (int)sizeof to) { Log_Error("Files: name too long"); return; }
+    snprintf(selected, sizeof selected, "%s", rel);
+    if (folder[0]) set_open(folder, true);
+    move_selected(to);
 }
 
 void Files_Delete(void) {
