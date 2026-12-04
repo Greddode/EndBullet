@@ -423,11 +423,7 @@ int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
 
 // ---------- Animation ----------
 
-#if RAYLIB_VERSION_MAJOR >= 6
 #define ANIM_FRAME_TIME (1.0f / 60.0f)     // raylib 6 (and fbx_model.c) sample clips at 60 a second
-#else
-#define ANIM_FRAME_TIME 0.017f
-#endif
 
 
 int ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips) {
@@ -469,11 +465,7 @@ static void pose(CacheEntry *e, const CAnimator *a) {
     float last = (float)(anim->keyframeCount - 1), at = a->time / ANIM_FRAME_TIME;
     if (a->loop) { at = last > 0 ? fmodf(at, last) : 0; if (at < 0) at += last; }
     else at = Clamp(at, 0, last);
-#if RAYLIB_VERSION_MAJOR >= 6
     UpdateModelAnimation(e->model, *anim, at);
-#else
-    UpdateModelAnimation(e->model, *anim, (int)at);
-#endif
     e->posed = true;
 }
 

@@ -1,12 +1,11 @@
-# rlcompat (in progress)
+# rlcompat
 
 A raylib-compatible layer on sokol: the raylib 6.2 API the engine, the editor (raygui
-included) and games use, implemented over sokol_app / sokol_gfx (OpenGL 4.3 first, D3D11
-later), so the engine can drop raylib without rewriting its callers.
+included) and games use, implemented over sokol_app / sokol_gfx (OpenGL 4.3, or Direct3D 11
+on Windows). The engine runs on it alone; raylib itself is not used.
 
-Build it with `-DEB_BACKEND=sokol` (the default stays `raylib` until the layer is complete).
-Its objects go into the engine libraries; `raylib` then names the `rlcompat` interface target.
-The engine, the editor and the tests all build and run on it. `rlcompat_smoke [seconds]
+Its objects go into the engine libraries; `raylib` names the `rlcompat` interface target, so
+game code written against raylib builds unchanged. The engine, the editor and the tests all build and run on it. `rlcompat_smoke [seconds]
 [screenshot.png]` shows 2D and 3D shapes, a mesh, textures, text and a render texture. `SMOKE_TTF=<font file>` adds a TrueType font, `SMOKE_NO_MSAA=1` turns MSAA off.
 
 Done:
@@ -14,7 +13,7 @@ Done:
 - `src/rl_text.c`: TextFormat, number parsing, UTF-8, colour helpers
 - `src/rl_math.c`: raymath (compiled once), ray and bounds tests, screen-to-world rays
 - `src/rl_core.c`: window, keyboard, mouse, cursor, clipboard, time; `RLC_Run`
-  (`include/rlcompat.h`) hands sokol_app the loop that App_Run runs under raylib
+  (`include/rlcompat.h`) hands sokol_app the loop App_Run runs
 - `src/rl_gfx.c`: the frame and its render passes: BeginDrawing / ClearBackground /
   EndDrawing, texture, 2D, 3D and scissor modes. Passes begin lazily, so a clear before
   drawing becomes the pass's clear colour
@@ -69,4 +68,4 @@ terrain, voxel and model shaders do). The HLSL is read by these rules:
 Render textures are drawn upside down there, so their rows lie as OpenGL leaves them and
 code that draws one with a negative source height shows it the right way up on both.
 
-Left: switching the default.
+Not there yet: sound playback (InitAudioDevice, Sound, Music); waves load and decode.

@@ -1,6 +1,7 @@
 # EndBullet Engine
 
-An open-world game engine and editor written in C11 on raylib: heightmap terrain, an ECS
+An open-world game engine and editor written in C11 on sokol (with raylib's API, through
+[engine/rlcompat](engine/rlcompat/README.md)): heightmap terrain, an ECS
 with scenes, a work-stealing job system, reflection, and an editor with Play mode and hot
 reload of the game's code.
 

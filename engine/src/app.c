@@ -2,9 +2,7 @@
 #include "engine/log.h"
 #include "engine/jobs.h"
 #include <raylib.h>
-#ifdef EB_BACKEND_SOKOL
 #include "rlcompat.h"
-#endif
 
 static bool quit_requested;
 static const AppConfig *app;
@@ -48,14 +46,12 @@ static void stop(void) {
 
 static bool close_requested(void) { return !app->on_close_requested || app->on_close_requested(world); }
 
-#ifdef EB_BACKEND_SOKOL
 // sokol_app owns the loop and calls these (rlcompat.h)
 static void run_init(void *u) { (void)u; if (!start()) quit_requested = true; }
 static void run_frame(void *u) { (void)u; if (world) frame(); }
 static void run_cleanup(void *u) { (void)u; stop(); }
 static bool run_close(void *u) { (void)u; return !world || close_requested(); }
 static bool run_quit(void *u) { (void)u; return quit_requested; }
-#endif
 
 int App_Run(const AppConfig *cfg) {
     app = cfg;
@@ -64,17 +60,6 @@ int App_Run(const AppConfig *cfg) {
     SetTargetFPS(cfg->target_fps);
     SetExitKey(KEY_NULL);   // Esc belongs to the game (closing menus); it quits with App_RequestQuit
 
-#ifdef EB_BACKEND_SOKOL
     return RLC_Run(&(RLC_RunDesc){ .init = run_init, .frame = run_frame, .cleanup = run_cleanup,
                                    .close_requested = run_close, .should_quit = run_quit });
-#else
-    if (!start()) { CloseWindow(); return 1; }
-    while (!quit_requested) {
-        if (WindowShouldClose() && close_requested()) break;
-        frame();
-    }
-    stop();
-    CloseWindow();
-    return 0;
-#endif
 }

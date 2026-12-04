@@ -12,23 +12,13 @@
 #define MAX_MODELS  16          // different model files loaded at once
 #define MAX_NODES   4096        // more nodes than this in one file: we don't touch its skeleton
 
-// raylib 6 renamed the animation fields and samples clips at 60 frames a second (raylib 5.5:
-// every 17 ms). These few names let the rest of the file work with either version.
-#if RAYLIB_VERSION_MAJOR >= 6
-    #define BONE_COUNT(model)  ((int)(model).skeleton.boneCount)
-    #define BIND_POSE(model)   ((model).skeleton.bindPose)
-    #define FRAMES(anim)       ((anim).keyframeCount)
-    #define POSES(anim)        ((anim).keyframePoses)
-    #define FRAME_TIME         (1.0f / 60.0f)
-    typedef float FrameNumber;        // raylib 6 blends between frames: smoother
-#else
-    #define BONE_COUNT(model)  ((model).boneCount)
-    #define BIND_POSE(model)   ((model).bindPose)
-    #define FRAMES(anim)       ((anim).frameCount)
-    #define POSES(anim)        ((anim).framePoses)
-    #define FRAME_TIME         0.017f
-    typedef int FrameNumber;
-#endif
+// Names for raylib 6's animation fields; clips are sampled at 60 frames a second.
+#define BONE_COUNT(model)  ((int)(model).skeleton.boneCount)
+#define BIND_POSE(model)   ((model).skeleton.bindPose)
+#define FRAMES(anim)       ((anim).keyframeCount)
+#define POSES(anim)        ((anim).keyframePoses)
+#define FRAME_TIME         (1.0f / 60.0f)
+typedef float FrameNumber;            // raylib 6 blends between frames: smoother
 
 struct AnimModel {
     Model           model;
@@ -454,10 +444,8 @@ static void RestPose(AnimModel *m) {
         rlUpdateVertexBuffer(mesh->vboId[0], mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
         if (mesh->normals) rlUpdateVertexBuffer(mesh->vboId[2], mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
     }
-#if RAYLIB_VERSION_MAJOR >= 6
-    if (m->model.boneMatrices)                                  // raylib 6 keeps the bones' pose too
+    if (m->model.boneMatrices)                                  // the bones' pose is kept too
         for (int b = 0; b < BONE_COUNT(m->model); b++) m->model.boneMatrices[b] = MatrixIdentity();
-#endif
     m->posed = false;
 }
 

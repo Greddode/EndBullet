@@ -97,7 +97,6 @@ static Transform to_transform(const ufbx_matrix *m) {
                         { (float)t.scale.x, (float)t.scale.y, (float)t.scale.z } };
 }
 
-#if RAYLIB_VERSION_MAJOR >= 6
 static void set_skeleton(Model *model, const FbxBones *b) {
     if (b->count == 0) return;
     model->skeleton.boneCount = (unsigned)b->count;
@@ -132,11 +131,9 @@ static void vertex_weights(const ufbx_skin_deformer *skin, const int *cluster_bo
     if (sum > 0) for (int j = 0; j < 4; j++) w[j] /= sum;
     else w[0] = 1;
 }
-#endif
 
 ModelAnimation *FbxModel_LoadAnimations(const char *path, int *count) {
     *count = 0;
-#if RAYLIB_VERSION_MAJOR >= 6
     size_t size = 0;
     unsigned char *data = Vfs_ReadFile(path, &size);
     if (!data) return NULL;
@@ -177,10 +174,6 @@ ModelAnimation *FbxModel_LoadAnimations(const char *path, int *count) {
     if (n == 0) { MemFree(clips); return NULL; }
     *count = n;
     return clips;
-#else
-    (void)path;
-    return NULL;
-#endif
 }
 
 static Texture2D load_texture(const ufbx_texture *t, const char *dir) {
@@ -242,11 +235,9 @@ Model FbxModel_Load(const char *path) {
         if (tex.id) out->maps[MATERIAL_MAP_DIFFUSE].texture = tex;
     }
 
-#if RAYLIB_VERSION_MAJOR >= 6
     static FbxBones bones;                   // big: kept off the stack
     collect_bones(s, &bones);
     set_skeleton(&model, &bones);
-#endif
 
     // Meshes: one per (mesh instance, material part), triangulated and placed.
     int count = 0;
@@ -258,12 +249,10 @@ Model FbxModel_Load(const char *path) {
         const ufbx_mesh *mesh = s->meshes.data[m];
         size_t cap = mesh->max_face_triangles * 3;
         uint32_t *tri = MemAlloc(sizeof(uint32_t) * (unsigned)(cap ? cap : 3));
-#if RAYLIB_VERSION_MAJOR >= 6
         const ufbx_skin_deformer *skin = bones.count && mesh->skin_deformers.count ? mesh->skin_deformers.data[0] : NULL;
         int *cluster_bone = skin ? MemAlloc(sizeof(int) * (unsigned)(skin->clusters.count + 1)) : NULL;
         for (size_t c = 0; skin && c < skin->clusters.count; c++)
             cluster_bone[c] = bone_index(&bones, skin->clusters.data[c]->bone_node);
-#endif
         for (size_t k = 0; k < mesh->instances.count; k++) {
             const ufbx_matrix *to_world = &mesh->instances.data[k]->geometry_to_world;
             ufbx_matrix normal_m = ufbx_matrix_for_normals(to_world);
@@ -276,13 +265,11 @@ Model FbxModel_Load(const char *path) {
                 out.vertices = MemAlloc(sizeof(float) * 3 * (unsigned)out.vertexCount);
                 out.normals = MemAlloc(sizeof(float) * 3 * (unsigned)out.vertexCount);
                 out.texcoords = MemAlloc(sizeof(float) * 2 * (unsigned)out.vertexCount);
-#if RAYLIB_VERSION_MAJOR >= 6
                 if (skin) {
                     out.boneCount = bones.count;
                     out.boneIndices = MemAlloc(4 * (unsigned)out.vertexCount);
                     out.boneWeights = MemAlloc(sizeof(float) * 4 * (unsigned)out.vertexCount);
                 }
-#endif
                 int v = 0;
                 for (size_t f = 0; f < part->face_indices.count; f++) {
                     ufbx_face face = mesh->faces.data[part->face_indices.data[f]];
@@ -295,10 +282,8 @@ Model FbxModel_Load(const char *path) {
                             float len = sqrtf((float)(d.x * d.x + d.y * d.y + d.z * d.z));
                             if (len > 0) nn = (Vector3){ (float)d.x / len, (float)d.y / len, (float)d.z / len };
                         }
-#if RAYLIB_VERSION_MAJOR >= 6
                         if (skin) vertex_weights(skin, cluster_bone, mesh->vertex_indices.data[tri[i]],
                                                  &out.boneIndices[v * 4], &out.boneWeights[v * 4]);
-#endif
                         memcpy(&out.vertices[v * 3], &p, sizeof p);
                         memcpy(&out.normals[v * 3], &nn, sizeof nn);
                         if (mesh->vertex_uv.exists) {
@@ -323,9 +308,7 @@ Model FbxModel_Load(const char *path) {
             }
         }
         MemFree(tri);
-#if RAYLIB_VERSION_MAJOR >= 6
         MemFree(cluster_bone);
-#endif
     }
     ufbx_free_scene(s);
     model.transform = MatrixIdentity();

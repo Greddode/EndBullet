@@ -35,7 +35,7 @@ endif()
 # Both contain Lua and the generated bindings.
 function(engine_target name kind)
     add_library(${name} ${kind} ${ENGINE_SOURCES} third_party/ufbx/ufbx.c ${SCRIPT_BINDINGS} $<TARGET_OBJECTS:lua_core>
-                $<$<STREQUAL:${EB_BACKEND},sokol>:$<TARGET_OBJECTS:rlcompat_objs>>)
+                $<TARGET_OBJECTS:rlcompat_objs>)
     add_dependencies(${name} engine_script_bindings)
     target_include_directories(${name} PUBLIC include)
     target_include_directories(${name} PUBLIC src/third_party/cjson)
