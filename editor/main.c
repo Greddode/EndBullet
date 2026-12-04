@@ -6,6 +6,9 @@
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 #include "editor.h"
+#include "engine/character.h"
+#include "engine/physics.h"
+#include <raymath.h>
 #include "project_template.h"
 #include "folder_picker.h"
 #include "dock.h"
@@ -207,12 +210,25 @@ bool Editor_CreateProject(const char *folder, const char *name) {
     load_project_terrain();
     Play_ProjectOpened();
     open_scene();
-    // The new scene: a camera for the player. Terrain is something you add (Scene panel).
+    // The new scene: flat terrain, a player you can walk around (WASD, Space, Shift, right
+    // mouse to look) and a camera following them
+    SceneEdit_CreateTerrain();
+    Vector3 mid = ed.terrain ? Terrain_Center(ed.terrain) : (Vector3){ 0 };
+    CharacterIds cids = Character_Register(ed.world);
+    Entity player = Scene_Create(ed.world, "Player", ENTITY_NULL);
+    Scene_SetWorldPosition(ed.world, player, mid);
+    World_AddRaw(ed.world, player, cids.character);      // its defaults: keyboard control
+    CCollider *col = World_AddRaw(ed.world, player, Physics_Register(ed.world).collider);
+    if (col) { col->shape = PHYS_SHAPE_CAPSULE; col->radius = 0.35f; col->half_height = 0.55f; col->offset = (Vector3){ 0, 0.9f, 0 }; }
     Entity cam = Scene_Create(ed.world, "Player Camera", ENTITY_NULL);
-    Scene_SetWorldPosition(ed.world, cam, (Vector3){ 0, 2, 6 });
+    Scene_SetWorldPosition(ed.world, cam, Vector3Add(mid, (Vector3){ 0, 2, 6 }));
     World_AddRaw(ed.world, cam, ed.ids.camera);          // its defaults: 60 degrees, main
+    CFollowCamera *f = World_AddRaw(ed.world, cam, cids.follow_camera);
+    if (f) f->target = player;
     Scene_UpdateTransforms(ed.world);
-    Viewport_FocusOn((Vector3){ 0, 1, 0 });
+    History_Clear();
+    Selection_Clear();
+    Viewport_FocusOn(Vector3Add(mid, (Vector3){ 0, 1, 0 }));
     Editor_Save();
     recent_add(ed.project.root);
     return true;

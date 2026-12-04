@@ -12,7 +12,8 @@
 //
 // PHYSICS runs at a fixed 60 steps a second (at most 4 a frame) over every Collider and
 // RigidBody, with the terrain as ground and mesh colliders taking triangles from
-// host->models. A body's Transform is written back after each step.
+// host->models. A body's Transform is written back after each step. Then every
+// CharacterController moves and every FollowCamera follows (character.h).
 //
 // LUA gets a Physics table:
 //   Physics.raycast(origin, dir [, max_dist])  nil, or { entity, point, normal, distance }

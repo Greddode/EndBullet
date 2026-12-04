@@ -3,6 +3,8 @@
 #include "engine/log.h"
 #include "engine/script.h"
 #include "engine/prefab.h"
+#include "engine/physics.h"
+#include "engine/character.h"
 #include "cJSON.h"
 #include <raymath.h>
 #include <stdio.h>
@@ -84,6 +86,9 @@ SceneIds Scene_Register(World *w) {
     ids.animator        = World_RegisterComponent(w, &CAnimatorType);
     Script_Register(w);
     Prefab_Register(w);
+    World_RegisterComponent(w, &CColliderType);     // physics and characters: so scenes load them
+    World_RegisterComponent(w, &CRigidBodyType);    // everywhere (not Physics_Register: it calls this)
+    Character_Register(w);
     return ids;
 }
 

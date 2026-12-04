@@ -4,6 +4,7 @@
 #include "engine/scene_render.h"
 #include "engine/project.h"
 #include "engine/prefab.h"
+#include "engine/character.h"
 #include "script_internal.h"
 #include <raylib.h>
 #include <stdlib.h>
@@ -139,7 +140,11 @@ static bool touched_before(PhysicsTouch t) {
 void GameRuntime_PostUpdate(GameHost *h, float dt) {
     if (!h->physics) return;
     Scene_UpdateTransforms(h->world);                      // where the game and scripts put things
-    if (Physics_Step(h->physics, dt, STEP, MAX_STEPS) == 0 || !h->scripts) return;
+    int steps = Physics_Step(h->physics, dt, STEP, MAX_STEPS);
+    Character_Update(h->world, h->physics, dt);            // walkers, then the cameras on them
+    FollowCamera_Update(h->world, h->physics, dt);
+    Scene_UpdateTransforms(h->world);
+    if (steps == 0 || !h->scripts) return;
     memcpy(touches.before, touches.now, sizeof touches.now);
     touches.n_before = touches.n_now;
     int n = Physics_Touches(h->physics, touches.now, MAX_TOUCHES);
