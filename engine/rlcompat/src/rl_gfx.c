@@ -4,6 +4,7 @@
 // clear after drawing ends the pass so the next one starts cleared. Leaving a render texture
 // ends its pass; going back to the screen begins a new one that keeps what was drawn.
 #include "rl_gfx.h"
+#include "rlcompat.h"
 #include "rlgl.h"
 #include "raymath.h"
 #include "sokol_glue.h"
@@ -126,6 +127,12 @@ void EndDrawing(void) {
     rlc_batch_frame_end();
     rlc_mesh_frame_end();
     gfx.committed = true;
+}
+
+void RLC_BeginScreenPass(void) {
+    if (gfx.target) EndTextureMode();
+    rlDrawRenderBatchActive();
+    rlc_pass_ensure();
 }
 
 void rlc_gfx_end_frame(void) {

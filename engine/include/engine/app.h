@@ -15,6 +15,9 @@ typedef struct {
     // The window's close button (or Alt+F4) was pressed. Return false to keep running, e.g.
     // to ask about unsaved work first; NULL = always close. App_RequestQuit always quits.
     bool (*on_close_requested)(World *w);
+    // Optional: each raw window event (a const sapp_event *), for an immediate-mode UI such
+    // as the editor's. Input.h and raylib's input functions see the events as well.
+    void (*on_event)(const void *sapp_event);
 } AppConfig;
 
 // Opens the window, starts the job threads (jobs.h), runs the loop, and stops both at the end.

@@ -3,6 +3,7 @@
 //   ebeditor                 start screen (recent projects, open, new)
 //   ebeditor <folder>        open that project straight away
 //   --play                   start Play mode once the project is open
+//   --nuklear                the Nuklear interface (work in progress; see nk_shell.h)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 #include "editor.h"
@@ -12,6 +13,7 @@
 #include "project_template.h"
 #include "folder_picker.h"
 #include "dock.h"
+#include "nk_shell.h"
 #include "raygui.h"
 #include "engine/app.h"
 #include "engine/config.h"
@@ -32,6 +34,7 @@ static const char *start_folder;          // from the command line
 static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
 static bool        play_on_open;          // --play
+static bool        use_nuklear;           // --nuklear: the Nuklear shell (nk_shell.c)
 static Config settings;
 static char   settings_path[PROJECT_PATH_MAX + 16];
 static int    panel_view, panel_scene, panel_inspect, panel_tools, panel_terrain, panel_project, panel_log, panel_game, panel_files;
@@ -536,6 +539,7 @@ static void on_init(World *w) {
 
     snprintf(open_path, sizeof open_path, "%s", Config_Get(&settings, "recent0", ""));
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
+    if (use_nuklear) NkShell_Init();
     Log_Info("%s ready", EDITOR_NAME);
 }
 
@@ -589,6 +593,20 @@ static void on_draw(World *w) {
     draw_modal();
 }
 
+// --nuklear: the Nuklear shell instead of the raygui interface (raygui goes once every panel has moved)
+static void nk_update(World *w, float dt) {
+    (void)w; (void)dt;
+    update_title();
+    static int frames;
+    if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
+}
+
+static void nk_draw(World *w) {
+    (void)w;
+    ClearBackground(Ed_Color(BACKGROUND_COLOR));
+    NkShell_Frame();
+}
+
 static bool on_close_requested(World *w) {
     (void)w;
     if (!ed.dirty) return true;
@@ -598,6 +616,7 @@ static bool on_close_requested(World *w) {
 
 static void on_shutdown(World *w) {
     (void)w;
+    NkShell_Shutdown();
     Dock_SaveLayout(&settings);
     Config_Save(&settings, settings_path, "EndBullet Editor settings");
     Play_Shutdown();
@@ -611,6 +630,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
+        else if (strcmp(argv[i], "--nuklear") == 0) use_nuklear = true;
         else start_folder = argv[i];
     }
     SetConfigFlags(FLAG_MSAA_4X_HINT);
@@ -621,5 +641,6 @@ int main(int argc, char **argv) {
         .on_init = on_init, .on_update = on_update, .on_draw = on_draw,
         .on_shutdown = on_shutdown, .on_close_requested = on_close_requested,
     };
+    if (use_nuklear) { cfg.on_update = nk_update; cfg.on_draw = nk_draw; cfg.on_event = NkShell_Event; }
     return App_Run(&cfg);
 }

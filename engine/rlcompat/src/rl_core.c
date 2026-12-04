@@ -146,6 +146,7 @@ static void release_all(void) {
 }
 
 static void on_event(const sapp_event *e) {
+    if (core.run.event) core.run.event(e, core.run.user);
     switch (e->type) {
     case SAPP_EVENTTYPE_KEY_DOWN:
         if (!key_ok((int)e->key_code)) break;

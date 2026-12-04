@@ -52,6 +52,7 @@ static void run_frame(void *u) { (void)u; if (world) frame(); }
 static void run_cleanup(void *u) { (void)u; stop(); }
 static bool run_close(void *u) { (void)u; return !world || close_requested(); }
 static bool run_quit(void *u) { (void)u; return quit_requested; }
+static void run_event(const void *ev, void *u) { (void)u; if (app->on_event) app->on_event(ev); }
 
 int App_Run(const AppConfig *cfg) {
     app = cfg;
@@ -61,5 +62,5 @@ int App_Run(const AppConfig *cfg) {
     SetExitKey(KEY_NULL);   // Esc belongs to the game (closing menus); it quits with App_RequestQuit
 
     return RLC_Run(&(RLC_RunDesc){ .init = run_init, .frame = run_frame, .cleanup = run_cleanup,
-                                   .close_requested = run_close, .should_quit = run_quit });
+                                   .close_requested = run_close, .should_quit = run_quit, .event = run_event });
 }

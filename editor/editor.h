@@ -90,6 +90,8 @@ void TerrainTool_ResetStroke(void);
 
 // ---------- panels.c ----------
 void Panels_Init(void);
+int  Panels_LogCount(void);
+const char *Panels_LogLine(int age, bool *error);   // age 0 = newest
 void Panels_ProjectPanel(Rectangle content, void *user);
 void Panels_LogPanel(Rectangle content, void *user);
 

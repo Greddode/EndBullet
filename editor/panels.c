@@ -24,6 +24,14 @@ static void on_log(bool error, const char *text, void *user) {
 
 void Panels_Init(void) { Log_SetHook(on_log, NULL); }
 
+int Panels_LogCount(void) { return log_count; }
+
+const char *Panels_LogLine(int age, bool *error) {
+    int i = ((log_next - 1 - age) % LOG_LINES + LOG_LINES) % LOG_LINES;
+    if (error) *error = log_error[i];
+    return log_text[i];
+}
+
 void Panels_LogPanel(Rectangle area, void *user) {
     (void)user;
     float lh = Ed_TextSize() + 4;
