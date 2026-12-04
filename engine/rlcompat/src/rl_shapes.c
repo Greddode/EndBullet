@@ -748,3 +748,54 @@ void DrawTriangleStrip(const Vector2 *points, int pointCount, Color color)
     }
 }
 
+
+// ---------- Capsules (rlcompat's own) ----------
+
+// Two half spheres around startPos and endPos, joined by a cylinder. Rows of points run from
+// the bottom pole to the top one; each is a ring of 'slices' points.
+static Vector3 capsule_point(Vector3 a, Vector3 b, Vector3 u, Vector3 v, Vector3 w, float r, int rows_half, int row, int j, int slices) {
+    bool top = row > rows_half;                      // rows 0..rows_half: around a; the rest: around b
+    int k = top ? row - rows_half - 1 : row;
+    float lat = top ? (PI / 2) * k / rows_half : -(PI / 2) + (PI / 2) * k / rows_half;
+    float th = 2 * PI * j / slices;
+    Vector3 ring = Vector3Add(Vector3Scale(v, cosf(th)), Vector3Scale(w, sinf(th)));
+    Vector3 off = Vector3Add(Vector3Scale(ring, r * cosf(lat)), Vector3Scale(u, r * sinf(lat)));
+    return Vector3Add(top ? b : a, off);
+}
+
+static void capsule(Vector3 a, Vector3 b, float radius, int rings, int slices, Color color, bool wires) {
+    Vector3 dir = Vector3Subtract(b, a);
+    float len = Vector3Length(dir);
+    Vector3 u = len > 1e-6f ? Vector3Scale(dir, 1.0f / len) : (Vector3){ 0, 1, 0 };
+    Vector3 ref = fabsf(u.y) < 0.9f ? (Vector3){ 0, 1, 0 } : (Vector3){ 1, 0, 0 };
+    Vector3 v = Vector3Normalize(Vector3CrossProduct(u, ref));
+    Vector3 w = Vector3CrossProduct(u, v);           // v x w = u: faces wind outwards
+    if (slices < 3) slices = 3;
+    int half = rings + 1 > 1 ? rings + 1 : 1;
+    int rows = 2 * half + 2;                          // half + 1 rows per cap
+    rlBegin(wires ? RL_LINES : RL_TRIANGLES);
+    rlColor4ub(color.r, color.g, color.b, color.a);
+    for (int i = 0; i + 1 < rows; i++)
+        for (int j = 0; j < slices; j++) {
+            Vector3 p00 = capsule_point(a, b, u, v, w, radius, half, i, j, slices);
+            Vector3 p01 = capsule_point(a, b, u, v, w, radius, half, i, j + 1, slices);
+            Vector3 p10 = capsule_point(a, b, u, v, w, radius, half, i + 1, j, slices);
+            Vector3 p11 = capsule_point(a, b, u, v, w, radius, half, i + 1, j + 1, slices);
+            if (wires) {
+                rlVertex3f(p00.x, p00.y, p00.z); rlVertex3f(p10.x, p10.y, p10.z);   // along the capsule
+                rlVertex3f(p10.x, p10.y, p10.z); rlVertex3f(p11.x, p11.y, p11.z);   // around it
+            } else {
+                rlVertex3f(p00.x, p00.y, p00.z); rlVertex3f(p01.x, p01.y, p01.z); rlVertex3f(p11.x, p11.y, p11.z);
+                rlVertex3f(p00.x, p00.y, p00.z); rlVertex3f(p11.x, p11.y, p11.z); rlVertex3f(p10.x, p10.y, p10.z);
+            }
+        }
+    rlEnd();
+}
+
+void DrawCapsule(Vector3 startPos, Vector3 endPos, float radius, int rings, int slices, Color color) {
+    capsule(startPos, endPos, radius, rings, slices, color, false);
+}
+
+void DrawCapsuleWires(Vector3 startPos, Vector3 endPos, float radius, int rings, int slices, Color color) {
+    capsule(startPos, endPos, radius, rings, slices, color, true);
+}
