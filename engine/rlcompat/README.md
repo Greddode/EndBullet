@@ -51,6 +51,21 @@ output bounds checks, stb_truetype, stb_rect_pack, stb_image_write, dr_wav/mp3/f
 stb_vorbis, qoa; stb_image comes from `../third_party/stb`) and
 `../third_party/sokol` (pinned, see its VERSION.txt).
 
+What sokol cannot do, so rlcompat does not pretend to:
+- These warn and do nothing: EnableEventWaiting, SwapScreenBuffer and PollInputEvents (RLC_Run
+  owns the loop and frames follow vsync), GetClipboardImage (sokol's clipboard is text only),
+  BeginVrStereoMode (the batch has no per-eye viewports; LoadVrStereoConfig works).
+- Flags fixed when the window opens (vsync, MSAA, resizable, high DPI, transparent, mouse
+  passthrough, interlaced) only warn in SetWindowState. Borderless windowed is fullscreen.
+- LoadTextureCubemap is missing: shaders sample sampler2D only.
+- rlgl's GL object calls are missing: vertex arrays and attribute setup, framebuffers,
+  shader programs and uniforms by GL location, shader buffers and compute, stereo, point and
+  line sizes, smooth lines, colour masks, texture slots, raw vertex-array draws and the render
+  batch object. Use the raylib-level functions (meshes, shaders, render textures) instead.
+- Automation events record and play keys, mouse and window events only (not gamepads, touch
+  or gestures). DrawMeshInstanced draws once per instance; shaders reading an
+  instanceTransform attribute do not load. GetKeyName follows a US layout.
+
 Models load glTF only. Shader uniforms go into up to 8 blocks of 16; sampler2D is the only
 texture type. Animation skins on the CPU.
 
