@@ -32,7 +32,7 @@ static VoxelEdit *probe(VoxelEdit *table, int cap, int x, int y, int z) {
 // Double the table: every edit moves to its slot in the bigger one
 static bool grow_edits(ChunkMap *m) {
     int cap = m->edit_cap * 2;
-    if (cap > CHUNKMAP_EDITS_LIMIT) return false;
+    if (cap <= 0 || cap > CHUNKMAP_EDITS_LIMIT) return false;
     VoxelEdit *bigger = calloc((size_t)cap, sizeof(VoxelEdit));
     if (!bigger) return false;
     for (int i = 0; i < m->edit_cap; i++) {

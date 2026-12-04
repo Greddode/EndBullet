@@ -89,7 +89,7 @@ typedef struct TypeInfo {
      ((k) == FIELD_VEC4 || (k) == FIELD_QUAT) ? 16u :                              \
      ((k) == FIELD_STRING || (k) == FIELD_ASSET || (k) == FIELD_STRUCT) ? 0u : 4u)
 #define REFLECT_COUNT_OF(k, size)                                                  \
-    (REFLECT_KIND_SIZE(k) == 0u ? 1u : (uint32_t)(size) / REFLECT_KIND_SIZE(k))
+    (REFLECT_KIND_SIZE(k) == 0u ? 1u : (uint32_t)(size) / (REFLECT_KIND_SIZE(k) ? REFLECT_KIND_SIZE(k) : 1u))   // never / 0, even unevaluated (clang warns)
 
 #define REFLECT_TYPE(T, fields_, defaults_)                                        \
     { .name = #T, .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T),     \

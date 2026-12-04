@@ -24,6 +24,8 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#define NOGDI                       // wingdi.h and winuser.h clash with raylib.h (Rectangle, CloseWindow...)
+#define NOUSER
 #include <windows.h>
 #include <direct.h>
 #define stat _stat
@@ -637,49 +639,10 @@ unsigned int GetDirectoryFileCount(const char *dirPath)
 // Get the file count in a directory with extension filtering and recursive directory scan. Use 'TAG_DIRS' in the filter string to include directories in the result
 unsigned int GetDirectoryFileCountEx(const char *basePath, const char *filter, bool scanSubdirs)
 {
-    unsigned int fileCounter = 0;
-
-    // WARNING: Path can not be static or it will be reused between recursive function calls!
-    char path[MAX_FILEPATH_LENGTH] = { 0 };
-    memset(path, 0, MAX_FILEPATH_LENGTH);
-
-    struct dirent *entity;
-    DIR *dir = opendir(basePath);
-
-    if (dir != NULL) // It's a directory
-    {
-        while ((entity = readdir(dir)) != NULL)
-        {
-            // NOTE: Skipping '.' (current dir) and '..' (parent dir) filepaths
-            if ((strcmp(entity->d_name, ".") != 0) && (strcmp(entity->d_name, "..") != 0))
-            {
-                // Construct new path from our base path
-                #if defined(_WIN32)
-                    int pathLength = snprintf(path, MAX_FILEPATH_LENGTH, "%s\\%s", basePath, entity->d_name);
-                #else
-                    int pathLength = snprintf(path, MAX_FILEPATH_LENGTH, "%s/%s", basePath, entity->d_name);
-                #endif
-                // Don't add to count if path too long
-                if ((pathLength < 0) || (pathLength >= MAX_FILEPATH_LENGTH))
-                {
-                    TRACELOG(LOG_WARNING, "FILEIO: Path longer than %d characters (%s...)", MAX_FILEPATH_LENGTH, basePath);
-                }
-                else if (IsPathFile(path))
-                {
-                    if ((filter == NULL) || (strstr(filter, TAG_ALL) != NULL) ||
-                        (strstr(filter, TAG_FILES) != NULL) || IsFileExtension(path, filter)) fileCounter++;
-                }
-                else
-                {
-                    if ((filter != NULL) && ((strstr(filter, TAG_ALL) != NULL) || (strstr(filter, TAG_DIRS) != NULL))) fileCounter++;
-                    if (scanSubdirs) fileCounter += GetDirectoryFileCountEx(path, filter, scanSubdirs);
-                }
-            }
-        }
-        closedir(dir);
-    }
-    else TRACELOG(LOG_WARNING, "FILEIO: Directory cannot be opened (%s)", basePath);  // Maybe it's a file...
-    return fileCounter;
+    FilePathList l = LoadDirectoryFilesEx(basePath, filter, scanSubdirs);   // the one directory walker, POSIX and Win32
+    unsigned int n = l.count;
+    UnloadDirectoryFiles(l);
+    return n;
 }
 
 // Encode data to Base64 string

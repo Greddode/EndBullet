@@ -173,6 +173,8 @@ static void stop_all(void) { for (int i = 0; i < PADS; i++) if (G.p[i].on) close
 
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
+#define NOGDI                       // wingdi.h and winuser.h clash with raylib.h (Rectangle, CloseWindow...)
+#define NOUSER
 #include <windows.h>
 #include <xinput.h>
 #include <stdio.h>

@@ -21,6 +21,12 @@ if(EB_GFX STREQUAL "d3d11")
 else()
     target_compile_definitions(rlcompat INTERFACE SOKOL_GLCORE)
 endif()
+if(MSVC)
+    # <stdatomic.h> (rl_audio_play.c, jobs.h, used by games too): Visual Studio 2022 17.5 or newer.
+    # The C runtime's "unsafe" warnings (sprintf, fopen...) are off: this code is portable C11.
+    target_compile_options(rlcompat INTERFACE /experimental:c11atomics)
+    target_compile_definitions(rlcompat INTERFACE _CRT_SECURE_NO_WARNINGS)
+endif()
 if(WIN32)
     target_link_libraries(rlcompat INTERFACE kernel32 user32 shell32 gdi32 ole32)
     if(EB_GFX STREQUAL "d3d11")

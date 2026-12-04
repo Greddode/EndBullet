@@ -10,6 +10,8 @@
 #include <math.h>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
+#define NOGDI                       // wingdi.h and winuser.h clash with raylib.h (Rectangle, CloseWindow...)
+#define NOUSER
 #include <windows.h>
 #else
 #include <time.h>
@@ -147,12 +149,11 @@ void UnloadVrStereoConfig(VrStereoConfig config)
 // As raylib on the desktop: the system's opener, for URLs without quotes
 void OpenURL(const char *url) {
     if (!url || strchr(url, '\'') || strchr(url, '"')) { TRACELOG(LOG_WARNING, "SYSTEM: Provided URL could be potentially malicious, avoid [\'] character"); return; }
-#if defined(_WIN32)
-    ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
-#else
     char *cmd = RL_CALLOC(strlen(url) + 32, 1);
     if (!cmd) return;
-#if defined(__APPLE__)
+#if defined(_WIN32)
+    sprintf(cmd, "explorer \"%s\"", url);         // as raylib: ShellExecute would need winuser.h, which clashes with raylib.h
+#elif defined(__APPLE__)
     sprintf(cmd, "open '%s' &", url);
 #else
     sprintf(cmd, "xdg-open '%s' &", url);
@@ -160,7 +161,6 @@ void OpenURL(const char *url) {
     int result = system(cmd);
     if (result == -1) TRACELOG(LOG_WARNING, "OpenURL() child process could not be created");
     RL_FREE(cmd);
-#endif
 }
 
 void BeginVrStereoMode(VrStereoConfig config) {
