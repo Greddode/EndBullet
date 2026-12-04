@@ -11,20 +11,21 @@
 
 // EndBullet Editor: shared state and the pieces each file provides.
 //
-//   main.c          window, start screen, menu bar, dialogs, shortcuts, settings
-//   dock.c          docking panels
+//   main.c          window, the loop, projects, settings, shortcuts, the save question
+//   nk_shell.c      the interface: Nuklear on sokol, menu bar (nk_config.h, nuklear_impl.c)
+//   nk_dock.c       docking: split panels with tabs, saved layouts
+//   nk_*.c          the panels and the start screen, each drawn into its dock tab
 //   viewport.c      the 3D view: fly camera, render target, what is under the mouse
-//   terrain_tool.c  sculpt and paint brushes, the Terrain and Terrain Tools panels
-//   panels.c        the Project and Log panels
+//   terrain_tool.c  sculpt and paint brushes and their settings
+//   files.c         the project's files (the Files panel's model)
+//   folder_picker.c the Browse folder list (its model)
+//   panels.c        the Log's lines
 //   history.c       undo and redo (terrain strokes, value edits, structure changes)
 //   selection.c     the selected entities
 //   scene_edit.c    the edited scene (World) and changes to its structure
 //   prefab_edit.c   saving, placing, applying and reverting prefabs
-//   scene_panel.c   the Scene panel (the entity tree)
-//   inspector.c     the Inspector (components, from reflection)
 //   gizmo.c         move / rotate / scale handles in the viewport
 //   play.c          Play mode, building the game, hot reload (game_module.c, build_runner.c)
-//   widgets.c       small layout and drawing helpers over raygui
 
 #define EDITOR_NAME          "EndBullet Editor"
 #define DEFAULT_SCENE_PATH   "scenes/main.scene"
@@ -52,20 +53,20 @@ void Editor_CloseProject(void);
 bool Editor_Save(void);
 void Editor_Quit(void);                         // asks about unsaved changes first
 void Editor_Close(void);                        // the project (asks first, too)
-bool Editor_CreateProject(const char *folder, const char *name);
 const char *Editor_Recent(int i);               // recently opened project folders ("" past the end)
 void Editor_NewProjectFolder(const char *location, const char *name, char *out, size_t size);   // location/name, made safe
 void Editor_Undo(void);
 void Editor_Redo(void);
+void Editor_FrameTerrain(void);                 // the view looks at the whole terrain
+void Editor_Export(void);                       // saves, then builds export/ (export.h)
 void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears undo
 void Editor_SyncTerrain(void);                    // follows the scene's Terrain entity (each frame)
-bool Editor_TextEditing(void);                    // a text box has the keyboard
+bool Editor_TextEditing(void);                    // a text field has the keyboard (nk_shell.c)
 
 // ---------- viewport.c ----------
 void Viewport_Init(void);
 void Viewport_Shutdown(void);
 void Viewport_Frame(Terrain *t);                  // camera move + pick (before drawing UI)
-void Viewport_Panel(Rectangle content, void *user);   // dock panel callback
 void Viewport_Render(Terrain *t);                 // the 3D scene into the view's texture
 void Viewport_FocusOn(Vector3 target);
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
@@ -77,7 +78,7 @@ Vector3 Viewport_Eye(void);
 void Viewport_Size(int *w, int *h);
 
 bool Viewport_ScreenRect(Rectangle *out);         // where the view is on screen (false if hidden)
-// For the Nuklear shell (nk_viewport.c), which draws the view itself:
+// For the Viewport panel (nk_viewport.c), which draws the view:
 void Viewport_SetArea(Rectangle pixels, bool mouse_free); // where the view is, and whether nothing covers the mouse
 Texture2D Viewport_Texture(void);                 // what Viewport_Render drew (GL rows: bottom first)
 void Viewport_Status(char *out, size_t size);     // FPS, tiles, fly speed
@@ -85,20 +86,10 @@ const char *Viewport_Hint(void);                  // the mouse and key help line
 void Viewport_SetTool(EditorTool tool);
 bool Viewport_DropFile(const char *path);         // a file dropped at the mouse: placed if over the view
 
-// ---------- file_panel.c ----------
-void FilePanel_Panel(Rectangle content, void *user);
-void FilePanel_EndFrame(void);                    // after Dock_End: drag and drop
-bool FilePanel_Hovered(void);
-bool FilePanel_Dragging(void);
-// A file dropped on 'target' this frame (taken: one taker), else NULL. Relative path.
-const char *FilePanel_TakeDrop(Rectangle target);
-
 // ---------- terrain_tool.c ----------
 void TerrainTool_Init(void);
 void TerrainTool_Frame(Terrain *t, float dt);     // brushing in the viewport
 void TerrainTool_Draw3D(Terrain *t);              // brush ring, inside BeginMode3D
-void TerrainTool_ToolsPanel(Rectangle content, void *user);
-void TerrainTool_TerrainPanel(Rectangle content, void *user);
 bool TerrainTool_HandleKeys(void);
 typedef struct {                                 // the tool's settings, shown by the panels
     int   op;                                    // TerrainBrushOp
@@ -120,8 +111,6 @@ void TerrainTool_ResetStroke(void);
 void Panels_Init(void);
 int  Panels_LogCount(void);
 const char *Panels_LogLine(int age, bool *error);   // age 0 = newest
-void Panels_ProjectPanel(Rectangle content, void *user);
-void Panels_LogPanel(Rectangle content, void *user);
 
 // ---------- play.c ----------
 void Play_ProjectOpened(void);
@@ -131,7 +120,6 @@ bool Play_IsPlaying(void);
 void Play_Toggle(void);
 void Play_Frame(float dt, int view_w, int view_h);   // builds, file watching, the game's update
 void Play_Draw(int view_w, int view_h);              // the game's frame (into the viewport)
-void Play_Panel(Rectangle content, void *user);
 const char *Play_Status(void);                    // a line for the Game panel
 bool *Play_AutoRebuild(void);                     // rebuild when code is saved
 bool  Play_Building(void);
@@ -194,12 +182,6 @@ Entity PrefabEdit_Place(const char *rel, Vector3 at);
 void   PrefabEdit_Apply(Entity instance);          // instance -> the prefab file -> its other instances
 void   PrefabEdit_Revert(Entity instance);         // back to the prefab (keeps where it is)
 
-// ---------- scene_panel.c / inspector.c ----------
-void ScenePanel_Panel(Rectangle content, void *user);
-bool ScenePanel_Hovered(void);                    // (or its Nuklear twin, nk_scene.c)
-void ScenePanel_StartRename(Entity e);
-void Inspector_Panel(Rectangle content, void *user);
-
 // ---------- gizmo.c ----------
 typedef enum { GIZMO_MOVE, GIZMO_ROTATE, GIZMO_SCALE } GizmoMode;
 void Gizmo_SetMode(GizmoMode m);
@@ -207,33 +189,5 @@ GizmoMode Gizmo_Mode(void);
 bool Gizmo_Frame(Camera3D cam, Ray mouse, bool hovered);   // true while it has the mouse
 void Gizmo_Draw3D(Camera3D cam);
 bool Gizmo_Busy(void);
-
-// ---------- widgets.c ----------
-// A column layout: each call hands out the next row of the panel.
-typedef struct { Rectangle area; float y; } Column;
-Column    Col_Begin(Rectangle area);
-Rectangle Col_Row(Column *c, float height);
-Rectangle Col_Split(Rectangle row, int parts, int index, float gap);   // one part of a row
-void      Col_Gap(Column *c, float height);
-void      Col_Heading(Column *c, const char *text);
-
-#define ROW_H 28
-
-void  Ed_Text(const char *text, float x, float y, Color c);
-void  Ed_TextIn(const char *text, Rectangle r, Color c);              // left, centred vertically
-float Ed_TextSize(void);
-Color Ed_Color(int property);                                         // a DEFAULT raygui style colour
-void  Ed_ApplyTheme(void);
-#define ED_TEXT_MIN 13
-#define ED_TEXT_MAX 24
-#define ED_TEXT_DEFAULT 17
-void  Ed_SetTextSize(int size);                   // the UI font's size in points (View menu)
-int   Ed_TextSizeSetting(void);
-// A one-line text box that handles its own edit mode. True on Enter.
-bool  Ed_TextBox(Rectangle r, char *text, int cap, bool *editing);
-void  Ed_FrameStart(void);
-// Numbers: drag sideways to change (Shift finer, Ctrl coarser), click to type. True if changed.
-bool  Ed_DragFloat(Rectangle r, float *v, float step, float min, float max, const char *fmt);
-bool  Ed_DragInt(Rectangle r, int *v, int min, int max);                                            // once per frame, before any UI
 
 #endif

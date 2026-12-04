@@ -68,10 +68,15 @@ static bool asset_field(const FieldInfo *f, void *p, bool *missing) {
     snprintf(shown, sizeof shown, "%s", path ? path : now);
     bool mine = asset_editing == p;
     nk_layout_row_push(ctx, 1.0f - LABEL_W);
+    bool changed = false;
+    const char *dropped = NkFiles_TakeDrop(ctx);   // a file from the Files panel
+    if (dropped) {
+        const char *store = AssetDB_RefFor(ed.assets, dropped);
+        if (strlen(store) < f->size && strcmp(store, now) != 0) { snprintf(p, f->size, "%s", store); changed = true; }
+    }
     nk_flags ev = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, mine ? asset_typed : shown,
                                                  (int)sizeof shown, nk_filter_default);
     if (ev & NK_EDIT_ACTIVATED) { asset_editing = p; memcpy(asset_typed, shown, sizeof asset_typed); }
-    bool changed = false;
     if (mine && (ev & (NK_EDIT_COMMITED | NK_EDIT_DEACTIVATED))) {
         asset_editing = NULL;
         const char *store = asset_typed[0] ? AssetDB_RefFor(ed.assets, asset_typed) : "";

@@ -2,7 +2,6 @@
 #include "engine/game_runtime.h"
 #include "build_runner.h"
 #include "game_module.h"
-#include "raygui.h"
 #include "engine/log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -268,29 +267,4 @@ bool Play_Building(void) { return Build_Poll() == BUILD_RUNNING; }
 void Play_Build(void) { start_build(); }
 const char *Play_Setting(int which) {
     return which == 0 ? setting("game_module", DEFAULT_MODULE) : which == 1 ? setting("game_build", DEFAULT_BUILD) : setting("game_source", DEFAULT_SOURCE);
-}
-
-void Play_Panel(Rectangle area, void *user) {
-    (void)user;
-    if (!ed.has_project) return;
-    Column c = Col_Begin(area);
-    Col_Heading(&c, "Game");
-    Ed_TextIn(status, Col_Row(&c, ROW_H - 6), Ed_Color(TEXT_COLOR_NORMAL));
-
-    Rectangle row = Col_Row(&c, ROW_H + 4);
-    if (GuiButton(Col_Split(row, 2, 0, 6), playing ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
-    bool building = Build_Poll() == BUILD_RUNNING;
-    if (building) GuiDisable();
-    if (GuiButton(Col_Split(row, 2, 1, 6), building ? "Building..." : "Build now")) start_build();
-    GuiEnable();
-    Rectangle ar = Col_Row(&c, ROW_H - 6);
-    GuiCheckBox((Rectangle){ ar.x, ar.y + 2, ar.height - 4, ar.height - 4 }, "Rebuild when code is saved", &auto_rebuild);
-
-    Col_Heading(&c, "Library");
-    Ed_TextIn(setting("game_module", DEFAULT_MODULE), Col_Row(&c, ROW_H - 6), Ed_Color(TEXT_COLOR_DISABLED));
-    Col_Heading(&c, "Build command");
-    Ed_TextIn(setting("game_build", DEFAULT_BUILD), Col_Row(&c, ROW_H - 6), Ed_Color(TEXT_COLOR_DISABLED));
-    Col_Heading(&c, "Code folder");
-    Ed_TextIn(setting("game_source", DEFAULT_SOURCE), Col_Row(&c, ROW_H - 6), Ed_Color(TEXT_COLOR_DISABLED));
-    Ed_TextIn("Set these in project.json", Col_Row(&c, ROW_H - 8), Ed_Color(TEXT_COLOR_DISABLED));
 }

@@ -3,6 +3,7 @@
 //   the arrow left of a folder opens it   F2 / Rename, Del / Delete, New folder
 //   drag a model or prefab into the view: placed where it lands
 #include "nk_panels.h"
+#include "nk_shell.h"
 #include "editor.h"
 #include "nk_config.h"
 #include <raymath.h>
@@ -19,6 +20,8 @@ static double last_click;
 static char   last_click_rel[1024];
 static char   pressed[1024], drag[1024];   // a file the mouse went down on; being dragged ("" none)
 static Vector2 press_at;
+static char   dropped[1024];               // dropped outside the view, for NkFiles_TakeDrop
+static unsigned dropped_frame;
 
 static void start_rename(void) {
     if (!Files_Selected()[0]) return;
@@ -115,12 +118,24 @@ void NkFiles_DragFrame(void) {
     if (drag[0] && down) {
         Vector2 m = GetMousePosition();
         const char *name = GetFileName(drag);
-        int size = (int)Ed_TextSize();
+        int size = 18;
         DrawRectangleRec((Rectangle){ m.x + 12, m.y + 8, (float)MeasureText(name, size) + 16, (float)size + 10 }, (Color){ 50, 90, 140, 230 });
         DrawText(name, (int)m.x + 20, (int)m.y + 13, size, RAYWHITE);
     }
     if (!down) {
-        if (drag[0]) Viewport_DropFile(drag);
+        if (drag[0] && !Viewport_DropFile(drag)) {      // not into the view: a panel may take it
+            snprintf(dropped, sizeof dropped, "%s", drag);
+            dropped_frame = NkShell_FrameNumber();
+        }
         drag[0] = pressed[0] = '\0';
     }
+}
+
+const char *NkFiles_TakeDrop(struct nk_context *ctx) {
+    if (!dropped[0] || NkShell_FrameNumber() - dropped_frame > 2 ||
+        !nk_input_is_mouse_hovering_rect(&ctx->input, nk_widget_bounds(ctx))) return NULL;
+    static char taken[1024];
+    memcpy(taken, dropped, sizeof taken);
+    dropped[0] = '\0';
+    return taken;
 }

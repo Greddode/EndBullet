@@ -1,5 +1,4 @@
-// The 3D view on Nuklear. The camera, picking, handles and brushes are viewport.c's, as on
-// raygui; this file shows what Viewport_Render drew and puts the tool buttons over it.
+// The Viewport panel. The camera, picking, handles and brushes are viewport.c's; this file shows what Viewport_Render drew and puts the tool buttons over it.
 #include "nk_panels.h"
 #include "nk_shell.h"
 #include "editor.h"
@@ -64,9 +63,11 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
 
     bool playing = Play_IsPlaying();
-    struct nk_rect play = nk_rect(area.w - 110, 6, 104, BAR_H);
     struct nk_rect tools = nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470 : 156, BAR_H);
-    nk_layout_space_begin(ctx, NK_STATIC, BAR_H + 6, 8);
+    // Play sits at the right end, or under the tools when the view is too narrow for both
+    bool below = !playing && tools.x + tools.w + 10 + 104 > area.w;
+    struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6 + BAR_H + 4 : 6, 104, BAR_H);
+    nk_layout_space_begin(ctx, NK_STATIC, play.y + BAR_H, 8);
     nk_layout_space_push(ctx, play);
     if (nk_button_label(ctx, playing ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
     if (!playing) {

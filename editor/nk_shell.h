@@ -1,8 +1,7 @@
 #ifndef NK_SHELL_H
 #define NK_SHELL_H
-// The editor's Nuklear shell (ebeditor --nuklear): a menu bar and panels drawn with Nuklear
-// through sokol_nuklear. The first step of moving the editor off raygui; see
-// docs/plans/nuklear-editor.md.
+// The editor's interface: a menu bar and docked panels drawn with Nuklear through
+// sokol_nuklear (docs/plans/nuklear-editor.md).
 #include "engine/config.h"
 #include <stdbool.h>
 void NkShell_Init(const Config *settings);   // after the window opens; reads the layout

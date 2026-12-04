@@ -3,7 +3,6 @@
 //   ebeditor                 start screen (recent projects, open, new)
 //   ebeditor <folder>        open that project straight away
 //   --play                   start Play mode once the project is open
-//   --nuklear                the Nuklear interface (work in progress; see nk_shell.h)
 //   --select <name>          select the top-level entity with that name once open (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
@@ -12,11 +11,8 @@
 #include "engine/physics.h"
 #include <raymath.h>
 #include "project_template.h"
-#include "folder_picker.h"
-#include "dock.h"
 #include "nk_shell.h"
 #include "nk_panels.h"
-#include "raygui.h"
 #include "engine/app.h"
 #include "engine/config.h"
 #include "engine/log.h"
@@ -28,19 +24,15 @@
 
 Editor ed;
 
-#define MENU_H     28
-#define STATUS_H   26
 #define MAX_RECENT 8
 
 static const char *start_folder;          // from the command line
 static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
 static bool        play_on_open;          // --play
-static bool        use_nuklear;           // --nuklear: the Nuklear shell (nk_shell.c)
 static const char *select_name;           // --select
 static Config settings;
 static char   settings_path[PROJECT_PATH_MAX + 16];
-static int    panel_view, panel_scene, panel_inspect, panel_tools, panel_terrain, panel_project, panel_log, panel_game, panel_files;
 
 // ---------- Settings (recent projects, panel layout) ----------
 
@@ -293,50 +285,11 @@ void Editor_Quit(void) { ask_or_run(PENDING_QUIT); }
 void Editor_Close(void) { ask_or_run(PENDING_CLOSE); }
 void Editor_Undo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Undo(); } }
 void Editor_Redo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Redo(); } }
-
-static void draw_modal(void) {
-    if (!modal_open()) return;
-    float W = 520, H = 170;
-    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), (Color){ 0, 0, 0, 120 });
-    Rectangle r = { (GetScreenWidth() - W) / 2, (GetScreenHeight() - H) / 2, W, H };
-    GuiPanel(r, NULL);
-    Ed_Text("Save changes before closing?", r.x + 20, r.y + 20, Ed_Color(TEXT_COLOR_FOCUSED));
-    Ed_Text("Unsaved changes will be lost otherwise.", r.x + 20, r.y + 56, Ed_Color(TEXT_COLOR_DISABLED));
-    Rectangle row = { r.x + 20, r.y + H - 52, W - 40, 32 };
-    if (GuiButton(Col_Split(row, 3, 0, 10), "Save")) { if (Editor_Save()) run_pending(); else pending = PENDING_NONE; }
-    if (GuiButton(Col_Split(row, 3, 1, 10), "Don't save")) { ed.dirty = false; run_pending(); }
-    if (GuiButton(Col_Split(row, 3, 2, 10), "Cancel") || IsKeyPressed(KEY_ESCAPE)) pending = PENDING_NONE;
-}
-
-// ---------- Menu bar ----------
-
-typedef enum {
-    ACT_NONE, ACT_TEXT_BIGGER, ACT_TEXT_SMALLER, ACT_SAVE, ACT_CLOSE, ACT_QUIT, ACT_UNDO, ACT_REDO, ACT_FRAME, ACT_RESET_LAYOUT, ACT_PLAY, ACT_EXPORT,
-    ACT_PANEL_0 = 100           // + panel number: show or hide it
-} Action;
-
-typedef struct { const char *label, *keys; int action; } MenuItem;
-typedef struct { const char *title; MenuItem items[16]; int count; Rectangle rect; } Menu;
-
-static Menu menus[3];
-static int  menu_count, open_menu = -1;
-
-static void menus_build(void) {
-    menus[0] = (Menu){ "File", { { "Save", "Ctrl+S", ACT_SAVE }, { "Export game", "", ACT_EXPORT }, { "Close project", "", ACT_CLOSE }, { "Quit", "Ctrl+Q", ACT_QUIT } }, 4, { 0, 0, 0, 0 } };
-    menus[1] = (Menu){ "Edit", { { "Undo", "Ctrl+Z", ACT_UNDO }, { "Redo", "Ctrl+Y", ACT_REDO }, { "Play / Stop", "F5", ACT_PLAY } }, 3, { 0, 0, 0, 0 } };
-    Menu v = { 0 };
-    v.title = "View";
-    v.items[v.count++] = (MenuItem){ "Frame terrain", "F", ACT_FRAME };
-    v.items[v.count++] = (MenuItem){ "Larger text", "Ctrl+=", ACT_TEXT_BIGGER };
-    v.items[v.count++] = (MenuItem){ "Smaller text", "Ctrl+-", ACT_TEXT_SMALLER };
-    for (int i = 0; i < Dock_Count() && v.count < 16; i++)
-        v.items[v.count++] = (MenuItem){ Dock_Title(i), "", ACT_PANEL_0 + i };
-    menus[2] = v;
-    menu_count = 3;
-}
+void Editor_FrameTerrain(void) { if (ed.terrain) Viewport_FocusOn(Terrain_Center(ed.terrain)); }
 
 // Saves, then writes the game program and its .pak into <project>/export (export.h)
-static void export_game(void) {
+void Editor_Export(void) {
+    if (!ed.has_project || Play_IsPlaying()) return;
     if (ed.dirty && !Editor_Save()) return;
     char out[PROJECT_PATH_MAX];
     snprintf(out, sizeof out, "%s", Project_Path(&ed.project, "export"));
@@ -348,119 +301,22 @@ static void export_game(void) {
         Log_Error("Export failed: %s", opt.error);
 }
 
-static void do_action(int a) {
-    switch (a) {
-    case ACT_SAVE:  Editor_Save(); break;
-    case ACT_CLOSE: ask_or_run(PENDING_CLOSE); break;
-    case ACT_QUIT:  ask_or_run(PENDING_QUIT); break;
-    case ACT_UNDO:  Editor_Undo(); break;
-    case ACT_REDO:  Editor_Redo(); break;
-    case ACT_PLAY:  Play_Toggle(); break;
-    case ACT_EXPORT: if (!Play_IsPlaying()) export_game(); break;
-    case ACT_TEXT_BIGGER:
-    case ACT_TEXT_SMALLER: {
-        Ed_SetTextSize(Ed_TextSizeSetting() + (a == ACT_TEXT_BIGGER ? 1 : -1));
-        char v[16];
-        snprintf(v, sizeof v, "%d", Ed_TextSizeSetting());
-        Config_Set(&settings, "ui.text_size", v);
-        break;
-    }
-    case ACT_FRAME: if (ed.terrain) Viewport_FocusOn(Terrain_Center(ed.terrain)); break;
-    default:
-        if (a >= ACT_PANEL_0 && a < ACT_PANEL_0 + Dock_Count()) {
-            int p = a - ACT_PANEL_0;
-            if (Dock_Visible(p)) Dock_SetVisible(p, false); else Dock_Focus(p);
-        }
-    }
-}
-
-static float menu_item_w(const Menu *m) {
-    float w = 200;
-    for (int i = 0; i < m->count; i++) {
-        float tw = (float)GuiGetTextWidth(m->items[i].label) + (float)GuiGetTextWidth(m->items[i].keys) + 60;
-        if (tw > w) w = tw;
-    }
-    return w;
-}
-
-static Rectangle dropdown_rect(int m) {
-    return (Rectangle){ menus[m].rect.x, MENU_H, menu_item_w(&menus[m]), menus[m].count * (float)ROW_H + 8 };
-}
-
-// Clicks on the menu bar and its open list (before the rest of the UI sees the mouse)
-static void menu_input(void) {
-    if (!ed.has_project) { open_menu = -1; return; }
-    float x = 6;
-    for (int i = 0; i < menu_count; i++) {
-        menus[i].rect = (Rectangle){ x, 0, (float)GuiGetTextWidth(menus[i].title) + 24, MENU_H };
-        x += menus[i].rect.width;
-    }
-    if (modal_open()) { open_menu = -1; return; }
-    Vector2 m = GetMousePosition();
-    for (int i = 0; i < menu_count; i++) {
-        if (!CheckCollisionPointRec(m, menus[i].rect)) continue;
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { open_menu = (open_menu == i) ? -1 : i; return; }
-        if (open_menu >= 0) open_menu = i;              // slide across the bar while open
-    }
-    if (open_menu < 0) return;
-    Rectangle d = dropdown_rect(open_menu);
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsKeyPressed(KEY_ESCAPE)) {
-        if (CheckCollisionPointRec(m, d)) {
-            int i = (int)((m.y - d.y - 4) / ROW_H);
-            if (i >= 0 && i < menus[open_menu].count) do_action(menus[open_menu].items[i].action);
-        }
-        open_menu = -1;
-    }
-}
-
-static void draw_menu_bar(void) {
-    DrawRectangle(0, 0, GetScreenWidth(), MENU_H, Ed_Color(BASE_COLOR_NORMAL));
-    DrawRectangle(0, MENU_H - 1, GetScreenWidth(), 1, Ed_Color(LINE_COLOR));
-    if (!ed.has_project) return;
-    Vector2 m = GetMousePosition();
-    for (int i = 0; i < menu_count; i++) {
-        Rectangle r = menus[i].rect;
-        if (i == open_menu || (CheckCollisionPointRec(m, r) && !modal_open())) DrawRectangleRec(r, Ed_Color(BASE_COLOR_FOCUSED));
-        Ed_TextIn(menus[i].title, (Rectangle){ r.x + 12, r.y, r.width, r.height }, Ed_Color(TEXT_COLOR_NORMAL));
-    }
-    if (open_menu < 0) return;
-    Menu *mn = &menus[open_menu];
-    Rectangle d = dropdown_rect(open_menu);
-    DrawRectangleRec(d, Ed_Color(BASE_COLOR_NORMAL));
-    DrawRectangleLinesEx(d, 1, Ed_Color(BORDER_COLOR_NORMAL));
-    for (int i = 0; i < mn->count; i++) {
-        Rectangle r = { d.x + 4, d.y + 4 + i * ROW_H, d.width - 8, ROW_H };
-        if (CheckCollisionPointRec(m, r)) DrawRectangleRec(r, Ed_Color(BASE_COLOR_PRESSED));
-        bool disabled = (mn->items[i].action == ACT_UNDO && !History_CanUndo()) ||
-                        (mn->items[i].action == ACT_REDO && !History_CanRedo());
-        char label[64];
-        int a = mn->items[i].action;
-        if (a >= ACT_PANEL_0) snprintf(label, sizeof label, "%s %s", Dock_Visible(a - ACT_PANEL_0) ? "[x]" : "[ ]", mn->items[i].label);
-        else snprintf(label, sizeof label, "%s", mn->items[i].label);
-        Ed_TextIn(label, (Rectangle){ r.x + 10, r.y, r.width, r.height }, disabled ? Ed_Color(TEXT_COLOR_DISABLED) : Ed_Color(TEXT_COLOR_NORMAL));
-        float kw = (float)GuiGetTextWidth(mn->items[i].keys);
-        Ed_TextIn(mn->items[i].keys, (Rectangle){ r.x + r.width - kw - 10, r.y, kw, r.height }, Ed_Color(TEXT_COLOR_DISABLED));
-    }
-}
-
 // ---------- Shortcuts ----------
 
 static void shortcuts(void) {
     if (modal_open() || Editor_TextEditing()) return;
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    if (ctrl && IsKeyPressed(KEY_Q)) { do_action(ACT_QUIT); return; }
+    if (ctrl && IsKeyPressed(KEY_Q)) { Editor_Quit(); return; }
     if (!ed.has_project) return;
-    if (IsKeyPressed(KEY_F5)) do_action(ACT_PLAY);
-    if (ctrl && IsKeyPressed(KEY_S)) do_action(ACT_SAVE);
-    if (ctrl && (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))) do_action(ACT_TEXT_BIGGER);
-    if (ctrl && (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT))) do_action(ACT_TEXT_SMALLER);
-    if (ctrl && IsKeyPressed(KEY_Z)) do_action(shift ? ACT_REDO : ACT_UNDO);
-    if (ctrl && IsKeyPressed(KEY_Y)) do_action(ACT_REDO);
+    if (IsKeyPressed(KEY_F5)) Play_Toggle();
+    if (ctrl && IsKeyPressed(KEY_S)) Editor_Save();
+    if (ctrl && IsKeyPressed(KEY_Z)) { if (shift) Editor_Redo(); else Editor_Undo(); }
+    if (ctrl && IsKeyPressed(KEY_Y)) Editor_Redo();
     TerrainTool_HandleKeys();
-    bool over_scene = Viewport_Hovered() || ScenePanel_Hovered() || (use_nuklear && NkScene_Hovered());
+    bool over_scene = Viewport_Hovered() || NkScene_Hovered();
     if (over_scene && !Play_IsPlaying() && ed.tool == TOOL_SELECT) {
-        if (IsKeyPressed(KEY_DELETE) && !FilePanel_Hovered()) SceneEdit_DeleteSelected();
+        if (IsKeyPressed(KEY_DELETE)) SceneEdit_DeleteSelected();
         if (ctrl && IsKeyPressed(KEY_D)) SceneEdit_DuplicateSelected();
     }
 }
@@ -481,89 +337,24 @@ void Editor_NewProjectFolder(const char *location, const char *name, char *out, 
     for (char *f = out + (at < size ? at : size - 1); *f; f++) if (*f == '/' || *f == '\\' || *f == ':') *f = '_';
 }
 
-static char open_path[PROJECT_PATH_MAX], new_path[PROJECT_PATH_MAX], new_name[PROJECT_NAME_MAX] = "My Game";
-static bool open_editing, new_path_editing, new_name_editing;
-
-static void start_screen(void) {
-    bool was_locked = GuiIsLocked();
-    if (FolderPicker_IsOpen()) GuiLock();               // the picker is on top
-    float W = 760, H = 520;
-    Rectangle r = { (GetScreenWidth() - W) / 2, (GetScreenHeight() - H) / 2, W, H };
-    GuiPanel(r, NULL);
-    Column c = Col_Begin((Rectangle){ r.x + 24, r.y + 20, W - 48, H - 40 });
-    Ed_TextIn(EDITOR_NAME, Col_Row(&c, 34), Ed_Color(BORDER_COLOR_FOCUSED));
-
-    Col_Heading(&c, "Open a project folder");
-    Rectangle row = Col_Row(&c, ROW_H + 4);
-    bool go = Ed_TextBox((Rectangle){ row.x, row.y, row.width - 230, row.height }, open_path, sizeof open_path, &open_editing);
-    if (GuiButton((Rectangle){ row.x + row.width - 220, row.y, 94, row.height }, "Browse...")) FolderPicker_Open("Open a project folder", open_path, sizeof open_path);
-    if (GuiButton((Rectangle){ row.x + row.width - 120, row.y, 120, row.height }, "Open") || go) Editor_OpenProject(open_path);
-
-    Col_Heading(&c, "Recent");
-    int shown = 0;
-    for (int i = 0; i < MAX_RECENT; i++) {
-        const char *p = Editor_Recent(i);
-        if (!p[0]) continue;
-        char copy[CONFIG_VALUE_MAX];
-        snprintf(copy, sizeof copy, "%s", p);              // opening rewrites the list
-        if (GuiButton(Col_Row(&c, ROW_H), copy)) { Editor_OpenProject(copy); return; }
-        if (++shown == 5) break;
-    }
-    if (!shown) Ed_TextIn("No recent projects", Col_Row(&c, ROW_H), Ed_Color(TEXT_COLOR_DISABLED));
-
-    Col_Heading(&c, "New project");
-    row = Col_Row(&c, ROW_H + 4);
-    Ed_TextIn("Location", (Rectangle){ row.x, row.y, 90, row.height }, Ed_Color(TEXT_COLOR_NORMAL));
-    Ed_TextBox((Rectangle){ row.x + 90, row.y, row.width - 190, row.height }, new_path, sizeof new_path, &new_path_editing);
-    if (GuiButton((Rectangle){ row.x + row.width - 94, row.y, 94, row.height }, "Browse...")) FolderPicker_Open("Where the new project goes", new_path, sizeof new_path);
-    row = Col_Row(&c, ROW_H + 4);
-    Ed_TextIn("Name", (Rectangle){ row.x, row.y, 90, row.height }, Ed_Color(TEXT_COLOR_NORMAL));
-    Ed_TextBox((Rectangle){ row.x + 90, row.y, row.width - 220, row.height }, new_name, sizeof new_name, &new_name_editing);
-    char folder[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 2];
-    Editor_NewProjectFolder(new_path, new_name, folder, sizeof folder);
-    bool create = GuiButton((Rectangle){ row.x + row.width - 120, row.y, 120, row.height }, "Create") && folder[0];
-    char hint[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 64];
-    snprintf(hint, sizeof hint, folder[0] ? "Makes %s, with starter game code and a camera" : "Pick a location and a name", folder);
-    Ed_TextIn(hint, Col_Row(&c, ROW_H), Ed_Color(TEXT_COLOR_DISABLED));
-    if (!was_locked) GuiUnlock();
-    FolderPicker_Draw();
-    if (create) Editor_CreateProject(folder, new_name);
-}
-
 // ---------- App ----------
 
 static void on_init(World *w) {
     (void)w;
     Panels_Init();
-    Ed_ApplyTheme();
     settings_locate();
     Config_Load(&settings, settings_path);
-    Ed_SetTextSize(Config_GetInt(&settings, "ui.text_size", ED_TEXT_DEFAULT, ED_TEXT_MIN, ED_TEXT_MAX));
-
     Viewport_Init();
     TerrainTool_Init();
-    panel_view    = Dock_Add("viewport", "Viewport", DOCK_CENTER, Viewport_Panel, NULL);
-    panel_scene   = Dock_Add("scene", "Scene", DOCK_LEFT, ScenePanel_Panel, NULL);
-    panel_tools   = Dock_Add("terrain_tools", "Terrain Tools", DOCK_LEFT, TerrainTool_ToolsPanel, NULL);
-    panel_inspect = Dock_Add("inspector", "Inspector", DOCK_RIGHT, Inspector_Panel, NULL);
-    panel_terrain = Dock_Add("terrain", "Terrain", DOCK_RIGHT, TerrainTool_TerrainPanel, NULL);
-    panel_project = Dock_Add("project", "Project", DOCK_RIGHT, Panels_ProjectPanel, NULL);
-    panel_log     = Dock_Add("log", "Log", DOCK_BOTTOM, Panels_LogPanel, NULL);
-    panel_files   = Dock_Add("files", "Files", DOCK_LEFT, FilePanel_Panel, NULL);
-    panel_game    = Dock_Add("game", "Game", DOCK_RIGHT, Play_Panel, NULL);
-    Dock_LoadLayout(&settings);
-    menus_build();
-
-    snprintf(open_path, sizeof open_path, "%s", Config_Get(&settings, "recent0", ""));
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
     if (select_name && ed.world)
         for (Entity e = Scene_FirstRoot(ed.world); e; e = Scene_NextSibling(ed.world, e))
             if (strcmp(Scene_Name(ed.world, e), select_name) == 0) { Selection_Set(e); break; }
-    if (use_nuklear) NkShell_Init(&settings);
+    NkShell_Init(&settings);
     Log_Info("%s ready", EDITOR_NAME);
 }
 
-// The project's work each frame, for either interface: camera and picking, edits, play
+// The project's work each frame: camera and picking, edits, play
 static void project_frame(float dt) {
     Viewport_Frame(ed.terrain);
     SceneEdit_Frame();
@@ -582,46 +373,6 @@ static void project_frame(float dt) {
 
 static void on_update(World *w, float dt) {
     (void)w;
-    Ed_FrameStart();
-    History_Frame();
-    GuiUnlock();
-    menu_input();
-    shortcuts();
-    bool game_has_mouse = Play_IsPlaying() && IsCursorHidden();
-    if (open_menu >= 0 || modal_open() || game_has_mouse) GuiLock();
-    if (ed.has_project) {
-        Dock_Begin((Rectangle){ 0, MENU_H, (float)GetScreenWidth(), (float)(GetScreenHeight() - MENU_H - STATUS_H) });
-        project_frame(dt);
-    }
-    update_title();
-    static int frames;
-    if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
-}
-
-static void on_draw(World *w) {
-    (void)w;
-    if (ed.has_project) Viewport_Render(ed.terrain);
-    ClearBackground(Ed_Color(BACKGROUND_COLOR));
-    if (ed.has_project) {
-        Dock_End();
-        FilePanel_EndFrame();                 // drag and drop from the Files panel, on top
-        char status[200];
-        snprintf(status, sizeof status, "%s%s    %s%s", Play_IsPlaying() ? "PLAYING    " : "", ed.dirty ? "Unsaved changes" : "All changes saved",
-                 History_CanUndo() ? TextFormat("Ctrl+Z: undo %s", History_UndoLabel()) : "",
-                 History_CanRedo() ? TextFormat("    Ctrl+Y: redo %s", History_RedoLabel()) : "");
-        GuiStatusBar((Rectangle){ 0, (float)(GetScreenHeight() - STATUS_H), (float)GetScreenWidth(), STATUS_H }, status);
-    } else {
-        start_screen();
-    }
-    GuiUnlock();
-    draw_menu_bar();
-    draw_modal();
-}
-
-// --nuklear: the Nuklear shell instead of the raygui interface (raygui goes once every panel has moved)
-static void nk_update(World *w, float dt) {
-    (void)w;
-    Ed_FrameStart();
     History_Frame();
     shortcuts();
     if (ed.has_project) project_frame(dt);
@@ -630,10 +381,10 @@ static void nk_update(World *w, float dt) {
     if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
 }
 
-static void nk_draw(World *w) {
+static void on_draw(World *w) {
     (void)w;
     if (ed.has_project) { Viewport_Render(ed.terrain); NkViewport_Render(); }
-    ClearBackground(Ed_Color(BACKGROUND_COLOR));
+    ClearBackground((Color){ 34, 35, 38, 255 });
     switch (NkShell_Frame(modal_open())) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
     case NK_SAVE_NO:   ed.dirty = false; run_pending(); break;
@@ -652,7 +403,6 @@ static bool on_close_requested(World *w) {
 static void on_shutdown(World *w) {
     (void)w;
     NkShell_Shutdown(&settings);
-    Dock_SaveLayout(&settings);
     Config_Save(&settings, settings_path, "EndBullet Editor settings");
     Play_Shutdown();
     Editor_CloseProject();
@@ -665,7 +415,6 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
-        else if (strcmp(argv[i], "--nuklear") == 0) use_nuklear = true;
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else start_folder = argv[i];
     }
@@ -676,7 +425,7 @@ int main(int argc, char **argv) {
         .resizable = true, .min_width = 1024, .min_height = 640,
         .on_init = on_init, .on_update = on_update, .on_draw = on_draw,
         .on_shutdown = on_shutdown, .on_close_requested = on_close_requested,
+        .on_event = NkShell_Event,
     };
-    if (use_nuklear) { cfg.on_update = nk_update; cfg.on_draw = nk_draw; cfg.on_event = NkShell_Event; }
     return App_Run(&cfg);
 }

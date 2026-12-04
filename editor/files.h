@@ -1,7 +1,6 @@
 #ifndef FILES_H
 #define FILES_H
-// The Files panel's model, shared by its views (file_panel.c on raygui, nk_files.c on
-// Nuklear): the project folder as a list of rows, the selection, and the file operations.
+// The Files panel's model (its view is nk_files.c): the project folder as a list of rows, the selection, and the file operations.
 // An asset moves with its .meta, so its GUID and every reference to it survive. Meta files,
 // the import cache, build folders and names starting with '.' are not listed.
 #include <stdbool.h>

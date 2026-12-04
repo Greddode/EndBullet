@@ -1,6 +1,6 @@
 # EndBullet Editor: the engine's own editing application. It uses only the engine's public
-# headers, plus raygui (third_party/raygui.h, zlib licence) for its interface, which is moving
-# to Nuklear (third_party/nuklear.h, MIT or public domain; sokol_nuklear.h, zlib) drawn with sokol_gfx.
+# headers, plus Nuklear (third_party/nuklear.h, MIT or public domain) for its interface, drawn
+# with sokol_gfx through sokol_nuklear (third_party/sokol_nuklear.h, zlib).
 file(GLOB EDITOR_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.c)
 add_executable(ebeditor ${EDITOR_SOURCES})
 # New projects get starter code from editor/templates and build against this engine.

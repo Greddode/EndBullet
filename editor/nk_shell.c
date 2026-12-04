@@ -71,6 +71,7 @@ static void menu_bar(float width) {
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         if (nk_menu_item_label(ctx, "Save", NK_TEXT_LEFT) && ed.has_project) Editor_Save();
+        if (nk_menu_item_label(ctx, "Export game", NK_TEXT_LEFT) && ed.has_project) Editor_Export();
         if (nk_menu_item_label(ctx, "Close project", NK_TEXT_LEFT) && ed.has_project) Editor_Close();
         if (nk_menu_item_label(ctx, "Quit", NK_TEXT_LEFT)) Editor_Quit();
         nk_menu_end(ctx);
@@ -82,10 +83,12 @@ static void menu_bar(float width) {
         snprintf(redo, sizeof redo, "Redo %s", History_CanRedo() ? History_RedoLabel() : "");
         if (nk_menu_item_label(ctx, undo, NK_TEXT_LEFT)) Editor_Undo();
         if (nk_menu_item_label(ctx, redo, NK_TEXT_LEFT)) Editor_Redo();
+        if (nk_menu_item_label(ctx, Play_IsPlaying() ? "Stop" : "Play", NK_TEXT_LEFT) && ed.has_project) Play_Toggle();
         nk_menu_end(ctx);
     }
-    if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 200))) {
+    if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 320))) {
         nk_layout_row_dynamic(ctx, 24, 1);
+        if (nk_menu_item_label(ctx, "Frame terrain", NK_TEXT_LEFT) && ed.has_project) Editor_FrameTerrain();
         for (int p = 0; p < panel_count; p++) {
             bool open = NkDock_IsOpen(p);
             if (nk_checkbox_label(ctx, NkDock_Title(p), &open)) NkDock_SetOpen(p, open);
@@ -184,6 +187,8 @@ static NkSaveAnswer save_question(float w, float h) {
     nk_window_set_focus(ctx, "Unsaved changes");     // on top, and the only thing taking clicks
     return answer;
 }
+
+bool Editor_TextEditing(void) { return NkShell_TextEditing(); }
 
 bool NkShell_TextEditing(void) {
     if (!ctx) return false;

@@ -1,6 +1,4 @@
 #include "editor.h"
-#include "dock.h"
-#include "raygui.h"
 #include <rlgl.h>
 #include <raymath.h>
 #include <math.h>
@@ -20,7 +18,7 @@ static float yaw = -2.35f, pitch = -0.45f, speed = 30.0f;
 static RenderTexture2D rt;
 static Rectangle rect;              // where the view is on screen this frame
 static bool has_rect, hovered, flying, panning;
-static bool area_set, area_mouse_free;   // the Nuklear shell reports the view's area (Viewport_SetArea)
+static bool area_mouse_free;        // the Viewport panel reports the view's area (Viewport_SetArea)
 static Vector2 grab_pos;           // where the cursor was when flying began: put back after
 static bool gliding;               // easing toward glide_to after F
 static Vector3 glide_to;
@@ -71,7 +69,6 @@ Texture2D Viewport_Texture(void) { return rt.texture; }
 void Viewport_SetArea(Rectangle pixels, bool mouse_free) {
     rect = pixels;
     has_rect = pixels.width >= 8 && pixels.height >= 8;
-    area_set = true;
     area_mouse_free = mouse_free;
 }
 
@@ -109,50 +106,6 @@ bool Viewport_ScreenRect(Rectangle *out) {
 Ray Viewport_MouseRay(void) {
     Vector2 m = GetMousePosition();
     return GetScreenToWorldRayEx((Vector2){ m.x - rect.x, m.y - rect.y }, cam, (int)rect.width, (int)rect.height);
-}
-
-// The dock decides where the view is; the panel callback reports it for the next frame
-void Viewport_Panel(Rectangle content, void *user) {
-    (void)user;
-    Viewport_SetArea(content, true);
-    area_set = false;                            // raygui: hover is decided in Viewport_Frame
-    if (!has_rect || !rt.id) return;
-    DrawTextureRec(rt.texture, (Rectangle){ 0, 0, (float)rt.texture.width, -(float)rt.texture.height },
-                   (Vector2){ content.x, content.y }, WHITE);
-
-    // Play / Stop, top right
-    bool playing = Play_IsPlaying();
-    Rectangle pb = { content.x + content.width - 130, content.y + 8, 120, 30 };
-    if (GuiButton(pb, playing ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
-    if (playing) {
-        DrawRectangleLinesEx(content, 3, (Color){ 230, 80, 70, 255 });
-        return;                                  // the game draws its own information
-    }
-
-    // Tools, top left
-    Rectangle tb = { content.x + 8, content.y + 8, 96, 30 };
-    bool sel = ed.tool == TOOL_SELECT;
-    GuiToggle(tb, "Select", &sel);
-    if (sel) Viewport_SetTool(TOOL_SELECT);
-    tb.x += 100;
-    bool ter = ed.tool == TOOL_TERRAIN;
-    GuiToggle(tb, "Terrain", &ter);
-    if (ter) Viewport_SetTool(TOOL_TERRAIN);
-    if (ed.tool == TOOL_SELECT) {
-        static const char *names[] = { "Move (W)", "Rotate (E)", "Scale (R)" };
-        tb.x += 116;
-        tb.width = 110;
-        for (int i = 0; i < 3; i++, tb.x += 114) {
-            bool on = Gizmo_Mode() == (GizmoMode)i;
-            GuiToggle(tb, names[i], &on);
-            if (on && Gizmo_Mode() != (GizmoMode)i) Gizmo_SetMode((GizmoMode)i);
-        }
-    }
-
-    char info[160];
-    Viewport_Status(info, sizeof info);
-    Ed_Text(info, content.x + 10, content.y + content.height - 28, (Color){ 20, 24, 30, 220 });
-    if (Viewport_Hint()) Ed_Text(Viewport_Hint(), content.x + 10, content.y + content.height - 54, (Color){ 20, 24, 30, 200 });
 }
 
 static void select_tool(Terrain *t) {
@@ -198,7 +151,7 @@ void Viewport_Frame(Terrain *t) {
         return;
     }
     bool inside = has_rect && CheckCollisionPointRec(m, rect);
-    hovered = inside && (area_set ? area_mouse_free : !Dock_Busy() && !GuiIsLocked());
+    hovered = inside && area_mouse_free;
     float dt = GetFrameTime();
 
     // Look and fly
