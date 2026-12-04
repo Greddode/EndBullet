@@ -9,5 +9,11 @@
 #define NK_INCLUDE_VERTEX_BUFFER_OUTPUT
 #define NK_INCLUDE_FONT_BAKING
 #define NK_INCLUDE_DEFAULT_FONT          // sokol_nuklear bakes it (ProggyClean, MIT); the editor uses Inter
+// Nuklear's own number conversion can loop forever on large values (4294967295, an "all
+// layers" mask, froze the editor) and does not know nan or infinity: ours (nuklear_impl.c)
+char *EbNk_Dtoa(char *s, double n);
+#define NK_DTOA EbNk_Dtoa
+#include <stdlib.h>
+#define NK_STRTOD strtod
 #include "nuklear.h"
 #endif

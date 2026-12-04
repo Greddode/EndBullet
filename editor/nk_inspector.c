@@ -175,7 +175,7 @@ static bool field_editor(const FieldInfo *f, void *p, const char *label, int dep
         nk_layout_row_push(ctx, 1.0f - LABEL_W);
         Color *col = p;
         struct nk_color c = { col->r, col->g, col->b, 255 };
-        if (nk_combo_begin_color(ctx, c, nk_vec2(240, 280))) {
+        if (nk_combo_begin_color(ctx, c, NkDropSize(ctx, 240, 280))) {
             nk_layout_row_dynamic(ctx, 200, 1);
             struct nk_colorf cf = nk_color_cf(c);
             if (nk_color_pick(ctx, &cf, NK_RGB)) {
@@ -200,7 +200,7 @@ static bool field_editor(const FieldInfo *f, void *p, const char *label, int dep
         nk_layout_row_push(ctx, 1.0f - LABEL_W);
         int v = *(int *)p;
         if (v < 0 || v >= f->enum_count) v = 0;
-        if (f->enum_count > 0) v = nk_combo(ctx, (const char **)f->enum_names, f->enum_count, v, ROW, nk_vec2(220, 200));
+        if (f->enum_count > 0) v = nk_combo(ctx, (const char **)f->enum_names, f->enum_count, v, ROW, NkDropSize(ctx, 220, 200));
         if (v != *(int *)p) { *(int *)p = v; changed = true; }
         break;
     }
@@ -263,7 +263,11 @@ static bool prefab_buttons(Entity e) {
 
 static void add_component(Entity e) {
     nk_layout_row_dynamic(ctx, ROW + 4, 1);
-    if (!nk_combo_begin_label(ctx, "Add component", nk_vec2(nk_widget_width(ctx), 300))) return;
+    if (!nk_combo_begin_label(ctx, "Add component", NkDropSize(ctx, nk_widget_width(ctx), 300))) {
+        nk_layout_row_dynamic(ctx, 200, 1);           // room under it, so the panel scrolls far enough for the list
+        nk_spacer(ctx);
+        return;
+    }
     nk_layout_row_dynamic(ctx, ROW, 1);
     int shown = 0;
     for (int i = 0; i < World_ComponentTypeCount(ed.world); i++) {
@@ -275,6 +279,8 @@ static void add_component(Entity e) {
     }
     if (!shown) nk_label_colored(ctx, "Nothing more to add", NK_TEXT_LEFT, dim);
     nk_combo_end(ctx);
+    nk_layout_row_dynamic(ctx, 200, 1);
+    nk_spacer(ctx);
 }
 
 void NkInspector_Panel(struct nk_context *c, void *user) {

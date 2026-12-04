@@ -3,6 +3,11 @@
 // The editor's panels on Nuklear, each drawn by nk_dock.c into its own group (NkDockDraw).
 #include <stdbool.h>
 struct nk_context;
+struct nk_vec2;
+// The size for a dropdown opened from the next widget: w x h, made shorter to fit above the
+// bottom of its panel (a dropdown cannot leave its panel; its list scrolls instead)
+struct nk_vec2 NkDropSize(struct nk_context *ctx, float w, float h);
+struct nk_context;
 void NkFiles_Panel(struct nk_context *ctx, void *user);      // nk_files.c
 void NkScene_Panel(struct nk_context *ctx, void *user);      // nk_scene.c
 bool NkScene_Hovered(void);

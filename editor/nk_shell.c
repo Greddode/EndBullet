@@ -199,6 +199,13 @@ bool NkShell_TextEditing(void) {
 
 unsigned NkShell_FrameNumber(void) { return frame_number; }
 
+struct nk_vec2 NkDropSize(struct nk_context *c, float w, float h) {
+    struct nk_rect at = nk_widget_bounds(c), win = nk_window_get_bounds(c);
+    float room = win.y + win.h - (at.y + at.h) - 6;
+    if (room < 80) room = 80;
+    return nk_vec2(w, h < room ? h : room);
+}
+
 NkSaveAnswer NkShell_Frame(bool ask_save) {
     float dpi = sapp_dpi_scale();
     float w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;

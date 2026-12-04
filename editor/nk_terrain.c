@@ -129,7 +129,7 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     nk_layout_row_push(ctx, 0.28f);
     nk_label(ctx, "Cells", NK_TEXT_LEFT);
     nk_layout_row_push(ctx, 0.72f);
-    s->size_choice = nk_combo(ctx, cells, 5, s->size_choice, ROW, nk_vec2(160, 160));
+    s->size_choice = nk_combo(ctx, cells, 5, s->size_choice, ROW, NkDropSize(ctx, 160, 160));
     nk_layout_row_end(ctx);
     slider(ctx, "Spacing", &s->new_spacing, 0.25f, 4, "%.2f m");
     float size = TerrainTool_SizeCells(s->size_choice) * s->new_spacing;
