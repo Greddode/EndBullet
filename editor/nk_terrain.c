@@ -1,0 +1,144 @@
+// The Terrain Tools and Terrain panels on Nuklear (the tool itself is terrain_tool.c).
+#include "nk_panels.h"
+#include "editor.h"
+#include "nk_config.h"
+#include <stdio.h>
+#include <string.h>
+
+#define ROW 24
+
+static const struct nk_color dim = { 150, 150, 150, 255 };
+static double confirm_until;          // "click again" window for Create
+
+static void heading(struct nk_context *ctx, const char *text) {
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
+}
+
+static void hint(struct nk_context *ctx, const char *text) {
+    nk_layout_row_dynamic(ctx, ROW - 4, 1);
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, dim);
+}
+
+static bool slider(struct nk_context *ctx, const char *label, float *v, float lo, float hi, const char *fmt) {
+    float before = *v;
+    char text[32];
+    snprintf(text, sizeof text, fmt, *v);
+    nk_layout_row_begin(ctx, NK_DYNAMIC, ROW, 3);
+    nk_layout_row_push(ctx, 0.28f);
+    nk_label(ctx, label, NK_TEXT_LEFT);
+    nk_layout_row_push(ctx, 0.47f);
+    nk_slider_float(ctx, lo, v, hi, (hi - lo) / 200.0f);
+    nk_layout_row_push(ctx, 0.25f);
+    nk_label(ctx, text, NK_TEXT_RIGHT);
+    nk_layout_row_end(ctx);
+    return *v != before;
+}
+
+static void layer_picker(struct nk_context *ctx, Terrain *t, int *layer) {
+    static const char *names[TERRAIN_LAYERS] = { "Grass", "Dirt", "Rock", "Sand" };
+    nk_layout_row_dynamic(ctx, ROW - 6, TERRAIN_LAYERS);
+    for (int i = 0; i < TERRAIN_LAYERS; i++) {
+        Color c = Terrain_LayerTint(t, i);
+        if (nk_button_color(ctx, nk_rgb(c.r, c.g, c.b))) *layer = i;
+    }
+    nk_layout_row_dynamic(ctx, ROW, TERRAIN_LAYERS);
+    for (int i = 0; i < TERRAIN_LAYERS; i++) {
+        bool on = i == *layer;
+        if (nk_selectable_label(ctx, names[i], NK_TEXT_CENTERED, &on) && on) *layer = i;
+    }
+}
+
+void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
+    (void)user;
+    Terrain *t = ed.terrain;
+    if (!t) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "The scene has no terrain.", NK_TEXT_LEFT, dim); return; }
+    TerrainToolSettings *s = TerrainTool_Settings();
+    static const char *ops[] = { "Raise", "Lower", "Smooth", "Flatten", "Noise", "Paint" };
+    heading(ctx, "Brush");
+    for (int row = 0; row < 2; row++) {
+        nk_layout_row_dynamic(ctx, ROW, 3);
+        for (int i = row * 3; i < row * 3 + 3; i++) {
+            bool on = s->op == i;
+            if (nk_selectable_label(ctx, ops[i], NK_TEXT_CENTERED, &on) && on) { s->op = i; ed.tool = TOOL_TERRAIN; }
+        }
+    }
+    slider(ctx, "Radius", &s->radius, 1, 200, "%.1f m");
+    slider(ctx, "Strength", &s->strength, 0.1f, 30, "%.1f");
+    slider(ctx, "Falloff", &s->falloff, 0, 1, "%.2f");
+    if (s->op == TERRAIN_BRUSH_FLATTEN) {
+        slider(ctx, "Height", &s->flatten_h, -200, 800, "%.1f m");
+        hint(ctx, "Ctrl+click: pick height");
+    }
+    if (s->op == TERRAIN_BRUSH_PAINT) {
+        heading(ctx, "Paint layer");
+        layer_picker(ctx, t, &s->layer);
+    }
+    heading(ctx, "View");
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_checkbox_label(ctx, "Wireframe", &s->wire);
+    heading(ctx, "Keys");
+    hint(ctx, "Left mouse: brush");
+    hint(ctx, "Shift: swap raise/lower");
+    hint(ctx, "1-6: tool  [ ]: size");
+    hint(ctx, "Ctrl+Z/Y: undo/redo");
+}
+
+void NkTerrain_Panel(struct nk_context *ctx, void *user) {
+    (void)user;
+    Terrain *t = ed.terrain;
+    if (!t) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "The scene has no terrain.", NK_TEXT_LEFT, dim); return; }
+    TerrainToolSettings *s = TerrainTool_Settings();
+    char text[160];
+
+    heading(ctx, "This terrain");
+    nk_layout_row_dynamic(ctx, ROW - 4, 1);
+    snprintf(text, sizeof text, "%d x %d cells, %.2g m apart", Terrain_Cells(t), Terrain_Cells(t), Terrain_Spacing(t));
+    nk_label(ctx, text, NK_TEXT_LEFT);
+    snprintf(text, sizeof text, "%.0f x %.0f m", Terrain_Size(t), Terrain_Size(t));
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, dim);
+
+    heading(ctx, "Layer look");
+    layer_picker(ctx, t, &s->layer);
+    Color tint = Terrain_LayerTint(t, s->layer);
+    struct nk_colorf cf = nk_color_cf(nk_rgb(tint.r, tint.g, tint.b));
+    nk_layout_row_dynamic(ctx, 120, 1);
+    if (nk_color_pick(ctx, &cf, NK_RGB)) {
+        struct nk_color n = nk_rgb_cf(cf);
+        Terrain_SetLayerTint(t, s->layer, (Color){ n.r, n.g, n.b, tint.a });
+        ed.dirty = true;
+    }
+    float tiling = 1.0f / Terrain_LayerTiling(t, s->layer);
+    if (slider(ctx, "Repeat", &tiling, 0.5f, 32, "%.1f m")) {
+        Terrain_SetLayer(t, s->layer, (Texture2D){ 0 }, Terrain_LayerTint(t, s->layer), 1.0f / tiling);
+        ed.dirty = true;
+    }
+
+    heading(ctx, "Import heightmap");
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, s->import_path, sizeof s->import_path, nk_filter_default);
+    slider(ctx, "Lowest", &s->import_min, -200, 200, "%.0f m");
+    slider(ctx, "Highest", &s->import_max, 0, 1000, "%.0f m");
+    nk_layout_row_dynamic(ctx, ROW + 4, 1);
+    if (nk_button_label(ctx, "Import (can be undone)")) TerrainTool_ImportHeights();
+    hint(ctx, "Gray PNG, from project folder");
+
+    heading(ctx, "New terrain");
+    static const char *cells[] = { "128", "256", "512", "1024", "2048" };
+    nk_layout_row_begin(ctx, NK_DYNAMIC, ROW, 2);
+    nk_layout_row_push(ctx, 0.28f);
+    nk_label(ctx, "Cells", NK_TEXT_LEFT);
+    nk_layout_row_push(ctx, 0.72f);
+    s->size_choice = nk_combo(ctx, cells, 5, s->size_choice, ROW, nk_vec2(160, 160));
+    nk_layout_row_end(ctx);
+    slider(ctx, "Spacing", &s->new_spacing, 0.25f, 4, "%.2f m");
+    float size = TerrainTool_SizeCells(s->size_choice) * s->new_spacing;
+    snprintf(text, sizeof text, "%.0f x %.0f m", size, size);
+    hint(ctx, text);
+    bool armed = GetTime() < confirm_until;
+    nk_layout_row_dynamic(ctx, ROW + 4, 1);
+    if (nk_button_label(ctx, armed ? "Click again: replaces this terrain" : "Create new terrain")) {
+        if (armed) { TerrainTool_CreateNew(); confirm_until = 0; }
+        else confirm_until = GetTime() + 3.0;
+    }
+}

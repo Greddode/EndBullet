@@ -7,4 +7,7 @@ void NkFiles_Panel(struct nk_context *ctx, void *user);      // nk_files.c
 void NkScene_Panel(struct nk_context *ctx, void *user);      // nk_scene.c
 bool NkScene_Hovered(void);
 void NkInspector_Panel(struct nk_context *ctx, void *user);  // nk_inspector.c
+void NkTerrainTools_Panel(struct nk_context *ctx, void *user); // nk_terrain.c
+void NkTerrain_Panel(struct nk_context *ctx, void *user);    // nk_terrain.c
+void NkGame_Panel(struct nk_context *ctx, void *user);       // nk_game.c
 #endif

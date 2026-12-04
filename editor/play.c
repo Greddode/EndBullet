@@ -262,6 +262,14 @@ void Play_Draw(int view_w, int view_h) {
     mod.api->draw(state, &host);
 }
 
+const char *Play_Status(void) { return status; }
+bool *Play_AutoRebuild(void) { return &auto_rebuild; }
+bool Play_Building(void) { return Build_Poll() == BUILD_RUNNING; }
+void Play_Build(void) { start_build(); }
+const char *Play_Setting(int which) {
+    return which == 0 ? setting("game_module", DEFAULT_MODULE) : which == 1 ? setting("game_build", DEFAULT_BUILD) : setting("game_source", DEFAULT_SOURCE);
+}
+
 void Play_Panel(Rectangle area, void *user) {
     (void)user;
     if (!ed.has_project) return;

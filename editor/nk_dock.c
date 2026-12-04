@@ -127,8 +127,9 @@ bool NkDock_SetLayout(const char *line) {
     }
     root = r;
     dragging = -1;
+    int leaf = first_leaf(root);
     for (int i = 0; i < panel_count; i++)                 // panels the line leaves out
-        if (panels[i].leaf < 0) add_tab(first_leaf(root), i);
+        if (panels[i].leaf < 0) { int active = nodes[leaf].active; add_tab(leaf, i); nodes[leaf].active = active; }
     return true;
 }
 
@@ -327,10 +328,18 @@ static void leaf_window(struct nk_context *ctx, int n) {
     nk_window_set_bounds(ctx, name, nd->r);          // before nk_begin, so a resize shows this frame
     if (nk_begin(ctx, name, nd->r, NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR) && nd->count > 0) {
         const struct nk_user_font *font = ctx->style.font;
+        float want[MAX_TABS], total = 0;
+        for (int i = 0; i < nd->count; i++) {
+            const char *title = panels[nd->tabs[i]].title;
+            want[i] = font->width(font->userdata, font->height, title, (int)strlen(title)) + 24;
+            total += want[i] + ctx->style.window.spacing.x;
+        }
+        float room = nk_window_get_content_region(ctx).w;
+        float squeeze = total > room ? room / total : 1.0f;     // too many tabs: all get narrower
         nk_layout_row_begin(ctx, NK_STATIC, TAB_H, nd->count);
         for (int i = 0; i < nd->count; i++) {
             const char *title = panels[nd->tabs[i]].title;
-            nk_layout_row_push(ctx, font->width(font->userdata, font->height, title, (int)strlen(title)) + 24);
+            nk_layout_row_push(ctx, want[i] * squeeze);
             if (tab_pressed < 0 && nk_input_has_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, nk_widget_bounds(ctx), nk_true)
                 && ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked)
                 tab_pressed = nd->tabs[i];

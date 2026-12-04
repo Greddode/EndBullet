@@ -16,7 +16,7 @@
 #define MENU_H   30
 #define FONT_PX  15
 #define LAYOUT_KEY     "nk.layout"
-#define DEFAULT_LAYOUT "v0.76(h0.18(scene|files,h0.68(viewport,inspector|project)),log)"
+#define DEFAULT_LAYOUT "v0.76(h0.18(scene|terrain_tools|files,h0.68(viewport,inspector|terrain|project|game)),log)"
 
 static struct nk_context *ctx;
 static struct nk_font_atlas atlas;
@@ -164,7 +164,10 @@ static void add_panels(const Config *settings) {
     NkDock_Add("files", "Files", NkFiles_Panel, NULL);
     NkDock_Add("viewport", "Viewport", viewport_panel, NULL);
     NkDock_Add("inspector", "Inspector", NkInspector_Panel, NULL);
+    NkDock_Add("terrain_tools", "Terrain Tools", NkTerrainTools_Panel, NULL);
+    NkDock_Add("terrain", "Terrain", NkTerrain_Panel, NULL);
     NkDock_Add("project", "Project", project_panel, NULL);
+    NkDock_Add("game", "Game", NkGame_Panel, NULL);
     panel_count = NkDock_Add("log", "Log", log_panel, NULL) + 1;
     if (!NkDock_SetLayout(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT))) NkDock_SetLayout(DEFAULT_LAYOUT);
 }

@@ -89,6 +89,20 @@ void TerrainTool_Draw3D(Terrain *t);              // brush ring, inside BeginMod
 void TerrainTool_ToolsPanel(Rectangle content, void *user);
 void TerrainTool_TerrainPanel(Rectangle content, void *user);
 bool TerrainTool_HandleKeys(void);
+typedef struct {                                 // the tool's settings, shown by the panels
+    int   op;                                    // TerrainBrushOp
+    float radius, strength, falloff, flatten_h;
+    int   layer;                                 // painted, and shown in Layer look
+    bool  wire;
+    int   size_choice;                           // New terrain: TerrainTool_SizeCells(size_choice)
+    float new_spacing;
+    char  import_path[256];
+    float import_min, import_max;
+} TerrainToolSettings;
+TerrainToolSettings *TerrainTool_Settings(void);
+int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
+void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)
+void TerrainTool_ImportHeights(void);            // from import_path; one undo step
 void TerrainTool_ResetStroke(void);
 
 // ---------- panels.c ----------
@@ -107,6 +121,11 @@ void Play_Toggle(void);
 void Play_Frame(float dt, int view_w, int view_h);   // builds, file watching, the game's update
 void Play_Draw(int view_w, int view_h);              // the game's frame (into the viewport)
 void Play_Panel(Rectangle content, void *user);
+const char *Play_Status(void);                    // a line for the Game panel
+bool *Play_AutoRebuild(void);                     // rebuild when code is saved
+bool  Play_Building(void);
+void  Play_Build(void);
+const char *Play_Setting(int which);              // 0 library, 1 build command, 2 code folder
 void Play_ApplyGameTypes(World *w);                  // the game's component types into w
 
 // ---------- history.c ----------
