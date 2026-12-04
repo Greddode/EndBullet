@@ -243,7 +243,7 @@ static void apply(Step *s, bool undo) {
             if (text) SaveFileText(path, (char *)text);
             else remove(path);
             AssetDB_Poll(ed.assets);
-            FilePanel_Refresh();
+            Files_Refresh();
         }
         break;
     }

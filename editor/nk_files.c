@@ -1,0 +1,104 @@
+// The Files panel on Nuklear (the model is files.c).
+//   click: select   double-click: open a folder, place a model, open a file with its program
+//   the arrow left of a folder opens it   F2 / Rename, Del / Delete, New folder
+// Dragging files into the view comes with the viewport's move to Nuklear.
+#include "nk_panels.h"
+#include "editor.h"
+#include "nk_config.h"
+#include <stdio.h>
+#include <string.h>
+
+#define ROW    22
+#define INDENT 14
+
+static bool   renaming, rename_focus;
+static char   rename_buf[256];
+static double delete_armed;           // time "Delete" was pressed once
+static double last_click;
+static char   last_click_rel[1024];
+
+static void start_rename(void) {
+    if (!Files_Selected()[0]) return;
+    snprintf(rename_buf, sizeof rename_buf, "%s", GetFileName(Files_Selected()));
+    renaming = rename_focus = true;
+}
+
+static void ask_delete(void) {
+    if (!Files_Selected()[0]) return;
+    if (delete_armed > 0 && GetTime() - delete_armed < 3.0) { Files_Delete(); delete_armed = 0; }
+    else delete_armed = GetTime();
+}
+
+// The mouse went down on r this frame, where r is not scrolled out of sight
+static bool pressed_in(struct nk_context *ctx, struct nk_rect r) {
+    const struct nk_mouse_button *b = &ctx->input.mouse.buttons[NK_BUTTON_LEFT];
+    struct nk_rect clip = ctx->current->layout->clip;
+    struct nk_vec2 p = b->clicked_pos;
+    return b->clicked && b->down && NK_INBOX(p.x, p.y, r.x, r.y, r.w, r.h) && NK_INBOX(p.x, p.y, clip.x, clip.y, clip.w, clip.h);
+}
+
+static void row(struct nk_context *ctx, const FileItem *it) {
+    bool sel = strcmp(it->rel, Files_Selected()) == 0;
+    Color c;
+    const char *tag = Files_Tag(it->rel, it->folder, &c);
+    nk_layout_row_template_begin(ctx, ROW);
+    nk_layout_row_template_push_static(ctx, 1 + it->depth * INDENT);
+    nk_layout_row_template_push_static(ctx, 12);
+    if (tag[0]) nk_layout_row_template_push_static(ctx, 36);
+    nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_end(ctx);
+    nk_spacer(ctx);
+
+    struct nk_rect arrow = nk_widget_bounds(ctx);
+    nk_label_colored(ctx, it->folder ? (Files_IsOpen(it->rel) ? "v" : ">") : "", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+    if (it->folder && pressed_in(ctx, arrow)) { Files_SetOpen(it->rel, !Files_IsOpen(it->rel)); return; }
+
+    if (tag[0]) nk_label_colored(ctx, tag, NK_TEXT_LEFT, nk_rgb(c.r, c.g, c.b));
+
+    if (sel && renaming) {
+        if (rename_focus) { nk_edit_focus(ctx, NK_EDIT_FIELD); rename_focus = false; }
+        nk_flags ev = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, rename_buf, sizeof rename_buf, nk_filter_default);
+        if (ev & NK_EDIT_COMMITED) { renaming = false; Files_Rename(rename_buf); }
+        else if ((ev & NK_EDIT_DEACTIVATED) || IsKeyPressed(KEY_ESCAPE)) renaming = false;
+        return;
+    }
+    struct nk_rect name = nk_widget_bounds(ctx);
+    bool on = sel;
+    if (!it->folder && Files_HasError(it->rel)) nk_label_colored(ctx, GetFileName(it->rel), NK_TEXT_LEFT, nk_rgb(240, 110, 100));
+    else nk_selectable_label(ctx, GetFileName(it->rel), NK_TEXT_LEFT, &on);
+    if (!pressed_in(ctx, name)) return;
+    bool twice = GetTime() - last_click < 0.35 && strcmp(last_click_rel, it->rel) == 0;
+    Files_Select(it->rel);
+    snprintf(last_click_rel, sizeof last_click_rel, "%s", it->rel);
+    last_click = GetTime();
+    renaming = false;
+    if (twice) Files_Activate(it->rel);
+}
+
+void NkFiles_Panel(struct nk_context *ctx, void *user) {
+    (void)user;
+    if (!ed.has_project) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); return; }
+    Files_Update();
+
+    bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0;
+    nk_layout_row_dynamic(ctx, ROW + 4, 3);
+    if (nk_button_label(ctx, "New folder") && Files_NewFolder()) start_rename();
+    if (nk_button_label(ctx, "Rename")) start_rename();
+    if (nk_button_label(ctx, armed ? "Really delete?" : "Delete")) ask_delete();
+
+    char info[1100];
+    bool error;
+    Files_Info(info, sizeof info, &error);
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_label_colored(ctx, info, NK_TEXT_LEFT, error ? nk_rgb(240, 110, 100) : nk_rgb(150, 150, 150));
+
+    bool hovered = nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx));
+    if (hovered && !renaming && Files_Selected()[0]) {
+        if (IsKeyPressed(KEY_F2)) start_rename();
+        if (IsKeyPressed(KEY_DELETE)) ask_delete();
+    }
+
+    int n = Files_Count();
+    for (int i = 0; i < n; i++) row(ctx, Files_At(i));
+    if (!n) nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+}

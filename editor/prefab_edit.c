@@ -53,7 +53,7 @@ bool PrefabEdit_Save(Entity e) {
     History_File(rel, NULL, text);                // undo removes the file again
     History_EndWorld("Save as prefab");
     cJSON_free(text);
-    FilePanel_Refresh();
+    Files_Refresh();
     Log_Info("Saved prefab %s", rel);
     return true;
 }

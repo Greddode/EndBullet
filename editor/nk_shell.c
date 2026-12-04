@@ -1,5 +1,6 @@
 #include "nk_shell.h"
 #include "nk_dock.h"
+#include "nk_panels.h"
 #include "engine/config.h"
 #include "editor.h"
 #include "engine/app.h"
@@ -15,7 +16,7 @@
 #define MENU_H   30
 #define FONT_PX  15
 #define LAYOUT_KEY     "nk.layout"
-#define DEFAULT_LAYOUT "v0.76(h0.20(scene,h0.76(viewport,project)),log)"
+#define DEFAULT_LAYOUT "v0.76(h0.20(scene|files,h0.76(viewport,project)),log)"
 
 static struct nk_context *ctx;
 static struct nk_font_atlas atlas;
@@ -175,6 +176,7 @@ static void about(float width) {
 
 static void add_panels(const Config *settings) {
     NkDock_Add("scene", "Scene", scene_panel, NULL);
+    NkDock_Add("files", "Files", NkFiles_Panel, NULL);
     NkDock_Add("viewport", "Viewport", viewport_panel, NULL);
     NkDock_Add("project", "Project", project_panel, NULL);
     panel_count = NkDock_Add("log", "Log", log_panel, NULL) + 1;

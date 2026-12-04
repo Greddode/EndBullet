@@ -561,7 +561,7 @@ static void on_update(World *w, float dt) {
         static float reload_timer;
         if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload
             reload_timer = 0;
-            if (AssetDB_Poll(ed.assets) > 0) FilePanel_Refresh();
+            if (AssetDB_Poll(ed.assets) > 0) Files_Refresh();
             ModelCache_ReloadChanged(ed.models);
         }
         int vw, vh;

@@ -1,0 +1,272 @@
+// The Files panel's model (files.h).
+#include "files.h"
+#include "editor.h"
+#include "engine/log.h"
+#include "engine/savefile.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+#endif
+
+#define MAX_ITEMS 4096
+#define PATH_MAX_ 1024
+
+static FileItem items[MAX_ITEMS];
+static int    count;
+static char   open_dirs[256][PATH_MAX_ / 2];       // folders shown open
+static int    open_count;
+static char   selected[PATH_MAX_];
+static double next_scan;
+
+// ---------- Kinds ----------
+
+typedef struct { const char *tag; Color color; } Kind;
+
+static Kind kind_of(const char *rel, bool folder) {
+    if (folder) return (Kind){ "", (Color){ 0 } };
+    const char *ext = GetFileExtension(rel);
+    if (!ext) ext = "";
+    if (IsFileExtension(rel, ".glb;.gltf;.obj;.fbx;.iqm;.vox;.m3d")) return (Kind){ "MDL", (Color){ 110, 170, 250, 255 } };
+    if (IsFileExtension(rel, ".png;.jpg;.jpeg;.tga;.bmp;.gif;.psd;.hdr")) return (Kind){ "TEX", (Color){ 120, 210, 140, 255 } };
+    if (IsFileExtension(rel, ".wav;.ogg;.mp3;.flac;.qoa")) return (Kind){ "SND", (Color){ 230, 180, 90, 255 } };
+    if (IsFileExtension(rel, ".lua")) return (Kind){ "LUA", (Color){ 190, 140, 240, 255 } };
+    if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };
+    if (IsFileExtension(rel, ".scene")) return (Kind){ "SCN", (Color){ 240, 130, 130, 255 } };
+    if (IsFileExtension(rel, ".prefab")) return (Kind){ "PFB", (Color){ 100, 200, 220, 255 } };
+    if (IsFileExtension(rel, ".terrain")) return (Kind){ "TER", (Color){ 140, 190, 100, 255 } };
+    (void)ext;
+    return (Kind){ "", (Color){ 0 } };
+}
+
+static bool is_model(const char *rel) { return IsFileExtension(rel, ".glb;.gltf;.obj;.fbx;.iqm;.vox;.m3d"); }
+static bool placeable(const char *rel) { return is_model(rel) || IsFileExtension(rel, ".prefab"); }
+
+// ---------- Scanning ----------
+
+static bool hidden(const char *rel, const char *name, bool folder, int depth) {
+    if (name[0] == '.' || IsFileExtension(name, ".meta") || IsFileExtension(name, ".tmp")) return true;
+    if (folder && depth == 0 && (strcmp(name, "build") == 0 || strncmp(name, "build-", 6) == 0 ||
+                                 strcmp(name, "dist") == 0 || strcmp(name, "extern") == 0)) return true;
+    (void)rel;
+    return false;
+}
+
+static bool is_open(const char *rel) {
+    for (int i = 0; i < open_count; i++) if (strcmp(open_dirs[i], rel) == 0) return true;
+    return false;
+}
+
+static void set_open(const char *rel, bool open) {
+    for (int i = 0; i < open_count; i++)
+        if (strcmp(open_dirs[i], rel) == 0) {
+            if (!open) memmove(open_dirs[i], open_dirs[--open_count], sizeof open_dirs[i]);
+            return;
+        }
+    if (open && open_count < 256) snprintf(open_dirs[open_count++], sizeof open_dirs[0], "%s", rel);
+}
+
+static int cmp_names(const void *a, const void *b) {
+    const char *x = *(const char *const *)a, *y = *(const char *const *)b;
+    bool dx = DirectoryExists(x), dy = DirectoryExists(y);
+    if (dx != dy) return dx ? -1 : 1;                  // folders first
+    return strcmp(GetFileName(x), GetFileName(y));
+}
+
+static void scan_dir(const char *rel, int depth) {
+    char full[PATH_MAX_];
+    snprintf(full, sizeof full, "%s", rel[0] ? Project_Path(&ed.project, rel) : ed.project.root);
+    FilePathList list = LoadDirectoryFiles(full);
+    qsort(list.paths, list.count, sizeof *list.paths, cmp_names);
+    for (unsigned i = 0; i < list.count && count < MAX_ITEMS; i++) {
+        const char *name = GetFileName(list.paths[i]);
+        bool folder = DirectoryExists(list.paths[i]);
+        char child[PATH_MAX_];
+        snprintf(child, sizeof child, "%s%s%s", rel, rel[0] ? "/" : "", name);
+        if (hidden(child, name, folder, depth)) continue;
+        FileItem *it = &items[count];
+        if (!(it->rel = malloc(strlen(child) + 1))) break;
+        strcpy(it->rel, child);
+        it->depth = depth;
+        it->folder = folder;
+        count++;
+        if (folder && is_open(child)) scan_dir(child, depth + 1);
+    }
+    UnloadDirectoryFiles(list);
+}
+
+static void rescan(void) {
+    static char root[PROJECT_PATH_MAX];
+    if (strcmp(root, ed.has_project ? ed.project.root : "") != 0) {   // another project
+        snprintf(root, sizeof root, "%s", ed.has_project ? ed.project.root : "");
+        selected[0] = '\0';
+        open_count = 0;
+        set_open("assets", true);
+    }
+    for (int i = 0; i < count; i++) free(items[i].rel);
+    count = 0;
+    if (ed.has_project) scan_dir("", 0);
+    next_scan = GetTime() + 1.5;
+}
+
+void Files_Refresh(void) { next_scan = 0; }
+
+// ---------- File operations ----------
+
+static const char *full_of(const char *rel) {
+    static char buf[PATH_MAX_ * 2];
+    snprintf(buf, sizeof buf, "%s", Project_Path(&ed.project, rel));
+    return buf;
+}
+
+static void open_external(const char *rel) {
+    char path[PATH_MAX_ * 2];
+    snprintf(path, sizeof path, "%s", full_of(rel));
+#ifdef _WIN32
+    for (char *c = path; *c; c++) if (*c == '/') *c = '\\';
+    _spawnlp(_P_NOWAIT, "explorer", "explorer", path, NULL);
+#else
+#ifdef __APPLE__
+    char *argv[] = { "open", path, NULL };
+#else
+    char *argv[] = { "xdg-open", path, NULL };
+#endif
+    pid_t pid;
+    if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) != 0) Log_Error("Files: cannot open %s", path);
+    else Log_Info("Files: opened %s", rel);
+#endif
+}
+
+static bool remove_tree(const char *full) {
+#ifndef _WIN32
+    struct stat st;
+    if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) return unlink(full) == 0;   // never follow a link
+#endif
+    if (!DirectoryExists(full)) return remove(full) == 0;
+    FilePathList list = LoadDirectoryFiles(full);
+    bool ok = true;
+    for (unsigned i = 0; i < list.count; i++) ok = remove_tree(list.paths[i]) && ok;
+    UnloadDirectoryFiles(list);
+#ifdef _WIN32
+    return ok && _rmdir(full) == 0;
+#else
+    return ok && rmdir(full) == 0;
+#endif
+}
+
+static void parent_of(const char *rel, char *out, size_t cap) {
+    const char *slash = strrchr(rel, '/');
+    snprintf(out, cap, "%.*s", slash ? (int)(slash - rel) : 0, rel);
+}
+
+void Files_Rename(const char *name) {
+    if (!selected[0] || !name[0] || strcmp(name, GetFileName(selected)) == 0) return;
+    if (strpbrk(name, "/\\:") || name[0] == '.') { Log_Error("Files: \"%s\" is not a file name", name); return; }
+    char parent[PATH_MAX_], to[PATH_MAX_];
+    parent_of(selected, parent, sizeof parent);
+    if (snprintf(to, sizeof to, "%s%s%s", parent, parent[0] ? "/" : "", name) >= (int)sizeof to) { Log_Error("Files: name too long"); return; }
+    char src[PATH_MAX_ * 2], dst[PATH_MAX_ * 2];
+    snprintf(src, sizeof src, "%s", full_of(selected));
+    snprintf(dst, sizeof dst, "%s", full_of(to));
+    if (FileExists(dst) || DirectoryExists(dst)) { Log_Error("Files: %s already exists", to); return; }
+    bool ok;
+    if (AssetDB_FindPath(ed.assets, selected)) ok = AssetDB_Move(ed.assets, selected, to);   // with its meta
+    else {
+        ok = rename(src, dst) == 0;                    // a folder takes its metas along
+        char ms[PATH_MAX_ * 2 + 8], md[PATH_MAX_ * 2 + 8];
+        snprintf(ms, sizeof ms, "%s.meta", src);
+        snprintf(md, sizeof md, "%s.meta", dst);
+        if (ok && FileExists(ms)) rename(ms, md);
+    }
+    if (!ok) { Log_Error("Files: could not rename %s", selected); return; }
+    Log_Info("Files: %s -> %s", selected, to);
+    if (is_open(selected)) { set_open(selected, false); set_open(to, true); }
+    snprintf(selected, sizeof selected, "%s", to);
+    AssetDB_Poll(ed.assets);
+    rescan();
+}
+
+void Files_Delete(void) {
+    if (!selected[0]) return;
+    char full[PATH_MAX_ * 2], meta[PATH_MAX_ * 2 + 8];
+    snprintf(full, sizeof full, "%s", full_of(selected));
+    snprintf(meta, sizeof meta, "%s.meta", full);
+    if (!remove_tree(full)) { Log_Error("Files: could not delete all of %s", selected); }
+    else Log_Info("Files: deleted %s", selected);
+    if (FileExists(meta)) remove(meta);
+    selected[0] = '\0';
+    AssetDB_Poll(ed.assets);
+    rescan();
+}
+
+bool Files_NewFolder(void) {
+    char base[PATH_MAX_];
+    if (!selected[0]) base[0] = '\0';
+    else if (DirectoryExists(full_of(selected))) snprintf(base, sizeof base, "%s", selected);
+    else parent_of(selected, base, sizeof base);
+    char rel[PATH_MAX_];
+    for (int n = 1; n < 100; n++) {
+        if (snprintf(rel, sizeof rel, "%s%sNew Folder%s", base, base[0] ? "/" : "", n > 1 ? TextFormat(" %d", n) : "") >= (int)sizeof rel) return false;
+        if (!DirectoryExists(full_of(rel)) && !FileExists(full_of(rel))) break;
+    }
+    if (!SaveFile_MakeFolder(full_of(rel))) { Log_Error("Files: could not make %s", rel); return false; }
+    if (base[0]) set_open(base, true);
+    snprintf(selected, sizeof selected, "%s", rel);
+    rescan();
+    return true;
+}
+
+void Files_Place(const char *rel, Vector3 at) {
+    if (!ed.world) return;
+    if (IsFileExtension(rel, ".prefab")) PrefabEdit_Place(rel, at);
+    else SceneEdit_Create(GetFileNameWithoutExt(rel), ENTITY_NULL, at, rel);   // stored as its GUID
+}
+
+void Files_Info(char *text, size_t size, bool *error) {
+    *error = false;
+    if (!selected[0]) { snprintf(text, size, "Drag models into the view or onto a Model field"); return; }
+    const AssetInfo *a = AssetDB_FindPath(ed.assets, selected);
+    if (!a) snprintf(text, size, "%s", selected);
+    else if (a->error[0]) snprintf(text, size, a->imported ? "Needs files that are not there: %s" : "Import failed: %s", a->error + (a->imported && strncmp(a->error, "missing ", 8) == 0 ? 8 : 0));
+    else if (a->type == ASSET_TEXTURE) snprintf(text, size, "Texture %d x %d, %d channels%s", a->width, a->height, a->channels, a->has_alpha ? ", alpha" : "");
+    else if (a->type == ASSET_MODEL) snprintf(text, size, "%d mesh%s, %lld verts, %lld tris, %d mat%s%s",
+                                              a->meshes, a->meshes == 1 ? "" : "es", a->vertices, a->triangles, a->materials, a->materials == 1 ? "" : "s", a->animations ? ", animated" : "");
+    else if (a->type == ASSET_AUDIO) snprintf(text, size, "Sound: %.2f s, %d Hz, %d channel%s", a->seconds, a->sample_rate, a->channels, a->channels == 1 ? "" : "s");
+    else snprintf(text, size, "%s", a->path);
+    *error = a && a->error[0];
+}
+
+// ---------- The list ----------
+
+void Files_Update(void) { if (GetTime() >= next_scan) rescan(); }
+int Files_Count(void) { return count; }
+const FileItem *Files_At(int i) { return i >= 0 && i < count ? &items[i] : NULL; }
+const char *Files_Selected(void) { return selected; }
+void Files_Select(const char *rel) { snprintf(selected, sizeof selected, "%s", rel ? rel : ""); }
+bool Files_IsOpen(const char *rel) { return is_open(rel); }
+void Files_SetOpen(const char *rel, bool open) { set_open(rel, open); next_scan = 0; }
+bool Files_Placeable(const char *rel) { return placeable(rel); }
+
+const char *Files_Tag(const char *rel, bool folder, Color *color) {
+    Kind k = kind_of(rel, folder);
+    if (color) *color = k.color;
+    return k.tag;
+}
+
+bool Files_HasError(const char *rel) {
+    const AssetInfo *a = AssetDB_FindPath(ed.assets, rel);
+    return a && a->error[0];
+}
+
+void Files_Activate(const char *rel) {
+    if (DirectoryExists(full_of(rel))) Files_SetOpen(rel, !is_open(rel));
+    else if (placeable(rel)) Files_Place(rel, Viewport_PlacePoint());
+    else open_external(rel);
+}

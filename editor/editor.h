@@ -7,6 +7,7 @@
 #include "engine/scene.h"
 #include "engine/scene_render.h"
 #include "engine/assets.h"
+#include "files.h"
 
 // EndBullet Editor: shared state and the pieces each file provides.
 //
@@ -73,7 +74,6 @@ bool Viewport_ScreenRect(Rectangle *out);         // where the view is on screen
 // ---------- file_panel.c ----------
 void FilePanel_Panel(Rectangle content, void *user);
 void FilePanel_EndFrame(void);                    // after Dock_End: drag and drop
-void FilePanel_Refresh(void);                     // files changed: list them again
 bool FilePanel_Hovered(void);
 bool FilePanel_Dragging(void);
 // A file dropped on 'target' this frame (taken: one taker), else NULL. Relative path.
