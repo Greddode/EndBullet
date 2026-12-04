@@ -5,6 +5,7 @@
 #include <raymath.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 TEST(collision_2d) {
     CHECK(CheckCollisionRecs((Rectangle){ 0, 0, 10, 10 }, (Rectangle){ 5, 5, 10, 10 }));
@@ -43,7 +44,7 @@ TEST(text) {
     CHECK_EQ_INT(GetCodepointCount("h\xc3\xa9"), 2);
 }
 
-TEST(random) {
+TEST(random_numbers) {
     SetRandomSeed(7);
     for (int i = 0; i < 100; i++) { int v = GetRandomValue(-3, 3); CHECK(v >= -3 && v <= 3); }
     int *seq = LoadRandomSequence(10, 0, 9);
@@ -141,16 +142,31 @@ TEST(images) {
     CHECK(ColorIsEqual(ColorLerp(BLACK, WHITE, 1.0f), WHITE));
 }
 
+TEST(materials) {
+    SaveFileText("test_rlcompat.mtl", "newmtl red\nKd 1.0 0.0 0.0\nnewmtl blue\nKd 0.0 0.0 1.0\n");
+    int n = 0;
+    Material *m = LoadMaterials("test_rlcompat.mtl", &n);
+    CHECK_EQ_INT(n, 2);
+    if (m && n == 2) {
+        CHECK_EQ_INT(m[0].maps[MATERIAL_MAP_DIFFUSE].color.r, 255);
+        CHECK_EQ_INT(m[1].maps[MATERIAL_MAP_DIFFUSE].color.b, 255);
+        for (int i = 0; i < n; i++) RL_FREE(m[i].maps);
+    }
+    RL_FREE(m);
+    remove("test_rlcompat.mtl");
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(collision_2d);
     RUN(collision_3d);
     RUN(text);
-    RUN(random);
+    RUN(random_numbers);
     RUN(camera);
     RUN(audio);
     RUN(automation);
     RUN(data);
     RUN(images);
+    RUN(materials);
     return TEST_RESULT();
 }
