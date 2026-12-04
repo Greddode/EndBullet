@@ -10,10 +10,13 @@
 #include "sokol_glue.h"
 #include "sokol_time.h"
 #include "sokol_log.h"
-// (not rl_internal.h: raylib.h's Font and the X11 headers' Font collide)
+// (not rl_gfx.h: raylib.h's Font and the X11 headers' Font collide)
 void rlc_platform_warp_mouse(int x, int y);
 void rlc_platform_min_size(int w, int h);
 float rlc_platform_window_scale(void);
+void rlc_platform_wire(bool on);
+bool rlc_platform_read_texture(sg_image img, int w, int h, unsigned char *rgba);
+bool rlc_platform_read_screen(int w, int h, unsigned char *rgba);
 
 // Moves the system cursor to a point in the window (raylib SetMousePosition)
 void rlc_platform_warp_mouse(int x, int y) {
@@ -75,5 +78,57 @@ float rlc_platform_window_scale(void) {
     return dpi > 0 ? dpi / 96.0f : 1.0f;
 #else
     return 1.0f;
+#endif
+}
+
+// --- GPU calls sokol_gfx has no API for (OpenGL; D3D11 to do) ---
+
+void rlc_platform_wire(bool on) {
+#if defined(SOKOL_GLCORE)
+    glPolygonMode(GL_FRONT_AND_BACK, on ? GL_LINE : GL_FILL);
+#else
+    (void)on;
+#endif
+}
+
+bool rlc_platform_read_texture(sg_image img, int w, int h, unsigned char *rgba) {
+#if defined(SOKOL_GLCORE)
+    (void)w; (void)h;
+    sg_gl_image_info info = sg_gl_query_image_info(img);
+    if (!info.tex[0]) return false;
+    glBindTexture(GL_TEXTURE_2D, info.tex[0]);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    sg_reset_state_cache();                 // sokol's idea of the bound texture is stale now
+    return glGetError() == GL_NO_ERROR;
+#else
+    (void)img; (void)w; (void)h; (void)rgba;
+    return false;
+#endif
+}
+
+// The back buffer: inside a frame, what is drawn so far; between frames, in practice the
+// frame just shown (as with raylib)
+bool rlc_platform_read_screen(int w, int h, unsigned char *rgba) {
+#if defined(SOKOL_GLCORE)
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);      // the window (WGL and GLX)
+    glReadBuffer(GL_BACK);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    sg_reset_state_cache();
+    if (glGetError() != GL_NO_ERROR) return false;
+    size_t row = (size_t)w * 4;             // GL reads bottom-up: flip, and make it opaque
+    unsigned char *tmp = malloc(row);
+    for (int y = 0; tmp && y < h / 2; y++) {
+        memcpy(tmp, rgba + (size_t)y * row, row);
+        memcpy(rgba + (size_t)y * row, rgba + (size_t)(h - 1 - y) * row, row);
+        memcpy(rgba + (size_t)(h - 1 - y) * row, tmp, row);
+    }
+    free(tmp);
+    for (size_t i = 3; i < (size_t)w * (size_t)h * 4; i += 4) rgba[i] = 255;
+    return true;
+#else
+    (void)w; (void)h; (void)rgba;
+    return false;
 #endif
 }

@@ -6,7 +6,9 @@ later), so the engine can drop raylib without rewriting its callers.
 
 Build it with `-DEB_BACKEND=sokol` (the default stays `raylib` until the layer is complete).
 Its objects go into the engine libraries; `raylib` then names the `rlcompat` interface target.
-For now only `rlcompat_smoke` links: run it to see a window, input and the frame loop.
+For now only `rlcompat_smoke` links (the engine still needs meshes, models and shaders): run
+`rlcompat_smoke [seconds] [screenshot.png]` to see 2D and 3D shapes, textures, text and a
+render texture. `SMOKE_TTF=<font file>` adds a TrueType font, `SMOKE_NO_MSAA=1` turns MSAA off.
 
 Done:
 - `src/rl_files.c`: files, folders, paths, logging, memory, raw-DEFLATE compression
@@ -14,17 +16,29 @@ Done:
 - `src/rl_math.c`: raymath (compiled once), ray and bounds tests, screen-to-world rays
 - `src/rl_core.c`: window, keyboard, mouse, cursor, clipboard, time; `RLC_Run`
   (`include/rlcompat.h`) hands sokol_app the loop that App_Run runs under raylib
-- `src/rl_gfx.c`: the frame (BeginDrawing / ClearBackground / EndDrawing)
-- `src/rl_sokol.c`: the sokol implementations, plus mouse warp, minimum window size and the
-  desktop scale, which sokol_app has no API for
+- `src/rl_gfx.c`: the frame and its render passes: BeginDrawing / ClearBackground /
+  EndDrawing, texture, 2D, 3D and scissor modes. Passes begin lazily, so a clear before
+  drawing becomes the pass's clear colour
+- `src/rl_rlgl.c`: rlgl's matrix stack, render state and immediate-mode batch, recorded as
+  commands and drawn through transient vertex buffers with one built-in shader
+- `src/rl_texture.c`: textures (pixels stay on the CPU until first drawn, so mipmaps are
+  made there), render textures, filters and wrapping, DrawTexture*, reading pixels back
+- `src/rl_image.c`, `src/rl_shapes.c`, `src/rl_font.c`: raylib's own image, shape and text
+  code (zlib licence), on stb_image, stb_image_write, stb_truetype and stb_rect_pack
+- `src/rl_sokol.c`: the sokol implementations, plus what sokol has no API for: mouse warp,
+  minimum window size, the desktop scale, and (OpenGL only so far) wireframe and reading
+  textures and the screen back
 
 Differences from raylib: windows are sized in pixels like raylib's, and GetWindowScaleDPI
 gives the desktop's scale. SetTargetFPS is ignored (frames follow vsync). No gamepads yet.
-The minimum window size works on Linux only so far. Windows is untested.
+Every texture is RGBA8 on the GPU. Shapes use the white texture (id 1), not the default
+font's corner. ImageFormat drops an image's mipmaps. The minimum window size works on Linux
+only so far. Windows is untested.
 
 Vendored: `include/` (raylib 6.2 headers, zlib), `external/` (sdefl, sinfl with added
-output bounds checks, stb_truetype, stb_image_write, dr_wav/mp3/flac, stb_vorbis, qoa) and
+output bounds checks, stb_truetype, stb_rect_pack, stb_image_write, dr_wav/mp3/flac,
+stb_vorbis, qoa; stb_image comes from `../third_party/stb`) and
 `../third_party/sokol` (pinned, see its VERSION.txt).
 
-Left: 2D drawing, fonts and textures; meshes, models, shaders and render targets on
-sokol_gfx; images; audio decoding; gamepads; then switching the default.
+Left: meshes, models, materials and shaders (GLSL parsed for its attributes and uniforms);
+model animation; audio decoding; gamepads; D3D11; then switching the default.
