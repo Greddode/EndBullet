@@ -33,6 +33,14 @@ static Node  nodes[MAX_NODES];
 static int   root = -1;
 static int   dragging = -1;   // the split whose strip is held
 
+// Dragging a tab: pressed on one, then moved far enough; dropped on a leaf's middle it joins
+// that tab stack, on an edge it splits the leaf there
+enum { DROP_NONE, DROP_CENTER, DROP_LEFT, DROP_RIGHT, DROP_TOP, DROP_BOTTOM };
+#define DRAG_START 6
+static int  tab_pressed = -1;  // panel whose tab the mouse went down on
+static bool tab_dragging;
+static int  drop_leaf = -1, drop_zone;
+
 static int node_new(int parent) {
     for (int i = 0; i < MAX_NODES; i++)
         if (!nodes[i].used) { nodes[i] = (Node){ .used = true, .parent = parent, .ratio = 0.5f }; return i; }
@@ -178,6 +186,98 @@ void NkDock_SetOpen(int p, bool open) {
     if (nd->count == 0) remove_leaf(leaf);
 }
 
+// ---------- Moving a tab ----------
+
+static void take_tab(int p) {                        // off its stack, as when closed
+    NkDock_SetOpen(p, false);
+}
+
+static void drop(int p) {
+    int target = drop_leaf, zone = drop_zone;
+    if (target < 0 || zone == DROP_NONE) return;
+    Node *t = &nodes[target];
+    if (zone == DROP_CENTER) {
+        if (panels[p].leaf == target) return;
+        take_tab(p);
+        add_tab(target, p);
+        return;
+    }
+    if (panels[p].leaf == target && t->count == 1) return;   // nothing would be left to split
+    take_tab(p);                                     // (target survives: it still has tabs)
+    int old = node_new(target), nw = node_new(target);
+    if (old < 0 || nw < 0) {                          // no room: put it back as a tab
+        if (old >= 0) nodes[old].used = false;
+        if (nw >= 0) nodes[nw].used = false;
+        add_tab(target, p);
+        return;
+    }
+    t = &nodes[target];
+    memcpy(nodes[old].tabs, t->tabs, sizeof t->tabs);
+    nodes[old].count = t->count;
+    nodes[old].active = t->active;
+    for (int i = 0; i < t->count; i++) panels[t->tabs[i]].leaf = old;
+    t->count = 0;
+    t->split = true;
+    t->vertical = zone == DROP_TOP || zone == DROP_BOTTOM;
+    t->ratio = 0.5f;
+    bool first = zone == DROP_LEFT || zone == DROP_TOP;
+    t->a = first ? nw : old;
+    t->b = first ? old : nw;
+    add_tab(nw, p);
+}
+
+// Which leaf and part of it the mouse is over
+static void find_drop(struct nk_vec2 m) {
+    drop_leaf = -1;
+    drop_zone = DROP_NONE;
+    for (int n = 0; n < MAX_NODES; n++) {
+        Node *nd = &nodes[n];
+        if (!nd->used || nd->split || !NK_INBOX(m.x, m.y, nd->r.x, nd->r.y, nd->r.w, nd->r.h)) continue;
+        float fx = (m.x - nd->r.x) / nd->r.w, fy = (m.y - nd->r.y) / nd->r.h;
+        float dl = fx, dr = 1 - fx, dt = fy, db = 1 - fy, d = dl;
+        drop_zone = DROP_LEFT;
+        if (dr < d) { d = dr; drop_zone = DROP_RIGHT; }
+        if (dt < d) { d = dt; drop_zone = DROP_TOP; }
+        if (db < d) { d = db; drop_zone = DROP_BOTTOM; }
+        if (d > 0.25f) drop_zone = DROP_CENTER;
+        drop_leaf = n;
+        return;
+    }
+}
+
+static void tab_drag(struct nk_context *ctx) {
+    const struct nk_input *in = &ctx->input;
+    if (tab_pressed < 0) return;
+    if (in->mouse.buttons[NK_BUTTON_LEFT].down) {
+        struct nk_vec2 from = in->mouse.buttons[NK_BUTTON_LEFT].clicked_pos;
+        float dx = in->mouse.pos.x - from.x, dy = in->mouse.pos.y - from.y;
+        if (dx * dx + dy * dy > DRAG_START * DRAG_START) tab_dragging = true;
+        if (tab_dragging) find_drop(in->mouse.pos);
+        return;
+    }
+    if (tab_dragging) drop(tab_pressed);
+    tab_pressed = -1;
+    tab_dragging = false;
+    drop_leaf = -1;
+}
+
+// Where the dragged tab would go, shaded over the leaf's window
+static void drop_preview(struct nk_context *ctx, int n) {
+    if (!tab_dragging || drop_leaf != n) return;
+    struct nk_rect r = nodes[n].r;
+    switch (drop_zone) {
+    case DROP_LEFT:   r.w *= 0.5f; break;
+    case DROP_RIGHT:  r.x += r.w * 0.5f; r.w *= 0.5f; break;
+    case DROP_TOP:    r.h *= 0.5f; break;
+    case DROP_BOTTOM: r.y += r.h * 0.5f; r.h *= 0.5f; break;
+    default: break;
+    }
+    struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
+    nk_push_scissor(canvas, nodes[n].r);
+    nk_fill_rect(canvas, r, 0, nk_rgba(80, 140, 220, 70));
+    nk_stroke_rect(canvas, r, 0, 2, nk_rgba(80, 140, 220, 200));
+}
+
 // ---------- Each frame ----------
 
 static void place(int n, struct nk_rect r) {
@@ -231,6 +331,9 @@ static void leaf_window(struct nk_context *ctx, int n) {
         for (int i = 0; i < nd->count; i++) {
             const char *title = panels[nd->tabs[i]].title;
             nk_layout_row_push(ctx, font->width(font->userdata, font->height, title, (int)strlen(title)) + 24);
+            if (tab_pressed < 0 && nk_input_has_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, nk_widget_bounds(ctx), nk_true)
+                && ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked)
+                tab_pressed = nd->tabs[i];
             bool on = i == nd->active;
             if (nk_selectable_label(ctx, title, NK_TEXT_CENTERED, &on) && on) nd->active = i;
         }
@@ -243,6 +346,7 @@ static void leaf_window(struct nk_context *ctx, int n) {
             nk_group_end(ctx);
         }
     }
+    drop_preview(ctx, n);
     nk_end(ctx);
 }
 
@@ -250,7 +354,8 @@ void NkDock_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
     if (root < 0) return;
     place(root, nk_rect(x, y, w, h));
     int hover = splitters(ctx);
-    place(root, nk_rect(x, y, w, h));                // again, with a dragged ratio
+    tab_drag(ctx);                                   // (may change the tree)
+    place(root, nk_rect(x, y, w, h));                // again, with a dragged ratio or a drop
     for (int n = 0; n < MAX_NODES; n++)
         if (nodes[n].used && !nodes[n].split) leaf_window(ctx, n);
     if (hover >= 0)                                  // after the windows, which reset it
