@@ -117,7 +117,11 @@ TEST(data) {
     CHECK(b64 && strcmp(b64, "aGVsbG8=") == 0);
     MemFree(b64);
     CHECK_EQ_INT(ComputeCRC32((unsigned char *)"hello", 5), 0x3610a686);
+#ifdef _WIN32
+    CHECK(IsPathAbsolute("C:\\tmp") && IsPathAbsolute("C:/tmp") && !IsPathAbsolute("a/b"));
+#else
     CHECK(IsPathAbsolute("/tmp") && !IsPathAbsolute("a/b"));
+#endif
 }
 
 TEST(images) {

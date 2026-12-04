@@ -10,13 +10,18 @@
 #include "cJSON.h"
 
 #define DIR "test_export_tmp"
+#ifdef _WIN32
+#define EXE ".exe"                 // Export adds it to a program without an extension
+#else
+#define EXE ""
+#endif
 
 static void make_project(void) {
     remove_tree(DIR);
     put_text(DIR "/proj/project.json",
              "{\"format\": 1, \"name\": \"Demo\", \"game_program\": \"bin/demo\","
              " \"export_include\": [\"data\", \"credits.txt\"]}");
-    put_text(DIR "/proj/bin/demo", "#!/bin/sh\necho demo\n");
+    put_text(DIR "/proj/bin/demo" EXE, "#!/bin/sh\necho demo\n");
     put_text(DIR "/proj/scenes/main.scene",
              "{\"format\": 1, \"entities\": [{\"id\": 1, \"components\": {\"Model\": {\"path\": \"models/rock.obj\"}}}]}");
     put_text(DIR "/proj/models/rock.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
@@ -36,7 +41,7 @@ TEST(exports_a_project) {
     ExportOptions opt = ExportOptions_Default();
     CHECK(Export_Project(&p, DIR "/out", NULL, &opt));
     CHECK(opt.error[0] == '\0');
-    CHECK(FileExists(DIR "/out/demo"));
+    CHECK(FileExists(DIR "/out/demo" EXE));
     CHECK(FileExists(DIR "/out/demo.pak"));
     CHECK(FileExists(DIR "/out/demo.export.txt"));
     CHECK(!FileExists(DIR "/out/demo.pak.tmp"));
