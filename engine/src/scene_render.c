@@ -5,6 +5,7 @@
 #include "engine/log.h"
 #include "engine/vfs.h"
 #include "fbx_model.h"
+#include "model_cook.h"
 #include "cJSON.h"
 #include <raymath.h>
 #include <rlgl.h>
@@ -182,17 +183,18 @@ typedef struct {
     bool        warned;        // already logged as missing/bad
     BoundingBox bounds;        // local
     long        mtime;         // of the file when last loaded, 0 if it did not exist
+    bool        cooked;        // loaded from a cooked file (model_cook.h)
     Vector3    *tris;          // ModelCache_Triangles, made when first asked for
     int         tri_count;
     ModelAnimation *clips;     // loaded when an Animator first asks
     int         clip_count;
-    bool        clips_tried;
     bool        posed;         // the GPU holds an animated pose, not the rest pose
 } CacheEntry;
 
 struct ModelCache {
     char        *root;
     bool         gpu;
+    bool         cook;         // keep cooked models in <root>/.ebcache (model_cook.h)
     CacheEntry **slots;        // open addressing, linear probing; entries never move
     int          cap, count;   // cap is a power of two
     Model        placeholder;
@@ -241,6 +243,45 @@ static BoundingBox model_bounds(Model m) {
     return box;
 }
 
+// A clip made for other bones would break the pose: drop them all
+static void check_clips(CacheEntry *e) {
+    for (int i = 0; i < e->clip_count; i++)
+        if (!IsModelAnimationValid(e->model, e->clips[i])) {
+            Log_Error("ModelCache: '%s': its clips do not fit its skeleton", e->path);
+            UnloadModelAnimations(e->clips, e->clip_count);
+            e->clips = NULL;
+            e->clip_count = 0;
+            return;
+        }
+}
+
+// The model (and its clips, into e) from its cooked file when that is current, else from
+// its source file, which is then cooked for next time (model_cook.h)
+static Model load_model(ModelCache *c, CacheEntry *e, const char *full) {
+    char cook[1100] = "";
+    uint64_t stamp = 0;
+    const char *rel = Asset_IsRef(e->path) ? Assets_Resolve(c->root, e->path) : e->path;
+    bool absolute = rel && (rel[0] == '/' || rel[0] == '\\' || (rel[0] && rel[1] == ':'));
+    Model m = { 0 };
+    e->cooked = false;
+    if (Vfs_IsPacked(full)) {                           // an exported game: cooked next to it
+        snprintf(cook, sizeof cook, "%s%s", full, MODEL_COOK_EXT);
+        e->cooked = ModelCook_Read(cook, 0, &m, &e->clips, &e->clip_count);
+        cook[0] = '\0';
+    } else if (c->cook && rel && rel[0] && !absolute) {
+        ModelCook_CachePath(c->root, rel, cook, sizeof cook);
+        stamp = ModelCook_Stamp(c->root, rel, Assets_Current());
+        e->cooked = ModelCook_Read(cook, stamp, &m, &e->clips, &e->clip_count);
+    }
+    if (e->cooked) return m;
+    m = Vfs_LoadModel(full);
+    e->clips = Vfs_LoadModelAnimations(full, &e->clip_count);
+    if (!e->clips) e->clip_count = 0;
+    if (cook[0] && IsModelValid(m) && m.meshCount > 0 && !ModelCook_Write(cook, stamp, &m, e->clips, e->clip_count))
+        Log_Error("ModelCache: cannot write %s", cook);
+    return m;
+}
+
 // (Re)loads an entry from its file
 static void load_entry(ModelCache *c, CacheEntry *e) {
     char full[1024];
@@ -252,12 +293,12 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
     e->clips = NULL;
     e->clip_count = 0;
-    e->clips_tried = e->posed = false;
+    e->posed = false;
     bool exists = Vfs_Exists(full);
     e->mtime = exists ? Vfs_ModTime(full) : 0;
     e->bounds = EMPTY_BOX;
     if (exists && c->gpu) {
-        Model m = Vfs_LoadModel(full);
+        Model m = load_model(c, e, full);
         if (IsModelValid(m) && m.meshCount > 0) {
             for (int i = 0; i < m.meshCount; i++) {        // skinned meshes are posed on the CPU
                 Mesh *mesh = &m.meshes[i];
@@ -269,8 +310,12 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
             e->model = m;
             e->loaded = true;
             e->bounds = model_bounds(m);
-        } else if (m.meshCount > 0 || m.materialCount > 0) {
-            UnloadModel(m);
+            check_clips(e);
+        } else {
+            if (m.meshCount > 0 || m.materialCount > 0) UnloadModel(m);
+            if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+            e->clips = NULL;
+            e->clip_count = 0;
         }
     } else if (exists) {
         e->bounds = file_bounds(full);
@@ -311,6 +356,7 @@ ModelCache *ModelCache_Create(const char *root, bool gpu) {
     size_t n = strlen(c->root);
     while (n > 1 && (c->root[n - 1] == '/' || c->root[n - 1] == '\\')) c->root[--n] = 0;
     c->gpu = gpu;
+    c->cook = gpu && c->root[0] && !Vfs_IsPacked(c->root);
     return c;
 }
 
@@ -383,29 +429,12 @@ int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
 #define ANIM_FRAME_TIME 0.017f
 #endif
 
-static void entry_clips(ModelCache *c, CacheEntry *e) {
-    if (e->clips_tried || !e->loaded) return;
-    e->clips_tried = true;
-    char full[1024];
-    full_path(c, e->path, full, sizeof full);
-    e->clips = Vfs_LoadModelAnimations(full, &e->clip_count);
-    if (!e->clips) e->clip_count = 0;
-    for (int i = 0; i < e->clip_count; i++)            // a clip for other bones would break the pose
-        if (!IsModelAnimationValid(e->model, e->clips[i])) {
-            Log_Error("ModelCache: '%s': its clips do not fit its skeleton", e->path);
-            UnloadModelAnimations(e->clips, e->clip_count);
-            e->clips = NULL;
-            e->clip_count = 0;
-            break;
-        }
-}
 
 int ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips) {
     *clips = NULL;
     if (!c || !c->gpu) return 0;
     CacheEntry *e = entry_of(c, path);
     if (!e) return 0;
-    entry_clips(c, e);
     *clips = e->clips;
     return e->clip_count;
 }
@@ -426,10 +455,9 @@ static void rest_pose(CacheEntry *e) {
 
 // Poses e's model for the animator (every entity shares the cache's mesh, so this runs just
 // before each one is drawn), or puts the rest pose back
-static void pose(ModelCache *c, CacheEntry *e, const CAnimator *a) {
+static void pose(CacheEntry *e, const CAnimator *a) {
     int clip = -1;
     if (a) {
-        entry_clips(c, e);
         for (int i = 0; i < e->clip_count && clip < 0; i++)
             if (!a->clip[0] || strcmp(e->clips[i].name, a->clip) == 0) clip = i;
     }
@@ -549,7 +577,7 @@ void Scene_Draw(const World *w, ModelCache *c) {
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
         CacheEntry *e = entry_of(c, m->path);
-        if (e && e->loaded) pose(c, e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
+        if (e && e->loaded) pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
         Model copy = *model;
         copy.transform = MatrixMultiply(model->transform, ((const CWorldTransform *)q.data[1])->matrix);
         Shader own[64];                                // the cache's models keep raylib's shader:

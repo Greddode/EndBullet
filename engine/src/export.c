@@ -1,4 +1,5 @@
 #include "engine/export.h"
+#include "model_cook.h"
 #include "engine/assets.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
@@ -106,6 +107,8 @@ static bool skipped_name(const char *rel) {
     return ends_with(rel, ".tmp") || ends_with(rel, ".bak") || ends_with(rel, "~");
 }
 
+static bool add_named(Job *j, const char *rel, const char *full);
+
 static bool add_item(Job *j, const char *disk) {
     char full[PATH_UTIL_MAX], rel[PACK_PATH_MAX];
     if (!Path_Normalize(disk, full, sizeof full)) { warn(j, "path too long, left out: %s", disk); return true; }
@@ -119,6 +122,11 @@ static bool add_item(Job *j, const char *disk) {
         snprintf(asset, sizeof asset, "%.*s", (int)(strlen(rel) - 5), rel);
         if (AssetDB_FindPath(j->assets, asset)) return true;
     }
+    return add_named(j, rel, full);
+}
+
+// A file under its pack name 'rel', from 'full' on disk (no checks: add_item does those)
+static bool add_named(Job *j, const char *rel, const char *full) {
     for (int i = 0; i < j->count; i++)
         if (Path_Compare(j->items[i].rel, rel) == 0) return true;
     if (j->count == j->cap) {
@@ -151,6 +159,28 @@ static bool add_tree(Job *j, const char *rel, bool must_exist) {
     return true;
 }
 
+// A model's cooked file (model_cook.h), when it is current, goes in next to it as
+// "<model>.ebm", with its textures, so the game loads it without parsing the source.
+static bool add_cooked(Job *j, const char *rel) {
+    char cook[PATH_UTIL_MAX * 2], name[PACK_PATH_MAX * 2];
+    ModelCook_CachePath(j->root, rel, cook, sizeof cook);
+    uint64_t have = ModelCook_FileStamp(cook);
+    if (!have || have != ModelCook_Stamp(j->root, rel, j->assets)) return true;   // not cooked yet: the source still works
+    snprintf(name, sizeof name, "%s%s", rel, MODEL_COOK_EXT);
+    if (!add_named(j, name, cook)) return false;
+    static char tex[64][1100];
+    int n = ModelCook_Textures(cook, tex, 64);
+    char dir[PACK_PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", rel);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = '\0'; else dir[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        snprintf(name, sizeof name, "%s%s%s", dir, dir[0] ? "/" : "", GetFileName(tex[i]));
+        if (!add_named(j, name, tex[i])) return false;
+    }
+    return true;
+}
+
 // Every Model path a scene file names.
 static bool add_scene_models(Job *j, int index) {
     char name[PACK_PATH_MAX];                     // add_item may move the list: keep a copy
@@ -179,7 +209,7 @@ static bool add_scene_models(Job *j, int index) {
         }
         const char *full = Project_Path(j->p, rel);
         if (!FileExists(full)) { warn(j, "%s names the missing model \"%s\"", name, rel); continue; }
-        if (!(ok = add_item(j, full))) break;
+        if (!(ok = add_item(j, full) && add_cooked(j, rel))) break;
     }
     cJSON_Delete(doc);
     return ok;

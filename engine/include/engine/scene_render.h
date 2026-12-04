@@ -13,6 +13,12 @@
 // A missing or unreadable file gives a shared placeholder (a 1 m cube) and is logged once
 // per path; it is tried again if the file appears or changes (ModelCache_ReloadChanged).
 //
+// COOKING. With gpu = true, a model loaded from its source file (FBX, glTF, OBJ) is also
+// written to <root>/.ebcache/cooked as a cooked model: raylib's meshes, materials, texture
+// pixels, skeleton and clips, ready to read straight back. Later loads take the cooked file
+// while its source and dependencies are unchanged (about 7x faster for a folder of FBX and
+// OBJ models), and Export packs current cooked models next to their sources.
+//
 // gpu = false never touches the GPU, for tools and tests that have no window: no models
 // are loaded (ModelCache_Get returns NULL), only their bounds are known, read from the
 // file where that needs no GL (.gltf, .glb: the POSITION accessors' min/max placed by the

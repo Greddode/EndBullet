@@ -163,7 +163,9 @@ static bool load_project_terrain(void) {
 // draw it again with the new file. It is cached under its GUID reference or its path.
 static void on_asset_change(AssetEvent ev, const AssetInfo *a, void *user) {
     (void)user;
-    if (ev != ASSET_CHANGED || a->type != ASSET_MODEL || !ed.models) return;
+    if (a->type != ASSET_MODEL || !ed.models) return;
+    if (ev == ASSET_ADDED) { ModelCache_Get(ed.models, a->path); return; }   // cooks it now (model_cook.h)
+    if (ev != ASSET_CHANGED) return;
     char ref[64];
     snprintf(ref, sizeof ref, ASSET_REF_PREFIX "%s", a->guid);
     ModelCache_Reload(ed.models, ref);
