@@ -352,9 +352,13 @@ int GetShaderLocationAttrib(Shader shader, const char *attribName) {
     return -1;
 }
 
+static const char *DEFAULT_VS, *DEFAULT_FS;
+
+// A missing stage is raylib's default one, as in raylib
 Shader LoadShaderFromMemory(const char *vsCode, const char *fsCode) {
     Shader out = { 0 };
-    if (!vsCode || !fsCode) { TRACELOG(LOG_WARNING, "SHADER: both stages are needed here"); return out; }
+    if (!vsCode) vsCode = DEFAULT_VS;
+    if (!fsCode) fsCode = DEFAULT_FS;
     unsigned id = new_shader_slot();
     if (!id) return out;
     Shd *s = rlc_shader(id);
@@ -474,6 +478,17 @@ static const char *DEFAULT_FS =
     "uniform sampler2D texture0; uniform vec4 colDiffuse;\n"
     "void main() { finalColor = texture(texture0, fragTexCoord) * colDiffuse * fragColor; }\n";
 #endif
+
+Shader LoadShader(const char *vsFileName, const char *fsFileName) {
+    char *vs = vsFileName ? LoadFileText(vsFileName) : NULL;
+    char *fs = fsFileName ? LoadFileText(fsFileName) : NULL;
+    Shader shader = { 0 };
+    if ((vsFileName && !vs) || (fsFileName && !fs)) TRACELOG(LOG_WARNING, "SHADER: Failed to load shader files");
+    else shader = LoadShaderFromMemory(vs, fs);
+    UnloadFileText(vs);
+    UnloadFileText(fs);
+    return shader;
+}
 
 void rlc_shader_init(void) {
     Shader def = LoadShaderFromMemory(DEFAULT_VS, DEFAULT_FS);

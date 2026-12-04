@@ -17,7 +17,7 @@ typedef struct {
     int twin;                             // the same name in the other HLSL stage's cbuffer, or -1
 } Uniform;
 
-typedef struct { uint32_t key; sg_pipeline pip; } ShaderPipe;
+typedef struct { uint64_t key; sg_pipeline pip; } ShaderPipe;
 
 typedef struct {
     bool used;

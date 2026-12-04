@@ -29,6 +29,8 @@ static Stream streams[256];
 static int nstreams, streams_used;
 static sg_buffer defaults[MAX_ATTRS];      // one-value buffers for missing attributes
 
+sg_buffer rlc_mesh_default_attr(int semantic) { return semantic >= 0 && semantic < MAX_ATTRS ? defaults[semantic] : (sg_buffer){ 0 }; }
+
 static unsigned new_buffer(const void *data, int size, bool index) {
     if (!data || size <= 0) return 0;
     int slot = -1;
@@ -154,9 +156,10 @@ void UnloadMesh(Mesh mesh) {
 
 static sg_pipeline mesh_pipeline(Shd *s, unsigned missing, bool indexed) {
     RlcTarget t = rlc_pass_target();
-    uint32_t key = missing | (uint32_t)indexed << 6 | (uint32_t)rlc_state_depth_test() << 7 | (uint32_t)rlc_state_depth_write() << 8 |
-                   (uint32_t)rlc_state_cull() << 9 | (uint32_t)t.color << 10 | (uint32_t)t.depth << 17 | (uint32_t)t.sample_count << 24 |
-                   (uint32_t)t.flipped << 31;
+    int blend = rlc_blend_id();
+    uint64_t key = missing | (uint64_t)indexed << 6 | (uint64_t)rlc_state_depth_test() << 7 | (uint64_t)rlc_state_depth_write() << 8 |
+                   (uint64_t)rlc_state_cull() << 9 | (uint64_t)t.color << 10 | (uint64_t)t.depth << 17 | (uint64_t)t.sample_count << 24 |
+                   (uint64_t)t.flipped << 31 | (uint64_t)blend << 32;
     for (int i = 0; i < s->npipes; i++) if (s->pipes[i].key == key) return s->pipes[i].pip;
     sg_pipeline_desc d = {
         .shader = s->shd,
@@ -165,9 +168,7 @@ static sg_pipeline mesh_pipeline(Shd *s, unsigned missing, bool indexed) {
         .face_winding = t.flipped ? SG_FACEWINDING_CW : SG_FACEWINDING_CCW,
         .depth = { .pixel_format = t.depth, .compare = rlc_state_depth_test() ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS,
                    .write_enabled = rlc_state_depth_test() && rlc_state_depth_write() },
-        .colors[0] = { .pixel_format = t.color, .blend = { .enabled = true,
-            .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA, .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
-            .src_factor_alpha = SG_BLENDFACTOR_SRC_ALPHA, .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA } },
+        .colors[0] = { .pixel_format = t.color, .blend = rlc_blend(blend) },
         .sample_count = t.sample_count,
         .label = "rlcompat mesh",
     };

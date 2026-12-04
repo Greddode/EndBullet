@@ -1,9 +1,10 @@
 // raylib's rlgl on sokol_gfx: the matrix stack, render state and the immediate-mode batch
 // (rlBegin / rlVertex / rlEnd) that raylib's shapes, textures and text draw through.
-// Vertices are recorded with their state (texture, matrices, depth, culling, scissor) as
-// commands, and drawn when the batch is flushed: at the end of a pass, before a mesh is
-// drawn, or on rlDrawRenderBatchActive. Matrix semantics follow rlgl exactly.
-#include "rl_gfx.h"
+// Vertices are recorded with their state (texture, matrices, depth, culling, scissor, blend
+// mode) as commands, and drawn when the batch is flushed: at the end of a pass, before a mesh
+// is drawn, on a change of shader (BeginShaderMode) or blend mode, or on
+// rlDrawRenderBatchActive. Matrix semantics follow rlgl exactly.
+#include "rl_shader.h"
 #include "rlgl.h"
 #include "raymath.h"
 #include <stdlib.h>
@@ -18,11 +19,12 @@ typedef struct { float x, y, z, u, v; unsigned char r, g, b, a; } Vtx;
 typedef struct {
     int first, count, mvp;
     unsigned tex;
-    unsigned char lines, depth_test, depth_write, cull, scissor;
+    unsigned char lines, depth_test, depth_write, cull, scissor, blend;
     int sx, sy, sw, sh;
 } Cmd;
 
-typedef struct { uint32_t key; sg_pipeline pip; } Pipe;
+typedef struct { Matrix mvp, modelview, projection; } Mats;
+typedef struct { uint64_t key; sg_pipeline pip; } Pipe;
 
 static struct {
     Matrix projection, modelview, transform, stack[STACK_SIZE];
@@ -42,7 +44,8 @@ static struct {
 
     Vtx *verts; int vcount, vcap;
     Cmd *cmds;  int ccount, ccap;
-    Matrix *mvps; int mcount, mcap;
+    Mats *mvps; int mcount, mcap;
+    unsigned user_shader; int *locs;             // BeginShaderMode (0: the built-in one)
 
     sg_shader shader;
     Pipe pipes[MAX_PIPES]; int npipes;
@@ -107,29 +110,73 @@ void rlc_batch_shutdown(void) {
     memset(&B, 0, sizeof B);                     // sg_shutdown frees the GPU objects
 }
 
-static sg_pipeline pipeline(const Cmd *c, RlcTarget t) {
-    uint32_t key = (uint32_t)c->lines | (uint32_t)c->depth_test << 1 | (uint32_t)c->depth_write << 2 |
-                   (uint32_t)c->cull << 3 | (uint32_t)t.color << 4 | (uint32_t)t.depth << 12 | (uint32_t)t.sample_count << 20 |
-                   (uint32_t)t.flipped << 28;
-    for (int i = 0; i < B.npipes; i++) if (B.pipes[i].key == key) return B.pipes[i].pip;
-    sg_pipeline p = sg_make_pipeline(&(sg_pipeline_desc){
-        .shader = B.shader,
-        .layout.attrs = { [0].format = SG_VERTEXFORMAT_FLOAT3, [1].format = SG_VERTEXFORMAT_FLOAT2,
-                          [2].format = SG_VERTEXFORMAT_UBYTE4N },
+static uint64_t pipe_key(const Cmd *c, RlcTarget t) {
+    return (uint64_t)c->lines | (uint64_t)c->depth_test << 1 | (uint64_t)c->depth_write << 2 |
+           (uint64_t)c->cull << 3 | (uint64_t)t.color << 4 | (uint64_t)t.depth << 12 | (uint64_t)t.sample_count << 20 |
+           (uint64_t)t.flipped << 28 | (uint64_t)c->blend << 32;
+}
+
+static sg_pipeline_desc pipe_desc(const Cmd *c, RlcTarget t) {
+    return (sg_pipeline_desc){
         .primitive_type = c->lines ? SG_PRIMITIVETYPE_LINES : SG_PRIMITIVETYPE_TRIANGLES,
         .cull_mode = c->cull ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
         .face_winding = t.flipped ? SG_FACEWINDING_CW : SG_FACEWINDING_CCW,
         .depth = { .pixel_format = t.depth, .compare = c->depth_test ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS,
                    .write_enabled = c->depth_test && c->depth_write },
-        .colors[0] = { .pixel_format = t.color, .blend = { .enabled = true,
-            .src_factor_rgb = SG_BLENDFACTOR_SRC_ALPHA, .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
-            .src_factor_alpha = SG_BLENDFACTOR_SRC_ALPHA, .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA } },
+        .colors[0] = { .pixel_format = t.color, .blend = rlc_blend(c->blend) },
         .sample_count = t.sample_count,
         .label = "rlcompat batch",
-    });
+    };
+}
+
+static sg_pipeline pipeline(const Cmd *c, RlcTarget t) {
+    uint64_t key = pipe_key(c, t);
+    for (int i = 0; i < B.npipes; i++) if (B.pipes[i].key == key) return B.pipes[i].pip;
+    sg_pipeline_desc d = pipe_desc(c, t);
+    d.shader = B.shader;
+    d.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3;
+    d.layout.attrs[1].format = SG_VERTEXFORMAT_FLOAT2;
+    d.layout.attrs[2].format = SG_VERTEXFORMAT_UBYTE4N;
+    sg_pipeline p = sg_make_pipeline(&d);
     if (B.npipes < MAX_PIPES) B.pipes[B.npipes++] = (Pipe){ key, p };
     return p;
 }
+
+// A user shader drawing the batch: position, texcoord and colour come from the batch's
+// vertices, other attributes from rl_mesh.c's one-value buffers (as raylib's glVertexAttrib
+// defaults). Its pipelines live with the shader, keyed apart from the meshes' by bit 40.
+static sg_pipeline shader_pipeline(Shd *s, const Cmd *c, RlcTarget t) {
+    uint64_t key = pipe_key(c, t) | (uint64_t)1 << 40;
+    for (int i = 0; i < s->npipes; i++) if (s->pipes[i].key == key) return s->pipes[i].pip;
+    sg_pipeline_desc d = pipe_desc(c, t);
+    d.shader = s->shd;
+    for (int i = 0; i < s->na; i++) {
+        int sem = s->semantic[i];
+        if (sem == RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION) d.layout.attrs[i] = (sg_vertex_attr_state){ .buffer_index = 0, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT3 };
+        else if (sem == RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD) d.layout.attrs[i] = (sg_vertex_attr_state){ .buffer_index = 0, .offset = 12, .format = SG_VERTEXFORMAT_FLOAT2 };
+        else if (sem == RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR) d.layout.attrs[i] = (sg_vertex_attr_state){ .buffer_index = 0, .offset = 20, .format = SG_VERTEXFORMAT_UBYTE4N };
+        else {
+            d.layout.attrs[i] = (sg_vertex_attr_state){ .buffer_index = i + 1, .format = RLC_ATTR_FORMATS[sem] };
+            d.layout.buffers[i + 1].step_func = SG_VERTEXSTEP_PER_INSTANCE;
+        }
+    }
+    d.layout.buffers[0].stride = (int)sizeof(Vtx);
+    sg_pipeline p = sg_make_pipeline(&d);
+    if (s->npipes < MAX_SHADER_PIPES) s->pipes[s->npipes++] = (ShaderPipe){ key, p };
+    else { sg_destroy_pipeline(s->pipes[0].pip); s->pipes[0] = (ShaderPipe){ key, p }; }
+    return p;
+}
+
+void rlSetShader(unsigned int id, int *locs) {
+    unsigned want = rlc_shader(id) && locs && id != rlGetShaderIdDefault() ? id : 0;
+    if (want == B.user_shader && (!want || locs == B.locs)) return;
+    rlDrawRenderBatchActive();
+    B.user_shader = want;
+    B.locs = want ? locs : NULL;
+}
+
+void BeginShaderMode(Shader shader) { rlSetShader(shader.id, shader.locs); }
+void EndShaderMode(void) { rlSetShader(0, NULL); }
 
 // --- Recording ---
 
@@ -144,22 +191,22 @@ static void *grow(void *p, int *cap, int need, size_t item) {
 }
 
 static bool same_state(const Cmd *a, const Cmd *b) {
-    return a->mvp == b->mvp && a->tex == b->tex && a->lines == b->lines && a->depth_test == b->depth_test &&
+    return a->mvp == b->mvp && a->tex == b->tex && a->lines == b->lines && a->blend == b->blend && a->depth_test == b->depth_test &&
            a->depth_write == b->depth_write && a->cull == b->cull && a->scissor == b->scissor &&
            (!a->scissor || (a->sx == b->sx && a->sy == b->sy && a->sw == b->sw && a->sh == b->sh));
 }
 
 static void open_cmd(void) {
     B.dirty = false;
-    Matrix mvp = rlc_matrix_mvp();
-    if (B.mcount == 0 || memcmp(&B.mvps[B.mcount - 1], &mvp, sizeof mvp) != 0) {
-        Matrix *m = grow(B.mvps, &B.mcap, B.mcount + 1, sizeof *m);
+    Mats mats = { rlc_matrix_mvp(), B.modelview, B.projection };
+    if (B.mcount == 0 || memcmp(&B.mvps[B.mcount - 1], &mats, sizeof mats) != 0) {
+        Mats *m = grow(B.mvps, &B.mcap, B.mcount + 1, sizeof *m);
         if (!m) return;
         B.mvps = m;
-        B.mvps[B.mcount++] = mvp;
+        B.mvps[B.mcount++] = mats;
     }
     Cmd c = { .first = B.vcount, .mvp = B.mcount - 1, .tex = B.tex ? B.tex : rlc_white_texture(),
-              .lines = B.prim == RL_LINES, .depth_test = B.depth_test, .depth_write = B.depth_write,
+              .lines = B.prim == RL_LINES, .blend = (unsigned char)rlc_blend_id(), .depth_test = B.depth_test, .depth_write = B.depth_write,
               .cull = B.cull, .scissor = B.scissor, .sx = B.sx, .sy = B.sy, .sw = B.sw, .sh = B.sh };
     if (B.ccount > 0 && same_state(&B.cmds[B.ccount - 1], &c)) return;   // keep adding to it
     Cmd *cs = grow(B.cmds, &B.ccap, B.ccount + 1, sizeof *cs);
@@ -313,6 +360,40 @@ static sg_buffer next_buffer(void) {
     return B.bufs[B.used++];
 }
 
+static void put_matrix(Shd *s, int loc, Matrix m) { rlc_shader_put(s, loc, MatrixToFloatV(m).v, 64); }
+
+// The uniforms rlgl sets when a user shader draws the batch, its textures (texture0 is the
+// command's) and the one-value buffers for attributes the batch lacks; then applies them
+static void user_uniforms(Shd *s, const Cmd *c, RlcTarget t, RlcTexture *tex, sg_bindings *bind) {
+    const Mats *m = &B.mvps[c->mvp];
+    int *locs = B.locs;
+    put_matrix(s, locs[SHADER_LOC_MATRIX_MVP], rlc_clip(m->mvp, t));
+    put_matrix(s, locs[SHADER_LOC_MATRIX_PROJECTION], rlc_clip(m->projection, t));
+    put_matrix(s, locs[SHADER_LOC_MATRIX_VIEW], m->modelview);
+    Matrix model = rlGetMatrixTransform();
+    put_matrix(s, locs[SHADER_LOC_MATRIX_MODEL], model);
+    put_matrix(s, locs[SHADER_LOC_MATRIX_NORMAL], MatrixTranspose(MatrixInvert(model)));
+    float white[4] = { 1, 1, 1, 1 };
+    rlc_shader_put(s, locs[SHADER_LOC_COLOR_DIFFUSE], white, 16);
+    int diffuse = locs[SHADER_LOC_MAP_DIFFUSE] >= SAMPLER_LOC ? locs[SHADER_LOC_MAP_DIFFUSE] - SAMPLER_LOC : 0;
+    for (int k = 0; k < s->ns; k++) {
+        RlcTexture *x = tex;
+        if (k != diffuse) {
+            unsigned id = s->sampler_tex[k] ? s->sampler_tex[k] : rlc_white_texture();
+            if (!rlc_texture_ready(id)) { id = rlc_white_texture(); rlc_texture_ready(id); }
+            x = rlc_texture(id);
+        }
+        bind->views[k] = x->view;
+        bind->samplers[k] = x->sampler;
+    }
+    for (int i = 0; i < s->na; i++) {
+        int sem = s->semantic[i];
+        if (sem != RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION && sem != RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD &&
+            sem != RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR) bind->vertex_buffers[i + 1] = rlc_mesh_default_attr(sem);
+    }
+    for (int b = 0; b < s->nblocks; b++) sg_apply_uniforms(b, &(sg_range){ s->blob + s->block_off[b], (size_t)s->block_size[b] });
+}
+
 void rlDrawRenderBatchActive(void) {
     if (B.vcount == 0) { B.ccount = B.mcount = 0; return; }
     rlc_pass_ensure();
@@ -326,11 +407,14 @@ void rlDrawRenderBatchActive(void) {
         int prim = c->lines ? 2 : 3;
         if (!rlc_texture_ready(c->tex)) continue;
         RlcTexture *tex = rlc_texture(c->tex);
-        sg_apply_pipeline(pipeline(c, t));
+        Shd *s = B.user_shader ? rlc_shader(B.user_shader) : NULL;
+        sg_apply_pipeline(s ? shader_pipeline(s, c, t) : pipeline(c, t));
         if (c->scissor) sg_apply_scissor_rect(c->sx, c->sy, c->sw, c->sh, !t.flipped);   // flipped: as GL would
         else if (scissor_on) sg_apply_scissor_rect(0, 0, t.width, t.height, true);
         scissor_on = c->scissor;
-        sg_apply_uniforms(0, &(sg_range){ MatrixToFloatV(rlc_clip(B.mvps[c->mvp], t)).v, 64 });
+        sg_bindings bind = { .views[0] = tex->view, .samplers[0] = tex->sampler };
+        if (s) user_uniforms(s, c, t, tex, &bind);
+        else sg_apply_uniforms(0, &(sg_range){ MatrixToFloatV(rlc_clip(B.mvps[c->mvp].mvp, t)).v, 64 });
         for (int done = 0; done < c->count;) {
             int pos = c->first + done;
             if (!buf.id || chunk_end - pos < prim) {         // upload the next stretch of vertices
@@ -344,8 +428,8 @@ void rlDrawRenderBatchActive(void) {
             }
             int n = c->count - done;
             if (n > chunk_end - pos) n = (chunk_end - pos) / prim * prim;
-            sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = buf, .views[0] = tex->view,
-                                              .samplers[0] = tex->sampler });
+            bind.vertex_buffers[0] = buf;
+            sg_apply_bindings(&bind);
             sg_draw(pos - chunk_start, n, 1);
             done += n;
         }
