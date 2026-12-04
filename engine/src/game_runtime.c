@@ -3,6 +3,7 @@
 #include "engine/scene.h"
 #include "engine/scene_render.h"
 #include "engine/project.h"
+#include "engine/prefab.h"
 #include "script_internal.h"
 #include <raylib.h>
 #include <stdlib.h>
@@ -73,6 +74,30 @@ static void open_physics(ScriptVM *vm, PhysicsWorld *p) {
     lua_setglobal(L, "Physics");
 }
 
+// Prefab.spawn(path [, position [, parent]]) -> the new instance's root
+static int l_spawn(lua_State *L) {
+    World *w = lua_touserdata(L, lua_upvalueindex(1));
+    const char *base = lua_tostring(L, lua_upvalueindex(2));
+    const char *ref = luaL_checkstring(L, 1);
+    Vector3 pos = lua_isnoneornil(L, 2) ? (Vector3){ 0 } : Script_CheckVector3(L, 2);
+    Entity parent = lua_isnoneornil(L, 3) ? ENTITY_NULL : Script_CheckEntity(L, 3);
+    Entity e = Prefab_Spawn(w, base, ref, parent, pos);
+    if (!e) return luaL_error(L, "Prefab.spawn: could not place %s", ref);
+    Scene_UpdateTransforms(w);
+    Script_PushEntity(L, e);
+    return 1;
+}
+
+static void open_prefab(ScriptVM *vm, World *w, const char *root) {
+    lua_State *L = ScriptVM_Lua(vm);
+    lua_newtable(L);
+    lua_pushlightuserdata(L, w);
+    lua_pushstring(L, root);
+    lua_pushcclosure(L, l_spawn, 2);
+    lua_setfield(L, -2, "spawn");
+    lua_setglobal(L, "Prefab");
+}
+
 // ---------- The host's frame ----------
 
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
@@ -90,6 +115,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         ScriptVM_SetBaseDir(h->scripts, root);
         ScriptVM_SetTerrain(h->scripts, h->terrain);
         if (h->physics) open_physics(h->scripts, h->physics);
+        open_prefab(h->scripts, h->world, root);
     }
 }
 

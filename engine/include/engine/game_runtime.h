@@ -20,6 +20,8 @@
 //   Physics.impulse(e, v)      adds v / mass to e's RigidBody velocity and wakes it
 //   Physics.wake(e)            after setting a sleeping body's velocity yourself
 //   Physics.gravity() / Physics.set_gravity(v)
+// and a Prefab table:
+//   Prefab.spawn(path [, position [, parent]])   places a prefab (path or "guid:..."), returns its root
 // and a script's on_collision(self, other) is called when its entity's body starts
 // touching something (other nil: the terrain).
 

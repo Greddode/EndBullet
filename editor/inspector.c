@@ -231,6 +231,14 @@ static void clip_buttons(Column *c, Entity e, CAnimator *a) {
     }
 }
 
+// Under a Prefab: Apply (this instance becomes the prefab, others follow) and Revert
+static bool prefab_buttons(Column *c, Entity e) {
+    Rectangle row = Col_Row(c, ROW_H);
+    if (GuiButton(Col_Split(row, 2, 0, 6), "Apply to prefab")) { PrefabEdit_Apply(e); return true; }
+    if (GuiButton(Col_Split(row, 2, 1, 6), "Revert")) { PrefabEdit_Revert(e); return true; }
+    return false;
+}
+
 static void add_component_list(Column *c, Entity e) {
     Rectangle row = Col_Row(c, ROW_H);
     if (GuiButton(row, add_open ? "Add component  ^" : "Add component  v")) add_open = !add_open;
@@ -288,6 +296,7 @@ void Inspector_Panel(Rectangle area, void *user) {
         if (fits) memcpy(before, data, t->size);
         struct_fields(&c, t, data, 0);
         if (id == ed.ids.animator) clip_buttons(&c, e, data);
+        if (id == World_FindComponent(ed.world, "Prefab") && prefab_buttons(&c, e)) break;   // e may be gone
         if (fits) History_Values(e, id, before, data, t->size);
     }
     Col_Gap(&c, 10);

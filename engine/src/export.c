@@ -260,7 +260,8 @@ static bool collect(Job *j) {
 // ---------- Writing ----------
 
 static bool is_json_name(const char *rel) {
-    return strcmp(rel, PROJECT_FILE) == 0 || ends_with(rel, ".json") || ends_with(rel, ".scene") || ends_with(rel, ".terrain");
+    return strcmp(rel, PROJECT_FILE) == 0 || ends_with(rel, ".json") || ends_with(rel, ".scene") || ends_with(rel, ".terrain") ||
+           ends_with(rel, ".prefab");
 }
 
 static bool already_compressed(const char *rel) {

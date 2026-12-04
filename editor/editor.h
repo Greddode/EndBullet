@@ -18,6 +18,7 @@
 //   history.c       undo and redo (terrain strokes, value edits, structure changes)
 //   selection.c     the selected entities
 //   scene_edit.c    the edited scene (World) and changes to its structure
+//   prefab_edit.c   saving, placing, applying and reverting prefabs
 //   scene_panel.c   the Scene panel (the entity tree)
 //   inspector.c     the Inspector (components, from reflection)
 //   gizmo.c         move / rotate / scale handles in the viewport
@@ -146,6 +147,12 @@ bool   SceneEdit_Reparent(Entity child, Entity parent, Entity before);
 void   SceneEdit_AddComponent(Entity e, ComponentId c);
 void   SceneEdit_RemoveComponent(Entity e, ComponentId c);
 bool   SceneEdit_IsCore(ComponentId c);
+
+// ---------- prefab_edit.c ----------
+bool   PrefabEdit_Save(Entity e);                  // writes assets/prefabs/<name>.prefab, links e to it
+Entity PrefabEdit_Place(const char *rel, Vector3 at);
+void   PrefabEdit_Apply(Entity instance);          // instance -> the prefab file -> its other instances
+void   PrefabEdit_Revert(Entity instance);         // back to the prefab (keeps where it is)
 
 // ---------- scene_panel.c / inspector.c ----------
 void ScenePanel_Panel(Rectangle content, void *user);
