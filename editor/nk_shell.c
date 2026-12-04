@@ -113,12 +113,6 @@ static void log_panel(struct nk_context *c, void *user) {
     }
 }
 
-static void viewport_panel(struct nk_context *c, void *user) {
-    (void)c; (void)user;
-    nk_layout_row_dynamic(ctx, 22, 1);
-    nk_label(ctx, "The 3D view moves here in a later step.", NK_TEXT_LEFT);
-}
-
 // A label and a text field bound to a char array
 static void field(const char *label, char *text, int size) {
     nk_layout_row_begin(ctx, NK_DYNAMIC, 26, 2);
@@ -163,7 +157,7 @@ static void about(float width) {
 static void add_panels(const Config *settings) {
     NkDock_Add("scene", "Scene", NkScene_Panel, NULL);
     NkDock_Add("files", "Files", NkFiles_Panel, NULL);
-    NkDock_Add("viewport", "Viewport", viewport_panel, NULL);
+    NkDock_Add("viewport", "Viewport", NkViewport_Panel, NULL);
     NkDock_Add("inspector", "Inspector", NkInspector_Panel, NULL);
     NkDock_Add("terrain_tools", "Terrain Tools", NkTerrainTools_Panel, NULL);
     NkDock_Add("terrain", "Terrain", NkTerrain_Panel, NULL);
@@ -212,6 +206,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     RLC_BeginScreenPass();
     snk_render(sapp_width(), sapp_height());
+    if (ed.has_project) NkFiles_DragFrame();        // (raylib draws: on top of the UI)
     return answer;
 }
 
@@ -220,6 +215,7 @@ void NkShell_Shutdown(Config *settings) {
     char layout[CONFIG_VALUE_MAX];
     NkDock_Layout(layout, sizeof layout);
     if (layout[0]) Config_Set(settings, LAYOUT_KEY, layout);
+    NkViewport_Shutdown();
     nk_font_atlas_clear(&atlas);
     snk_destroy_image(font_snk);
     sg_destroy_sampler(font_smp);

@@ -1,0 +1,101 @@
+// The 3D view on Nuklear. The camera, picking, handles and brushes are viewport.c's, as on
+// raygui; this file shows what Viewport_Render drew and puts the tool buttons over it.
+#include "nk_panels.h"
+#include "nk_shell.h"
+#include "editor.h"
+#include "nk_config.h"
+#include "rlcompat.h"
+#include "sokol_app.h"
+#include "sokol_gfx.h"
+#include "sokol_nuklear.h"
+#include <stdio.h>
+#include <string.h>
+
+#define BAR_H 30
+
+static RenderTexture2D shown;          // the view with its rows turned top first, as Nuklear samples
+static snk_image_t img;
+static unsigned img_view;              // the sg_view img was made for
+static unsigned drawn_frame;           // the shell frame the panel last drew in
+
+void NkViewport_Render(void) {
+    if (drawn_frame + 1 < NkShell_FrameNumber()) Viewport_SetArea((Rectangle){ 0 }, false);   // tab hidden or closed
+    Texture2D src = Viewport_Texture();
+    if (!src.id) return;
+    if (!shown.id || shown.texture.width != src.width || shown.texture.height != src.height) {
+        if (shown.id) UnloadRenderTexture(shown);
+        shown = LoadRenderTexture(src.width, src.height);
+    }
+    // Drawn without raylib's usual flip: the rows land the other way round, top first
+    BeginTextureMode(shown);
+    DrawTextureRec(src, (Rectangle){ 0, 0, (float)src.width, (float)src.height }, (Vector2){ 0, 0 }, WHITE);
+    EndTextureMode();
+    unsigned view = 0, smp = 0;
+    if (!RLC_TextureHandles(shown.texture.id, &view, &smp) || view == img_view) return;
+    if (img_view) snk_destroy_image(img);
+    img = snk_make_image(&(snk_image_desc_t){ .texture_view = { view }, .sampler = { smp } });
+    img_view = view;
+}
+
+void NkViewport_Shutdown(void) {
+    if (img_view) snk_destroy_image(img);
+    img_view = 0;
+    if (shown.id) UnloadRenderTexture(shown);
+    shown.id = 0;
+}
+
+static bool toggle(struct nk_context *ctx, struct nk_rect r, const char *label, bool on) {
+    nk_layout_space_push(ctx, r);
+    return nk_select_label(ctx, label, NK_TEXT_CENTERED, on) && !on;
+}
+
+static void text(struct nk_command_buffer *canvas, const struct nk_user_font *font, float x, float y, const char *s) {
+    float w = font->width(font->userdata, font->height, s, (int)strlen(s));
+    struct nk_rect r = nk_rect(x, y, w + 8, font->height + 6);
+    nk_fill_rect(canvas, r, 3, nk_rgba(20, 24, 30, 150));
+    nk_draw_text(canvas, nk_rect(r.x + 4, r.y + 3, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), nk_rgb(235, 238, 242));
+}
+
+void NkViewport_Panel(struct nk_context *ctx, void *user) {
+    (void)user;
+    drawn_frame = NkShell_FrameNumber();
+    struct nk_rect area = nk_window_get_content_region(ctx);
+    struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
+    if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
+
+    bool playing = Play_IsPlaying();
+    struct nk_rect play = nk_rect(area.w - 110, 6, 104, BAR_H);
+    struct nk_rect tools = nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470 : 156, BAR_H);
+    nk_layout_space_begin(ctx, NK_STATIC, BAR_H + 6, 8);
+    nk_layout_space_push(ctx, play);
+    if (nk_button_label(ctx, playing ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
+    if (!playing) {
+        if (toggle(ctx, nk_rect(6, 6, 72, BAR_H), "Select", ed.tool == TOOL_SELECT)) Viewport_SetTool(TOOL_SELECT);
+        if (toggle(ctx, nk_rect(82, 6, 72, BAR_H), "Terrain", ed.tool == TOOL_TERRAIN)) Viewport_SetTool(TOOL_TERRAIN);
+        if (ed.tool == TOOL_SELECT) {
+            static const char *names[] = { "Move (W)", "Rotate (E)", "Scale (R)" };
+            for (int i = 0; i < 3; i++)
+                if (toggle(ctx, nk_rect(170 + i * 100.0f, 6, 96, BAR_H), names[i], Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
+        }
+    }
+    nk_layout_space_end(ctx);
+
+    // Where the mouse may act on the scene: over the view, this window on top, not on a button
+    const struct nk_input *in = &ctx->input;
+    struct nk_rect play_abs = nk_rect(area.x + play.x, area.y + play.y, play.w, play.h);
+    struct nk_rect tools_abs = nk_rect(area.x + tools.x, area.y + tools.y, tools.w, tools.h);
+    bool free = ctx->active == ctx->current && nk_input_is_mouse_hovering_rect(in, area) &&
+                !nk_input_is_mouse_hovering_rect(in, play_abs) && (playing || !nk_input_is_mouse_hovering_rect(in, tools_abs));
+    float dpi = sapp_dpi_scale();
+    Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, free);
+
+    if (playing) {
+        nk_stroke_rect(canvas, area, 0, 3, nk_rgb(230, 80, 70));
+        return;                                  // the game draws its own information
+    }
+    const struct nk_user_font *font = ctx->style.font;
+    char info[160];
+    Viewport_Status(info, sizeof info);
+    text(canvas, font, area.x + 8, area.y + area.h - font->height - 14, info);
+    if (Viewport_Hint()) text(canvas, font, area.x + 8, area.y + area.h - 2 * font->height - 24, Viewport_Hint());
+}

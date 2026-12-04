@@ -3,6 +3,7 @@
 // GenTextureMipmaps and LoadImageFromTexture right after loading need no GPU readback.
 // Every texture is RGBA8 on the GPU.
 #include "rl_gfx.h"
+#include "rlcompat.h"
 #include "rlgl.h"
 #include <stdlib.h>
 #include <string.h>
@@ -160,6 +161,14 @@ Texture2D LoadTexture(const char *fileName) {
     Texture2D tex = LoadTextureFromImage(img);
     UnloadImage(img);
     return tex;
+}
+
+bool RLC_TextureHandles(unsigned texture, unsigned *view, unsigned *sampler) {
+    if (!rlc_texture_ready(texture)) return false;
+    RlcTexture *t = rlc_texture(texture);
+    *view = t->view.id;
+    *sampler = t->sampler.id;
+    return true;
 }
 
 bool IsTextureValid(Texture2D texture) { return rlc_texture(texture.id) != NULL; }

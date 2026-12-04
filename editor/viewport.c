@@ -20,6 +20,7 @@ static float yaw = -2.35f, pitch = -0.45f, speed = 30.0f;
 static RenderTexture2D rt;
 static Rectangle rect;              // where the view is on screen this frame
 static bool has_rect, hovered, flying, panning;
+static bool area_set, area_mouse_free;   // the Nuklear shell reports the view's area (Viewport_SetArea)
 static Vector2 grab_pos;           // where the cursor was when flying began: put back after
 static bool gliding;               // easing toward glide_to after F
 static Vector3 glide_to;
@@ -65,6 +66,41 @@ Vector3 Viewport_PlacePoint(void) {
     return Vector3Add(cam.position, Vector3Scale(forward(), 10.0f));
 }
 
+Texture2D Viewport_Texture(void) { return rt.texture; }
+
+void Viewport_SetArea(Rectangle pixels, bool mouse_free) {
+    rect = pixels;
+    has_rect = pixels.width >= 8 && pixels.height >= 8;
+    area_set = true;
+    area_mouse_free = mouse_free;
+}
+
+void Viewport_Status(char *out, size_t size) {
+    snprintf(out, size, "%d FPS   %d tiles   fly speed %.0f m/s", GetFPS(), Terrain_TilesDrawn(), speed);
+}
+
+const char *Viewport_Hint(void) {
+    if (flying) return NULL;
+    return ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy   Right mouse + WASD: fly   F: frame"
+                                  : "Left: brush   Right mouse + WASD: fly   Middle: pan   F: frame";
+}
+
+void Viewport_SetTool(EditorTool tool) {
+    if (ed.tool != tool) { ed.tool = tool; TerrainTool_ResetStroke(); }
+}
+
+// A model or prefab dropped at the mouse: placed where it lands in the view. False if the
+// mouse is not over the view or the file can't be placed.
+bool Viewport_DropFile(const char *path) {
+    if (!has_rect || !Files_Placeable(path) || !CheckCollisionPointRec(GetMousePosition(), rect)) return false;
+    Ray r = Viewport_MouseRay();
+    Vector3 at = Viewport_PlacePoint();
+    if (ed.terrain && Terrain_Raycast(ed.terrain, r, 4000.0f, &at)) { /* on the ground */ }
+    else if (r.direction.y < -1e-4f) at = Vector3Add(r.position, Vector3Scale(r.direction, -r.position.y / r.direction.y));
+    Files_Place(path, at);
+    return true;
+}
+
 bool Viewport_ScreenRect(Rectangle *out) {
     if (has_rect && out) *out = rect;
     return has_rect;
@@ -78,8 +114,8 @@ Ray Viewport_MouseRay(void) {
 // The dock decides where the view is; the panel callback reports it for the next frame
 void Viewport_Panel(Rectangle content, void *user) {
     (void)user;
-    rect = content;
-    has_rect = content.width >= 8 && content.height >= 8;
+    Viewport_SetArea(content, true);
+    area_set = false;                            // raygui: hover is decided in Viewport_Frame
     if (!has_rect || !rt.id) return;
     DrawTextureRec(rt.texture, (Rectangle){ 0, 0, (float)rt.texture.width, -(float)rt.texture.height },
                    (Vector2){ content.x, content.y }, WHITE);
@@ -97,11 +133,11 @@ void Viewport_Panel(Rectangle content, void *user) {
     Rectangle tb = { content.x + 8, content.y + 8, 96, 30 };
     bool sel = ed.tool == TOOL_SELECT;
     GuiToggle(tb, "Select", &sel);
-    if (sel && ed.tool != TOOL_SELECT) { ed.tool = TOOL_SELECT; TerrainTool_ResetStroke(); }
+    if (sel) Viewport_SetTool(TOOL_SELECT);
     tb.x += 100;
     bool ter = ed.tool == TOOL_TERRAIN;
     GuiToggle(tb, "Terrain", &ter);
-    if (ter && ed.tool != TOOL_TERRAIN) { ed.tool = TOOL_TERRAIN; TerrainTool_ResetStroke(); }
+    if (ter) Viewport_SetTool(TOOL_TERRAIN);
     if (ed.tool == TOOL_SELECT) {
         static const char *names[] = { "Move (W)", "Rotate (E)", "Scale (R)" };
         tb.x += 116;
@@ -114,12 +150,9 @@ void Viewport_Panel(Rectangle content, void *user) {
     }
 
     char info[160];
-    snprintf(info, sizeof info, "%d FPS   %d tiles   fly speed %.0f m/s", GetFPS(), Terrain_TilesDrawn(), speed);
+    Viewport_Status(info, sizeof info);
     Ed_Text(info, content.x + 10, content.y + content.height - 28, (Color){ 20, 24, 30, 220 });
-    if (!flying)
-        Ed_Text(ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy   Right mouse + WASD: fly   F: frame"
-                                       : "Left: brush   Right mouse + WASD: fly   Middle: pan   F: frame",
-                content.x + 10, content.y + content.height - 54, (Color){ 20, 24, 30, 200 });
+    if (Viewport_Hint()) Ed_Text(Viewport_Hint(), content.x + 10, content.y + content.height - 54, (Color){ 20, 24, 30, 200 });
 }
 
 static void select_tool(Terrain *t) {
@@ -165,7 +198,7 @@ void Viewport_Frame(Terrain *t) {
         return;
     }
     bool inside = has_rect && CheckCollisionPointRec(m, rect);
-    hovered = inside && !Dock_Busy() && !GuiIsLocked();
+    hovered = inside && (area_set ? area_mouse_free : !Dock_Busy() && !GuiIsLocked());
     float dt = GetFrameTime();
 
     // Look and fly

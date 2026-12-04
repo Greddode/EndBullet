@@ -22,4 +22,8 @@ int RLC_Run(const RLC_RunDesc *desc);
 // pass open, so the caller can issue its own sokol_gfx draws there (an immediate-mode UI, say).
 void RLC_BeginScreenPass(void);
 
+// A texture's sokol_gfx view and sampler ids (sg_view, sg_sampler), for drawing it with
+// sokol code of one's own (an immediate-mode UI's image, say). False for an unknown id.
+bool RLC_TextureHandles(unsigned texture, unsigned *view, unsigned *sampler);
+
 #endif

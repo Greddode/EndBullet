@@ -77,6 +77,13 @@ Vector3 Viewport_Eye(void);
 void Viewport_Size(int *w, int *h);
 
 bool Viewport_ScreenRect(Rectangle *out);         // where the view is on screen (false if hidden)
+// For the Nuklear shell (nk_viewport.c), which draws the view itself:
+void Viewport_SetArea(Rectangle pixels, bool mouse_free); // where the view is, and whether nothing covers the mouse
+Texture2D Viewport_Texture(void);                 // what Viewport_Render drew (GL rows: bottom first)
+void Viewport_Status(char *out, size_t size);     // FPS, tiles, fly speed
+const char *Viewport_Hint(void);                  // the mouse and key help line (NULL while flying)
+void Viewport_SetTool(EditorTool tool);
+bool Viewport_DropFile(const char *path);         // a file dropped at the mouse: placed if over the view
 
 // ---------- file_panel.c ----------
 void FilePanel_Panel(Rectangle content, void *user);

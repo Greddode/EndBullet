@@ -563,6 +563,23 @@ static void on_init(World *w) {
     Log_Info("%s ready", EDITOR_NAME);
 }
 
+// The project's work each frame, for either interface: camera and picking, edits, play
+static void project_frame(float dt) {
+    Viewport_Frame(ed.terrain);
+    SceneEdit_Frame();
+    Editor_SyncTerrain();                                // the Terrain entity may have changed
+    if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
+    static float reload_timer;
+    if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload
+        reload_timer = 0;
+        if (AssetDB_Poll(ed.assets) > 0) Files_Refresh();
+        ModelCache_ReloadChanged(ed.models);
+    }
+    int vw, vh;
+    Viewport_Size(&vw, &vh);
+    Play_Frame(dt, vw, vh);
+}
+
 static void on_update(World *w, float dt) {
     (void)w;
     Ed_FrameStart();
@@ -574,19 +591,7 @@ static void on_update(World *w, float dt) {
     if (open_menu >= 0 || modal_open() || game_has_mouse) GuiLock();
     if (ed.has_project) {
         Dock_Begin((Rectangle){ 0, MENU_H, (float)GetScreenWidth(), (float)(GetScreenHeight() - MENU_H - STATUS_H) });
-        Viewport_Frame(ed.terrain);
-        SceneEdit_Frame();
-        Editor_SyncTerrain();                                // the Terrain entity may have changed
-        if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
-        static float reload_timer;
-        if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload
-            reload_timer = 0;
-            if (AssetDB_Poll(ed.assets) > 0) Files_Refresh();
-            ModelCache_ReloadChanged(ed.models);
-        }
-        int vw, vh;
-        Viewport_Size(&vw, &vh);
-        Play_Frame(dt, vw, vh);
+        project_frame(dt);
     }
     update_title();
     static int frames;
@@ -615,10 +620,11 @@ static void on_draw(World *w) {
 
 // --nuklear: the Nuklear shell instead of the raygui interface (raygui goes once every panel has moved)
 static void nk_update(World *w, float dt) {
-    (void)w; (void)dt;
+    (void)w;
     Ed_FrameStart();
     History_Frame();
     shortcuts();
+    if (ed.has_project) project_frame(dt);
     update_title();
     static int frames;
     if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
@@ -626,6 +632,7 @@ static void nk_update(World *w, float dt) {
 
 static void nk_draw(World *w) {
     (void)w;
+    if (ed.has_project) { Viewport_Render(ed.terrain); NkViewport_Render(); }
     ClearBackground(Ed_Color(BACKGROUND_COLOR));
     switch (NkShell_Frame(modal_open())) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;

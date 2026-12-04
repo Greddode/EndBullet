@@ -51,17 +51,9 @@ void FilePanel_EndFrame(void) {
     }
     if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
         if (drag[0]) {
-            Rectangle view;
             snprintf(payload, sizeof payload, "%s", drag);
             payload_frames = 2;                          // the Inspector looks during the next frame
-            if (Files_Placeable(drag) && Viewport_ScreenRect(&view) && CheckCollisionPointRec(GetMousePosition(), view)) {
-                Ray r = Viewport_MouseRay();               // dropped into the view: where it lands
-                Vector3 at = Viewport_PlacePoint();
-                if (ed.terrain && Terrain_Raycast(ed.terrain, r, 4000.0f, &at)) { /* on the ground */ }
-                else if (r.direction.y < -1e-4f) at = Vector3Add(r.position, Vector3Scale(r.direction, -r.position.y / r.direction.y));
-                Files_Place(drag, at);
-                payload_frames = 0;
-            }
+            if (Viewport_DropFile(drag)) payload_frames = 0;
         }
         drag[0] = pressed[0] = '\0';
     }

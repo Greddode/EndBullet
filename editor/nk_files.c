@@ -1,10 +1,11 @@
 // The Files panel on Nuklear (the model is files.c).
 //   click: select   double-click: open a folder, place a model, open a file with its program
 //   the arrow left of a folder opens it   F2 / Rename, Del / Delete, New folder
-// Dragging files into the view comes with the viewport's move to Nuklear.
+//   drag a model or prefab into the view: placed where it lands
 #include "nk_panels.h"
 #include "editor.h"
 #include "nk_config.h"
+#include <raymath.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -16,6 +17,8 @@ static char   rename_buf[256];
 static double delete_armed;           // time "Delete" was pressed once
 static double last_click;
 static char   last_click_rel[1024];
+static char   pressed[1024], drag[1024];   // a file the mouse went down on; being dragged ("" none)
+static Vector2 press_at;
 
 static void start_rename(void) {
     if (!Files_Selected()[0]) return;
@@ -69,6 +72,7 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     if (!pressed_in(ctx, name)) return;
     bool twice = GetTime() - last_click < 0.35 && strcmp(last_click_rel, it->rel) == 0;
     Files_Select(it->rel);
+    if (!it->folder) { snprintf(pressed, sizeof pressed, "%s", it->rel); press_at = GetMousePosition(); }
     snprintf(last_click_rel, sizeof last_click_rel, "%s", it->rel);
     last_click = GetTime();
     renaming = false;
@@ -101,4 +105,22 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     int n = Files_Count();
     for (int i = 0; i < n; i++) row(ctx, Files_At(i));
     if (!n) nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+}
+
+// After the UI is drawn: a file being dragged follows the mouse, and drops into the view
+void NkFiles_DragFrame(void) {
+    bool down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    if (pressed[0] && !drag[0] && down && Vector2Distance(press_at, GetMousePosition()) > 6)
+        snprintf(drag, sizeof drag, "%s", pressed);
+    if (drag[0] && down) {
+        Vector2 m = GetMousePosition();
+        const char *name = GetFileName(drag);
+        int size = (int)Ed_TextSize();
+        DrawRectangleRec((Rectangle){ m.x + 12, m.y + 8, (float)MeasureText(name, size) + 16, (float)size + 10 }, (Color){ 50, 90, 140, 230 });
+        DrawText(name, (int)m.x + 20, (int)m.y + 13, size, RAYWHITE);
+    }
+    if (!down) {
+        if (drag[0]) Viewport_DropFile(drag);
+        drag[0] = pressed[0] = '\0';
+    }
 }
