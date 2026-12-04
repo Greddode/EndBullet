@@ -211,6 +211,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     RLC_BeginScreenPass();
     snk_render(sapp_width(), sapp_height());
+    sg_apply_scissor_rect(0, 0, sapp_width(), sapp_height(), true);   // Nuklear's last clip would cut raylib's draws
     if (ed.has_project) NkFiles_DragFrame();        // (raylib draws: on top of the UI)
     return answer;
 }

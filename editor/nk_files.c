@@ -80,10 +80,11 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     if (tag[0]) nk_label_colored(ctx, tag, NK_TEXT_LEFT, nk_rgb(c.r, c.g, c.b));
 
     if (sel && renaming) {
-        if (rename_focus) { nk_edit_focus(ctx, NK_EDIT_FIELD); rename_focus = false; }
+        // (not while a click is new: the edit would take it as a click away, e.g. on Rename)
+        if (rename_focus && !ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked) { nk_edit_focus(ctx, NK_EDIT_FIELD); rename_focus = false; }
         nk_flags ev = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, rename_buf, sizeof rename_buf, nk_filter_default);
-        if (ev & NK_EDIT_COMMITED) { renaming = false; Files_Rename(rename_buf); }
-        else if ((ev & NK_EDIT_DEACTIVATED) || IsKeyPressed(KEY_ESCAPE)) renaming = false;
+        if (IsKeyPressed(KEY_ESCAPE)) renaming = false;                            // Escape keeps the old name
+        else if (ev & (NK_EDIT_COMMITED | NK_EDIT_DEACTIVATED)) { renaming = false; Files_Rename(rename_buf); }   // Enter or a click away
         return;
     }
     struct nk_rect name = nk_widget_bounds(ctx);
