@@ -162,13 +162,13 @@ static sg_pipeline mesh_pipeline(Shd *s, unsigned missing, bool indexed) {
     RlcTarget t = rlc_pass_target();
     int blend = rlc_blend_id();
     uint64_t key = missing | (uint64_t)indexed << 6 | (uint64_t)rlc_state_depth_test() << 7 | (uint64_t)rlc_state_depth_write() << 8 |
-                   (uint64_t)rlc_state_cull() << 9 | (uint64_t)t.color << 10 | (uint64_t)t.depth << 17 | (uint64_t)t.sample_count << 24 |
+                   (uint64_t)(rlc_state_cull() & 1) << 9 | (uint64_t)(rlc_state_cull() >> 1) << 37 | (uint64_t)t.color << 10 | (uint64_t)t.depth << 17 | (uint64_t)t.sample_count << 24 |
                    (uint64_t)t.flipped << 31 | (uint64_t)blend << 32;
     for (int i = 0; i < s->npipes; i++) if (s->pipes[i].key == key) return s->pipes[i].pip;
     sg_pipeline_desc d = {
         .shader = s->shd,
         .index_type = indexed ? SG_INDEXTYPE_UINT16 : SG_INDEXTYPE_NONE,
-        .cull_mode = rlc_state_cull() ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
+        .cull_mode = rlc_state_cull() == 2 ? SG_CULLMODE_FRONT : rlc_state_cull() ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
         .face_winding = t.flipped ? SG_FACEWINDING_CW : SG_FACEWINDING_CCW,
         .depth = { .pixel_format = t.depth, .compare = rlc_state_depth_test() ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS,
                    .write_enabled = rlc_state_depth_test() && rlc_state_depth_write() },

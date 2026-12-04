@@ -48,7 +48,7 @@ void rlc_batch_frame_end(void);                 // after sg_commit: the transien
 Matrix rlc_matrix_mvp(void);                    // modelview * projection, as raylib multiplies
 bool rlc_state_depth_test(void);
 bool rlc_state_depth_write(void);
-bool rlc_state_cull(void);
+int rlc_state_cull(void);                        // 0: none, 1: back faces, 2: front faces
 bool rlc_state_wire(void);
 
 // rl_blend.c: the current blend state, as a small id for pipeline keys

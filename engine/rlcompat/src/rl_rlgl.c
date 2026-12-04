@@ -36,7 +36,7 @@ static struct {
     float u, v, z2d;
     unsigned char color[4];
     unsigned tex;
-    bool depth_test, depth_write, cull, wire;
+    bool depth_test, depth_write, cull, cull_front, wire;
     bool scissor;
     int sx, sy, sw, sh;
     bool dirty;                                  // state changed since the last command
@@ -112,14 +112,14 @@ void rlc_batch_shutdown(void) {
 
 static uint64_t pipe_key(const Cmd *c, RlcTarget t) {
     return (uint64_t)c->lines | (uint64_t)c->depth_test << 1 | (uint64_t)c->depth_write << 2 |
-           (uint64_t)c->cull << 3 | (uint64_t)t.color << 4 | (uint64_t)t.depth << 12 | (uint64_t)t.sample_count << 20 |
+           (uint64_t)(c->cull & 1) << 3 | (uint64_t)(c->cull >> 1) << 36 | (uint64_t)t.color << 4 | (uint64_t)t.depth << 12 | (uint64_t)t.sample_count << 20 |
            (uint64_t)t.flipped << 28 | (uint64_t)c->blend << 32;
 }
 
 static sg_pipeline_desc pipe_desc(const Cmd *c, RlcTarget t) {
     return (sg_pipeline_desc){
         .primitive_type = c->lines ? SG_PRIMITIVETYPE_LINES : SG_PRIMITIVETYPE_TRIANGLES,
-        .cull_mode = c->cull ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
+        .cull_mode = c->cull == 2 ? SG_CULLMODE_FRONT : c->cull ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
         .face_winding = t.flipped ? SG_FACEWINDING_CW : SG_FACEWINDING_CCW,
         .depth = { .pixel_format = t.depth, .compare = c->depth_test ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS,
                    .write_enabled = c->depth_test && c->depth_write },
@@ -207,7 +207,7 @@ static void open_cmd(void) {
     }
     Cmd c = { .first = B.vcount, .mvp = B.mcount - 1, .tex = B.tex ? B.tex : rlc_white_texture(),
               .lines = B.prim == RL_LINES, .blend = (unsigned char)rlc_blend_id(), .depth_test = B.depth_test, .depth_write = B.depth_write,
-              .cull = B.cull, .scissor = B.scissor, .sx = B.sx, .sy = B.sy, .sw = B.sw, .sh = B.sh };
+              .cull = (unsigned char)rlc_state_cull(), .scissor = B.scissor, .sx = B.sx, .sy = B.sy, .sw = B.sw, .sh = B.sh };
     if (B.ccount > 0 && same_state(&B.cmds[B.ccount - 1], &c)) return;   // keep adding to it
     Cmd *cs = grow(B.cmds, &B.ccap, B.ccount + 1, sizeof *cs);
     if (!cs) return;
@@ -276,7 +276,8 @@ void rlEnableWireMode(void)        { B.wire = true; }        // meshes only (rl_
 void rlDisableWireMode(void)       { B.wire = false; }
 bool rlc_state_depth_test(void)  { return B.depth_test; }
 bool rlc_state_depth_write(void) { return B.depth_write; }
-bool rlc_state_cull(void)        { return B.cull; }
+int rlc_state_cull(void)         { return B.cull ? (B.cull_front ? 2 : 1) : 0; }
+void rlSetCullFace(int mode)     { set_flag(&B.cull_front, mode == RL_CULL_FACE_FRONT); }
 bool rlc_state_wire(void)        { return B.wire; }
 
 // Scissor rectangle in target pixels, top-left origin (BeginScissorMode)
