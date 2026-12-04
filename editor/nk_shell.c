@@ -89,32 +89,6 @@ static void menu_bar(float width) {
     nk_end(ctx);
 }
 
-static void scene_tree(Entity e) {
-    for (; e != ENTITY_NULL; e = Scene_NextSibling(ed.world, e)) {
-        const char *name = Scene_Name(ed.world, e);
-        char label[96];
-        snprintf(label, sizeof label, "%s", name[0] ? name : "(unnamed)");
-        Entity child = Scene_FirstChild(ed.world, e);
-        bool selected = Selection_Has(e);
-        if (child != ENTITY_NULL) {
-            if (nk_tree_element_push_id(ctx, NK_TREE_NODE, label, NK_MAXIMIZED, &selected, (int)e)) {
-                scene_tree(child);
-                nk_tree_element_pop(ctx);
-            }
-        } else {
-            nk_layout_row_dynamic(ctx, 22, 1);
-            nk_selectable_label(ctx, label, NK_TEXT_LEFT, &selected);
-        }
-        if (selected != Selection_Has(e)) Selection_Set(selected ? e : ENTITY_NULL);
-    }
-}
-
-static void scene_panel(struct nk_context *c, void *user) {
-    (void)c; (void)user;
-    if (ed.world) scene_tree(Scene_FirstRoot(ed.world));
-    else { nk_layout_row_dynamic(ctx, 22, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); }
-}
-
 static void log_panel(struct nk_context *c, void *user) {
     (void)c; (void)user;
     nk_layout_row_dynamic(ctx, 18, 1);
@@ -175,7 +149,7 @@ static void about(float width) {
 }
 
 static void add_panels(const Config *settings) {
-    NkDock_Add("scene", "Scene", scene_panel, NULL);
+    NkDock_Add("scene", "Scene", NkScene_Panel, NULL);
     NkDock_Add("files", "Files", NkFiles_Panel, NULL);
     NkDock_Add("viewport", "Viewport", viewport_panel, NULL);
     NkDock_Add("project", "Project", project_panel, NULL);

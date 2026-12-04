@@ -51,12 +51,7 @@ void ScenePanel_StartRename(Entity e) {
 }
 
 static void finish_rename(void) {
-    CName *n = World_GetRaw(ed.world, rename_entity, ed.ids.name);
-    if (n && strcmp(n->text, rename_buf) != 0) {
-        CName before = *n;
-        snprintf(n->text, sizeof n->text, "%s", rename_buf);
-        History_Values(rename_entity, ed.ids.name, &before, n, sizeof *n);
-    }
+    SceneEdit_Rename(rename_entity, rename_buf);
     rename_entity = ENTITY_NULL;
     rename_editing = false;
 }
@@ -210,17 +205,7 @@ void ScenePanel_Panel(Rectangle area, void *user) {
             DrawRectangle((int)list.x, (int)(list.y - scroll + content_h), (int)list.width, 3, Ed_Color(BORDER_COLOR_FOCUSED));
         }
         if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-            if (in_list) {
-                Entity roots[256];
-                int n = Selection_Roots(roots, 256);
-                bool ok = true;
-                for (int i = 0; i < n; i++) if (roots[i] == d.parent || (d.parent && Scene_IsAncestor(ed.world, roots[i], d.parent))) ok = false;
-                if (ok && n) {
-                    History_BeginWorld();
-                    for (int i = 0; i < n; i++) if (roots[i] != d.before) Scene_SetParent(ed.world, roots[i], d.parent, d.before, true);
-                    History_EndWorld("Reparent");
-                }
-            }
+            if (in_list) SceneEdit_MoveSelected(d.parent, d.before);
             dragging = false;
         }
     }

@@ -146,6 +146,27 @@ bool SceneEdit_Reparent(Entity child, Entity parent, Entity before) {
     return ok;
 }
 
+bool SceneEdit_MoveSelected(Entity parent, Entity before) {
+    if (!ed.world) return false;
+    Entity roots[256];
+    int n = Selection_Roots(roots, 256);
+    for (int i = 0; i < n; i++)
+        if (roots[i] == parent || (parent && Scene_IsAncestor(ed.world, roots[i], parent))) return false;
+    if (!n) return false;
+    History_BeginWorld();
+    for (int i = 0; i < n; i++) if (roots[i] != before) Scene_SetParent(ed.world, roots[i], parent, before, true);
+    History_EndWorld("Reparent");
+    return true;
+}
+
+void SceneEdit_Rename(Entity e, const char *name) {
+    CName *n = ed.world ? World_GetRaw(ed.world, e, ed.ids.name) : NULL;
+    if (!n || strcmp(n->text, name) == 0) return;
+    CName before = *n;
+    snprintf(n->text, sizeof n->text, "%s", name);
+    History_Values(e, ed.ids.name, &before, n, sizeof *n);
+}
+
 void SceneEdit_AddComponent(Entity e, ComponentId c) {
     if (!ed.world || World_Has(ed.world, e, c)) return;
     History_BeginWorld();

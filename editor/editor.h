@@ -149,6 +149,8 @@ Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the s
 void   SceneEdit_DeleteSelected(void);
 void   SceneEdit_DuplicateSelected(void);
 bool   SceneEdit_Reparent(Entity child, Entity parent, Entity before);
+bool   SceneEdit_MoveSelected(Entity parent, Entity before);   // the selection's roots; one undo step
+void   SceneEdit_Rename(Entity e, const char *name);           // one undo step
 void   SceneEdit_AddComponent(Entity e, ComponentId c);
 void   SceneEdit_RemoveComponent(Entity e, ComponentId c);
 bool   SceneEdit_IsCore(ComponentId c);
