@@ -21,16 +21,14 @@ static const char *file_of(const CPrefab *p) {
     return rel ? rel : "";
 }
 
-static bool write_json(const char *rel, const cJSON *j) {
-    char *text = cJSON_Print(j);
-    bool ok = text && SaveFileText(Project_Path(&ed.project, rel), text);
-    cJSON_free(text);
-    if (!ok) Log_Error("Prefab: could not write %s", rel);
-    return ok;
+// Prefab files are not changed while playing: Stop throws the scene's changes away
+static bool refused_in_play(void) {
+    if (Play_IsPlaying()) Log_Info("Stop playing first: prefab files are not changed in Play mode");
+    return Play_IsPlaying();
 }
 
 bool PrefabEdit_Save(Entity e) {
-    if (!ed.world || !World_IsAlive(ed.world, e)) return false;
+    if (!ed.world || !World_IsAlive(ed.world, e) || refused_in_play()) return false;
     char name[64];
     snprintf(name, sizeof name, "%s", Scene_Name(ed.world, e)[0] ? Scene_Name(ed.world, e) : "Prefab");
     for (char *c = name; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-') *c = '_';
@@ -40,14 +38,21 @@ bool PrefabEdit_Save(Entity e) {
     for (int i = 2; FileExists(Project_Path(&ed.project, rel)) && i < 1000; i++)
         snprintf(rel, sizeof rel, PREFAB_FOLDER "/%s_%d" PREFAB_EXT, name, i);
     cJSON *j = Prefab_ToJSON(ed.world, e);
-    bool ok = j && write_json(rel, j);
+    char *text = j ? cJSON_Print(j) : NULL;
     cJSON_Delete(j);
-    if (!ok) return false;
-    AssetDB_Poll(ed.assets);                      // gives the new file its GUID
     History_BeginWorld();
+    if (!text || !SaveFileText(Project_Path(&ed.project, rel), text)) {
+        Log_Error("Prefab: could not write %s", rel);
+        History_CancelWorld();
+        cJSON_free(text);
+        return false;
+    }
+    AssetDB_Poll(ed.assets);                      // gives the new file its GUID
     CPrefab *p = World_AddRaw(ed.world, e, prefab_id());
     if (p) snprintf(p->path, sizeof p->path, "%s", AssetDB_RefFor(ed.assets, rel));
+    History_File(rel, NULL, text);                // undo removes the file again
     History_EndWorld("Save as prefab");
+    cJSON_free(text);
     FilePanel_Refresh();
     Log_Info("Saved prefab %s", rel);
     return true;
@@ -61,31 +66,41 @@ Entity PrefabEdit_Place(const char *rel, Vector3 at) {
     Entity e = Prefab_Instantiate(ed.world, j, AssetDB_RefFor(ed.assets, rel), ENTITY_NULL, at);
     cJSON_Delete(j);
     if (!e) { History_CancelWorld(); return ENTITY_NULL; }
-    History_EndWorld("Place prefab");
     Selection_Set(e);
+    History_EndWorld("Place prefab");
     return e;
 }
 
-// Writes the instance as the prefab, then merges that change into every other instance
+// Writes the instance as the prefab, then merges that change into every other instance.
+// One undo step, the file included.
 void PrefabEdit_Apply(Entity e) {
     const CPrefab *p = World_GetRaw(ed.world, e, prefab_id());
-    if (!p) return;
+    if (!p || refused_in_play()) return;
     char rel[PROJECT_PATH_MAX];
     snprintf(rel, sizeof rel, "%s", file_of(p));
     cJSON *old = Prefab_Load(ed.project.root, rel);
     cJSON *now = Prefab_ToJSON(ed.world, e);
-    if (!old || !now || !write_json(rel, now)) { cJSON_Delete(old); cJSON_Delete(now); return; }
+    char *old_text = LoadFileText(Project_Path(&ed.project, rel));
+    char *new_text = now ? cJSON_Print(now) : NULL;
+    if (!old || !now || !new_text) goto done;
+    History_BeginWorld();
+    if (!SaveFileText(Project_Path(&ed.project, rel), new_text)) {
+        Log_Error("Prefab: could not write %s", rel);
+        History_CancelWorld();
+        goto done;
+    }
     Entity others[512];
     int n = 0;
     ComponentId ids[1] = { prefab_id() };
     for (Query q = World_Query(ed.world, ids, 1); Query_Next(&q) && n < 512;)
         if (q.entity != e && strcmp(file_of(q.data[0]), rel) == 0) others[n++] = q.entity;
-    if (n) {
-        History_BeginWorld();
-        for (int i = 0; i < n; i++) Prefab_Update(ed.world, others[i], old, now);
-        History_EndWorld("Apply prefab");
-    }
+    for (int i = 0; i < n; i++) Prefab_Update(ed.world, others[i], old, now);
+    History_File(rel, old_text, new_text);
+    History_EndWorld("Apply prefab");
     Log_Info("Applied to %s (%d other instance%s updated)", rel, n, n == 1 ? "" : "s");
+done:
+    UnloadFileText(old_text);
+    cJSON_free(new_text);
     cJSON_Delete(old);
     cJSON_Delete(now);
 }
@@ -97,7 +112,7 @@ void PrefabEdit_Revert(Entity e) {
     if (!base) return;
     History_BeginWorld();
     Entity n = Prefab_Update(ed.world, e, NULL, base);
+    Selection_Set(n);
     History_EndWorld("Revert prefab");
     cJSON_Delete(base);
-    Selection_Set(n);
 }

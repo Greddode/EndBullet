@@ -252,6 +252,7 @@ void Editor_CloseProject(void) {
 
 bool Editor_Save(void) {
     if (!ed.has_project) return false;
+    if (Play_IsPlaying()) Play_Toggle();          // stopping puts the scene back as it was: save that
     TerrainTool_ResetStroke();
     if (ed.terrain) {
         const char *rel = legacy_terrain ? ed.project.main_terrain : terrain_rel;

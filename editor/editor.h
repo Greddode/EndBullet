@@ -112,6 +112,9 @@ void History_Values(Entity e, ComponentId c, const void *before, const void *aft
 void History_BeginWorld(void);                    // before a structure change ...
 void History_EndWorld(const char *label);         // ... and after it: one undo step
 void History_CancelWorld(void);                   // nothing changed after all
+// Between Begin and End: the change also wrote a project file (text NULL: no file), so
+// undo and redo write it back
+void History_File(const char *rel, const char *before, const char *after);
 const char *History_UndoLabel(void);
 const char *History_RedoLabel(void);
 void History_Clear(void);

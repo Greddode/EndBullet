@@ -14,7 +14,9 @@
 // lives in (project.json: game_module, game_build, game_source). The editor:
 //   - loads the library when the project opens (if it has been built)
 //   - on Play (F5), runs the game in the viewport on a COPY of the terrain and scene, so nothing the
-//     game does changes the level being edited; Stop throws the copy away
+//     game does changes the level being edited; Stop throws the copy away. Edits made in the
+//     editor while playing are thrown away too: Stop puts back the scene, the selection and
+//     the unsaved-changes mark as they were when Play started (and they are not undo steps)
 //   - watches the code folder: a saved change starts a build in the background (if Auto
 //     rebuild is on), and a library file that changed is loaded again, keeping the running
 //     game's state (see the rules in engine/game_api.h)
@@ -32,6 +34,13 @@ static bool       playing, quit_asked, start_after_build;
 static GameHost   host;
 static void      *state;
 static size_t     state_size;
+
+// The edited scene as it was when Play started, put back on Stop
+#define MAX_KEPT 256
+static World     *scene_before;
+static Entity     kept_selection[MAX_KEPT];
+static int        kept_count;
+static bool       dirty_before;
 
 static bool       auto_rebuild = true;
 static double     next_scan;
@@ -83,6 +92,11 @@ static void session_start(void) {
     ScriptVMOptions limits = { .memory_limit = 256u << 20, .instruction_limit = 100000000u };
     GameRuntime_Start(&host, &limits);
     TerrainTool_ResetStroke();
+    if (scene_before) World_Destroy(scene_before);
+    scene_before = ed.world ? World_Clone(ed.world) : NULL;
+    kept_count = Selection_Count() < MAX_KEPT ? Selection_Count() : MAX_KEPT;
+    for (int i = 0; i < kept_count; i++) kept_selection[i] = Selection_Get(i);
+    dirty_before = ed.dirty;
     playing = true;
     quit_asked = false;
     mod.api->start(state, &host);
@@ -100,6 +114,15 @@ static void session_end(bool call_stop) {
     host = (GameHost){ 0 };
     playing = false;
     EnableCursor();
+    if (scene_before) {                                   // the scene as it was
+        World_Destroy(ed.world);
+        ed.world = scene_before;
+        scene_before = NULL;
+        Play_ApplyGameTypes(ed.world);                    // the game may have been rebuilt meanwhile
+        Selection_Clear();
+        for (int i = 0; i < kept_count; i++) if (World_IsAlive(ed.world, kept_selection[i])) Selection_Add(kept_selection[i]);
+        ed.dirty = dirty_before;
+    }
     Log_Info("Stopped playing");
 }
 
