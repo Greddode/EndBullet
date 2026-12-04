@@ -32,11 +32,6 @@ static const char *FS =
 
 static RenderShader unlit;
 
-void ModelDraw_Shutdown(void) {
-    Render_FreeShader(unlit);
-    unlit.id = 0;
-}
-
 void ModelDraw(const Model *m, Matrix world, Color tint, RenderShader shader) {
     if (!m) return;
     if (!Render_ShaderValid(shader)) {

@@ -6,6 +6,5 @@
 // Each mesh with its material's diffuse colour (times tint) and diffuse map (into the shader's
 // main texture). shader {0}: an unlit one (texture * colour * vertex colour).
 void ModelDraw(const Model *m, Matrix world, Color tint, RenderShader shader);
-void ModelDraw_Shutdown(void);
 
 #endif
