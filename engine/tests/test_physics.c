@@ -259,6 +259,14 @@ TEST(mesh_collider) {
     for (int i = 0; i < 180; i++) Physics_Simulate(p, 1.0f / 60);   // the ball lands on it
     CTransform *bt = World_Get(w, ball, CTransform, World_FindComponent(w, "Transform"));
     CHECK_NEAR(bt->position.y, 1.5f, 0.05);
+    // A dynamic body with a Mesh collider falls as its fitted box
+    CCollider rock = mc;
+    rock.half_extents = (Vector3){ 0.5f, 0.5f, 0.5f };
+    Entity r = add(w, ids, (Vector3){ -5, 4, 0 }, rock);
+    make_body(w, ids, r, 1);
+    Scene_UpdateTransforms(w);
+    for (int i = 0; i < 180; i++) Physics_Simulate(p, 1.0f / 60);
+    CHECK_NEAR(World_Get(w, r, CTransform, World_FindComponent(w, "Transform"))->position.y, 1.5f, 0.05);
     Physics_Destroy(p);
     World_Destroy(w);
 }

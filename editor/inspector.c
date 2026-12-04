@@ -91,8 +91,13 @@ static bool field_editor(Column *c, const FieldInfo *f, void *p, const char *lab
     }
     case FIELD_I32: changed = Ed_DragInt(value, (int *)p, (int)f->min, (int)f->max); break;
     case FIELD_U32: {
-        int v = (int)*(uint32_t *)p;
-        if (Ed_DragInt(value, &v, f->min < f->max ? (int)f->min : 0, f->min < f->max ? (int)f->max : 0x7fffffff)) { *(uint32_t *)p = (uint32_t)(v < 0 ? 0 : v); changed = true; }
+        // Through a float, written only when dragged: 0xFFFFFFFF (all layers) does not fit an int
+        uint32_t *u = p;
+        float v = (float)*u;
+        if (Ed_DragFloat(value, &v, 0.1f, f->min < f->max ? f->min : 0, f->min < f->max ? f->max : 4294967295.0f, "%.0f")) {
+            double d = fmin(fmax(round(v), 0.0), 4294967295.0);
+            if ((uint32_t)d != *u) { *u = (uint32_t)d; changed = true; }
+        }
         break;
     }
     case FIELD_F32: {
