@@ -556,12 +556,12 @@ Mesh GenMeshCube(float width, float height, float length)
     // Indices can be initialized right now
     for (int i = 0; i < 36; i += 6)
     {
-        mesh.indices[i] = 4*k;
-        mesh.indices[i + 1] = 4*k + 1;
-        mesh.indices[i + 2] = 4*k + 2;
-        mesh.indices[i + 3] = 4*k;
-        mesh.indices[i + 4] = 4*k + 2;
-        mesh.indices[i + 5] = 4*k + 3;
+        mesh.indices[i] = (unsigned short)(4*k);
+        mesh.indices[i + 1] = (unsigned short)(4*k + 1);
+        mesh.indices[i + 2] = (unsigned short)(4*k + 2);
+        mesh.indices[i + 3] = (unsigned short)(4*k);
+        mesh.indices[i + 4] = (unsigned short)(4*k + 2);
+        mesh.indices[i + 5] = (unsigned short)(4*k + 3);
 
         k++;
     }
@@ -2063,9 +2063,9 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
                     else TRACELOG(LOG_WARNING, "MODEL: [%s] Invalid interpolation curve encountered for GLTF animation.", fileName);
 
                     float time = 0.0f;
-                    cgltf_bool result = cgltf_accessor_read_float(channel.sampler->input, channel.sampler->input->count - 1, &time, 1);
+                    cgltf_bool readOk = cgltf_accessor_read_float(channel.sampler->input, channel.sampler->input->count - 1, &time, 1);
 
-                    if (!result)
+                    if (!readOk)
                     {
                         TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load input time", fileName);
                         continue;

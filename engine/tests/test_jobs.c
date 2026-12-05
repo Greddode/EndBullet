@@ -22,7 +22,7 @@ static bool EachOnce(int count, int min_batch) {
     Jobs_ParallelFor(count, min_batch, MarkRange, &m);
     bool ok = atomic_load(&m.bad_index) == 0;
     for (int i = 0; i < count; i++) if (atomic_load(&m.marks[i]) != 1) ok = false;
-    free(m.marks);
+    free((void *)m.marks);
     return ok;
 }
 
@@ -35,7 +35,7 @@ TEST(inline_without_init) {
     CHECK_EQ_INT(Jobs_ThreadIndex(), 0);
     atomic_int n = 0;
     JobCounter c = { 0 };
-    Jobs_Run(Increment, &n, &c);
+    Jobs_Run(Increment, (void *)&n, &c);
     CHECK_EQ_INT(atomic_load(&n), 1);          // ran at once, before any wait
     Jobs_Wait(&c);
     Jobs_Wait(NULL);
@@ -51,7 +51,7 @@ static atomic_int flags[MANY];
 TEST(every_job_runs_once) {
     for (int i = 0; i < MANY; i++) atomic_store(&flags[i], 0);
     JobCounter c = { 0 };
-    for (int i = 0; i < MANY; i++) Jobs_Run(Increment, &flags[i], &c);
+    for (int i = 0; i < MANY; i++) Jobs_Run(Increment, (void *)&flags[i], &c);
     Jobs_Wait(&c);
     CHECK_EQ_INT(atomic_load(&c.pending), 0);
     int wrong = 0;
@@ -161,7 +161,7 @@ TEST(thread_indices) {
 
 TEST(shutdown_finishes_queued_jobs) {
     atomic_int n = 0;
-    for (int i = 0; i < 3000; i++) Jobs_Run(Increment, &n, NULL);   // never waited on
+    for (int i = 0; i < 3000; i++) Jobs_Run(Increment, (void *)&n, NULL);   // never waited on
     Jobs_Shutdown();
     CHECK(!Jobs_Running());
     CHECK_EQ_INT(atomic_load(&n), 3000);

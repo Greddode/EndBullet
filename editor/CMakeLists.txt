@@ -16,7 +16,7 @@ target_link_libraries(ebeditor PRIVATE engine_shared ${CMAKE_DL_LIBS})
 
 if (MSVC)
     set_source_files_properties(nuklear_impl.c PROPERTIES COMPILE_OPTIONS "/w")
-    target_compile_options(ebeditor PRIVATE /W4)
+    target_compile_options(ebeditor PRIVATE /W4 /wd5287)   # C5287: Nuklear's API ORs flags of different enum types
 else()
     set_source_files_properties(nuklear_impl.c PROPERTIES COMPILE_OPTIONS "-w")
     target_compile_options(ebeditor PRIVATE -Wall -Wextra)

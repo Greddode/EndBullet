@@ -20,8 +20,8 @@ void terrain_triangles(const Terrain *t, Vector3 mn, Vector3 mx, TriVisit fn, vo
     int cells = Terrain_Cells(t);
     float s = Terrain_Spacing(t), size = cells * s;
     if (mx.x < 0 || mx.z < 0 || mn.x > size || mn.z > size) return;
-    int ix0 = (int)Clamp(floorf(mn.x / s), 0, cells - 1), ix1 = (int)Clamp(floorf(mx.x / s), 0, cells - 1);
-    int iz0 = (int)Clamp(floorf(mn.z / s), 0, cells - 1), iz1 = (int)Clamp(floorf(mx.z / s), 0, cells - 1);
+    int ix0 = (int)Clamp(floorf(mn.x / s), 0, (float)(cells - 1)), ix1 = (int)Clamp(floorf(mx.x / s), 0, (float)(cells - 1));
+    int iz0 = (int)Clamp(floorf(mn.z / s), 0, (float)(cells - 1)), iz1 = (int)Clamp(floorf(mx.z / s), 0, (float)(cells - 1));
     for (int iz = iz0; iz <= iz1; iz++) {
         for (int ix = ix0; ix <= ix1; ix++) {
             Vector3 v00 = vtx(t, ix, iz, s), v10 = vtx(t, ix + 1, iz, s);
@@ -52,7 +52,7 @@ bool terrain_raycast(const Terrain *t, Vector3 o, Vector3 d, float max_dist, flo
     }
     if (t0 > t1) return false;
     Vector3 p0 = Vector3Add(o, Vector3Scale(d, t0));
-    int ix = (int)Clamp(floorf(p0.x / s), 0, cells - 1), iz = (int)Clamp(floorf(p0.z / s), 0, cells - 1);
+    int ix = (int)Clamp(floorf(p0.x / s), 0, (float)(cells - 1)), iz = (int)Clamp(floorf(p0.z / s), 0, (float)(cells - 1));
     int stx = d.x > 0 ? 1 : -1, stz = d.z > 0 ? 1 : -1;
     float tmx = fabsf(d.x) > 1e-12f ? ((ix + (d.x > 0)) * s - o.x) / d.x : FLT_MAX;
     float tmz = fabsf(d.z) > 1e-12f ? ((iz + (d.z > 0)) * s - o.z) / d.z : FLT_MAX;

@@ -3117,8 +3117,8 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
             // We can find O2 by getting its 't' between O1.y and O0.y (which is always greater than 1)
             // We can solve for `t` using `t = (start - value)/(start - end)`
             // Since we know `end = 0` we can simplify it to `t = (start - value)/start`
-            float tOuter = (cap1O1.y - thick)/cap1O1.y;
-            Vector2 cap1O2 = { cap1O1.x + (cap1O0.x - cap1O1.x)*tOuter, thick };
+            float tCapOuter = (cap1O1.y - thick)/cap1O1.y;
+            Vector2 cap1O2 = { cap1O1.x + (cap1O0.x - cap1O1.x)*tCapOuter, thick };
 
             //Vector2 cap1I0 = { innerInnerRadius, 0.0f }; // Not used
 
@@ -3127,7 +3127,7 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
 
             Vector2 cap2O0 = { cosf(DEG2RAD*(endAngle - startAngle))*outerOuterRadius, sinf(DEG2RAD*(endAngle - startAngle))*outerOuterRadius };
             Vector2 cap2O1 = { cosf(DEG2RAD*(endAngle - startAngle - stepLength))*outerOuterRadius, sinf(DEG2RAD*(endAngle - startAngle - stepLength))*outerOuterRadius };
-            Vector2 cap2O2 = { cap2O1.x + (cap2O0.x - cap2O1.x)*tOuter, cap2O1.y + (cap2O0.y - cap2O1.y)*tOuter };
+            Vector2 cap2O2 = { cap2O1.x + (cap2O0.x - cap2O1.x)*tCapOuter, cap2O1.y + (cap2O0.y - cap2O1.y)*tCapOuter };
 
             Vector2 cap2I0 = { cosf(DEG2RAD*(endAngle - startAngle))*innerInnerRadius, sinf(DEG2RAD*(endAngle - startAngle))*innerInnerRadius };
             Vector2 cap2I2 = { cap2O2.x - cosf(DEG2RAD*(endAngle - startAngle))*capLongEdgeLength, cap2O2.y - sinf(DEG2RAD*(endAngle - startAngle))*capLongEdgeLength};
@@ -3174,11 +3174,11 @@ void DrawRingLinesEx(Vector2 center, float innerRadius, float outerRadius, float
 
             cap1O0 = (Vector2){ center.x + cosf(DEG2RAD*startAngle)*outerOuterRadius, center.y + sinf(DEG2RAD*startAngle)*outerOuterRadius };
             cap1O1 = (Vector2){ center.x + cosf(DEG2RAD*(startAngle + stepLength))*outerOuterRadius, center.y + sinf(DEG2RAD*(startAngle + stepLength))*outerOuterRadius };
-            cap1O2 = (Vector2){ cap1O1.x + (cap1O0.x - cap1O1.x)*tOuter, cap1O1.y + (cap1O0.y - cap1O1.y)*tOuter };
+            cap1O2 = (Vector2){ cap1O1.x + (cap1O0.x - cap1O1.x)*tCapOuter, cap1O1.y + (cap1O0.y - cap1O1.y)*tCapOuter };
 
             cap2O0 = (Vector2){ center.x + cosf(DEG2RAD*endAngle)*outerOuterRadius, center.y + sinf(DEG2RAD*endAngle)*outerOuterRadius };
             cap2O1 = (Vector2){ center.x + cosf(DEG2RAD*(endAngle - stepLength))*outerOuterRadius, center.y + sinf(DEG2RAD*(endAngle - stepLength))*outerOuterRadius };
-            cap2O2 = (Vector2){ cap2O1.x + (cap2O0.x - cap2O1.x)*tOuter, cap2O1.y + (cap2O0.y - cap2O1.y)*tOuter };
+            cap2O2 = (Vector2){ cap2O1.x + (cap2O0.x - cap2O1.x)*tCapOuter, cap2O1.y + (cap2O0.y - cap2O1.y)*tCapOuter };
 
             //cap1I0 = (Vector2){ center.x + cosf(DEG2RAD*startAngle)*innerInnerRadius, center.y + sinf(DEG2RAD*startAngle)*innerInnerRadius };
             cap1I2 = (Vector2){ cap1O2.x - cosf(DEG2RAD*startAngle)*capLongEdgeLength, cap1O2.y - sinf(DEG2RAD*startAngle)*capLongEdgeLength };

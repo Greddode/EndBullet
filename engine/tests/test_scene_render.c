@@ -83,6 +83,8 @@ TEST(bounds_from_files) {
     const char *root = NULL;
 #ifndef _WIN32
     root = mkdtemp(dir);
+#else
+    (void)dir;
 #endif
     if (!root) { printf("    (skipped: no temp dir)\n"); return; }
     char path[256];

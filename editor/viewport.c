@@ -221,17 +221,17 @@ void Viewport_Frame(Terrain *t) {
 
 // The scene's models, a marker for each entity without one, and boxes round the selection
 // A camera entity: lines from its eye along its view (its -Z), as wide as its field of view.
-static void draw_camera(Matrix m, const CCamera *cam, Color c) {
+static void draw_camera(Matrix m, const CCamera *cc, Color c) {
     Vector3 eye = { m.m12, m.m13, m.m14 };
     Vector3 x = Vector3Normalize((Vector3){ m.m0, m.m1, m.m2 }), y = Vector3Normalize((Vector3){ m.m4, m.m5, m.m6 });
     Vector3 f = Vector3Normalize((Vector3){ -m.m8, -m.m9, -m.m10 });
-    float d = 1.0f, h = d * tanf(cam->fov * 0.5f * DEG2RAD), w = h * 16.0f / 9.0f;
+    float d = 1.0f, h = d * tanf(cc->fov * 0.5f * DEG2RAD), w = h * 16.0f / 9.0f;
     Vector3 mid = Vector3Add(eye, Vector3Scale(f, d)), corner[4];
     for (int i = 0; i < 4; i++)
         corner[i] = Vector3Add(mid, Vector3Add(Vector3Scale(x, (i == 0 || i == 3) ? -w : w), Vector3Scale(y, i < 2 ? h : -h)));
     for (int i = 0; i < 4; i++) { Draw3D_Line(eye, corner[i], c); Draw3D_Line(corner[i], corner[(i + 1) % 4], c); }
     Draw3D_Line(Vector3Add(mid, Vector3Scale(y, h)), Vector3Add(mid, Vector3Scale(y, h * 1.4f)), c);   // which way is up
-    if (cam->main) Draw3D_Sphere(eye, 0.06f, c);
+    if (cc->main) Draw3D_Sphere(eye, 0.06f, c);
 }
 
 static void draw_scene(void) {

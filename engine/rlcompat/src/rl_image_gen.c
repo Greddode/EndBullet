@@ -121,10 +121,10 @@ Image GenImageGradientLinear(int width, int height, int direction, Color start, 
             factor = factor/2.0f + 0.5f;
 
             // Generate the color for this pixel
-            pixels[j*width + i].r = (int)((float)end.r*factor + (float)start.r*(1.0f - factor));
-            pixels[j*width + i].g = (int)((float)end.g*factor + (float)start.g*(1.0f - factor));
-            pixels[j*width + i].b = (int)((float)end.b*factor + (float)start.b*(1.0f - factor));
-            pixels[j*width + i].a = (int)((float)end.a*factor + (float)start.a*(1.0f - factor));
+            pixels[j*width + i].r = (unsigned char)((float)end.r*factor + (float)start.r*(1.0f - factor));
+            pixels[j*width + i].g = (unsigned char)((float)end.g*factor + (float)start.g*(1.0f - factor));
+            pixels[j*width + i].b = (unsigned char)((float)end.b*factor + (float)start.b*(1.0f - factor));
+            pixels[j*width + i].a = (unsigned char)((float)end.a*factor + (float)start.a*(1.0f - factor));
         }
     }
 
@@ -158,10 +158,10 @@ Image GenImageGradientRadial(int width, int height, float density, Color inner, 
             factor = (float)fmax(factor, 0.0f);
             factor = (float)fmin(factor, 1.f); // Distance can be bigger than radius, so it needs to be checked
 
-            pixels[y*width + x].r = (int)((float)outer.r*factor + (float)inner.r*(1.0f - factor));
-            pixels[y*width + x].g = (int)((float)outer.g*factor + (float)inner.g*(1.0f - factor));
-            pixels[y*width + x].b = (int)((float)outer.b*factor + (float)inner.b*(1.0f - factor));
-            pixels[y*width + x].a = (int)((float)outer.a*factor + (float)inner.a*(1.0f - factor));
+            pixels[y*width + x].r = (unsigned char)((float)outer.r*factor + (float)inner.r*(1.0f - factor));
+            pixels[y*width + x].g = (unsigned char)((float)outer.g*factor + (float)inner.g*(1.0f - factor));
+            pixels[y*width + x].b = (unsigned char)((float)outer.b*factor + (float)inner.b*(1.0f - factor));
+            pixels[y*width + x].a = (unsigned char)((float)outer.a*factor + (float)inner.a*(1.0f - factor));
         }
     }
 
@@ -207,10 +207,10 @@ Image GenImageGradientSquare(int width, int height, float density, Color inner, 
             factor = fminf(fmaxf(factor, 0.0f), 1.0f);
 
             // Blend the colors based on the calculated factor
-            pixels[y*width + x].r = (int)((float)outer.r*factor + (float)inner.r*(1.0f - factor));
-            pixels[y*width + x].g = (int)((float)outer.g*factor + (float)inner.g*(1.0f - factor));
-            pixels[y*width + x].b = (int)((float)outer.b*factor + (float)inner.b*(1.0f - factor));
-            pixels[y*width + x].a = (int)((float)outer.a*factor + (float)inner.a*(1.0f - factor));
+            pixels[y*width + x].r = (unsigned char)((float)outer.r*factor + (float)inner.r*(1.0f - factor));
+            pixels[y*width + x].g = (unsigned char)((float)outer.g*factor + (float)inner.g*(1.0f - factor));
+            pixels[y*width + x].b = (unsigned char)((float)outer.b*factor + (float)inner.b*(1.0f - factor));
+            pixels[y*width + x].a = (unsigned char)((float)outer.a*factor + (float)inner.a*(1.0f - factor));
         }
     }
 

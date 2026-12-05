@@ -42,12 +42,19 @@ typedef struct {
 
 // top and bottom only ever grow (bar pop's brief step back), so 64 bits never wrap.
 // Each sits on its own cache line: thieves hammer top, the owner hammers bottom.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4324)   // "padded due to alignment specifier": the padding is the point
+#endif
 typedef struct {
     _Alignas(64) atomic_llong top;
     _Alignas(64) atomic_llong bottom;
     long long top_seen;                 // owner only: a past value of top, which never shrinks
     Slot *slots;
 } Deque;
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 static struct {
     atomic_bool running;

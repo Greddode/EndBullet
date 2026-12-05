@@ -64,7 +64,7 @@ static bool left_pressed(struct nk_context *ctx) {
 static void row(struct nk_context *ctx, Entity e, int depth) {
     Entity child = Scene_FirstChild(ed.world, e);
     nk_layout_row_template_begin(ctx, ROW);
-    nk_layout_row_template_push_static(ctx, 1 + depth * INDENT);
+    nk_layout_row_template_push_static(ctx, (float)(1 + depth * INDENT));
     nk_layout_row_template_push_static(ctx, 12);
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_end(ctx);

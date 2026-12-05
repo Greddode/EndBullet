@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+uint32_t Pack_Crc32(uint32_t crc, const void *data, size_t size);   // engine-internal (pack.c)
+
 static bool same_numbers_exactly(const cJSON *a, const cJSON *b) {
     if ((a->type & 0xFF) != (b->type & 0xFF)) return false;
     if (cJSON_IsNumber(a) && memcmp(&a->valuedouble, &b->valuedouble, sizeof(double)) != 0) return false;
@@ -168,7 +170,6 @@ TEST(damaged_input) {
         for (int e = 0; e < edits; e++) big[BJSON_HEADER + rnd() % (n - BJSON_HEADER)] = (unsigned char)rnd();
         if (rnd() % 4 == 0) len = BJSON_HEADER + rnd() % (n - BJSON_HEADER + 1);
         big[8] = (unsigned char)(len - BJSON_HEADER); big[9] = big[10] = big[11] = 0;
-        extern uint32_t Pack_Crc32(uint32_t crc, const void *data, size_t size);
         uint32_t c = Pack_Crc32(0, big + BJSON_HEADER, len - BJSON_HEADER);
         big[12] = (unsigned char)c; big[13] = (unsigned char)(c >> 8); big[14] = (unsigned char)(c >> 16); big[15] = (unsigned char)(c >> 24);
         cJSON_Delete(BJson_Decode(big, len));

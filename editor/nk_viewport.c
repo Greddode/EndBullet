@@ -73,10 +73,10 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
 
     bool playing = Play_IsPlaying();
-    struct nk_rect tools = nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470 : 156, BAR_H);
+    struct nk_rect tools = nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470.0f : 156.0f, BAR_H);
     // Play sits at the right end, or under the tools when the view is too narrow for both
     bool below = !playing && tools.x + tools.w + 10 + 104 > area.w;
-    struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6 + BAR_H + 4 : 6, 104, BAR_H);
+    struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6.0f + BAR_H + 4 : 6.0f, 104, BAR_H);
     nk_layout_space_begin(ctx, NK_STATIC, play.y + BAR_H, 8);
     nk_layout_space_push(ctx, play);
     if (nk_button_label(ctx, playing ? "Stop (F5)" : "Play (F5)")) Play_Toggle();

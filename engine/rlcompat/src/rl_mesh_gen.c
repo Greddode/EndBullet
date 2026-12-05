@@ -19,6 +19,8 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#elif defined(_MSC_VER)
+#pragma warning(push, 0)   // vendored
 #endif
 #define PAR_MALLOC(T, N) ((T *)RL_MALLOC((N)*sizeof(T)))
 #define PAR_CALLOC(T, N) ((T *)RL_CALLOC((N)*sizeof(T), 1))
@@ -28,6 +30,8 @@
 #include "par_shapes.h"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
 #endif
 
 // Generate polygonal mesh
@@ -188,7 +192,7 @@ Mesh GenMeshPlane(float width, float length, int resX, int resZ)
     }
 
     // Mesh indices array initialization
-    for (int i = 0; i < mesh.triangleCount*3; i++) mesh.indices[i] = triangles[i];
+    for (int i = 0; i < mesh.triangleCount*3; i++) mesh.indices[i] = (unsigned short)triangles[i];
 
     RL_FREE(vertices);
     RL_FREE(normals);

@@ -190,9 +190,9 @@ bool ExportWave(Wave wave, const char *fileName)
         size_t fileDataSize = 0;
         result = drwav_init_memory_write(&wav, &fileData, &fileDataSize, &format, NULL);
         if (result) result = (int)drwav_write_pcm_frames(&wav, wave.frameCount, wave.data);
-        drwav_result result = drwav_uninit(&wav);
+        if (drwav_uninit(&wav) != DRWAV_SUCCESS) result = false;   // raylib shadowed result here, so a failed save still reported success
 
-        if (result == DRWAV_SUCCESS) result = SaveFileData(fileName, (unsigned char *)fileData, (unsigned int)fileDataSize);
+        if (result) result = SaveFileData(fileName, (unsigned char *)fileData, (unsigned int)fileDataSize);
 
         drwav_free(fileData, NULL);
     }

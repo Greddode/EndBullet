@@ -292,9 +292,9 @@ static void emit_tri(MeshBuf *m, V3 a, V3 b, V3 c,
     n.x /= len; n.y /= len; n.z /= len;
 
     // Bake simple lighting into the vertex colour
-    float light = n.x*0.4f + n.y*0.8f + n.z*0.3f;
-    if (light < 0.0f) light = 0.0f;
-    float k = 0.35f + 0.65f * light;
+    float shade = n.x*0.4f + n.y*0.8f + n.z*0.3f;
+    if (shade < 0.0f) shade = 0.0f;
+    float k = 0.35f + 0.65f * shade;
     bool  top = n.y > 0.7f;                        // flat-ish, facing up
 
     // One texture per triangle: the shader can't blend tiles, so a triangle spanning two

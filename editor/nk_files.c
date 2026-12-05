@@ -63,7 +63,7 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     Color c;
     const char *tag = Files_Tag(it->rel, it->folder, &c);
     nk_layout_row_template_begin(ctx, ROW);
-    nk_layout_row_template_push_static(ctx, 1 + it->depth * INDENT);
+    nk_layout_row_template_push_static(ctx, (float)(1 + it->depth * INDENT));
     nk_layout_row_template_push_static(ctx, 12);
     if (tag[0]) nk_layout_row_template_push_static(ctx, 36);
     nk_layout_row_template_push_dynamic(ctx);
