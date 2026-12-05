@@ -52,7 +52,7 @@ void DrawBillboardPro(Camera camera, Texture2D texture, Rectangle rec, Vector3 p
     //    |             .             |
     //  0 +---------------------------> 1
     //                right
-    Vector3 forward;
+    Vector3 forward = { 0 };
     if (rotation != 0.0) forward = Vector3CrossProduct(right, up);
 
     Vector3 origin3D = Vector3Add(Vector3Scale(Vector3Normalize(right), origin.x), Vector3Scale(Vector3Normalize(up), origin.y));

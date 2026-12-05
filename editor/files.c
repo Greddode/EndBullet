@@ -267,10 +267,10 @@ static bool copy_tree(const char *from, const char *to) {
     return ok;
 }
 
-int Files_Import(char **paths, int n, const char *folder) {
+int Files_Import(char **paths, int npaths, const char *folder) {
     if (!ed.has_project) return 0;
     int copied = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < npaths; i++) {
         const char *src = paths[i];
         const char *name = GetFileName(src);
         if (!name[0] || IsFileExtension(src, ".meta")) continue;
