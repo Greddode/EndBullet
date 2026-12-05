@@ -26,20 +26,21 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -j
 
-  # Warnings are not errors here yet: MSVC (/W4) has never built this code.
+  # gfx: the GPU API sokol builds for (EB_GFX): OpenGL, or Direct3D 11 with the HLSL shaders
   windows:
-    name: Windows MSVC ${{ matrix.config }}
+    name: Windows MSVC ${{ matrix.gfx }} ${{ matrix.config }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
         config: [Debug, Release]
+        gfx: [gl, d3d11]
     steps:
       - uses: actions/checkout@v5
       - uses: ilammy/msvc-dev-cmd@v1
       # Ninja with -k 0: one run shows every file that fails, not just the first target's
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_C_COMPILER=cl
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_C_COMPILER=cl -DEB_GFX=${{ matrix.gfx }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
       - name: Build
         run: cmake --build build -- -k 0
       - name: Test
