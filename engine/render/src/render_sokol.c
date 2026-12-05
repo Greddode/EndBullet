@@ -137,7 +137,9 @@ bool r_gpu_read_texture(sg_image img, int w, int h, unsigned char *rgba) {
 // frames that is the last frame with MSAA on; without it, a flip swap chain may have
 // discarded it.
 bool r_gpu_read_screen(int w, int h, unsigned char *rgba) {
-    ID3D11RenderTargetView *rtv = (ID3D11RenderTargetView *)sapp_d3d11_get_render_view();
+    // sokol_app dropped sapp_d3d11_get_render_view; on D3D11 acquiring the swapchain only
+    // reads the current views, so a second call in a frame changes nothing
+    ID3D11RenderTargetView *rtv = (ID3D11RenderTargetView *)sapp_acquire_swapchain().d3d11.render_view;
     if (!rtv) return false;
     ID3D11Resource *res = NULL;
     rtv->lpVtbl->GetResource(rtv, &res);
