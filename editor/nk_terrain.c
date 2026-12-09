@@ -106,12 +106,12 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     if (nk_color_pick(ctx, &cf, NK_RGB)) {
         struct nk_color n = nk_rgb_cf(cf);
         Terrain_SetLayerTint(t, s->layer, (Color){ n.r, n.g, n.b, tint.a });
-        ed.dirty = true;
+        Editor_MarkDirty();
     }
     float tiling = 1.0f / Terrain_LayerTiling(t, s->layer);
     if (slider(ctx, "Repeat", &tiling, 0.5f, 32, "%.1f m")) {
         Terrain_SetLayer(t, s->layer, (Texture2D){ 0 }, Terrain_LayerTint(t, s->layer), 1.0f / tiling);
-        ed.dirty = true;
+        Editor_MarkDirty();
     }
 
     heading(ctx, "Import heightmap");

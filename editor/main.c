@@ -134,10 +134,20 @@ void Editor_SyncTerrain(void) {
         if (FileExists(path)) Log_Error("Could not read the terrain %s: started a flat one in its place", want);
         else Log_Info("New terrain %s: flat, 512 x 512 m (saved with the project)", want);
         t = Terrain_Create(512, 1.0f);
-        ed.dirty = true;
+        Editor_MarkDirty();
     }
     History_Clear();                                     // its undo steps were for another terrain
     ed.terrain = t;
+}
+
+const char *Editor_TerrainRel(void) {
+    if (!ed.terrain) return "";
+    return legacy_terrain ? ed.project.main_terrain : terrain_rel;
+}
+
+void Editor_MarkDirty(void) {
+    ed.dirty = true;
+    ed.revision++;
 }
 
 static bool load_project_terrain(void) {
@@ -157,7 +167,7 @@ static bool load_project_terrain(void) {
     if (!t) {
         t = Terrain_Create(512, 1.0f);
         Log_Info("No terrain yet: started a flat 512 x 512 m one (saved with the project)");
-        ed.dirty = true;
+        Editor_MarkDirty();
     }
     Editor_ReplaceTerrain(t);
     return true;
@@ -199,6 +209,7 @@ bool Editor_OpenProject(const char *folder) {
     Play_ProjectOpened();                 // the game library first: its types are in the scene
     open_scene();
     recent_add(ed.project.root);
+    AutosaveEdit_ProjectOpened();         // unsaved work from a run that did not close properly
     return true;
 }
 
@@ -232,10 +243,12 @@ bool Editor_CreateProject(const char *folder, const char *name) {
     Viewport_FocusOn(Vector3Add(mid, (Vector3){ 0, 1, 0 }));
     Editor_Save();
     recent_add(ed.project.root);
+    AutosaveEdit_ProjectOpened();
     return true;
 }
 
 void Editor_CloseProject(void) {
+    AutosaveEdit_ProjectClosed();
     Play_ProjectClosed();
     Editor_ReplaceTerrain(NULL);
     drop_parked();
@@ -262,6 +275,7 @@ bool Editor_Save(void) {
     if (!SceneEdit_Save()) return false;
     if (!Project_Save(&ed.project)) return false;
     ed.dirty = false;
+    AutosaveEdit_Discard();                       // the project's own files have it all now
     Log_Info("Saved %s", ed.project.name);
     return true;
 }
@@ -282,7 +296,7 @@ static void ask_or_run(Pending what) {
     if (!ed.dirty) run_pending();
 }
 
-static bool modal_open(void) { return pending != PENDING_NONE; }
+static bool modal_open(void) { return pending != PENDING_NONE || AutosaveEdit_Offered(NULL, 0); }
 
 void Editor_Quit(void) { ask_or_run(PENDING_QUIT); }
 void Editor_Close(void) { ask_or_run(PENDING_CLOSE); }
@@ -336,6 +350,8 @@ static void on_init(World *w) {
     History_Init();
     settings_locate();
     Config_Load(&settings, settings_path);
+    AutosaveEdit_SetInterval(Config_GetInt(&settings, "autosave_seconds", 120, 0, 3600));   // 0: off
+    Config_SetInt(&settings, "autosave_seconds", Config_GetInt(&settings, "autosave_seconds", 120, 0, 3600));
     Viewport_Init();
     TerrainTool_Init();
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
@@ -361,6 +377,7 @@ static void project_frame(float dt) {
     int vw, vh;
     Viewport_Size(&vw, &vh);
     Play_Frame(dt, vw, vh);
+    AutosaveEdit_Frame();
 }
 
 static void on_update(World *w, float dt) {
@@ -377,9 +394,9 @@ static void on_draw(World *w) {
     (void)w;
     if (ed.has_project) { Viewport_Render(ed.terrain); NkViewport_Render(); }
     ClearBackground((Color){ 34, 35, 38, 255 });
-    switch (NkShell_Frame(modal_open())) {
+    switch (NkShell_Frame(pending != PENDING_NONE)) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
-    case NK_SAVE_NO:   ed.dirty = false; run_pending(); break;
+    case NK_SAVE_NO:   ed.dirty = false; AutosaveEdit_Discard(); run_pending(); break;
     case NK_SAVE_CANCEL: pending = PENDING_NONE; break;
     default: break;
     }

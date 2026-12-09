@@ -103,7 +103,7 @@ static const CommandType value_cmd = { "Change", NULL, value_redo, value_undo, v
 
 void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size) {
     if (!size || memcmp(before, after, size) == 0 || Play_IsPlaying()) return;
-    ed.dirty = true;
+    Editor_MarkDirty();
     const ValueEdit *last = Command_Last(&value_cmd);
     bool join = Command_InTransaction() ||
                 (last && ((last->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing()));   // one drag, or typing
@@ -185,7 +185,7 @@ void History_EndWorld(void) {
     if (d && !EntityDelta_IsEmpty(d)) Command_Record(&sync_cmd, &d, sizeof d, false);
     else EntityDelta_Free(d);
     Command_End(NULL);
-    if (!Play_IsPlaying()) ed.dirty = true;
+    if (!Play_IsPlaying()) Editor_MarkDirty();
 }
 
 // ---------- Undo and redo ----------
@@ -206,12 +206,12 @@ const char *History_RedoLabel(void) { return Command_RedoLabel(); }
 
 bool History_Undo(void) {
     if (!Command_Undo()) return false;
-    ed.dirty = true;
+    Editor_MarkDirty();
     return true;
 }
 
 bool History_Redo(void) {
     if (!Command_Redo()) return false;
-    ed.dirty = true;
+    Editor_MarkDirty();
     return true;
 }

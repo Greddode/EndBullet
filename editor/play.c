@@ -201,6 +201,8 @@ void Play_Shutdown(void) {
 }
 
 bool Play_IsPlaying(void) { return playing; }
+World *Play_EditedWorld(void) { return playing && scene_before ? scene_before : ed.world; }
+bool Play_EditedDirty(void) { return playing && scene_before ? dirty_before : ed.dirty; }
 
 void Play_Toggle(void) {
     if (playing) { session_end(true); return; }

@@ -106,6 +106,7 @@ static void menu_bar(float width) {
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         menu_action("file.save", NULL);
+        menu_action("file.autosave", NULL);
         menu_action("file.export", NULL);
         menu_action("file.close", NULL);
         menu_action("app.quit", NULL);
@@ -166,7 +167,7 @@ static void project_panel(struct nk_context *c, void *user) {
     memcpy(version, ed.project.version, sizeof version);
     field("Name", ed.project.name, (int)sizeof ed.project.name);
     field("Version", ed.project.version, (int)sizeof ed.project.version);
-    if (strcmp(name, ed.project.name) != 0 || strcmp(version, ed.project.version) != 0) ed.dirty = true;
+    if (strcmp(name, ed.project.name) != 0 || strcmp(version, ed.project.version) != 0) Editor_MarkDirty();
     nk_layout_row_dynamic(ctx, 22, 1);
     nk_label(ctx, "Folder", NK_TEXT_LEFT);
     nk_label_colored(ctx, ed.project.root, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
@@ -220,6 +221,27 @@ static NkSaveAnswer save_question(float w, float h) {
     return answer;
 }
 
+// "Recover unsaved changes?" when a project opens with an autosave left by a crash
+static void recover_question(float w, float h) {
+    char when[64];
+    if (!AutosaveEdit_Offered(when, sizeof when)) return;
+    struct nk_rect r = nk_rect(w / 2 - 250, h / 2 - 90, 500, 170);
+    if (nk_begin(ctx, "Recover unsaved changes", r, NK_WINDOW_BORDER | NK_WINDOW_TITLE | NK_WINDOW_NO_SCROLLBAR)) {
+        char line[128];
+        nk_layout_row_dynamic(ctx, 24, 1);
+        snprintf(line, sizeof line, "There are unsaved changes from %s.", when);
+        nk_label(ctx, line, NK_TEXT_LEFT);
+        nk_label_colored(ctx, "The editor did not close properly. Recover them?", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, "Discard deletes them; the saved project stays as it is.", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_layout_row_dynamic(ctx, 30, 2);
+        bool recover = nk_button_label(ctx, "Recover"), discard = nk_button_label(ctx, "Discard");
+        if (recover) AutosaveEdit_Recover();
+        else if (discard) AutosaveEdit_Discard();
+    }
+    nk_end(ctx);
+    nk_window_set_focus(ctx, "Recover unsaved changes");
+}
+
 bool Editor_TextEditing(void) { return NkShell_TextEditing(); }
 
 bool NkShell_TextEditing(void) {
@@ -249,6 +271,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkLog_Window(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
+    if (!ask_save && ed.has_project) recover_question(w, h);
     if (Render_Target().id) Render_SetTarget((RenderImage){ 0 });
     Render_BeginNative();                           // the screen's pass, for sokol_nuklear
     snk_render(sapp_width(), sapp_height());

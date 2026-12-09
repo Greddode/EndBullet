@@ -69,7 +69,7 @@ void TerrainTool_Frame(Terrain *t, float dt) {
         }
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
             TerrainUndo *u = Terrain_EndEdit(t);
-            if (u) { History_Push(u); ed.dirty = true; }
+            if (u) { History_Push(u); Editor_MarkDirty(); }
             stroking = false;
         }
     }
@@ -101,7 +101,7 @@ void TerrainTool_CreateNew(void) {
     Terrain *t = Terrain_Create(sizes[set.size_choice], set.new_spacing);
     if (!t) { Log_Error("Could not create the terrain"); return; }
     Editor_ReplaceTerrain(t);
-    ed.dirty = true;
+    Editor_MarkDirty();
 }
 
 void TerrainTool_ImportHeights(void) {
@@ -111,7 +111,7 @@ void TerrainTool_ImportHeights(void) {
     Terrain_BeginEdit(ed.terrain);
     Terrain_ImportHeights(ed.terrain, img, set.import_min, set.import_max);
     TerrainUndo *u = Terrain_EndEdit(ed.terrain);
-    if (u) { History_Push(u); ed.dirty = true; }
+    if (u) { History_Push(u); Editor_MarkDirty(); }
     UnloadImage(img);
     Log_Info("Imported heights from %s (%.0f to %.0f m)", path, set.import_min, set.import_max);
 }

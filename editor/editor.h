@@ -28,6 +28,7 @@
 //   scene_edit.c    the edited scene (World) and changes to its structure
 //   prefab_edit.c   saving, placing, applying and reverting prefabs
 //   gizmo.c         move / rotate / scale handles in the viewport
+//   autosave_edit.c copies of unsaved work, and offering them back after a crash (autosave.c)
 //   play.c          Play mode, building the game, hot reload (game_module.c, build_runner.c)
 
 #define EDITOR_NAME          "EndBullet Editor"
@@ -45,6 +46,7 @@ typedef struct {
     AssetDB    *assets;           // the project's assets (GUIDs, imports), polled for changes
     EditorTool tool;              // what a left click in the viewport does
     bool     dirty;               // unsaved changes (terrain, scene or project settings)
+    unsigned revision;            // counts changes (Editor_MarkDirty), for autosave
 } Editor;
 
 extern Editor ed;
@@ -64,6 +66,8 @@ void Editor_FrameTerrain(void);                 // the view looks at the whole t
 void Editor_Export(void);                       // saves, then builds export/ (export.h)
 void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears undo
 void Editor_SyncTerrain(void);                    // follows the scene's Terrain entity (each frame)
+const char *Editor_TerrainRel(void);              // the file ed.terrain belongs to ("" if none)
+void Editor_MarkDirty(void);                      // a change: unsaved, and counted in ed.revision
 bool Editor_TextEditing(void);                    // a text field has the keyboard (nk_shell.c)
 
 // ---------- editor_actions.c (actions.h: menus, shortcuts, macros) ----------
@@ -120,6 +124,8 @@ void Play_ProjectOpened(void);
 void Play_ProjectClosed(void);
 void Play_Shutdown(void);
 bool Play_IsPlaying(void);
+World *Play_EditedWorld(void);                    // the scene Stop puts back (ed.world when not playing)
+bool Play_EditedDirty(void);                      // whether that has unsaved changes
 void Play_Toggle(void);
 void Play_Frame(float dt, int view_w, int view_h);   // builds, file watching, the game's update
 void Play_Draw(int view_w, int view_h);              // the game's frame (into the viewport)
@@ -169,6 +175,7 @@ int    Selection_Roots(Entity *out, int max);     // selected, without ones unde
 
 // ---------- scene_edit.c ----------
 void   SceneEdit_Open(void);                      // the project's main scene (or an empty one)
+bool   SceneEdit_Load(const char *path);          // that file instead; false keeps the scene
 void   SceneEdit_Close(void);
 bool   SceneEdit_Save(void);
 void   SceneEdit_Frame(void);                     // transforms, selection upkeep
@@ -183,6 +190,16 @@ void   SceneEdit_Rename(Entity e, const char *name);           // one undo step
 void   SceneEdit_AddComponent(Entity e, ComponentId c);
 void   SceneEdit_RemoveComponent(Entity e, ComponentId c);
 bool   SceneEdit_IsCore(ComponentId c);
+
+// ---------- autosave_edit.c ----------
+void AutosaveEdit_SetInterval(int seconds);       // 0: off
+void AutosaveEdit_ProjectOpened(void);            // finds a copy left by a crash: offers it
+void AutosaveEdit_ProjectClosed(void);
+void AutosaveEdit_Frame(void);                    // writes a copy when one is due
+void AutosaveEdit_Now(void);
+void AutosaveEdit_Discard(void);                  // saved, or thrown away on purpose
+bool AutosaveEdit_Offered(char *when, size_t size);   // a copy waits for Recover or Discard (when: its time)
+void AutosaveEdit_Recover(void);                  // its scene, terrain and settings replace the open ones
 
 // ---------- prefab_edit.c ----------
 bool   PrefabEdit_Save(Entity e);                  // writes assets/prefabs/<name>.prefab, links e to it

@@ -29,6 +29,7 @@ static void create_camera(void) { SceneEdit_CreateCamera(Vector3Add(Viewport_Pla
 static const Action actions[] = {
     { "app.quit",            "Quit",           Editor_Quit,                 NULL,       { { KEY_Q, CTRL }, NOKEY } },
     { "file.save",           "Save",           save,                        project,    { { KEY_S, CTRL }, NOKEY } },
+    { "file.autosave",       "Autosave now",   AutosaveEdit_Now,            project,    { NOKEY, NOKEY } },
     { "file.export",         "Export game",    Editor_Export,               editing,    { NOKEY, NOKEY } },
     { "file.close",          "Close project",  Editor_Close,                project,    { NOKEY, NOKEY } },
     { "edit.undo",           "Undo",           Editor_Undo,                 project,    { { KEY_Z, CTRL }, NOKEY } },

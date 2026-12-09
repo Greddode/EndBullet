@@ -36,6 +36,12 @@ panels.
 - **Undo and redo**: every change is a command that keeps only what it changed. That covers
   create, delete, reparent, add or remove a component, rename, value edits, terrain strokes,
   and prefab files.
+- **Autosave and crash recovery**: two minutes after a change that isn't saved yet, the
+  editor writes a copy of the scene, terrain and project settings to
+  `<project>/.editor/autosave/`. Saving deletes it. If the editor stops without closing
+  properly, it offers that copy the next time the project opens: Recover or Discard. In
+  Play mode the copy is the scene as it was before Play. Set `autosave_seconds` in
+  `editor.cfg` (0 turns it off); File › Autosave now writes one at once.
 - **Actions, shortcuts and macros**: menus and shortcuts run named actions. The editor
   writes `shortcuts.cfg` next to its settings (`~/.config/endbullet/` on Linux,
   `%APPDATA%\EndBulletEditor\` on Windows). Change a shortcut, or remove it with `none`:

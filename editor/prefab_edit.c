@@ -57,7 +57,7 @@ bool PrefabEdit_Save(Entity e) {
         History_Values(e, prefab_id(), &before, p, sizeof *p);
     }
     History_End();
-    ed.dirty = true;
+    Editor_MarkDirty();
     cJSON_free(text);
     Files_Refresh();
     Log_Info("Saved prefab %s", rel);
@@ -75,7 +75,7 @@ Entity PrefabEdit_Place(const char *rel, Vector3 at) {
     SceneCmd_Created(&ed.world, e);
     Selection_Set(e);
     History_End();
-    ed.dirty = true;
+    Editor_MarkDirty();
     return e;
 }
 

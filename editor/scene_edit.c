@@ -17,16 +17,31 @@ static const char *scene_rel(void) {
     return Project_GetString(&ed.project, "main_scene", DEFAULT_SCENE_PATH);
 }
 
+static World *new_world(SceneIds *ids) {
+    World *w = World_Create();
+    *ids = Scene_Register(w);
+    Physics_Register(w);                 // Collider and RigidBody, so they load and can be added
+    Play_ApplyGameTypes(w);              // the game's types, so its components load and can be added
+    return w;
+}
+
 void SceneEdit_Open(void) {
     SceneEdit_Close();
-    ed.world = World_Create();
-    ed.ids = Scene_Register(ed.world);
-    Physics_Register(ed.world);          // Collider and RigidBody, so they load and can be added
-    Play_ApplyGameTypes(ed.world);       // the game's types, so its components load and can be added
+    ed.world = new_world(&ed.ids);
     const char *path = Project_Path(&ed.project, scene_rel());
     if (FileExists(path)) {
         if (Scene_Load(ed.world, path)) Log_Info("Loaded scene %s (%d entities)", scene_rel(), World_EntityCount(ed.world));
     }
+}
+
+bool SceneEdit_Load(const char *path) {
+    SceneIds ids;
+    World *w = new_world(&ids);
+    if (!Scene_Load(w, path)) { World_Destroy(w); return false; }
+    SceneEdit_Close();
+    ed.world = w;
+    ed.ids = ids;
+    return true;
 }
 
 void SceneEdit_Close(void) {
@@ -59,7 +74,7 @@ void SceneEdit_Frame(void) {
 
 // The step's commands run between begin() and end(); the selection is kept with the step
 static void begin(const char *label) { History_Begin(label); }
-static void end(void) { History_End(); if (!Play_IsPlaying()) ed.dirty = true; }
+static void end(void) { History_End(); if (!Play_IsPlaying()) Editor_MarkDirty(); }
 
 Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, const char *model) {
     if (!ed.world) return ENTITY_NULL;
@@ -170,7 +185,7 @@ bool SceneEdit_MoveSelected(Entity parent, Entity before) {
 
 void SceneEdit_Rename(Entity e, const char *name) {
     if (!ed.world || Play_IsPlaying()) { if (ed.world) Scene_SetName(ed.world, e, name); return; }
-    if (SceneCmd_Rename(&ed.world, e, name)) ed.dirty = true;
+    if (SceneCmd_Rename(&ed.world, e, name)) Editor_MarkDirty();
 }
 
 void SceneEdit_AddComponent(Entity e, ComponentId c) {
