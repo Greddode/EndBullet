@@ -24,10 +24,11 @@ static void reset(void) {
     can_save = true;
     log_text[0] = '\0';
     Actions_SetMacroHooks(mbegin, mend);
+    Actions_SetFocus(NULL);
     Action a[] = {
-        { "file.save", "Save", save, save_ok, { { KEY_S, ACTION_CTRL }, { 0, 0 } } },
-        { "edit.undo", "Undo", undo, NULL, { { KEY_Z, ACTION_CTRL }, { 0, 0 } } },
-        { "edit.redo", "Redo", redo, NULL, { { KEY_Z, ACTION_CTRL | ACTION_SHIFT }, { KEY_Y, ACTION_CTRL } } },
+        { "file.save", "Save", save, save_ok, { { KEY_S, ACTION_CTRL }, { 0, 0 } }, NULL },
+        { "edit.undo", "Undo", undo, NULL, { { KEY_Z, ACTION_CTRL }, { 0, 0 } }, NULL },
+        { "edit.redo", "Redo", redo, NULL, { { KEY_Z, ACTION_CTRL | ACTION_SHIFT }, { KEY_Y, ACTION_CTRL } }, NULL },
     };
     for (int i = 0; i < 3; i++) Actions_Register(&a[i]);
 }
@@ -35,7 +36,7 @@ static void reset(void) {
 TEST(register_and_run) {
     reset();
     CHECK_EQ_INT(Actions_Count(), 3);
-    Action dup = { "file.save", "Again", save, NULL, { { 0, 0 }, { 0, 0 } } };
+    Action dup = { "file.save", "Again", save, NULL, { { 0, 0 }, { 0, 0 } }, NULL };
     CHECK(!Actions_Register(&dup));
     CHECK(strcmp(Actions_Label("edit.undo"), "Undo") == 0);
     CHECK(Actions_Run("file.save"));
@@ -140,6 +141,88 @@ TEST(config_round_trip) {
     CHECK_EQ_INT(saves, 2);
 }
 
+// ---------- Scopes ----------
+
+static int scene_renames, file_renames, global_f2;
+static bool file_ok = true;
+static void scene_rename(void) { scene_renames++; }
+static void file_rename(void) { file_renames++; }
+static void f2(void) { global_f2++; }
+static bool file_can(void) { return file_ok; }
+
+static void reset_scoped(void) {
+    reset();
+    scene_renames = file_renames = global_f2 = 0;
+    file_ok = true;
+    Action a[] = {
+        { "scene.rename", "Rename", scene_rename, NULL, { { KEY_F2, 0 }, { 0, 0 } }, "scene" },
+        { "files.rename", "Rename", file_rename, file_can, { { KEY_F2, 0 }, { 0, 0 } }, "files" },
+    };
+    for (int i = 0; i < 2; i++) CHECK(Actions_Register(&a[i]));
+}
+
+TEST(scoped_keys_need_their_focus) {
+    reset_scoped();
+    CHECK(strcmp(Actions_Scope("files.rename"), "files") == 0);
+    CHECK(strcmp(Actions_Scope("file.save"), "") == 0);
+    CHECK(!Actions_Scope("no.such"));
+    // both kept F2: different scopes
+    CHECK_EQ_INT(Actions_Key("scene.rename", 0).key, KEY_F2);
+    CHECK_EQ_INT(Actions_Key("files.rename", 0).key, KEY_F2);
+    CHECK(!Actions_Press(KEY_F2, 0));                  // no focus
+    CHECK(!Actions_ForShortcut((Shortcut){ KEY_F2, 0 }));
+    Actions_SetFocus("scene");
+    CHECK(strcmp(Actions_ForShortcut((Shortcut){ KEY_F2, 0 }), "scene.rename") == 0);
+    CHECK(Actions_Press(KEY_F2, 0));
+    Actions_SetFocus("files");
+    pressed_key = KEY_F2;
+    CHECK_EQ_INT(Actions_Poll(pressed, 0), 1);
+    CHECK_EQ_INT(scene_renames, 1);
+    CHECK_EQ_INT(file_renames, 1);
+    CHECK(Actions_Press(KEY_S, ACTION_CTRL));          // global keys still work with a focus
+    CHECK_EQ_INT(saves, 1);
+}
+
+TEST(scoped_key_wins_over_global) {
+    reset_scoped();
+    Action g = { "app.help", "Help", f2, NULL, { { KEY_F2, 0 }, { 0, 0 } }, NULL };
+    CHECK(Actions_Register(&g));
+    CHECK_EQ_INT(Actions_Key("files.rename", 0).key, KEY_F2);   // a global does not take it
+    pressed_key = KEY_F2;
+    CHECK_EQ_INT(Actions_Poll(pressed, 0), 1);         // no focus: the global
+    CHECK_EQ_INT(global_f2, 1);
+    Actions_SetFocus("files");
+    CHECK_EQ_INT(Actions_Poll(pressed, 0), 1);         // the scoped one, only
+    CHECK_EQ_INT(file_renames, 1);
+    CHECK_EQ_INT(global_f2, 1);
+    file_ok = false;                                   // cannot run: the global does
+    CHECK_EQ_INT(Actions_Poll(pressed, 0), 1);
+    CHECK_EQ_INT(global_f2, 2);
+    CHECK_EQ_INT(file_renames, 1);
+}
+
+TEST(binding_takes_the_key_only_within_a_scope) {
+    reset_scoped();
+    Actions_Bind("scene.rename", 0, (Shortcut){ KEY_R, 0 });
+    CHECK_EQ_INT(Actions_Key("files.rename", 0).key, KEY_F2);
+    Action other = { "scene.focus", "Focus", f2, NULL, { { KEY_R, 0 }, { 0, 0 } }, "scene" };
+    CHECK(Actions_Register(&other));                   // same scope: takes R
+    CHECK_EQ_INT(Actions_Key("scene.rename", 0).key, 0);
+    // rebinding through the shortcuts file
+    Config c;
+    Config_Clear(&c);
+    Config_Set(&c, "files.rename", "Ctrl+R, F2");
+    Actions_LoadConfig(&c);
+    Actions_SetFocus("files");
+    CHECK(Actions_Press(KEY_R, ACTION_CTRL));
+    CHECK(Actions_Press(KEY_F2, 0));
+    CHECK_EQ_INT(file_renames, 2);
+    Config out;
+    Config_Clear(&out);
+    Actions_SaveConfig(&out);
+    CHECK(strcmp(Config_Get(&out, "files.rename", ""), "Ctrl+R, F2") == 0);
+}
+
 int main(void) {
     RUN(register_and_run);
     RUN(shortcuts_run_their_action);
@@ -148,5 +231,8 @@ int main(void) {
     RUN(shortcut_text_round_trips);
     RUN(macro_runs_steps_as_one_group);
     RUN(config_round_trip);
+    RUN(scoped_keys_need_their_focus);
+    RUN(scoped_key_wins_over_global);
+    RUN(binding_takes_the_key_only_within_a_scope);
     return TEST_RESULT();
 }

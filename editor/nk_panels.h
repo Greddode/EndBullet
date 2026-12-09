@@ -12,6 +12,10 @@ struct nk_context;
 void NkFiles_Panel(struct nk_context *ctx, void *user);      // nk_files.c
 void NkScene_Panel(struct nk_context *ctx, void *user);      // nk_scene.c
 bool NkScene_Hovered(void);
+void NkScene_Rename(void);          // the primary selection
+bool NkFiles_Hovered(void);
+void NkFiles_Rename(void);          // the selected file
+void NkFiles_Delete(void);          // asks first: a second press within 3 s deletes
 void NkInspector_Panel(struct nk_context *ctx, void *user);  // nk_inspector.c
 void NkTerrainTools_Panel(struct nk_context *ctx, void *user); // nk_terrain.c
 void NkTerrain_Panel(struct nk_context *ctx, void *user);    // nk_terrain.c

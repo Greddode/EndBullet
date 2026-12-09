@@ -7,6 +7,12 @@
 // or what the shortcuts file says. A macro is an action made of other actions, run in order
 // as one undo step (through the hooks given to Actions_SetMacroHooks).
 //
+// Scopes: an action may belong to a scope ("files", "scene", ...), usually a panel. Its
+// shortcuts work only while that scope has the focus (Actions_SetFocus), and then they win
+// over a global action with the same shortcut; if the scoped action cannot run, the global
+// one does. A shortcut is unique within a scope, and among global actions, but a scoped
+// action may share one with a global action or with an action of another scope.
+//
 // The shortcuts file (Config format), one line per action or macro:
 //     edit.redo = Ctrl+Shift+Z, Ctrl+Y          ("none" unbinds)
 //     macro.copy_twice = scene.duplicate, scene.duplicate | Ctrl+Alt+D
@@ -28,6 +34,7 @@ typedef struct {
     void (*run)(void);
     bool (*enabled)(void);         // optional: may it run now?
     Shortcut keys[ACTION_KEYS];    // its default shortcuts
+    const char *scope;             // NULL or "": global; else kept as given: a static string
 } Action;
 
 bool Actions_Register(const Action *a);           // false if the id is taken or the table is full
@@ -37,12 +44,18 @@ const char *Actions_IdAt(int i);
 const char *Actions_Label(const char *id);        // NULL if there is no such action
 bool Actions_Enabled(const char *id);
 bool Actions_Run(const char *id);                 // false if missing or not enabled now
+const char *Actions_Scope(const char *id);        // "" for a global action, NULL if missing
 
-// Shortcuts. Binding one an action already has elsewhere takes it from that action.
+// The scope with the focus now (NULL or "": none, only global shortcuts work)
+void Actions_SetFocus(const char *scope);
+const char *Actions_Focus(void);                  // "" for none
+
+// Shortcuts. Binding one an action of the same scope already has takes it from that action.
 void     Actions_Bind(const char *id, int slot, Shortcut s);   // key 0 removes
 Shortcut Actions_Key(const char *id, int slot);
-const char *Actions_ForShortcut(Shortcut s);     // the action bound to it, or NULL
-bool Actions_Press(int key, unsigned mods);      // runs the action bound to it, if enabled
+// The action it runs with the current focus (the focused scope's, else the global), or NULL
+const char *Actions_ForShortcut(Shortcut s);
+bool Actions_Press(int key, unsigned mods);      // runs that action (or the global), if enabled
 // Runs each enabled action whose shortcut was pressed this frame (pressed(key)), with
 // exactly these modifiers held. Returns how many ran.
 int  Actions_Poll(bool (*pressed)(int key), unsigned mods);

@@ -102,7 +102,10 @@ bool Viewport_DropFile(const char *path);         // a file dropped at the mouse
 void TerrainTool_Init(void);
 void TerrainTool_Frame(Terrain *t, float dt);     // brushing in the viewport
 void TerrainTool_Draw3D(Terrain *t);              // brush ring, inside BeginMode3D
-bool TerrainTool_HandleKeys(void);
+bool TerrainTool_HandleKeys(void);              // Escape leaves the tool
+// The brush keys are actions (terrain.raise.., terrain.smaller/larger in editor_actions.c)
+void TerrainTool_SetOp(int op);                   // TerrainBrushOp; picks the terrain tool
+void TerrainTool_ScaleRadius(float factor);
 typedef struct {                                 // the tool's settings, shown by the panels
     int   op;                                    // TerrainBrushOp
     float radius, strength, falloff, flatten_h;

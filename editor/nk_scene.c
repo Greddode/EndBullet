@@ -55,6 +55,9 @@ static void start_rename(Entity e) {
     snprintf(rename_buf, sizeof rename_buf, "%s", Scene_Name(ed.world, e));
 }
 
+// F2 (the action scene.rename, editor_actions.c)
+void NkScene_Rename(void) { if (!rename_entity) start_rename(Selection_Primary()); }
+
 static bool in_rect(struct nk_vec2 p, struct nk_rect r) { return NK_INBOX(p.x, p.y, r.x, r.y, r.w, r.h); }
 
 static bool left_pressed(struct nk_context *ctx) {
@@ -117,7 +120,10 @@ static void menu(struct nk_context *ctx) {
     if (menu_entity) {
         if (nk_contextual_item_label(ctx, "Create child", NK_TEXT_LEFT)) SceneEdit_Create("Entity", menu_entity, at, NULL);
         if (nk_contextual_item_label(ctx, with_keys("Duplicate", "scene.duplicate"), NK_TEXT_LEFT)) SceneEdit_DuplicateSelected();
-        if (nk_contextual_item_label(ctx, "Rename (F2)", NK_TEXT_LEFT)) start_rename(menu_entity);
+        char rename_label[48];
+        const char *key = Actions_KeyText("scene.rename");
+        snprintf(rename_label, sizeof rename_label, key[0] ? "Rename (%s)" : "Rename", key);
+        if (nk_contextual_item_label(ctx, rename_label, NK_TEXT_LEFT)) start_rename(menu_entity);
         if (nk_contextual_item_label(ctx, with_keys("Delete", "scene.delete"), NK_TEXT_LEFT)) SceneEdit_DeleteSelected();
         if (nk_contextual_item_label(ctx, "Save as prefab", NK_TEXT_LEFT)) PrefabEdit_Save(menu_entity);
     } else {
@@ -210,5 +216,4 @@ void NkScene_Panel(struct nk_context *ctx, void *user) {
 
     bool hovered = nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx));
     if (hovered) hovered_frame = NkShell_FrameNumber();
-    if (hovered && !rename_entity && Selection_Primary() && IsKeyPressed(KEY_F2)) start_rename(Selection_Primary());
 }

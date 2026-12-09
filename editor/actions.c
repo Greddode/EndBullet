@@ -18,8 +18,14 @@ typedef struct {
 static Entry table[MAX_ACTIONS];
 static int   count;
 static int   macro_depth;
+static char  focus[32];
 static void (*macro_begin)(const char *label);
 static void (*macro_end)(void);
+
+static const char *scope_of(const Entry *e) { return e->a.scope ? e->a.scope : ""; }
+static bool same_scope(const Entry *a, const Entry *b) { return strcmp(scope_of(a), scope_of(b)) == 0; }
+// Its shortcuts work now: a global action, or one of the focused scope
+static bool live(const Entry *e) { return !scope_of(e)[0] || strcmp(scope_of(e), focus) == 0; }
 
 static Entry *find(const char *id) {
     if (!id) return NULL;
@@ -78,6 +84,14 @@ bool Actions_Run(const char *id) {
     return true;
 }
 
+const char *Actions_Scope(const char *id) {
+    const Entry *e = find(id);
+    return e ? scope_of(e) : NULL;
+}
+
+void Actions_SetFocus(const char *scope) { snprintf(focus, sizeof focus, "%s", scope ? scope : ""); }
+const char *Actions_Focus(void) { return focus; }
+
 // ---------- Shortcuts ----------
 
 static bool same(Shortcut a, Shortcut b) { return a.key && a.key == b.key && a.mods == b.mods; }
@@ -88,7 +102,7 @@ void Actions_Bind(const char *id, int slot, Shortcut s) {
     if (s.key)
         for (int i = 0; i < count; i++)
             for (int k = 0; k < ACTION_KEYS; k++)
-                if (same(table[i].a.keys[k], s)) table[i].a.keys[k] = (Shortcut){ 0, 0 };
+                if (same_scope(&table[i], e) && same(table[i].a.keys[k], s)) table[i].a.keys[k] = (Shortcut){ 0, 0 };
     e->a.keys[slot] = s.key ? s : (Shortcut){ 0, 0 };
 }
 
@@ -97,28 +111,44 @@ Shortcut Actions_Key(const char *id, int slot) {
     return e && slot >= 0 && slot < ACTION_KEYS ? e->a.keys[slot] : (Shortcut){ 0, 0 };
 }
 
-const char *Actions_ForShortcut(Shortcut s) {
+static bool has_key(const Entry *e, Shortcut s) {
+    for (int k = 0; k < ACTION_KEYS; k++) if (same(e->a.keys[k], s)) return true;
+    return false;
+}
+
+// The live action of the focused scope (scoped true) or the global one bound to s
+static const char *bound(Shortcut s, bool scoped) {
     for (int i = 0; i < count; i++)
-        for (int k = 0; k < ACTION_KEYS; k++)
-            if (same(table[i].a.keys[k], s)) return table[i].a.id;
+        if (live(&table[i]) && (scope_of(&table[i])[0] != 0) == scoped && has_key(&table[i], s)) return table[i].a.id;
     return NULL;
 }
 
-bool Actions_Press(int key, unsigned mods) {
-    const char *id = Actions_ForShortcut((Shortcut){ key, mods });
-    return id && Actions_Run(id);
+const char *Actions_ForShortcut(Shortcut s) {
+    const char *id = bound(s, true);
+    return id ? id : bound(s, false);
 }
 
+static bool press(Shortcut s) {
+    const char *scoped = bound(s, true), *global = bound(s, false);
+    if (scoped && Actions_Run(scoped)) return true;
+    return global && Actions_Run(global);
+}
+
+bool Actions_Press(int key, unsigned mods) { return press((Shortcut){ key, mods }); }
+
 int Actions_Poll(bool (*pressed)(int key), unsigned mods) {
-    const char *due[MAX_ACTIONS];                 // collected first: an action may change the table
+    Shortcut due[MAX_ACTIONS * ACTION_KEYS];      // collected first: an action may change the table
     int n = 0;
     for (int i = 0; i < count; i++)
         for (int k = 0; k < ACTION_KEYS; k++) {
             Shortcut s = table[i].a.keys[k];
-            if (s.key && s.mods == mods && pressed(s.key)) { due[n++] = table[i].a.id; break; }
+            if (!s.key || s.mods != mods || !live(&table[i]) || !pressed(s.key)) continue;
+            bool seen = false;                    // a scoped and a global action may share it
+            for (int j = 0; j < n && !seen; j++) seen = same(due[j], s);
+            if (!seen) due[n++] = s;
         }
     int ran = 0;
-    for (int i = 0; i < n; i++) ran += Actions_Run(due[i]);
+    for (int i = 0; i < n; i++) ran += press(due[i]);
     return ran;
 }
 

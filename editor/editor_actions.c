@@ -1,6 +1,7 @@
 #include "editor.h"
 #include "actions.h"
 #include "nk_panels.h"
+#include "files.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>
@@ -18,32 +19,58 @@ static bool scene_keys(void) {
     return editing() && ed.tool == TOOL_SELECT && (Viewport_Hovered() || NkScene_Hovered());
 }
 
+// Terrain brush keys work wherever the mouse is, but not while flying the camera
+static bool brush_keys(void) { return editing() && !Viewport_Flying(); }
+static bool file_selected(void) { return project() && Files_Selected()[0]; }
+static bool entity_selected(void) { return editing() && Selection_Primary(); }
+
 static void save(void) { Editor_Save(); }
 static void upgrade(void) { MigrateEdit_Run(); }
 static void create_entity(void) { SceneEdit_Create("Entity", ENTITY_NULL, Viewport_PlacePoint(), NULL); }
 static void create_camera(void) { SceneEdit_CreateCamera(Vector3Add(Viewport_PlacePoint(), (Vector3){ 0, 1.7f, 0 })); }
+
+static void raise(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_RAISE); }
+static void lower(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_LOWER); }
+static void smooth(void)  { TerrainTool_SetOp(TERRAIN_BRUSH_SMOOTH); }
+static void flatten(void) { TerrainTool_SetOp(TERRAIN_BRUSH_FLATTEN); }
+static void noise(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_NOISE); }
+static void paint(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_PAINT); }
+static void smaller(void) { TerrainTool_ScaleRadius(1.0f / 1.2f); }
+static void larger(void)  { TerrainTool_ScaleRadius(1.2f); }
 
 #define NOKEY { 0, 0 }
 #define CTRL ACTION_CTRL
 #define SHIFT ACTION_SHIFT
 
 static const Action actions[] = {
-    { "app.quit",            "Quit",           Editor_Quit,                 NULL,       { { KEY_Q, CTRL }, NOKEY } },
-    { "file.save",           "Save",           save,                        project,    { { KEY_S, CTRL }, NOKEY } },
-    { "file.autosave",       "Autosave now",   AutosaveEdit_Now,            project,    { NOKEY, NOKEY } },
-    { "file.upgrade",        "Upgrade project files", upgrade,             editing,    { NOKEY, NOKEY } },
-    { "file.export",         "Export game",    Editor_Export,               editing,    { NOKEY, NOKEY } },
-    { "file.close",          "Close project",  Editor_Close,                project,    { NOKEY, NOKEY } },
-    { "edit.undo",           "Undo",           Editor_Undo,                 project,    { { KEY_Z, CTRL }, NOKEY } },
-    { "edit.redo",           "Redo",           Editor_Redo,                 project,    { { KEY_Z, CTRL | SHIFT }, { KEY_Y, CTRL } } },
-    { "play.toggle",         "Play / Stop",    Play_Toggle,                 project,    { { KEY_F5, 0 }, NOKEY } },
-    { "scene.delete",        "Delete",         SceneEdit_DeleteSelected,    scene_keys, { { KEY_DELETE, 0 }, NOKEY } },
-    { "scene.duplicate",     "Duplicate",      SceneEdit_DuplicateSelected, scene_keys, { { KEY_D, CTRL }, NOKEY } },
-    { "scene.create_entity", "Create entity",  create_entity,               editing,    { NOKEY, NOKEY } },
-    { "scene.create_camera", "Create camera",  create_camera,               editing,    { NOKEY, NOKEY } },
-    { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY } },
-    { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY } },
-    { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY } },
+    { "app.quit",            "Quit",           Editor_Quit,                 NULL,       { { KEY_Q, CTRL }, NOKEY }, NULL },
+    { "file.save",           "Save",           save,                        project,    { { KEY_S, CTRL }, NOKEY }, NULL },
+    { "file.autosave",       "Autosave now",   AutosaveEdit_Now,            project,    { NOKEY, NOKEY }, NULL },
+    { "file.upgrade",        "Upgrade project files", upgrade,             editing,    { NOKEY, NOKEY }, NULL },
+    { "file.export",         "Export game",    Editor_Export,               editing,    { NOKEY, NOKEY }, NULL },
+    { "file.close",          "Close project",  Editor_Close,                project,    { NOKEY, NOKEY }, NULL },
+    { "edit.undo",           "Undo",           Editor_Undo,                 project,    { { KEY_Z, CTRL }, NOKEY }, NULL },
+    { "edit.redo",           "Redo",           Editor_Redo,                 project,    { { KEY_Z, CTRL | SHIFT }, { KEY_Y, CTRL } }, NULL },
+    { "play.toggle",         "Play / Stop",    Play_Toggle,                 project,    { { KEY_F5, 0 }, NOKEY }, NULL },
+    { "scene.delete",        "Delete",         SceneEdit_DeleteSelected,    scene_keys, { { KEY_DELETE, 0 }, NOKEY }, NULL },
+    { "scene.duplicate",     "Duplicate",      SceneEdit_DuplicateSelected, scene_keys, { { KEY_D, CTRL }, NOKEY }, NULL },
+    { "scene.create_entity", "Create entity",  create_entity,               editing,    { NOKEY, NOKEY }, NULL },
+    { "scene.create_camera", "Create camera",  create_camera,               editing,    { NOKEY, NOKEY }, NULL },
+    { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY }, NULL },
+    { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
+    { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
+    { "terrain.raise",       "Brush: raise",   raise,                       brush_keys, { { KEY_ONE, 0 }, NOKEY }, NULL },
+    { "terrain.lower",       "Brush: lower",   lower,                       brush_keys, { { KEY_TWO, 0 }, NOKEY }, NULL },
+    { "terrain.smooth",      "Brush: smooth",  smooth,                      brush_keys, { { KEY_THREE, 0 }, NOKEY }, NULL },
+    { "terrain.flatten",     "Brush: flatten", flatten,                     brush_keys, { { KEY_FOUR, 0 }, NOKEY }, NULL },
+    { "terrain.noise",       "Brush: noise",   noise,                       brush_keys, { { KEY_FIVE, 0 }, NOKEY }, NULL },
+    { "terrain.paint",       "Brush: paint",   paint,                       brush_keys, { { KEY_SIX, 0 }, NOKEY }, NULL },
+    { "terrain.smaller",     "Brush smaller",  smaller,                     brush_keys, { { KEY_LEFT_BRACKET, 0 }, NOKEY }, NULL },
+    { "terrain.larger",      "Brush larger",   larger,                      brush_keys, { { KEY_RIGHT_BRACKET, 0 }, NOKEY }, NULL },
+    // Scoped (actions.h): only while the mouse is over that panel
+    { "scene.rename",        "Rename entity",  NkScene_Rename,              entity_selected, { { KEY_F2, 0 }, NOKEY }, "scene" },
+    { "files.rename",        "Rename file",    NkFiles_Rename,              file_selected,   { { KEY_F2, 0 }, NOKEY }, "files" },
+    { "files.delete",        "Delete file",    NkFiles_Delete,              file_selected,   { { KEY_DELETE, 0 }, NOKEY }, "files" },
 };
 
 static void macro_begin(const char *label) { History_Begin(label); }
@@ -71,7 +98,16 @@ void EditorActions_Init(const char *settings_dir) {
     EditorActions_Reload();
 }
 
+// The panel under the mouse has the focus for scoped shortcuts
+static const char *focus(void) {
+    if (NkFiles_Hovered()) return "files";
+    if (NkScene_Hovered()) return "scene";
+    if (Viewport_Hovered()) return "viewport";
+    return NULL;
+}
+
 void EditorActions_Frame(void) {
+    Actions_SetFocus(focus());
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);

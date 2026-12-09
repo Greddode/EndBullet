@@ -40,12 +40,16 @@ bool TerrainTool_HandleKeys(void) {
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     if (ctrl) return false;
     if (ed.tool == TOOL_TERRAIN && IsKeyPressed(KEY_ESCAPE)) { TerrainTool_ResetStroke(); ed.tool = TOOL_SELECT; return true; }
-    if (IsKeyPressed(KEY_LEFT_BRACKET))  { set.radius = fmaxf(1.0f, set.radius / 1.2f); return true; }
-    if (IsKeyPressed(KEY_RIGHT_BRACKET)) { set.radius = fminf(200.0f, set.radius * 1.2f); return true; }
-    for (int i = 0; i < TERRAIN_BRUSH_COUNT; i++)
-        if (IsKeyPressed(KEY_ONE + i)) { set.op = i; ed.tool = TOOL_TERRAIN; return true; }
     return false;
 }
+
+void TerrainTool_SetOp(int op) {
+    if (op < 0 || op >= TERRAIN_BRUSH_COUNT) return;
+    set.op = op;
+    ed.tool = TOOL_TERRAIN;
+}
+
+void TerrainTool_ScaleRadius(float factor) { set.radius = fminf(200.0f, fmaxf(1.0f, set.radius * factor)); }
 
 void TerrainTool_Frame(Terrain *t, float dt) {
     has_hit = false;

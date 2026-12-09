@@ -1,6 +1,7 @@
 // The Terrain Tools and Terrain panels on Nuklear (the tool itself is terrain_tool.c).
 #include "nk_panels.h"
 #include "editor.h"
+#include "actions.h"
 #include "nk_config.h"
 #include <stdio.h>
 #include <string.h>
@@ -80,7 +81,12 @@ void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
     heading(ctx, "Keys");
     hint(ctx, "Left mouse: brush");
     hint(ctx, "Shift: swap raise/lower");
-    hint(ctx, "1-6: tool  [ ]: size");
+    // shortcuts.cfg can change them (Actions_KeyText reuses one buffer, so copied one by one)
+    static const char *const ids[] = { "terrain.raise", "terrain.paint", "terrain.smaller", "terrain.larger" };
+    char k[4][32], keys[160];
+    for (int i = 0; i < 4; i++) snprintf(k[i], sizeof k[i], "%s", Actions_KeyText(ids[i]));
+    snprintf(keys, sizeof keys, "%s-%s: tool  %s %s: size", k[0], k[1], k[2], k[3]);
+    hint(ctx, keys);
     hint(ctx, "Ctrl+Z/Y: undo/redo");
 }
 

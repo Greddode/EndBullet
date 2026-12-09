@@ -41,6 +41,12 @@ static void ask_delete(void) {
     else delete_armed = GetTime();
 }
 
+static unsigned hovered_frame;            // the last frame the mouse was over the panel
+
+bool NkFiles_Hovered(void) { return hovered_frame && hovered_frame + 1 >= NkShell_FrameNumber(); }
+void NkFiles_Rename(void) { if (!renaming) start_rename(); }
+void NkFiles_Delete(void) { if (!renaming) ask_delete(); }
+
 // The mouse went down on r this frame, where r is not scrolled out of sight
 static bool pressed_in(struct nk_context *ctx, struct nk_rect r) {
     const struct nk_mouse_button *b = &ctx->input.mouse.buttons[NK_BUTTON_LEFT];
@@ -129,11 +135,8 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     nk_layout_row_dynamic(ctx, ROW, 1);
     nk_label_colored(ctx, info, NK_TEXT_LEFT, error ? nk_rgb(240, 110, 100) : nk_rgb(150, 150, 150));
 
-    bool hovered = nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx));
-    if (hovered && !renaming && Files_Selected()[0]) {
-        if (IsKeyPressed(KEY_F2)) start_rename();
-        if (IsKeyPressed(KEY_DELETE)) ask_delete();
-    }
+    // F2 and Delete are the actions files.rename and files.delete (editor_actions.c)
+    if (nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx))) hovered_frame = NkShell_FrameNumber();
 
     int n = Files_Count();
     drop_on_row = false;
