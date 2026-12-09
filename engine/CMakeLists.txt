@@ -58,6 +58,10 @@ endfunction()
 engine_target(engine STATIC)
 engine_target(engine_shared SHARED)
 set_target_properties(engine_shared PROPERTIES OUTPUT_NAME ebengine WINDOWS_EXPORT_ALL_SYMBOLS ON)
+# MinGW exports only the dllexport symbols once any exist (cJSON marks its own), so ask for all
+if (WIN32 AND NOT MSVC)
+    target_link_options(engine_shared PRIVATE -Wl,--export-all-symbols)
+endif()
 # A game module linked against it must not use anything that is not there: raylib.h declares
 # functions rlcompat does not have yet, and the module should fail to build, not to load.
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
