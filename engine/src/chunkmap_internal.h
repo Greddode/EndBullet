@@ -1,0 +1,13 @@
+#ifndef ENGINE_CHUNKMAP_INTERNAL_H
+#define ENGINE_CHUNKMAP_INTERNAL_H
+// Shared by chunkmap.c and chunkmap_undo.c only.
+#include "engine/chunkmap.h"
+
+// The voxel's edit, if it has one
+bool ChunkMap_EditOf_(ChunkMap *m, int x, int y, int z, float *density, VoxelMaterial *mat);
+// Drops the voxel's edit: loaded chunks get the generator's value back
+void ChunkMap_ClearVoxel_(ChunkMap *m, int x, int y, int z);
+// While recording: keeps the voxel's state before its first change (chunkmap_undo.c)
+void ChunkMap_Note_(ChunkMap *m, int x, int y, int z);
+
+#endif

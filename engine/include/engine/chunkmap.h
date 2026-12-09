@@ -32,6 +32,7 @@ typedef struct {
     int         edit_count;
     int         edit_cap;    // slots in the table (doubles when 75% full)
     int         drawn;       // chunks drawn by the last ChunkMap_Draw (the rest were out of view)
+    struct VoxelRecording *recording;   // between ChunkMap_BeginEdit and EndEdit, else NULL
 } ChunkMap;
 
 // Chunks load in a short cylinder around the player: 'radius' chunks sideways, 'vradius' up
@@ -57,5 +58,20 @@ void   ChunkMap_GetVoxel(ChunkMap *m, int x, int y, int z, float *density, Voxel
 int    ChunkMap_EditCount(const ChunkMap *m);
 int    ChunkMap_EditCapacity(const ChunkMap *m);
 bool   ChunkMap_EditAt(const ChunkMap *m, int slot, VoxelEdit *out);   // false = empty slot
+
+// ---------- Undo (chunkmap_undo.c) ----------
+// Every voxel changed between BeginEdit and EndEdit becomes one undo record: for each voxel,
+// only its state before and after (a delta, not a copy of chunks). A voxel that had no edit
+// before goes back to the generator's value on undo, and leaves the edit map. EndEdit returns
+// NULL if nothing changed. Undo and Redo are not recorded.
+typedef struct VoxelUndo VoxelUndo;
+
+void       ChunkMap_BeginEdit(ChunkMap *m);
+VoxelUndo *ChunkMap_EndEdit(ChunkMap *m);
+void       ChunkMap_Undo(ChunkMap *m, const VoxelUndo *u);   // back to before the edit
+void       ChunkMap_Redo(ChunkMap *m, const VoxelUndo *u);   // forward to after it
+int        VoxelUndo_Count(const VoxelUndo *u);              // voxels it holds
+long long  VoxelUndo_Bytes(const VoxelUndo *u);              // memory it holds
+void       VoxelUndo_Free(VoxelUndo *u);
 
 #endif

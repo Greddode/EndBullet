@@ -1,4 +1,5 @@
 #include "engine/chunkmap.h"
+#include "chunkmap_internal.h"
 #include "engine/log.h"
 #include <math.h>
 #include <stdlib.h>
@@ -59,6 +60,28 @@ static VoxelEdit *find_edit(ChunkMap *m, int x, int y, int z, bool create) {
     return e;
 }
 
+// Takes (x, y, z) out of the table. Later slots of its probe run move back to fill the
+// gap, so lookups still find them (backward-shift deletion).
+static void remove_edit(ChunkMap *m, int x, int y, int z) {
+    VoxelEdit *e = find_edit(m, x, y, z, false);
+    if (!e) return;
+    uint32_t mask = (uint32_t)m->edit_cap - 1;
+    uint32_t i = (uint32_t)(e - m->edits), j = i;
+    m->edits[i].used = false;
+    m->edit_count--;
+    for (;;) {
+        j = (j + 1) & mask;
+        VoxelEdit *n = &m->edits[j];
+        if (!n->used) break;
+        uint32_t home = hash3(n->x, n->y, n->z) & mask;
+        bool stays = i <= j ? (i < home && home <= j) : (i < home || home <= j);
+        if (stays) continue;
+        m->edits[i] = *n;
+        n->used = false;
+        i = j;
+    }
+}
+
 // ---------- Setup ----------
 
 void ChunkMap_Init(ChunkMap *m, DensityFn fn, ChunkFillFn fill, void *user,
@@ -115,8 +138,36 @@ bool ChunkMap_Sample(ChunkMap *m, float x, float y, float z, float *out) {
 
 // ---------- Voxel edits ----------
 
+// Puts the value into every loaded chunk that holds (x, y, z): a voxel on a chunk border is
+// stored in up to 8 neighbouring chunks
+static void set_in_chunks(ChunkMap *m, int x, int y, int z, float density, VoxelMaterial mat) {
+    int cx0 = chunk_coord((float)x), cy0 = chunk_coord((float)y), cz0 = chunk_coord((float)z);
+    for (int cz = cz0 - 1; cz <= cz0; cz++)
+    for (int cy = cy0 - 1; cy <= cy0; cy++)
+    for (int cx = cx0 - 1; cx <= cx0; cx++) {
+        Chunk *c = ChunkMap_Get(m, cx, cy, cz);
+        if (c) Chunk_SetVoxel(c, x, y, z, density, mat);   // false if outside: fine
+    }
+}
+
+bool ChunkMap_EditOf_(ChunkMap *m, int x, int y, int z, float *density, VoxelMaterial *mat) {
+    const VoxelEdit *e = find_edit(m, x, y, z, false);
+    if (!e) return false;
+    *density = e->density;
+    *mat = e->material;
+    return true;
+}
+
+void ChunkMap_ClearVoxel_(ChunkMap *m, int x, int y, int z) {
+    remove_edit(m, x, y, z);
+    VoxelMaterial mat = 0;
+    float d = Voxel_ClampDensity(m->fn((float)x, (float)y, (float)z, m->user, &mat));
+    set_in_chunks(m, x, y, z, d, mat);
+}
+
 bool ChunkMap_SetVoxel(ChunkMap *m, int x, int y, int z, float density, VoxelMaterial mat) {
     density = Voxel_ClampDensity(density);
+    if (m->recording) ChunkMap_Note_(m, x, y, z);
 
     VoxelEdit *e = find_edit(m, x, y, z, true);
     if (!e) {
@@ -126,15 +177,7 @@ bool ChunkMap_SetVoxel(ChunkMap *m, int x, int y, int z, float density, VoxelMat
     if (!e->used) { e->used = true; e->x = x; e->y = y; e->z = z; m->edit_count++; }
     e->density  = density;
     e->material = mat;
-
-    // A voxel on a chunk border is stored in up to 8 neighbouring chunks: update them all
-    int cx0 = chunk_coord((float)x), cy0 = chunk_coord((float)y), cz0 = chunk_coord((float)z);
-    for (int cz = cz0 - 1; cz <= cz0; cz++)
-    for (int cy = cy0 - 1; cy <= cy0; cy++)
-    for (int cx = cx0 - 1; cx <= cx0; cx++) {
-        Chunk *c = ChunkMap_Get(m, cx, cy, cz);
-        if (c) Chunk_SetVoxel(c, x, y, z, density, mat);   // false if outside: fine
-    }
+    set_in_chunks(m, x, y, z, density, mat);
     return true;
 }
 
@@ -313,6 +356,7 @@ void ChunkMap_Free(ChunkMap *m) {
     m->count = 0;
     memset(m->lookup, 0, sizeof m->lookup);
     m->last = NULL;
+    VoxelUndo_Free(ChunkMap_EndEdit(m));               // a stroke still open
     free(m->edits);
     m->edits = NULL;
     m->edit_count = 0;
