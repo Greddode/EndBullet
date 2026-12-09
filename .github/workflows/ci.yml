@@ -45,3 +45,32 @@ jobs:
         run: cmake --build build -- -k 0
       - name: Test
         run: ctest --test-dir build --output-on-failure -j
+
+  # MinGW-w64 GCC from MSYS2's UCRT64 environment, same matrix as MSVC
+  mingw:
+    name: Windows MinGW ${{ matrix.gfx }} ${{ matrix.config }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+        gfx: [gl, d3d11]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DEB_GFX=${{ matrix.gfx }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - name: Build
+        run: cmake --build build -- -k 0
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j
