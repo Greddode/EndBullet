@@ -1,14 +1,116 @@
 # EndBullet Engine
 
-An open-world game engine and editor written in C11 on sokol (with raylib's API, through
-[engine/rlcompat](engine/rlcompat/README.md)): heightmap terrain, an ECS
-with scenes, a work-stealing job system, reflection, and an editor with Play mode and hot
-reload of the game's code.
+A game engine and its editor, written in plain C11 on [sokol](https://github.com/floooh/sokol).
+Games use raylib's API through [engine/rlcompat](engine/rlcompat/README.md), which implements
+it over the engine's own renderer, so raylib itself is not needed. The engine knows nothing
+about any particular game: each game lives in its own repository and uses this one as a
+submodule.
 
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build -j
+## What's in it
+
+- **Rendering**: eb_render (`engine/include/engine/render.h`) does all GPU work on
+  sokol_gfx, with OpenGL 4.3 or Direct3D 11 on Windows (`-DEB_GFX=gl|d3d11`).
+- **World**: an ECS with scenes, prefabs, heightmap terrain, voxel chunks with liquids,
+  physics (shapes, queries, a character controller, simple rigid bodies) and characters.
+- **Code**: Lua 5.4 scripting, with bindings generated from `EB_SCRIPT` headers
+  (`engine/tools/bindgen`), reflection, a work-stealing job system, and networking.
+- **Assets**: an asset database with stable GUIDs, model cooking, and export to a game
+  program plus a `.pak` archive.
+- **Undo**: terrain strokes are kept as the area they changed, and voxel strokes
+  (`ChunkMap_BeginEdit`/`EndEdit`) as each changed voxel's value before and after.
+
+## The editor
+
+`ebeditor` opens any project folder (one with a `project.json`) or makes a new one from
+`editor/templates`. Its interface is Nuklear, drawn through sokol_nuklear, with dockable
+panels.
+
+- **Scene editing**: a scene tree, an inspector, a gizmo, a terrain brush, prefabs, and an
+  asset browser.
+- **Play mode**: runs the game inside the editor and puts the scene back as it was on Stop.
+  The game's code reloads while you edit.
+- **Undo and redo**: every change is a command that keeps only what it changed. That covers
+  create, delete, reparent, add or remove a component, rename, value edits, terrain strokes,
+  and prefab files.
+- **Actions, shortcuts and macros**: menus and shortcuts run named actions. The editor
+  writes `shortcuts.cfg` next to its settings (`~/.config/endbullet/` on Linux,
+  `%APPDATA%\EndBulletEditor\` on Windows). Change a shortcut, or remove it with `none`:
+
+      edit.redo = Ctrl+Shift+Z, Ctrl+Y
+      file.export = none
+
+  A macro runs several actions as one undo step and appears in the Edit menu:
+
+      macro.two_copies = scene.duplicate, scene.duplicate | Ctrl+Alt+D
+
+  Edit › Reload shortcuts reads the file again.
+
+## Building
+
+You need CMake 3.20 or newer and a C11 compiler: GCC, Clang, MSVC (Visual Studio 2022 17.5
+or newer) or MinGW-w64. On Linux you also need the X11, GL and PulseAudio development
+packages. On Debian or Ubuntu:
+
+    sudo apt install libx11-dev libxi-dev libxcursor-dev libgl-dev libpulse-dev
+
+Build, test, and open a project:
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+    cmake --build build -j
+    ctest --test-dir build
     ./build/editor/ebeditor path/to/project
 
-Use it from a game as a submodule: `add_subdirectory(<path to this repo>)`, then link
-`engine` (the game program) or `engine_shared` (the module the editor loads).
+Options:
 
-Licensed under the Mozilla Public License 2.0 (see LICENSE).
+| Option | Default | |
+|---|---|---|
+| `EB_GFX` | `gl` | `gl` or `d3d11` (Windows only) |
+| `EB_BUILD_EDITOR` | `ON` | build `ebeditor` |
+| `EB_BUILD_TESTS` | `ON` | build the tests in `engine/tests` and `editor/tests` |
+
+Debug builds define `DEV_TOOLS`. The code builds without warnings (`-Wall -Wextra`, or `/W4`
+on MSVC).
+
+### Windows
+
+With MSVC, from a Developer Command Prompt:
+
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEB_GFX=d3d11
+    cmake --build build
+
+With MinGW-w64, from an MSYS2 UCRT64 shell (install `mingw-w64-ucrt-x86_64-gcc`,
+`-cmake` and `-ninja`), use the same commands.
+
+### Cross-compiling for Windows from Linux
+
+With MinGW-w64 and Wine installed, you can build Windows binaries on Linux and run their tests
+under Wine. Wine also runs the bindings generator during the build.
+
+    cmake -S . -B build-win -DCMAKE_SYSTEM_NAME=Windows \
+          -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+          -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+          -DCMAKE_CROSSCOMPILING_EMULATOR=wine \
+          -DCMAKE_BUILD_TYPE=Release -DEB_GFX=d3d11
+    cmake --build build-win -j
+    ctest --test-dir build-win
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) builds Debug and Release and runs the tests on:
+
+- Linux with GCC and with Clang
+- Windows with MSVC, for both OpenGL and Direct3D 11
+- Windows with MinGW-w64 (MSYS2 UCRT64), for both OpenGL and Direct3D 11
+
+Warnings are treated as errors in every job.
+
+## Using it from a game
+
+Add this repository as a submodule and call `add_subdirectory(<path to it>)`. Link
+`engine` for the shipped game program, or `engine_shared` (`libebengine`) for the module the
+editor loads and hot reloads. A game implements `GameAPI` (`engine/include/engine/game_api.h`).
+The project template in `editor/templates` shows the layout.
+
+## License
+
+Mozilla Public License 2.0 (see [LICENSE](LICENSE)).
