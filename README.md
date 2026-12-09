@@ -29,6 +29,10 @@ panels.
   asset browser.
 - **Play mode**: runs the game inside the editor and puts the scene back as it was on Stop.
   The game's code reloads while you edit.
+- **Log**: every message from the engine, the editor, the game and its build, with Info,
+  Warnings and Errors toggles, a search, repeats folded into one line, and copy. Click a
+  line to read all of it, such as a Lua traceback. Errors and warnings that arrive while
+  the Log is hidden show at the right of the menu bar; click there, or press Ctrl+Shift+L.
 - **Undo and redo**: every change is a command that keeps only what it changed. That covers
   create, delete, reparent, add or remove a component, rename, value edits, terrain strokes,
   and prefab files.

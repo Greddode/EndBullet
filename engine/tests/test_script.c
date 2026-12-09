@@ -14,9 +14,9 @@
 
 static int errors;
 static char last_error[512];
-static void hook(bool is_error, const char *text, void *user) {
+static void hook(LogLevel level, const char *text, void *user) {
     (void)user;
-    if (is_error) { errors++; snprintf(last_error, sizeof last_error, "%s", text); }
+    if (level == LOG_LEVEL_ERROR) { errors++; snprintf(last_error, sizeof last_error, "%s", text); }
 }
 
 static void put(const char *name, const char *text) {

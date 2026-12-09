@@ -15,9 +15,9 @@
 #define DIR "test_pack_tmp"
 
 static int errors_logged;
-static void count_errors(bool is_error, const char *text, void *user) {
+static void count_errors(LogLevel level, const char *text, void *user) {
     (void)text; (void)user;
-    if (is_error) errors_logged++;
+    if (level == LOG_LEVEL_ERROR) errors_logged++;
 }
 
 static unsigned char *make_bytes(size_t n, uint32_t seed, bool compressible) {

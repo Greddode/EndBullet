@@ -16,6 +16,7 @@
 #include "engine/app.h"
 #include "engine/config.h"
 #include "engine/log.h"
+#include "log_store.h"
 #include "engine/savefile.h"
 #include "engine/export.h"
 #include <stdio.h>
@@ -333,7 +334,6 @@ void Editor_NewProjectFolder(const char *location, const char *name, char *out, 
 static void on_init(World *w) {
     (void)w;
     History_Init();
-    Panels_Init();
     settings_locate();
     Config_Load(&settings, settings_path);
     Viewport_Init();
@@ -410,6 +410,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else start_folder = argv[i];
     }
+    LogStore_Init();            // the Log panel hears everything from here on
+    Log_TakeTraceLog();         // the raylib API's and sokol's messages too
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     AppConfig cfg = {
         .title = EDITOR_NAME,
@@ -419,5 +421,7 @@ int main(int argc, char **argv) {
         .on_shutdown = on_shutdown, .on_close_requested = on_close_requested,
         .on_event = NkShell_Event,
     };
-    return App_Run(&cfg);
+    int result = App_Run(&cfg);
+    LogStore_Shutdown();
+    return result;
 }

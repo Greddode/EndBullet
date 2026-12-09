@@ -54,7 +54,7 @@ static void warn(Job *j, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
-    Log_Error("Export: %s", msg);
+    Log_Warning("Export: %s", msg);
     j->opt->warnings++;
 }
 

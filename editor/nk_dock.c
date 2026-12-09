@@ -187,6 +187,17 @@ void NkDock_SetOpen(int p, bool open) {
     if (nd->count == 0) remove_leaf(leaf);
 }
 
+int NkDock_Find(const char *id) { return id ? panel_find(id, strlen(id)) : -1; }
+
+void NkDock_Show(int p) {
+    if (p < 0 || p >= panel_count) return;
+    NkDock_SetOpen(p, true);
+    if (!NkDock_IsOpen(p)) return;                   // no room for it
+    Node *nd = &nodes[panels[p].leaf];
+    for (int i = 0; i < nd->count; i++)
+        if (nd->tabs[i] == p) nd->active = i;
+}
+
 // ---------- Moving a tab ----------
 
 static void take_tab(int p) {                        // off its stack, as when closed

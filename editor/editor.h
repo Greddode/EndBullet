@@ -20,7 +20,7 @@
 //   terrain_tool.c  sculpt and paint brushes and their settings
 //   files.c         the project's files (the Files panel's model)
 //   folder_picker.c the Browse folder list (its model)
-//   panels.c        the Log's lines
+//   log_store.c     the Log panel's lines (stands alone); nk_log.c draws them
 //   history.c       undo and redo (terrain strokes, value edits, structure changes)
 //   command.c       the undo history: commands and transactions (stands alone)
 //   entity_delta.c  what a structure change did to the entities, to undo and redo it
@@ -114,11 +114,6 @@ int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
 void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)
 void TerrainTool_ImportHeights(void);            // from import_path; one undo step
 void TerrainTool_ResetStroke(void);
-
-// ---------- panels.c ----------
-void Panels_Init(void);
-int  Panels_LogCount(void);
-const char *Panels_LogLine(int age, bool *error);   // age 0 = newest
 
 // ---------- play.c ----------
 void Play_ProjectOpened(void);

@@ -45,7 +45,7 @@ static void write_text(const char *path, const char *text) {
 }
 
 static int errors_logged;
-static void count_errors(bool error, const char *text, void *user) { (void)text; (void)user; errors_logged += error; }
+static void count_errors(LogLevel level, const char *text, void *user) { (void)text; (void)user; errors_logged += level == LOG_LEVEL_ERROR; }
 
 TEST(cache_without_gpu) {
     Log_SetHook(count_errors, NULL);

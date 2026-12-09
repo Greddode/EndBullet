@@ -12,7 +12,9 @@ static void emit_line(void) {
     line[line_len] = '\0';
     if (line_len > 0) {
         bool bad = strstr(line, "error") || strstr(line, "Error") || strstr(line, "undefined reference");
-        if (bad) Log_Error("%s", line); else Log_Info("%s", line);
+        if (bad) Log_Error("%s", line);
+        else if (strstr(line, "warning")) Log_Warning("%s", line);
+        else Log_Info("%s", line);
     }
     line_len = 0;
 }

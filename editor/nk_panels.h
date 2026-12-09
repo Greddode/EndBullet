@@ -1,6 +1,7 @@
 #ifndef NK_PANELS_H
 #define NK_PANELS_H
 // The editor's panels on Nuklear, each drawn by nk_dock.c into its own group (NkDockDraw).
+#include "engine/log.h"
 #include <stdbool.h>
 struct nk_context;
 struct nk_vec2;
@@ -19,6 +20,11 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h); 
 void NkFiles_DragFrame(void);                                 // after the UI: drag and drop into the view
 // A file just dropped on the next widget (relative path; one taker), else NULL
 const char *NkFiles_TakeDrop(struct nk_context *ctx);
+void NkLog_Panel(struct nk_context *ctx, void *user);        // nk_log.c
+void NkLog_Show(void);              // the Log panel on top of its tabs (no project: a window)
+void NkLog_Window(struct nk_context *ctx, float x, float y, float w, float h);   // that window
+void NkLog_Clear(void);
+int  NkLog_Unseen(LogLevel level);   // messages of the level since the panel was last on screen
 void NkViewport_Panel(struct nk_context *ctx, void *user);   // nk_viewport.c
 void NkViewport_Render(void);                                // after Viewport_Render, before the UI
 void NkViewport_Shutdown(void);

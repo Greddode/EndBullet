@@ -71,9 +71,9 @@ static const TypeInfo ThingType = REFLECT_TYPE(Thing, thing_fields, &thing_defau
 
 // Every Log_Error, counted, so tests can check problems are reported
 static int errors;
-static void CountErrors(bool error, const char *text, void *user) {
+static void CountErrors(LogLevel level, const char *text, void *user) {
     (void)text; (void)user;
-    if (error) errors++;
+    if (level == LOG_LEVEL_ERROR) errors++;
 }
 
 // Field-by-field byte comparison (padding between fields is not compared)

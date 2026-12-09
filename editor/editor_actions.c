@@ -39,6 +39,8 @@ static const Action actions[] = {
     { "scene.create_entity", "Create entity",  create_entity,               editing,    { NOKEY, NOKEY } },
     { "scene.create_camera", "Create camera",  create_camera,               editing,    { NOKEY, NOKEY } },
     { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY } },
+    { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY } },
+    { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY } },
 };
 
 static void macro_begin(const char *label) { History_Begin(label); }

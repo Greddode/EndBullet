@@ -17,7 +17,7 @@
 #define MENU_H   30
 #define FONT_PX  15
 #define LAYOUT_KEY     "nk.layout"
-#define DEFAULT_LAYOUT "v0.76(h0.18(scene|terrain_tools|files,h0.68(viewport,inspector|terrain|project|game)),log)"
+#define DEFAULT_LAYOUT "v0.72(h0.18(scene|terrain_tools|files,h0.68(viewport,inspector|terrain|project|game)),log)"
 
 static struct nk_context *ctx;
 static struct nk_font_atlas atlas;
@@ -79,10 +79,30 @@ static void menu_action(const char *id, const char *label) {
     if (!can) nk_widget_disable_end(ctx);
 }
 
+// At the right end of the menu bar: errors and warnings logged while the Log panel was not
+// on screen. A click shows the panel.
+static void log_alert(float width) {
+    int errors = NkLog_Unseen(LOG_LEVEL_ERROR), warnings = NkLog_Unseen(LOG_LEVEL_WARNING);
+    float w = 190;
+    nk_layout_row_push(ctx, width - 4 * 60 - w - 4 * ctx->style.window.spacing.x - 16);
+    nk_spacing(ctx, 1);
+    nk_layout_row_push(ctx, w);
+    if (!errors && !warnings) { nk_spacing(ctx, 1); return; }
+    char text[64];
+    if (errors && warnings) snprintf(text, sizeof text, "%d error%s, %d warning%s", errors, errors == 1 ? "" : "s",
+                                     warnings, warnings == 1 ? "" : "s");
+    else if (errors) snprintf(text, sizeof text, "%d new error%s", errors, errors == 1 ? "" : "s");
+    else snprintf(text, sizeof text, "%d new warning%s", warnings, warnings == 1 ? "" : "s");
+    struct nk_style_button style = ctx->style.button;
+    style.text_normal = style.text_hover = style.text_active = errors ? nk_rgb(240, 110, 100) : nk_rgb(230, 190, 90);
+    if (nk_button_label_styled(ctx, &style, text)) NkLog_Show();
+}
+
 static void menu_bar(float width) {
     if (!nk_begin(ctx, "menubar", nk_rect(0, 0, width, MENU_H), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BACKGROUND)) { nk_end(ctx); return; }
     nk_menubar_begin(ctx);
-    nk_layout_row_static(ctx, MENU_H - 8, 60, 4);
+    nk_layout_row_begin(ctx, NK_STATIC, MENU_H - 8, 6);
+    for (int i = 0; i < 4; i++) nk_layout_row_push(ctx, 60);   // File Edit View Help
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         menu_action("file.save", NULL);
@@ -109,6 +129,8 @@ static void menu_bar(float width) {
     if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 320))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         menu_action("view.frame_terrain", NULL);
+        menu_action("log.show", NULL);
+        menu_action("log.clear", NULL);
         for (int p = 0; p < panel_count; p++) {
             bool open = NkDock_IsOpen(p);
             if (nk_checkbox_label(ctx, NkDock_Title(p), &open)) NkDock_SetOpen(p, open);
@@ -120,20 +142,10 @@ static void menu_bar(float width) {
         if (nk_menu_item_label(ctx, "About", NK_TEXT_LEFT)) show_about = true;
         nk_menu_end(ctx);
     }
+    log_alert(width);
+    nk_layout_row_end(ctx);
     nk_menubar_end(ctx);
     nk_end(ctx);
-}
-
-static void log_panel(struct nk_context *c, void *user) {
-    (void)c; (void)user;
-    nk_layout_row_dynamic(ctx, 18, 1);
-    int n = Panels_LogCount();
-    for (int age = n - 1; age >= 0; age--) {
-        bool error;
-        const char *line = Panels_LogLine(age, &error);
-        if (error) nk_label_colored(ctx, line, NK_TEXT_LEFT, nk_rgb(240, 110, 100));
-        else nk_label(ctx, line, NK_TEXT_LEFT);
-    }
 }
 
 // A label and a text field bound to a char array
@@ -186,7 +198,7 @@ static void add_panels(const Config *settings) {
     NkDock_Add("terrain", "Terrain", NkTerrain_Panel, NULL);
     NkDock_Add("project", "Project", project_panel, NULL);
     NkDock_Add("game", "Game", NkGame_Panel, NULL);
-    panel_count = NkDock_Add("log", "Log", log_panel, NULL) + 1;
+    panel_count = NkDock_Add("log", "Log", NkLog_Panel, NULL) + 1;
     if (!NkDock_SetLayout(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT))) NkDock_SetLayout(DEFAULT_LAYOUT);
 }
 
@@ -234,6 +246,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     menu_bar(w);
     if (ed.has_project) NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
+    NkLog_Window(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (Render_Target().id) Render_SetTarget((RenderImage){ 0 });

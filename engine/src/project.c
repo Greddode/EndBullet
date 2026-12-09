@@ -60,7 +60,7 @@ bool Project_Open(Project *p, const char *folder) {
     }
     cJSON *fmt = cJSON_GetObjectItemCaseSensitive(doc, "format");
     if (cJSON_IsNumber(fmt) && fmt->valueint > PROJECT_FORMAT)
-        Log_Error("Project: %s was made by a newer engine (format %d); some settings may be ignored", path, fmt->valueint);
+        Log_Warning("Project: %s was made by a newer engine (format %d); some settings may be ignored", path, fmt->valueint);
     p->doc = doc;
     copy_str(p->name, sizeof p->name, json_str(doc, "name", "Untitled"));
     copy_str(p->version, sizeof p->version, json_str(doc, "version", "0.1.0"));
