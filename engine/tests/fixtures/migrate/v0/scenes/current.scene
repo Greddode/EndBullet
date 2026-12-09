@@ -1,0 +1,12 @@
+{
+	"format":	1,
+	"entities":	[{
+			"id":	1,
+			"components":	{
+				"Name":	{
+					"text":	"Current"
+				}
+			},
+			"parent":	0
+		}]
+}

@@ -1,0 +1,15 @@
+{
+	"entities":	[{
+			"id":	1,
+			"components":	{
+				"Name":	{
+					"text":	"Tree"
+				},
+				"Model":	{
+					"path":	"assets/tree.glb",
+					"tint":	[255, 255, 255, 255]
+				}
+			},
+			"parent":	0
+		}]
+}

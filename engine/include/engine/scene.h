@@ -21,6 +21,10 @@
 // type name, written field by field through reflection. Entity references inside
 // components are written as those ids, so a file loads into any world, next to anything
 // already there. Component types the loading world does not know are skipped (logged).
+// Its "format" is SCENE_FORMAT; older files are upgraded as they load (migrate.h).
+// Prefab files (".prefab") are scene files too.
+
+#define SCENE_FORMAT 1
 
 // C types carry a C prefix (raylib already has a Transform); in files and in the editor
 // they are called Name, Transform, WorldTransform, Hierarchy and Model.

@@ -1,0 +1,7 @@
+{
+	"name":	"Old Project",
+	"version":	"0.3.1",
+	"main_terrain":	"",
+	"main_scene":	"scenes/main.scene",
+	"a_setting_from_later":	"kept as it is"
+}

@@ -19,6 +19,7 @@ static bool scene_keys(void) {
 }
 
 static void save(void) { Editor_Save(); }
+static void upgrade(void) { MigrateEdit_Run(); }
 static void create_entity(void) { SceneEdit_Create("Entity", ENTITY_NULL, Viewport_PlacePoint(), NULL); }
 static void create_camera(void) { SceneEdit_CreateCamera(Vector3Add(Viewport_PlacePoint(), (Vector3){ 0, 1.7f, 0 })); }
 
@@ -30,6 +31,7 @@ static const Action actions[] = {
     { "app.quit",            "Quit",           Editor_Quit,                 NULL,       { { KEY_Q, CTRL }, NOKEY } },
     { "file.save",           "Save",           save,                        project,    { { KEY_S, CTRL }, NOKEY } },
     { "file.autosave",       "Autosave now",   AutosaveEdit_Now,            project,    { NOKEY, NOKEY } },
+    { "file.upgrade",        "Upgrade project files", upgrade,             editing,    { NOKEY, NOKEY } },
     { "file.export",         "Export game",    Editor_Export,               editing,    { NOKEY, NOKEY } },
     { "file.close",          "Close project",  Editor_Close,                project,    { NOKEY, NOKEY } },
     { "edit.undo",           "Undo",           Editor_Undo,                 project,    { { KEY_Z, CTRL }, NOKEY } },

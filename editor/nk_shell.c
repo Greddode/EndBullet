@@ -108,6 +108,7 @@ static void menu_bar(float width) {
         menu_action("file.save", NULL);
         menu_action("file.autosave", NULL);
         menu_action("file.export", NULL);
+        menu_action("file.upgrade", NULL);
         menu_action("file.close", NULL);
         menu_action("app.quit", NULL);
         nk_menu_end(ctx);

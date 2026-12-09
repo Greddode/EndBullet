@@ -201,6 +201,10 @@ void AutosaveEdit_Discard(void);                  // saved, or thrown away on pu
 bool AutosaveEdit_Offered(char *when, size_t size);   // a copy waits for Recover or Discard (when: its time)
 void AutosaveEdit_Recover(void);                  // its scene, terrain and settings replace the open ones
 
+// ---------- migrate_edit.c (project file formats, migrate.h) ----------
+void MigrateEdit_ProjectOpened(void);             // warns about older and newer files in the log
+bool MigrateEdit_Run(void);                       // File > Upgrade project files
+
 // ---------- prefab_edit.c ----------
 bool   PrefabEdit_Save(Entity e);                  // writes assets/prefabs/<name>.prefab, links e to it
 Entity PrefabEdit_Place(const char *rel, Vector3 at);

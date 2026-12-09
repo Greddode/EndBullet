@@ -28,6 +28,7 @@
 // server or a tool can load a terrain and ask it for heights.
 
 #define TERRAIN_TILE       32     // cells per tile side
+#define TERRAIN_FORMAT     2      // the JSON file's "format"; the old binary files count as 1 (migrate.h)
 #define TERRAIN_LAYERS     4
 #define TERRAIN_MIN_CELLS  64
 #define TERRAIN_MAX_CELLS  2048

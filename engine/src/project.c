@@ -2,6 +2,7 @@
 #include "engine/savefile.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
+#include "engine/migrate.h"
 #include "cJSON.h"
 #include <raylib.h>
 #include <stdio.h>
@@ -58,9 +59,14 @@ bool Project_Open(Project *p, const char *folder) {
         cJSON_Delete(doc);
         return false;
     }
-    cJSON *fmt = cJSON_GetObjectItemCaseSensitive(doc, "format");
-    if (cJSON_IsNumber(fmt) && fmt->valueint > PROJECT_FORMAT)
-        Log_Warning("Project: %s was made by a newer engine (format %d); some settings may be ignored", path, fmt->valueint);
+    int format = Migrate_FormatOf(doc);
+    MigrateStatus st = Migrate_JSON(MIGRATE_PROJECT, doc);          // older files: in memory
+    if (st == MIGRATE_NEWER)
+        Log_Warning("Project: %s was made by a newer engine (format %d); some settings may be ignored", path, format);
+    else if (st == MIGRATE_OLDER)
+        Log_Info("Project: %s is format %d; read as format %d (the file is unchanged)", path, format, PROJECT_FORMAT);
+    else if (st == MIGRATE_FAILED)
+        Log_Warning("Project: %s (format %d) could not be upgraded; some settings may be wrong", path, format);
     p->doc = doc;
     copy_str(p->name, sizeof p->name, json_str(doc, "name", "Untitled"));
     copy_str(p->version, sizeof p->version, json_str(doc, "version", "0.1.0"));

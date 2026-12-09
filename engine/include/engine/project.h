@@ -12,6 +12,7 @@
 //
 // project.json is plain JSON, so it can be edited by hand and kept in git. Fields this
 // version of the engine does not know are kept as they are when the project is saved.
+// Its "format" is PROJECT_FORMAT; an older project.json is upgraded as it opens (migrate.h).
 //
 // The editor creates and opens projects. A game finds its own with Project_Find, which looks
 // in a folder and then in each folder above it: next to the executable for a shipped game,

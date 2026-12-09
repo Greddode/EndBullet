@@ -5,13 +5,12 @@
 #include "engine/prefab.h"
 #include "engine/physics.h"
 #include "engine/character.h"
+#include "engine/migrate.h"
 #include "cJSON.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define SCENE_FORMAT 1
 
 // ---------- Core component descriptions ----------
 
@@ -398,13 +397,22 @@ static uint32_t from_file_id(uint32_t id, void *user) {
 int Scene_FromJSON(World *w, const cJSON *json, Entity parent, Entity *out_roots, int max) {
     const cJSON *ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
     if (!cJSON_IsArray(ents)) { Log_Error("Scene: no \"entities\" list"); return 0; }
-    cJSON *fmt = cJSON_GetObjectItemCaseSensitive(json, "format");
-    if (cJSON_IsNumber(fmt) && fmt->valueint > SCENE_FORMAT) Log_Error("Scene: made by a newer engine (format %d)", fmt->valueint);
+    // An older file is upgraded in memory first (a copy: json is the caller's)
+    cJSON *upgraded = NULL;
+    int format = Migrate_FormatOf(json);
+    if (format > SCENE_FORMAT) Log_Warning("Scene: made by a newer engine (format %d); some settings may be ignored", format);
+    else if (format < SCENE_FORMAT) {
+        upgraded = cJSON_Duplicate(json, true);
+        if (upgraded && Migrate_JSON(MIGRATE_SCENE, upgraded) == MIGRATE_OLDER) {
+            json = upgraded;
+            ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
+        }
+    }
 
     SceneIds ids = Scene_Register(w);
     int count = cJSON_GetArraySize(ents);
     LoadMap map = { calloc((size_t)(count ? count : 1), sizeof(Entity)), count };
-    if (!map.made) return 0;
+    if (!map.made) { cJSON_Delete(upgraded); return 0; }
 
     // First every entity, so references between them (in any order) can be resolved
     for (int i = 0; i < count; i++) {
@@ -446,6 +454,7 @@ int Scene_FromJSON(World *w, const cJSON *json, Entity parent, Entity *out_roots
         }
     }
     free(map.made);
+    cJSON_Delete(upgraded);
     Scene_UpdateTransforms(w);
     return roots;
 }

@@ -765,7 +765,6 @@ Terrain *Terrain_Read(const SaveFile *sf) {
 // Terrain_Save writes "<name>.terrain" as JSON (see terrain.h) and the two big arrays
 // next to it as raw files. Terrain_Load also still reads the old binary section files.
 
-#define JSON_FORMAT     2
 #define JSON_MAX_BYTES  (1 << 20)            // the description is tiny; refuse anything huge
 #define PATH_MAX_LEN    1024
 
@@ -869,7 +868,7 @@ static bool terrain_save_json(const Terrain *t, const char *path) {
 
     cJSON *doc = cJSON_CreateObject();
     if (!doc) return false;
-    cJSON_AddNumberToObject(doc, "format", JSON_FORMAT);
+    cJSON_AddNumberToObject(doc, "format", TERRAIN_FORMAT);
     cJSON_AddNumberToObject(doc, "cells", t->cells);
     cJSON_AddNumberToObject(doc, "spacing", t->spacing);
     cJSON *layers = cJSON_AddArrayToObject(doc, "layers");
@@ -964,8 +963,8 @@ static Terrain *terrain_load_json(cJSON *doc, const char *path) {
     if (!json_int(doc, "format", 0, 1 << 30, &format)) {
         Log_Error("Terrain: %s: \"format\" must be a whole number", path); goto fail;
     }
-    if (format != JSON_FORMAT) {
-        Log_Error("Terrain: %s: format %d is not supported (this engine reads %d)", path, format, JSON_FORMAT);
+    if (format != TERRAIN_FORMAT) {
+        Log_Error("Terrain: %s: format %d is not supported (this engine reads %d)", path, format, TERRAIN_FORMAT);
         goto fail;
     }
     if (!json_int(doc, "cells", TERRAIN_MIN_CELLS, TERRAIN_MAX_CELLS, &cells) || cells % TERRAIN_TILE != 0) {

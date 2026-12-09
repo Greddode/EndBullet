@@ -6,9 +6,12 @@
 //   --select <name>          select the top-level entity with that name once open (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
+//   --upgrade <folder>       back up and upgrade that project's older files (migrate.h), then
+//                            quit without opening a window (exit code 1 if any failed)
 #include "editor.h"
 #include "engine/character.h"
 #include "engine/physics.h"
+#include "engine/migrate.h"
 #include <raymath.h>
 #include "project_template.h"
 #include "nk_shell.h"
@@ -205,6 +208,7 @@ bool Editor_OpenProject(const char *folder) {
     }
     ed.has_project = true;
     ed.dirty = false;
+    MigrateEdit_ProjectOpened();          // older or newer file formats: a warning in the log
     if (!load_project_terrain()) { Editor_CloseProject(); return false; }
     Play_ProjectOpened();                 // the game library first: its types are in the scene
     open_scene();
@@ -419,8 +423,19 @@ static void on_shutdown(World *w) {
     Terrain_UnloadShared();
 }
 
+// --upgrade: no window, just the files
+static int upgrade_only(const char *folder) {
+    Project p;
+    if (!Project_Open(&p, folder)) { Log_Error("No project at %s (it needs a project.json)", folder); return 1; }
+    MigrateReport r;
+    bool ok = Migrate_Project(&p, &r);
+    Project_Close(&p);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--upgrade") == 0 && i + 1 < argc) return upgrade_only(argv[i + 1]);
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
