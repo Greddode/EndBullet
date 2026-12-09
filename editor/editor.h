@@ -66,6 +66,11 @@ void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears und
 void Editor_SyncTerrain(void);                    // follows the scene's Terrain entity (each frame)
 bool Editor_TextEditing(void);                    // a text field has the keyboard (nk_shell.c)
 
+// ---------- editor_actions.c (actions.h: menus, shortcuts, macros) ----------
+void EditorActions_Init(const char *settings_dir);   // registers them; reads shortcuts.cfg
+void EditorActions_Reload(void);                  // shortcuts.cfg again
+void EditorActions_Frame(void);                   // runs the actions whose shortcuts were pressed
+
 // ---------- viewport.c ----------
 void Viewport_Init(void);
 void Viewport_Shutdown(void);

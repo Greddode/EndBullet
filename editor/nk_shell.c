@@ -3,6 +3,7 @@
 #include "nk_panels.h"
 #include "engine/config.h"
 #include "editor.h"
+#include "actions.h"
 #include "engine/app.h"
 #include "engine/render.h"
 #include "ui_font.h"
@@ -64,31 +65,50 @@ void NkShell_Init(const Config *settings) {
 
 void NkShell_Event(const void *ev) { if (ctx) snk_handle_event(ev); }
 
+// A menu item for an action (actions.h), with its shortcut; greyed out when it cannot run
+static void menu_action(const char *id, const char *label) {
+    char text[128];
+    const char *keys = Actions_KeyText(id);
+    if (!label) label = Actions_Label(id);
+    if (!label) return;
+    if (keys[0]) snprintf(text, sizeof text, "%s  (%s)", label, keys);
+    else snprintf(text, sizeof text, "%s", label);
+    bool can = Actions_Enabled(id);
+    if (!can) nk_widget_disable_begin(ctx);
+    if (nk_menu_item_label(ctx, text, NK_TEXT_LEFT) && can) Actions_Run(id);
+    if (!can) nk_widget_disable_end(ctx);
+}
+
 static void menu_bar(float width) {
     if (!nk_begin(ctx, "menubar", nk_rect(0, 0, width, MENU_H), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BACKGROUND)) { nk_end(ctx); return; }
     nk_menubar_begin(ctx);
     nk_layout_row_static(ctx, MENU_H - 8, 60, 4);
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
-        if (nk_menu_item_label(ctx, "Save", NK_TEXT_LEFT) && ed.has_project) Editor_Save();
-        if (nk_menu_item_label(ctx, "Export game", NK_TEXT_LEFT) && ed.has_project) Editor_Export();
-        if (nk_menu_item_label(ctx, "Close project", NK_TEXT_LEFT) && ed.has_project) Editor_Close();
-        if (nk_menu_item_label(ctx, "Quit", NK_TEXT_LEFT)) Editor_Quit();
+        menu_action("file.save", NULL);
+        menu_action("file.export", NULL);
+        menu_action("file.close", NULL);
+        menu_action("app.quit", NULL);
         nk_menu_end(ctx);
     }
-    if (nk_menu_begin_label(ctx, "Edit", NK_TEXT_LEFT, nk_vec2(220, 200))) {
+    if (nk_menu_begin_label(ctx, "Edit", NK_TEXT_LEFT, nk_vec2(260, 400))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         char undo[96], redo[96];
         snprintf(undo, sizeof undo, "Undo %s", History_CanUndo() ? History_UndoLabel() : "");
         snprintf(redo, sizeof redo, "Redo %s", History_CanRedo() ? History_RedoLabel() : "");
-        if (nk_menu_item_label(ctx, undo, NK_TEXT_LEFT)) Editor_Undo();
-        if (nk_menu_item_label(ctx, redo, NK_TEXT_LEFT)) Editor_Redo();
-        if (nk_menu_item_label(ctx, Play_IsPlaying() ? "Stop" : "Play", NK_TEXT_LEFT) && ed.has_project) Play_Toggle();
+        menu_action("edit.undo", undo);
+        menu_action("edit.redo", redo);
+        menu_action("play.toggle", Play_IsPlaying() ? "Stop" : "Play");
+        for (int i = 0; i < Actions_Count(); i++) {          // macros from shortcuts.cfg
+            const char *id = Actions_IdAt(i);
+            if (strncmp(id, "macro.", 6) == 0) menu_action(id, NULL);
+        }
+        if (nk_menu_item_label(ctx, "Reload shortcuts", NK_TEXT_LEFT)) EditorActions_Reload();
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 320))) {
         nk_layout_row_dynamic(ctx, 24, 1);
-        if (nk_menu_item_label(ctx, "Frame terrain", NK_TEXT_LEFT) && ed.has_project) Editor_FrameTerrain();
+        menu_action("view.frame_terrain", NULL);
         for (int p = 0; p < panel_count; p++) {
             bool open = NkDock_IsOpen(p);
             if (nk_checkbox_label(ctx, NkDock_Title(p), &open)) NkDock_SetOpen(p, open);

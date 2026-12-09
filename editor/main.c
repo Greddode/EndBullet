@@ -48,6 +48,7 @@ static void settings_locate(void) {
 #endif
     SaveFile_MakeFolder(dir);
     snprintf(settings_path, sizeof settings_path, "%s/editor.cfg", dir);
+    EditorActions_Init(dir);
 }
 
 static void recent_add(const char *folder) {
@@ -304,22 +305,11 @@ void Editor_Export(void) {
 
 // ---------- Shortcuts ----------
 
+// Bound to actions (editor_actions.c, shortcuts.cfg); the terrain tool's keys are its own
 static void shortcuts(void) {
     if (modal_open() || Editor_TextEditing()) return;
-    bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-    bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    if (ctrl && IsKeyPressed(KEY_Q)) { Editor_Quit(); return; }
-    if (!ed.has_project) return;
-    if (IsKeyPressed(KEY_F5)) Play_Toggle();
-    if (ctrl && IsKeyPressed(KEY_S)) Editor_Save();
-    if (ctrl && IsKeyPressed(KEY_Z)) { if (shift) Editor_Redo(); else Editor_Undo(); }
-    if (ctrl && IsKeyPressed(KEY_Y)) Editor_Redo();
-    TerrainTool_HandleKeys();
-    bool over_scene = Viewport_Hovered() || NkScene_Hovered();
-    if (over_scene && !Play_IsPlaying() && ed.tool == TOOL_SELECT) {
-        if (IsKeyPressed(KEY_DELETE)) SceneEdit_DeleteSelected();
-        if (ctrl && IsKeyPressed(KEY_D)) SceneEdit_DuplicateSelected();
-    }
+    EditorActions_Frame();
+    if (ed.has_project) TerrainTool_HandleKeys();
 }
 
 // ---------- Start screen ----------

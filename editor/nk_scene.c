@@ -5,6 +5,7 @@
 //   the arrow left of a name folds its children away
 #include "nk_panels.h"
 #include "editor.h"
+#include "actions.h"
 #include "nk_config.h"
 #include "nk_shell.h"
 #include <raymath.h>
@@ -97,6 +98,17 @@ static void row(struct nk_context *ctx, Entity e, int depth) {
     for (; child; child = Scene_NextSibling(ed.world, child)) row(ctx, child, depth + 1);
 }
 
+// "Delete (Del)": the label with the action's shortcut, if it has one
+static const char *with_keys(const char *label, const char *action) {
+    static char text[2][64];
+    static int which;
+    char *t = text[which ^= 1];
+    const char *keys = Actions_KeyText(action);
+    if (keys[0]) snprintf(t, sizeof text[0], "%s (%s)", label, keys);
+    else snprintf(t, sizeof text[0], "%s", label);
+    return t;
+}
+
 static void menu(struct nk_context *ctx) {
     menu_was_open = nk_contextual_begin(ctx, 0, nk_vec2(220, 200), list_clip);
     if (!menu_was_open) return;
@@ -104,9 +116,9 @@ static void menu(struct nk_context *ctx) {
     Vector3 at = menu_entity ? Scene_WorldPosition(ed.world, menu_entity) : Viewport_PlacePoint();
     if (menu_entity) {
         if (nk_contextual_item_label(ctx, "Create child", NK_TEXT_LEFT)) SceneEdit_Create("Entity", menu_entity, at, NULL);
-        if (nk_contextual_item_label(ctx, "Duplicate (Ctrl+D)", NK_TEXT_LEFT)) SceneEdit_DuplicateSelected();
+        if (nk_contextual_item_label(ctx, with_keys("Duplicate", "scene.duplicate"), NK_TEXT_LEFT)) SceneEdit_DuplicateSelected();
         if (nk_contextual_item_label(ctx, "Rename (F2)", NK_TEXT_LEFT)) start_rename(menu_entity);
-        if (nk_contextual_item_label(ctx, "Delete (Del)", NK_TEXT_LEFT)) SceneEdit_DeleteSelected();
+        if (nk_contextual_item_label(ctx, with_keys("Delete", "scene.delete"), NK_TEXT_LEFT)) SceneEdit_DeleteSelected();
         if (nk_contextual_item_label(ctx, "Save as prefab", NK_TEXT_LEFT)) PrefabEdit_Save(menu_entity);
     } else {
         if (nk_contextual_item_label(ctx, "Create entity", NK_TEXT_LEFT)) SceneEdit_Create("Entity", ENTITY_NULL, at, NULL);
