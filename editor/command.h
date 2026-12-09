@@ -48,6 +48,9 @@ void Command_Begin(const char *label);
 void Command_End(const char *label);
 void Command_Cancel(void);
 bool Command_InTransaction(void);
+// Off: commands still run, but nothing is recorded (the editor's Play mode, whose changes
+// are thrown away on Stop).
+void Command_SetRecording(bool on);
 
 bool Command_Undo(void);
 bool Command_Redo(void);

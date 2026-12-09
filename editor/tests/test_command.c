@@ -171,6 +171,19 @@ TEST(clear_frees_everything) {
     CHECK(!Command_CanUndo());
 }
 
+TEST(not_recording_runs_but_keeps_nothing) {
+    reset();
+    Command_SetRecording(false);
+    CHECK(set(0, 4));
+    CHECK_EQ_INT(value[0], 4);
+    CHECK(!Command_CanUndo());
+    CHECK_EQ_INT(freed, 1);
+    Command_SetRecording(true);
+    CHECK(set(0, 5));
+    CHECK(Command_Undo());
+    CHECK_EQ_INT(value[0], 4);
+}
+
 int main(void) {
     RUN(run_undo_redo);
     RUN(invalid_or_no_change_is_not_recorded);
@@ -182,6 +195,7 @@ int main(void) {
     RUN(context_follows_steps);
     RUN(limits_drop_oldest);
     RUN(clear_frees_everything);
+    RUN(not_recording_runs_but_keeps_nothing);
     Command_Clear();
     return TEST_RESULT();
 }

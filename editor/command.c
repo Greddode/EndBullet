@@ -26,6 +26,7 @@ static Step *steps;
 static int   count, cap, pos;
 static int   max_steps = 256;
 static long long max_bytes = 512LL << 20;
+static bool recording = true;
 
 static size_t ctx_size;
 static void (*ctx_save)(void *out);
@@ -125,6 +126,7 @@ const void *Command_Last(const CommandType *type) {
 }
 
 static void record(const CommandType *type, const void *data, size_t size, bool join) {
+    if (!recording) { if (type->free) type->free((void *)data); return; }
     Step *s = join ? join_target() : NULL;
     if (s && s->count > 0 && s->cmds[s->count - 1].type == type) {
         if (type->merge) {
@@ -209,6 +211,8 @@ void Command_Cancel(void) {
 }
 
 bool Command_InTransaction(void) { return depth > 0; }
+
+void Command_SetRecording(bool on) { recording = on; }
 
 bool Command_Undo(void) {
     if (depth > 0 || pos == 0) return false;

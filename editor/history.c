@@ -8,15 +8,17 @@
 // Undo history: the editor's commands (command.c holds the steps). Each step keeps the
 // selection before and after it.
 //
-// Commands so far:
+// Commands:
+//   Create, Delete, Reparent, Add / Remove component, Rename   scene_cmd.c (scene_edit.c
+//             runs them), each keeping only what it changed
 //   Terrain   a brush stroke or import (the engine's TerrainUndo record)
 //   Change    component bytes before and after, for one (entity, component). Edits made
 //             while one mouse press lasts (dragging a number, moving with the gizmo) or
 //             while typing join one step.
-//   Structure the entities a change to the scene's structure touched (create, delete,
-//             duplicate, reparent, add or remove a component), before and after, and any
-//             project file the change wrote (a prefab). Entities come back under the same
-//             handles, so value steps around them stay valid.
+//   File      a project file's text before and after (a prefab written)
+//   Prefab sync   the entities a prefab Apply or Revert touched, before and after: those
+//             merge a prefab into instances in ways too varied for their own commands, so
+//             they are found by comparing the World with a copy taken before (entity_delta.c)
 //
 // The history holds component bytes, so it is cleared when the game's types are reloaded
 // (play.c): their sizes may have changed.
@@ -49,6 +51,8 @@ static unsigned press_id;           // counts left-mouse presses (joining)
 void History_Frame(void) {
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) press_id++;
 }
+
+void History_SetRecording(bool on) { Command_SetRecording(on); }
 
 // ---------- Terrain ----------
 
@@ -110,16 +114,12 @@ void History_Values(Entity e, ComponentId c, const void *before, const void *aft
     Command_Record(&value_cmd, &v, sizeof v, join);
 }
 
-// ---------- Structure changes ----------
+// ---------- Project files ----------
 
 typedef struct {
-    EntityDelta *delta;
-    char  *file;                                  // project-relative, or NULL
-    char  *file_before, *file_after;              // its text (NULL: it did not exist)
-} WorldEdit;
-
-static World *pending_before;       // History_BeginWorld .. History_EndWorld (a scratch copy)
-static char  *pending_file, *pending_file_before, *pending_file_after;
+    char *rel;                                    // project-relative
+    char *before, *after;                         // its text (NULL: it did not exist)
+} FileEdit;
 
 static char *dup_text(const char *t) {
     if (!t) return NULL;
@@ -128,74 +128,64 @@ static char *dup_text(const char *t) {
     return d;
 }
 
-static void drop_pending_file(void) {
-    free(pending_file); free(pending_file_before); free(pending_file_after);
-    pending_file = pending_file_before = pending_file_after = NULL;
+static void file_put(const FileEdit *f, const char *text) {
+    const char *path = Project_Path(&ed.project, f->rel);
+    if (text) SaveFileText(path, (char *)text);
+    else remove(path);
+    AssetDB_Poll(ed.assets);
+    Files_Refresh();
+}
+static bool file_redo(void *d) { FileEdit *f = d; file_put(f, f->after); return true; }
+static void file_undo(void *d) { FileEdit *f = d; file_put(f, f->before); }
+static void file_free(void *d) { FileEdit *f = d; free(f->rel); free(f->before); free(f->after); }
+static long long file_bytes(const void *d) {
+    const FileEdit *f = d;
+    return (f->before ? (long long)strlen(f->before) : 0) + (f->after ? (long long)strlen(f->after) : 0);
 }
 
-static void world_apply(const WorldEdit *w, bool undo) {
-    EntityDelta_Apply(ed.world, w->delta, undo);
-    Selection_Validate();
-    if (w->file) {
-        const char *text = undo ? w->file_before : w->file_after;
-        const char *path = Project_Path(&ed.project, w->file);
-        if (text) SaveFileText(path, (char *)text);
-        else remove(path);
-        AssetDB_Poll(ed.assets);
-        Files_Refresh();
-    }
-}
-static bool world_redo(void *d) { world_apply(d, false); return true; }
-static void world_undo(void *d) { world_apply(d, true); }
-static void world_free(void *d) {
-    WorldEdit *w = d;
-    EntityDelta_Free(w->delta);
-    free(w->file); free(w->file_before); free(w->file_after);
-}
-static long long world_bytes(const void *d) {
-    const WorldEdit *w = d;
-    long long b = EntityDelta_Bytes(w->delta);
-    if (w->file_before) b += (long long)strlen(w->file_before);
-    if (w->file_after) b += (long long)strlen(w->file_after);
-    return b;
-}
-
-static const CommandType world_cmd = { "Structure", NULL, world_redo, world_undo, NULL, world_free, world_bytes };
-
-// A structure change is found by comparing the World with a copy taken before it; only
-// the entities that differ are kept (entity_delta.c).
-void History_BeginWorld(void) {
-    if (pending_before) World_Destroy(pending_before);
-    drop_pending_file();
-    pending_before = ed.world && !Play_IsPlaying() ? World_Clone(ed.world) : NULL;
-    Command_Begin(NULL);
-}
+static const CommandType file_cmd = { "File", NULL, file_redo, file_undo, NULL, file_free, file_bytes };
 
 void History_File(const char *rel, const char *before, const char *after) {
-    drop_pending_file();
-    if (!pending_before) return;
-    pending_file = dup_text(rel);
-    pending_file_before = dup_text(before);
-    pending_file_after = dup_text(after);
+    FileEdit f = { dup_text(rel), dup_text(before), dup_text(after) };
+    if (!f.rel || (before && !f.before) || (after && !f.after)) { file_free(&f); return; }
+    Command_Record(&file_cmd, &f, sizeof f, false);
+}
+
+// ---------- Prefab sync ----------
+
+static void sync_apply(EntityDelta *d, bool undo) {
+    EntityDelta_Apply(ed.world, d, undo);
+    Selection_Validate();
+}
+static bool sync_redo(void *d) { sync_apply(*(EntityDelta **)d, false); return true; }
+static void sync_undo(void *d) { sync_apply(*(EntityDelta **)d, true); }
+static void sync_free(void *d) { EntityDelta_Free(*(EntityDelta **)d); }
+static long long sync_bytes(const void *d) { return EntityDelta_Bytes(*(EntityDelta *const *)d); }
+
+static const CommandType sync_cmd = { "Prefab sync", NULL, sync_redo, sync_undo, NULL, sync_free, sync_bytes };
+
+static World *pending_before;       // History_BeginWorld .. History_EndWorld (a scratch copy)
+
+void History_BeginWorld(const char *label) {
+    if (pending_before) World_Destroy(pending_before);
+    pending_before = ed.world && !Play_IsPlaying() ? World_Clone(ed.world) : NULL;
+    Command_Begin(label);
 }
 
 void History_CancelWorld(void) {
     if (pending_before) World_Destroy(pending_before);
     pending_before = NULL;
-    drop_pending_file();
     Command_Cancel();
 }
 
-void History_EndWorld(const char *label) {
+void History_EndWorld(void) {
     EntityDelta *d = pending_before && ed.world ? EntityDelta_Diff(pending_before, ed.world) : NULL;
-    if (!d || (EntityDelta_IsEmpty(d) && !pending_file)) { EntityDelta_Free(d); History_CancelWorld(); return; }
-    WorldEdit w = { d, pending_file, pending_file_before, pending_file_after };
-    World_Destroy(pending_before);
+    if (pending_before) World_Destroy(pending_before);
     pending_before = NULL;
-    pending_file = pending_file_before = pending_file_after = NULL;
-    Command_Record(&world_cmd, &w, sizeof w, false);
-    Command_End(label);
-    ed.dirty = true;
+    if (d && !EntityDelta_IsEmpty(d)) Command_Record(&sync_cmd, &d, sizeof d, false);
+    else EntityDelta_Free(d);
+    Command_End(NULL);
+    if (!Play_IsPlaying()) ed.dirty = true;
 }
 
 // ---------- Undo and redo ----------
@@ -207,7 +197,6 @@ void History_Clear(void) {
     Command_Clear();
     if (pending_before) World_Destroy(pending_before);
     pending_before = NULL;
-    drop_pending_file();
 }
 
 bool History_CanUndo(void) { return Command_CanUndo(); }

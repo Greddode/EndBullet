@@ -27,13 +27,20 @@ if (WIN32 AND NOT MSVC)                                   # MinGW flags; MSVC bu
 endif()
 
 # Tests for editor modules that stand on their own (editor/tests/test_*.c, each with the
-# module it tests: test_<module>.c builds with <module>.c).
+# module it tests: test_<module>.c builds with <module>.c, and with the modules listed in
+# EDITOR_TEST_USES_<module>).
+set(EDITOR_TEST_USES_entity_delta entity_record.c)
+set(EDITOR_TEST_USES_scene_cmd command.c entity_record.c)
 if (EB_BUILD_TESTS)
     file(GLOB EDITOR_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.c)
     foreach(src ${EDITOR_TESTS})
         get_filename_component(name ${src} NAME_WE)
         string(REPLACE "test_" "" module ${name})
-        add_executable(editor_${name} ${src} ${CMAKE_CURRENT_SOURCE_DIR}/${module}.c)
+        set(uses "")
+        foreach(dep ${EDITOR_TEST_USES_${module}})
+            list(APPEND uses ${CMAKE_CURRENT_SOURCE_DIR}/${dep})
+        endforeach()
+        add_executable(editor_${name} ${src} ${CMAKE_CURRENT_SOURCE_DIR}/${module}.c ${uses})
         target_include_directories(editor_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                                    ${CMAKE_CURRENT_SOURCE_DIR}/../engine/tests)
         target_link_libraries(editor_${name} PRIVATE engine)

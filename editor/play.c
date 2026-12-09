@@ -97,6 +97,7 @@ static void session_start(void) {
     for (int i = 0; i < kept_count; i++) kept_selection[i] = Selection_Get(i);
     dirty_before = ed.dirty;
     playing = true;
+    History_SetRecording(false);
     quit_asked = false;
     mod.api->start(state, &host);
     Log_Info("Playing %s (F5 or Esc to stop)", mod.name);
@@ -112,6 +113,7 @@ static void session_end(bool call_stop) {
     World_Destroy(host.world);
     host = (GameHost){ 0 };
     playing = false;
+    History_SetRecording(true);
     EnableCursor();
     if (scene_before) {                                   // the scene as it was
         World_Destroy(ed.world);

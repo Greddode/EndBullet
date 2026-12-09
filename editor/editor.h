@@ -138,12 +138,14 @@ void History_Push(TerrainUndo *u);                // takes ownership
 void History_Begin(const char *label);            // what follows, up to History_End, is one step
 void History_End(void);
 void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size);
-void History_BeginWorld(void);                    // before a structure change ...
-void History_EndWorld(const char *label);         // ... and after it: one undo step
-void History_CancelWorld(void);                   // nothing changed after all
-// Between Begin and End: the change also wrote a project file (text NULL: no file), so
-// undo and redo write it back
+// A prefab Apply or Revert: the entities it changed, found by comparing with a copy of the
+// World taken at Begin, are one undo step with the commands recorded meanwhile
+void History_BeginWorld(const char *label);
+void History_EndWorld(void);
+void History_CancelWorld(void);                   // undoes what was recorded since Begin
+// A project file was written (text NULL: no file): undo and redo write it back
 void History_File(const char *rel, const char *before, const char *after);
+void History_SetRecording(bool on);               // off while playing
 const char *History_UndoLabel(void);
 const char *History_RedoLabel(void);
 void History_Clear(void);
