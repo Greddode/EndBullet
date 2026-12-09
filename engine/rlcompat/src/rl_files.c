@@ -526,7 +526,7 @@ bool IsFileHidden(const char *filePath)
     unsigned long attribs = GetFileAttributesA(filePath);
 
     // Check !INVALID_FILE_ATTRIBUTES and FILE_ATTRIBUTE_HIDDEN
-    if ((attribs != -1) && ((attribs & 0x2UL) != 0)) result = true;
+    if ((attribs != 0xFFFFFFFFUL) && ((attribs & 0x2UL) != 0)) result = true;
 #else
     const char *basePath = strrchr(filePath, '/');
     basePath = ((basePath != NULL)? basePath + 1 : filePath);

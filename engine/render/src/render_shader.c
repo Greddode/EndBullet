@@ -87,6 +87,7 @@ static bool glsl_type(const char *t, sg_uniform_type *type, int *size) {
     return false;
 }
 
+#if !defined(RLC_HLSL)                                     // the GLSL parser; D3D11 builds read HLSL
 // One stage's declarations: `in` attributes (vertex stage) and uniforms
 static void parse_glsl(RShader *s, char *text, bool vertex) {
     for (char *st = strtok(text, ";{}"); st; st = strtok(NULL, ";{}")) {
@@ -144,6 +145,7 @@ static void layout_glsl(RShader *s) {
         s->block_size[blk] = total - s->block_off[blk];
     }
 }
+#endif
 
 // --- HLSL ---
 #if defined(RLC_HLSL)
