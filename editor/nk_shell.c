@@ -330,8 +330,9 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     // The menu bar (a background window) takes the focus on any frame; give it back unless
     // the bar was clicked or has a menu open, so panels keep their right-click menus
     struct nk_window *bar = ctx->active;
+    // (a click elsewhere, say on a right-click menu reaching past its panel, keeps it too)
     if (keep && bar != keep && bar && strcmp(bar->name_string, "menubar") == 0 && !(bar->popup.win && bar->popup.active) &&
-        !ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked)
+        !(ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked && nk_input_is_mouse_hovering_rect(&ctx->input, bar->bounds)))
         ctx->active = keep;
     if (ed.has_project) NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
