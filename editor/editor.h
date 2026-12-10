@@ -54,7 +54,7 @@ extern Editor ed;
 
 // ---------- main.c ----------
 bool Editor_OpenProject(const char *folder);
-bool Editor_CreateProject(const char *folder, const char *name);
+bool Editor_CreateProject(const char *folder, const char *name, bool c_code);   // c_code: project_template.h
 void Editor_CloseProject(void);
 bool Editor_Save(void);
 void Editor_SaveSettings(void);                 // prefs.h into editor.cfg, now

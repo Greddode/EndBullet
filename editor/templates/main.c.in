@@ -23,6 +23,7 @@ static void on_init(World *w) {
     // project.json is next to the program when exported; a development build finds the
     // one at the top of the source tree, a few folders up from build/.
     if (!Project_Find(&project, GetApplicationDirectory())) snprintf(project.name, sizeof project.name, "@NAME@");
+    SetWindowTitle(project.name);
     api = Game_GetAPI();
     Game_ApplyTypes(api, w);             // the game's own components, before the scene uses them
     const char *scene = Project_Path(&project, Project_GetString(&project, "main_scene", "scenes/main.scene"));

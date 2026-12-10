@@ -8,6 +8,8 @@
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 //   --upgrade <folder>       back up and upgrade that project's older files (migrate.h), then
 //                            quit without opening a window (exit code 1 if any failed)
+//   --export <folder>        export that project into <folder>/export, then quit without
+//                            opening a window (exit code 1 if it failed)
 #include "editor.h"
 #include "prefs.h"
 #include "external_editor.h"
@@ -234,12 +236,12 @@ bool Editor_OpenProject(const char *folder) {
     return true;
 }
 
-bool Editor_CreateProject(const char *folder, const char *name) {
+bool Editor_CreateProject(const char *folder, const char *name, bool c_code) {
     Editor_CloseProject();
     if (!Project_Create(&ed.project, folder, name)) return false;
     ed.has_project = true;
     ed.dirty = false;
-    ProjectTemplate_Write(&ed.project);    // starter game code; a failure is logged, the project still opens
+    ProjectTemplate_Write(&ed.project, c_code);   // starter files; a failure is logged, the project still opens
     load_project_terrain();
     Play_ProjectOpened();
     open_scene();
@@ -332,18 +334,42 @@ void Editor_Undo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); His
 void Editor_Redo(void) { if (!Play_IsPlaying()) { TerrainTool_ResetStroke(); History_Redo(); } }
 void Editor_FrameTerrain(void) { if (ed.terrain) Viewport_FocusOn(Terrain_Center(ed.terrain)); }
 
-// Saves, then writes the game program and its .pak into <project>/export (export.h)
-void Editor_Export(void) {
-    if (!ed.has_project || Play_IsPlaying()) return;
-    if (ed.dirty && !Editor_Save()) return;
+// Writes the game program and its .pak into <project>/export (export.h). A project on the
+// built-in game ships the player next to the editor, named after the project.
+static bool export_project(const Project *p) {
     char out[PROJECT_PATH_MAX];
-    snprintf(out, sizeof out, "%s", Project_Path(&ed.project, "export"));
+    snprintf(out, sizeof out, "%s", Project_Path(p, "export"));
     ExportOptions opt = ExportOptions_Default();
-    if (Export_Project(&ed.project, out, NULL, &opt))
+    char player[PROJECT_PATH_MAX];
+    const char *program = NULL;
+    if (strcmp(Project_GetString(p, "game_program", ""), PROJECT_BUILTIN_GAME) == 0) {
+#ifdef _WIN32
+        snprintf(player, sizeof player, "%splayer/ebplayer.exe", GetApplicationDirectory());
+#else
+        snprintf(player, sizeof player, "%splayer/ebplayer", GetApplicationDirectory());
+#endif
+        program = player;
+        size_t k = 0;
+        for (const char *s = p->name; *s && k + 1 < sizeof opt.program_name; s++)
+            if (!strchr("\\/:*?\"<>|", *s) && (unsigned char)*s >= 32) opt.program_name[k++] = *s;
+        while (k && (opt.program_name[k - 1] == ' ' || opt.program_name[k - 1] == '.')) k--;
+        opt.program_name[k] = '\0';
+        if (!k) snprintf(opt.program_name, sizeof opt.program_name, "game");
+    }
+    bool ok = Export_Project(p, out, program, &opt);
+    if (ok)
         Log_Info("Export: %d files, %llu KB packed, into %s%s", opt.files,
                  (unsigned long long)(opt.bytes_stored / 1024), out, opt.warnings ? " (with warnings, see above)" : "");
     else
         Log_Error("Export failed: %s", opt.error);
+    return ok;
+}
+
+// Saves, then exports
+void Editor_Export(void) {
+    if (!ed.has_project || Play_IsPlaying()) return;
+    if (ed.dirty && !Editor_Save()) return;
+    export_project(&ed.project);
 }
 
 // ---------- Shortcuts ----------
@@ -457,6 +483,15 @@ static void on_shutdown(World *w) {
     Particles_Unload();
 }
 
+// --export: no window, just the export
+static int export_only(const char *folder) {
+    Project p;
+    if (!Project_Open(&p, folder)) { Log_Error("No project at %s (it needs a project.json)", folder); return 1; }
+    bool ok = export_project(&p);
+    Project_Close(&p);
+    return ok ? 0 : 1;
+}
+
 // --upgrade: no window, just the files
 static int upgrade_only(const char *folder) {
     Project p;
@@ -470,6 +505,7 @@ static int upgrade_only(const char *folder) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--upgrade") == 0 && i + 1 < argc) return upgrade_only(argv[i + 1]);
+        if (strcmp(argv[i], "--export") == 0 && i + 1 < argc) return export_only(argv[i + 1]);
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;

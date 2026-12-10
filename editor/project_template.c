@@ -31,6 +31,21 @@ static void slug_of(const char *name, char *out, size_t cap) {
     }
 }
 
+// The folder with the templates: "templates" next to the editor (an installed editor), else
+// editor/templates in the engine's source folder.
+static const char *template_dir(void) {
+    static char dir[1024];
+    snprintf(dir, sizeof dir, "%stemplates", GetApplicationDirectory());
+    if (!DirectoryExists(dir)) snprintf(dir, sizeof dir, "%s/editor/templates", EB_SOURCE_DIR);
+    return dir;
+}
+
+bool ProjectTemplate_CanWriteCode(void) {
+    char top[1024];
+    snprintf(top, sizeof top, "%s/CMakeLists.txt", EB_SOURCE_DIR);
+    return FileExists(top);
+}
+
 // The template with @NAME@, @SLUG@ and @ENGINE@ filled in.
 static char *fill(const char *text, const char *name, const char *slug) {
     const char *keys[] = { "@NAME@", "@SLUG@", "@ENGINE@" };
@@ -61,7 +76,7 @@ static bool write_one(const Project *p, const char *tmpl, const char *rel, const
     snprintf(dst, sizeof dst, "%s", Project_Path(p, rel));
     if (FileExists(dst)) return true;                       // never overwrite the person's code
     char src[1024];
-    snprintf(src, sizeof src, "%s/editor/templates/%s", EB_SOURCE_DIR, tmpl);
+    snprintf(src, sizeof src, "%s/%s", template_dir(), tmpl);
     char *text = LoadFileText(src);
     if (!text) { Log_Error("New project: the template %s is missing", src); return false; }
     char *out = fill(text, p->name, slug);
@@ -74,9 +89,18 @@ static bool write_one(const Project *p, const char *tmpl, const char *rel, const
     return ok;
 }
 
-bool ProjectTemplate_Write(Project *p) {
+bool ProjectTemplate_Write(Project *p, bool c_code) {
     char slug[64];
     slug_of(p->name, slug, sizeof slug);
+    if (!c_code) {
+        bool ok = write_one(p, "gitignore.in", ".gitignore", slug)
+               && write_one(p, "spin.lua.in", "assets/scripts/spin.lua", slug);
+        Project_SetString(p, "game_module", PROJECT_BUILTIN_GAME);
+        Project_SetString(p, "game_program", PROJECT_BUILTIN_GAME);
+        Project_SetString(p, "main_scene", "scenes/main.scene");
+        Log_Info("New project: it runs on the built-in game; add behaviour with Lua scripts");
+        return Project_Save(p) && ok;
+    }
     bool ok = write_one(p, "CMakeLists.txt.in", "CMakeLists.txt", slug)
            && write_one(p, "game_CMakeLists.txt.in", "game/CMakeLists.txt", slug)
            && write_one(p, "game.c.in", "game/game.c", slug)

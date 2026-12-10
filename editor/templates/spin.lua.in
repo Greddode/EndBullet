@@ -4,7 +4,8 @@
 -- once (self keeps its values).
 --
 -- A script returns a table of functions; each entity running it gets its own 'self'.
--- The whole Lua API is described at the end of engine/include/engine/script.h.
+-- The whole Lua API is described in Lua-API.txt next to the editor (or, in the engine's
+-- source, at the end of engine/include/engine/script.h).
 
 local Spin = {}
 

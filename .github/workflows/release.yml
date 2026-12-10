@@ -1,0 +1,52 @@
+name: Release
+
+# Pushing a version tag (v0.1.0, v0.2.0-beta, ...) builds the Windows installer, zip and guide
+# (packaging/windows/build.sh, cross-compiled with MinGW-w64 on Linux) and attaches them to a
+# draft GitHub Release for that tag; publish it on GitHub when it looks right. Running the
+# workflow by hand (Actions > Release > Run workflow) builds the same files as a download
+# from the run, with no release.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install MinGW-w64 and NSIS
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 nsis zip
+      - name: Version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: packaging/windows/build.sh "${{ steps.version.outputs.version }}"
+      - name: Check
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          test -s "dist/EndBullet-$v-windows-x64-setup.exe"
+          test -s "dist/EndBullet-$v-windows-x64.zip"
+          test -s dist/EndBullet-Getting-Started.pdf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EndBullet-${{ steps.version.outputs.version }}-windows
+          path: dist/*
+      - name: Draft the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          sed "s/@VERSION@/$v/g" packaging/windows/release-notes.md > notes.md
+          pre=""
+          case "$v" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --draft $pre \
+              --title "EndBullet $v" --notes-file notes.md

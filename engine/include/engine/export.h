@@ -10,7 +10,7 @@
 //     <out_dir>/<program>.pak        the game's data (pack.h)
 //     <out_dir>/<program>.export.txt what went into the pack, file by file
 //
-// (<program> is the program's file name without ".exe".) On Windows, any .dll files next
+// (<program> is the program's file name without ".exe", or ExportOptions.program_name.) On Windows, any .dll files next
 // to the program are copied too. The game finds its data by calling Pack_MountNextToProgram
 // and then Project_Find(GetApplicationDirectory()) as it does in development.
 //
@@ -44,6 +44,8 @@ typedef struct {
     bool compress;           // DEFLATE files that shrink by it
     bool binary_json;        // JSON files in their binary form
     bool copy_program;       // false: write only the pack (and its list)
+    char program_name[128];  // the name the program and pack get in out_dir, without ".exe"
+                             // ("": the program's own name)
 
     // Results, filled in by Export_Project
     int      files;                          // files in the pack

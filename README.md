@@ -25,6 +25,12 @@ submodule.
 `editor/templates`. Its interface is Nuklear, drawn through sokol_nuklear, with dockable
 panels.
 
+A new project either has C game code of its own (built with CMake against this engine), or
+none: then it runs on the **built-in game**, the template game built once next to the editor
+(`ebgame` for Play, `player/ebplayer` for Export), and its behaviour comes from Lua scripts.
+That needs no compiler, so it is what the installed editor makes. `project.json` says
+`"game_module": "builtin"` and `"game_program": "builtin"` for such a project.
+
 - **Scene editing**: a scene tree, an inspector, a gizmo, a terrain brush, prefabs, and an
   asset browser.
 - **Play mode**: runs the game inside the editor and puts the scene back as it was on Stop.
@@ -103,6 +109,17 @@ under Wine. Wine also runs the bindings generator during the build.
           -DCMAKE_BUILD_TYPE=Release -DEB_GFX=d3d11
     cmake --build build-win -j
     ctest --test-dir build-win
+
+### A Windows release
+
+`packaging/windows/build.sh <version>` cross-compiles the editor on Linux with MinGW-w64 (an
+OpenGL build, and a Direct3D 11 one in `direct3d/`) and writes into `dist/`: a zip of the
+program folder, an installer (with NSIS's `makensis`), and the tester's guide
+(`docs/guide/getting-started.html`) as a PDF (with Chrome, Chromium or LibreOffice). The
+installer installs for the current user, with Start menu shortcuts and an uninstaller.
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which builds the same
+files and attaches them to a draft GitHub Release to review and publish.
 
 ## Continuous integration
 

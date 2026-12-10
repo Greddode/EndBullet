@@ -102,9 +102,24 @@ TEST(missing_program_fails_cleanly) {
     remove_tree(DIR);
 }
 
+TEST(program_name_renames_program_and_pack) {
+    make_project();
+    Project p;
+    CHECK(Project_Open(&p, DIR "/proj"));
+    ExportOptions opt = ExportOptions_Default();
+    snprintf(opt.program_name, sizeof opt.program_name, "My_Game");
+    CHECK(Export_Project(&p, DIR "/out", NULL, &opt));
+    CHECK(FileExists(DIR "/out/My_Game" EXE));
+    CHECK(FileExists(DIR "/out/My_Game.pak"));
+    CHECK(!FileExists(DIR "/out/demo" EXE));
+    Project_Close(&p);
+    remove_tree(DIR);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(exports_a_project);
     RUN(missing_program_fails_cleanly);
+    RUN(program_name_renames_program_and_pack);
     return TEST_RESULT();
 }

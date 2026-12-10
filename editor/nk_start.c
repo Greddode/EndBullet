@@ -3,8 +3,10 @@
 #include "nk_panels.h"
 #include "editor.h"
 #include "folder_picker.h"
+#include "project_template.h"
 #include "nk_config.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ROW 28
@@ -12,6 +14,7 @@
 
 static char open_path[PROJECT_PATH_MAX], new_path[PROJECT_PATH_MAX], new_name[PROJECT_NAME_MAX] = "My Game";
 static bool filled;
+static int  c_code = -1;           // the "C game code" box (-1: not set yet)
 
 static const struct nk_color dim = { 150, 150, 150, 255 };
 
@@ -77,9 +80,15 @@ static void picker(struct nk_context *ctx, float w, float h) {
 void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
     if (!filled) {                                     // the last project, ready to open again
         snprintf(open_path, sizeof open_path, "%s", Editor_Recent(0));
+        const char *home = getenv("USERPROFILE");          // new projects go in Documents
+        if (!home) home = getenv("HOME");
+        if (home) {
+            snprintf(new_path, sizeof new_path, "%s/Documents", home);
+            if (!DirectoryExists(new_path)) snprintf(new_path, sizeof new_path, "%s", home);
+        }
         filled = true;
     }
-    float W = 760, H = 380;
+    float W = 760, H = 410;
     struct nk_rect r = nk_rect(x + (w - W) / 2, y + (h - H) / 2, W, H);
     nk_flags flags = NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR | (FolderPicker_IsOpen() ? NK_WINDOW_NO_INPUT : 0);
     if (nk_begin(ctx, "start", r, flags)) {
@@ -117,11 +126,23 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
         char folder[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 2];
         Editor_NewProjectFolder(new_path, new_name, folder, sizeof folder);
         bool create = nk_button_label(ctx, "Create") && folder[0];
-        char hint[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 64];
-        snprintf(hint, sizeof hint, folder[0] ? "Makes %s, with starter game code and a camera" : "Pick a location and a name", folder);
+        // C game code needs the engine's source folder (and CMake and a C compiler); without
+        // it, the project runs on the built-in game and Lua scripts
+        bool can_code = ProjectTemplate_CanWriteCode();
+        if (c_code < 0) c_code = can_code;
+        if (!can_code) c_code = 0;
         nk_layout_row_dynamic(ctx, ROW, 1);
+        if (can_code) {
+            nk_bool on = c_code != 0;
+            nk_checkbox_label(ctx, "C game code (needs CMake and a C compiler)", &on);
+            c_code = on;
+        }
+        char hint[PROJECT_PATH_MAX + PROJECT_NAME_MAX + 64];
+        snprintf(hint, sizeof hint, !folder[0] ? "Pick a location and a name"
+                 : c_code ? "Makes %s, with starter game code and a camera"
+                 : "Makes %s, with a player, a camera and a sample Lua script", folder);
         nk_label_colored(ctx, hint, NK_TEXT_LEFT, dim);
-        if (create) Editor_CreateProject(folder, new_name);
+        if (create) Editor_CreateProject(folder, new_name, c_code != 0);
     }
     nk_end(ctx);
     picker(ctx, x + w, y + h);

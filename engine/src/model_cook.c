@@ -105,6 +105,7 @@ static uint64_t put_texture(const char *dir, Texture2D t) {
             put(&o, img.data, n);
             o.ok = fclose(o.f) == 0 && o.ok;
         }
+        if (o.f && o.ok) remove(path);                  // Windows' rename does not replace
         if (!o.f || !o.ok || rename(tmp, path) != 0) { remove(tmp); h = 0; }
     }
     UnloadImage(img);
@@ -151,6 +152,7 @@ bool ModelCook_Write(const char *path, uint64_t stamp, const Model *m, const Mod
         for (int f = 0; f < a->keyframeCount; f++) put(&o, a->keyframePoses[f], sizeof(Transform) * a->boneCount);
     }
     o.ok = fclose(o.f) == 0 && o.ok;
+    if (o.ok) remove(path);                             // Windows' rename does not replace
     if (!o.ok || rename(tmp, path) != 0) { remove(tmp); return false; }
     return true;
 }

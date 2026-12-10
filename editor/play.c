@@ -2,6 +2,7 @@
 #include "engine/game_runtime.h"
 #include "build_runner.h"
 #include "game_module.h"
+#include "project_template.h"
 #include "engine/log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,8 @@
 //   - watches the code folder: a saved change starts a build in the background (if Auto
 //     rebuild is on), and a library file that changed is loaded again, keeping the running
 //     game's state (see the rules in engine/game_api.h)
+// A project whose game_module is "builtin" (project_template.h) has no code to build: it
+// plays the built-in game, ebgame next to the editor.
 
 #define DEFAULT_MODULE "build/game/heroes_game"
 #define DEFAULT_BUILD  "cmake --build build --target heroes_game"
@@ -54,9 +57,12 @@ static const char *setting(const char *key, const char *fallback) {
     return ed.has_project ? Project_GetString(&ed.project, key, fallback) : fallback;
 }
 
+static bool builtin(void) { return strcmp(setting("game_module", DEFAULT_MODULE), PROJECT_BUILTIN_GAME) == 0; }
+
 static const char *module_path(void) {
     static char p[PROJECT_PATH_MAX * 2];
-    snprintf(p, sizeof p, "%s", Project_Path(&ed.project, setting("game_module", DEFAULT_MODULE)));
+    if (builtin()) snprintf(p, sizeof p, "%sebgame", GetApplicationDirectory());
+    else snprintf(p, sizeof p, "%s", Project_Path(&ed.project, setting("game_module", DEFAULT_MODULE)));
     snprintf(p + strlen(p), sizeof p - strlen(p), "%s", GameModule_FileSuffix());
     return p;
 }
@@ -64,6 +70,7 @@ static const char *module_path(void) {
 static const char *scratch_dir(void) { return Project_Path(&ed.project, ".editor"); }
 
 static long source_signature(void) {
+    if (builtin()) return 0;
     const char *dir = Project_Path(&ed.project, setting("game_source", DEFAULT_SOURCE));
     if (!DirectoryExists(dir)) return 0;
     FilePathList files = LoadDirectoryFilesEx(dir, ".c;.h", true);
@@ -139,7 +146,8 @@ static void session_end(bool call_stop) {
 static void load_module(void) {
     const char *path = module_path();
     if (!FileExists(path)) {
-        snprintf(status, sizeof status, "Not built yet");
+        snprintf(status, sizeof status, builtin() ? "The built-in game is missing" : "Not built yet");
+        if (builtin()) Log_Error("Play: the built-in game %s is missing; reinstall the editor", path);
         return;
     }
     GameModule fresh;
@@ -176,7 +184,7 @@ static void load_module(void) {
 }
 
 static void start_build(void) {
-    if (!ed.has_project) return;
+    if (!ed.has_project || builtin()) return;
     if (Build_Start(setting("game_build", DEFAULT_BUILD), ed.project.root))
         snprintf(status, sizeof status, "Building...");
 }
@@ -231,7 +239,10 @@ bool Play_EditedDirty(void) { return playing && scene_before ? dirty_before : ed
 
 void Play_Toggle(void) {
     if (playing) { session_end(true); return; }
-    if (!mod_loaded) {
+    if (!mod_loaded && builtin()) {
+        load_module();                                    // logs why it cannot
+        if (!mod_loaded) return;
+    } else if (!mod_loaded) {
         Log_Info("The game is not built yet: building it, then Play starts");
         start_after_build = true;
         start_build();

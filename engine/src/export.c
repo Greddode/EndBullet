@@ -388,8 +388,9 @@ static bool copy_file(Job *j, const char *src, const char *dst, bool executable)
     return true;
 }
 
-static bool copy_program(Job *j, const char *program, const char *out_dir) {
-    snprintf(j->opt->program_path, sizeof j->opt->program_path, "%s/%s", out_dir, GetFileName(program));
+static bool copy_program(Job *j, const char *program, const char *out_dir, const char *stem) {
+    const char *ext = GetFileExtension(GetFileName(program));   // ".exe", or NULL
+    snprintf(j->opt->program_path, sizeof j->opt->program_path, "%s/%s%s", out_dir, stem, ext ? ext : "");
     if (!copy_file(j, program, j->opt->program_path, true)) { j->opt->program_path[0] = '\0'; return false; }
 #ifdef _WIN32
     // the libraries it may need (raylib.dll, ...), from its own folder
@@ -425,7 +426,7 @@ bool Export_Project(const Project *p, const char *out_dir, const char *game_exe,
     char program[PATH_UTIL_MAX];
     snprintf(program, sizeof program, "%s", game_exe ? game_exe : Export_GameProgram(p));
     char stem[256];
-    snprintf(stem, sizeof stem, "%s", program[0] ? GetFileNameWithoutExt(program) : "");
+    snprintf(stem, sizeof stem, "%s", opt->program_name[0] ? opt->program_name : program[0] ? GetFileNameWithoutExt(program) : "");
     if (!stem[0]) {                                   // no program named: the project's name
         size_t k = 0;
         for (const char *s = p->name; *s && k < sizeof stem - 1; s++)
@@ -466,7 +467,7 @@ bool Export_Project(const Project *p, const char *out_dir, const char *game_exe,
         write_listing(j, listing);
         ok = opt->error[0] == '\0';
     }
-    if (ok && opt->copy_program) ok = copy_program(j, program, out_dir);
+    if (ok && opt->copy_program) ok = copy_program(j, program, out_dir, stem);
 
     for (int i = 0; i < j->count; i++) { free(j->items[i].rel); free(j->items[i].disk); }
     free(j->items);

@@ -4,8 +4,16 @@ find_package(Threads REQUIRED)
 
 # Lua (third_party/lua, an object library) and the generator of the Lua bindings
 add_subdirectory(third_party/lua)
-if (NOT TARGET eb_bindgen)
+# EB_BINDGEN: a bindings generator built for the build machine, for cross-compiling with no
+# emulator to run the one built here (packaging/windows/build.sh)
+set(EB_BINDGEN "" CACHE FILEPATH "eb_bindgen built for the build machine (empty: build it here)")
+if (EB_BINDGEN)
+    set(BINDGEN_COMMAND ${EB_BINDGEN})
+elseif (NOT TARGET eb_bindgen)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen ${CMAKE_BINARY_DIR}/tools/bindgen)
+endif()
+if (NOT EB_BINDGEN)
+    set(BINDGEN_COMMAND eb_bindgen)
 endif()
 
 # Lua glue for every EB_SCRIPT function in the public headers (see script_bind.h).
@@ -14,8 +22,8 @@ set(SCRIPT_BINDINGS ${CMAKE_CURRENT_BINARY_DIR}/generated/script_bindings.c)
 add_custom_command(
     OUTPUT  ${SCRIPT_BINDINGS}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/generated
-    COMMAND eb_bindgen ${SCRIPT_BINDINGS} ${ENGINE_HEADERS}
-    DEPENDS eb_bindgen ${ENGINE_HEADERS}
+    COMMAND ${BINDGEN_COMMAND} ${SCRIPT_BINDINGS} ${ENGINE_HEADERS}
+    DEPENDS ${BINDGEN_COMMAND} ${ENGINE_HEADERS}
     COMMENT "Generating Lua bindings"
     VERBATIM)
 add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS})

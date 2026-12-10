@@ -263,8 +263,8 @@ static void visit(Walk *w, const char *rel) {
     if (!w->upgrade) return;
     if (!r->backup[0]) pick_backup(w);
     char backup[PROJECT_PATH_MAX * 2];
-    snprintf(backup, sizeof backup, "%s/%s", r->backup, rel);
-    if (r->backup[0] && Migrate_File(Project_Path(w->p, rel), (MigrateKind)kind, backup)) r->upgraded++;
+    int n = snprintf(backup, sizeof backup, "%s/%s", r->backup, rel);
+    if (n > 0 && (size_t)n < sizeof backup && r->backup[0] && Migrate_File(Project_Path(w->p, rel), (MigrateKind)kind, backup)) r->upgraded++;
     else w->all_ok = false;
 }
 
