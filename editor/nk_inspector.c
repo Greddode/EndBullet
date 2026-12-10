@@ -367,9 +367,19 @@ static HeaderPick header_menu(const TypeInfo *t, ComponentId id, bool removable)
     return pick;
 }
 
+// Fields of any reflected object (an asset's settings: asset_inspector.c)
+bool NkInspector_Fields(struct nk_context *c, const TypeInfo *t, void *obj) {
+    ctx = c;
+    base = obj;
+    other_n = edit_n = 0;
+    defaults = t->defaults;
+    return struct_fields(t, obj, 0);
+}
+
 void NkInspector_Panel(struct nk_context *c, void *user) {
     (void)user;
     ctx = c;
+    if (AssetInspector_Wanted()) { AssetInspector_Draw(c); return; }
     Entity e = ed.world ? Selection_Primary() : ENTITY_NULL;
     if (!e || Selection_Count() > 1) nk_layout_row_dynamic(ctx, ROW, 1);
     if (!e) { nk_label_colored(ctx, "Select something in the Scene panel or the viewport.", NK_TEXT_LEFT, dim); return; }

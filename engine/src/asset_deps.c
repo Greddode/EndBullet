@@ -92,7 +92,7 @@ static void walk(AssetDeps *d, const char *rel, int depth) {
         char child[PATH_LEN];
         if (snprintf(child, sizeof child, "%s%s%s", rel, rel[0] ? "/" : "", name) >= (int)sizeof child) continue;
         if (DirectoryExists(list.paths[i])) { if (!skipped_dir(name, depth) && depth < 32) walk(d, child, depth + 1); }
-        else if (IsFileExtension(name, ".scene;.prefab;.json;.lua")) scan_text(d, child);
+        else if (IsFileExtension(name, ".scene;.prefab;.json;.lua;.mat")) scan_text(d, child);
     }
     UnloadDirectoryFiles(list);
 }
@@ -199,11 +199,11 @@ int AssetDeps_Retarget(const AssetDeps *d, const char *root, const char *from, c
         const Edge *e = &d->edges[i];
         char tmp[PATH_LEN];
         if (!AssetDeps_MovedPath(e->to, from, to, tmp, sizeof tmp)) continue;
-        if (!IsFileExtension(e->from, ".scene;.prefab;.json;.lua")) continue;   // a model's own files: not ours to edit
+        if (!IsFileExtension(e->from, ".scene;.prefab;.json;.lua;.mat")) continue;   // a model's own files: not ours to edit
         bool done = false;                                 // the same user seen through another edge
         for (int k = 0; k < i && !done; k++)
             done = strcmp(d->edges[k].from, e->from) == 0 && AssetDeps_MovedPath(d->edges[k].to, from, to, tmp, sizeof tmp) &&
-                   IsFileExtension(e->from, ".scene;.prefab;.json;.lua");
+                   IsFileExtension(e->from, ".scene;.prefab;.json;.lua;.mat");
         if (done) continue;
         char rel[PATH_LEN], full[PATH_LEN * 2 + 2];
         if (!AssetDeps_MovedPath(e->from, from, to, rel, sizeof rel)) snprintf(rel, sizeof rel, "%s", e->from);

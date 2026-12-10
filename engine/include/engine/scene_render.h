@@ -55,8 +55,23 @@ float        ModelCache_ClipLength(const ModelAnimation *clip);   // seconds
 // The same as a PhysicsMeshFn (physics.h), with the cache as 'user'.
 bool         ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, void *cache);
 
+// MATERIAL SLOTS. Each material of a model file is a slot (ModelCache_Slots counts them).
+// The model's import settings (its .meta, assets.h) can give a slot a material (a .mat,
+// material.h) or just another texture:
+//     "settings": { "slots": [ { "material": "guid:...", "texture": "" },
+//                              { "material": "", "texture": "assets/textures/bark.png" } ] }
+// An entity's Model.material, when set, is used for every slot instead.
+int          ModelCache_Slots(ModelCache *c, const char *path);   // 0 when not loaded
+
+// The scene's lights (lighting.h) and the sun's shadows (shadows.h) for this frame, seen
+// from eye: call before drawing the terrain and the scene. The shadow map has the terrain
+// t (may be NULL) and every model in it. Without this call, Scene_Draw still gathers the
+// lights itself, with no shadows.
+struct Terrain;
+void        Scene_Lighting(const World *w, ModelCache *c, struct Terrain *t, Vector3 eye);
 // Draws every entity with Model + WorldTransform in its tint (a Model with path "" is
-// not drawn). Call between BeginMode3D and EndMode3D. Does nothing when gpu = false.
+// not drawn), with its materials and the lights. Call between BeginMode3D and EndMode3D.
+// Does nothing when gpu = false.
 void        Scene_Draw(const World *w, ModelCache *c);
 // World-space AABB of an entity: the 8 corners of its model's local bounds put through
 // its world matrix. Entities without a Model: a 0.5 m box centred on their world position.

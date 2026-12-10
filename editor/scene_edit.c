@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "engine/lighting.h"
 #include "scene_cmd.h"
 #include "engine/physics.h"
 #include <raymath.h>
@@ -88,6 +89,32 @@ Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, cons
         if (m) snprintf(m->path, sizeof m->path, "%s", AssetDB_RefFor(ed.assets, model));   // survives renames
     }
     begin("Create");
+    SceneCmd_Created(&ed.world, e);
+    Selection_Set(e);
+    end();
+    return e;
+}
+
+Entity SceneEdit_CreateLight(int type, Vector3 world_pos) {
+    static const char *names[] = { "Sun", "Point light", "Spot light", "Area light" };
+    if (!ed.world || type < LIGHT_DIRECTIONAL || type > LIGHT_AREA) return ENTITY_NULL;
+    Entity e = Scene_Create(ed.world, names[type], ENTITY_NULL);
+    if (!e) return ENTITY_NULL;
+    Scene_SetWorldPosition(ed.world, e, world_pos);
+    ComponentId id = World_RegisterComponent(ed.world, &CLightType);
+    CLight *l = World_AddRaw(ed.world, e, id);
+    CTransform *t = World_GetRaw(ed.world, e, ed.ids.transform);
+    if (l) {
+        Reflect_SetDefaults(&CLightType, l);
+        l->type = type;
+        if (type == LIGHT_DIRECTIONAL) { l->intensity = 1; l->color = (Color){ 255, 244, 228, 255 }; }
+        if (type == LIGHT_SPOT) { l->intensity = 8; l->range = 15; }
+        if (type == LIGHT_AREA) { l->intensity = 4; }
+    }
+    if (t && type == LIGHT_DIRECTIONAL) t->rotation = QuaternionFromEuler(-50 * DEG2RAD, 30 * DEG2RAD, 0);
+    if (t && (type == LIGHT_SPOT || type == LIGHT_AREA)) t->rotation = QuaternionFromEuler(-90 * DEG2RAD, 0, 0);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create light");
     SceneCmd_Created(&ed.world, e);
     Selection_Set(e);
     end();

@@ -1,4 +1,6 @@
 #include "inspector.h"
+#include "engine/lighting.h"
+#include "engine/shadows.h"
 #include "editor.h"
 #include "nk_config.h"
 #include "nk_panels.h"
@@ -18,6 +20,20 @@ static int comp_n;
 static bool builtins_added;
 
 static void add_builtins(void);
+
+// ---------- Light: bake the shadows ----------
+
+static bool light(struct nk_context *ctx, Entity e, void *data) {
+    (void)e;
+    const CLight *l = data;
+    if (l->type != LIGHT_DIRECTIONAL || l->shadows == SHADOWS_OFF || l->shadow_mode != SHADOWS_BAKED) return false;
+    nk_layout_row_dynamic(ctx, 26, 2);
+    char text[48];
+    snprintf(text, sizeof text, "Baked %d time%s", Shadows_BakeCount(), Shadows_BakeCount() == 1 ? "" : "s");
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    if (nk_button_label(ctx, "Bake shadows")) Shadows_Bake();
+    return false;
+}
 
 void Inspector_AddFieldDrawer(const InspectorFieldDrawer *d) {
     if (!d || !d->name || !d->draw) return;
@@ -143,4 +159,5 @@ static void add_builtins(void) {
     Inspector_AddComponentDrawer("Animator", animator);
     Inspector_AddComponentDrawer("Prefab", prefab);
     Inspector_AddComponentDrawer("Script", ScriptEdit_Drawer);
+    Inspector_AddComponentDrawer("Light", light);
 }

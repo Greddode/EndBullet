@@ -1,4 +1,5 @@
 #include "engine/scene.h"
+#include "engine/lighting.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include "engine/script.h"
@@ -34,6 +35,7 @@ static const FieldInfo hierarchy_fields[] = {
 static const FieldInfo model_fields[] = {
     REFLECT_FIELD(CModel, path, FIELD_ASSET, .tooltip = "A model file in the project: .glb, .gltf, .obj or .fbx"),
     REFLECT_FIELD(CModel, tint, FIELD_COLOR),
+    REFLECT_FIELD(CModel, material, FIELD_ASSET, .tooltip = "A .mat for every slot (empty: the model's own, or its import slots)"),
 };
 
 static const FieldInfo camera_fields[] = {
@@ -56,7 +58,7 @@ static const CTerrain terrain_defaults = { "terrain/main.terrain" };
 
 static const CTransform transform_defaults = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
 static const CWorldTransform world_defaults = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
-static const CModel model_defaults = { "", { 255, 255, 255, 255 } };
+static const CModel model_defaults = { .tint = { 255, 255, 255, 255 } };
 
 const TypeInfo CNameType           = REFLECT_NAMED_TYPE(CName, "Name", name_fields, NULL);
 const TypeInfo CTransformType      = REFLECT_NAMED_TYPE(CTransform, "Transform", transform_fields, &transform_defaults);
@@ -82,6 +84,7 @@ SceneIds Scene_Register(World *w) {
     World_RegisterComponent(w, &CColliderType);     // physics and characters: so scenes load them
     World_RegisterComponent(w, &CRigidBodyType);    // everywhere (not Physics_Register: it calls this)
     Character_Register(w);
+    World_RegisterComponent(w, &CLightType);
     return ids;
 }
 

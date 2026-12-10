@@ -1,0 +1,52 @@
+#ifndef ENGINE_LIGHTING_H
+#define ENGINE_LIGHTING_H
+// Lights: a Light component on any entity. Models (with their materials, material.h) and
+// terrains are lit by every Light in the scene.
+//
+//   Directional  the sun: parallel light along the entity's forward (-Z); also sets the
+//                scene's ambient light. One is used (the first found).
+//   Point        from the entity's position in every direction, fading out at 'range'.
+//   Spot         a cone along the entity's forward, 'spot_angle' degrees wide.
+//   Area         a glowing rectangle (area_size metres) facing the entity's forward:
+//                softer light than a point, for windows, panels and screens.
+//
+// The nearest LIGHT_MAX point, spot and area lights to the camera are used each frame.
+// Without a Directional light the scene keeps the default sun (Terrain_SetLighting).
+// Shadows (shadows.h) come from the Directional light.
+#include "engine/ecs.h"
+#include "engine/reflect.h"
+#include <raylib.h>
+#include <stdbool.h>
+
+#define LIGHT_MAX 16
+
+typedef enum { LIGHT_DIRECTIONAL, LIGHT_POINT, LIGHT_SPOT, LIGHT_AREA } LightType;
+typedef enum { SHADOWS_OFF, SHADOWS_HARD, SHADOWS_SOFT } LightShadows;
+typedef enum { SHADOWS_REALTIME, SHADOWS_BAKED } LightShadowMode;
+
+typedef struct {
+    int32_t type;            // LightType
+    Color   color;
+    float   intensity;
+    float   range;           // metres (point, spot, area)
+    float   spot_angle;      // degrees, the cone's full width (spot)
+    float   spot_softness;   // 0..1: how much of the cone's edge fades (spot)
+    Vector2 area_size;       // metres (area)
+    Color   ambient;         // the light everything gets from the sky (directional)
+    float   ambient_intensity;
+    int32_t shadows;         // LightShadows (directional)
+    int32_t shadow_mode;     // LightShadowMode (directional)
+    float   shadow_strength; // 0..1
+    float   shadow_distance; // metres from the camera that realtime shadows cover
+} CLight;
+
+extern const TypeInfo CLightType;
+
+// The scene's lights for this frame: gathered from w's Light components, nearest to eye
+// first. Scene_Lighting (scene_render.h) calls it; call it yourself only to light things
+// drawn without a scene.
+void Lighting_Collect(const World *w, Vector3 eye);
+// The directional light in use (false: the default sun). dir is the way the light travels.
+bool Lighting_Sun(Vector3 *dir, const CLight **light, Entity *e);
+int  Lighting_Count(void);       // point, spot and area lights in use
+#endif

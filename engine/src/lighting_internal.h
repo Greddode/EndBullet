@@ -1,0 +1,20 @@
+#ifndef ENGINE_LIGHTING_INTERNAL_H
+#define ENGINE_LIGHTING_INTERNAL_H
+// The shader side of lighting.h and shadows.h, shared by the model and terrain shaders.
+// LIGHTING_FS goes into a fragment shader after its own inputs and before main(); it gives
+//     vec3 eb_lit(vec3 albedo, float metallic, float roughness, vec3 N, vec3 P)
+// (float3 in HLSL): every light, ambient and the sun's shadow, for a point P with normal N,
+// and   vec3 eb_fog(vec3 color, vec3 P).
+// The HLSL version keeps its uniforms in cbuffer register(b1) and the shadow map at t7.
+#include "engine/render.h"
+#include <raylib.h>
+
+extern const char *const LIGHTING_FS;
+
+typedef struct {
+    int sun_dir, sun_color, ambient, fog, view, count, pos, color, dir, right, up, shadow_vp, shadow, shadow_map;
+} LightingLocs;
+
+void Lighting_Locate(RenderShader s, LightingLocs *l);
+void Lighting_Apply(RenderShader s, const LightingLocs *l, Vector3 eye);   // the current lights
+#endif

@@ -5,6 +5,7 @@
 #include <rlgl.h>
 #include <raymath.h>
 #include "prefs.h"
+#include "engine/lighting.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -273,8 +274,48 @@ static void draw_camera(Matrix m, const CCamera *cc, Color c) {
     if (cc->main) Draw3D_Sphere(eye, 0.06f, c);
 }
 
+// A light: a small sun, bulb, cone or panel in its colour; its reach when selected
+static void draw_light(Matrix m, const CLight *l, bool selected) {
+    Vector3 p = { m.m12, m.m13, m.m14 };
+    Vector3 x = Vector3Normalize((Vector3){ m.m0, m.m1, m.m2 }), y = Vector3Normalize((Vector3){ m.m4, m.m5, m.m6 });
+    Vector3 f = Vector3Normalize((Vector3){ -m.m8, -m.m9, -m.m10 });
+    Color c = selected ? (Color){ 250, 220, 60, 255 } : (Color){ l->color.r, l->color.g, l->color.b, 255 };
+    Vector3 X = { 1, 0, 0 }, Y = { 0, 1, 0 }, Z = { 0, 0, 1 };
+    switch (l->type) {
+    case LIGHT_DIRECTIONAL:
+        Draw3D_Circle(p, x, y, 0.5f, 16, c);
+        for (int i = 0; i < 4; i++) {
+            Vector3 o = Vector3Add(p, Vector3Scale(i < 2 ? x : y, (i & 1) ? 0.4f : -0.4f));
+            Draw3D_Line(o, Vector3Add(o, Vector3Scale(f, 2.0f)), c);
+        }
+        break;
+    case LIGHT_POINT:
+        Draw3D_Sphere(p, 0.12f, c);
+        Draw3D_Circle(p, X, Y, 0.35f, 16, c); Draw3D_Circle(p, X, Z, 0.35f, 16, c); Draw3D_Circle(p, Y, Z, 0.35f, 16, c);
+        if (selected) { Draw3D_Circle(p, X, Z, l->range, 48, c); Draw3D_Circle(p, X, Y, l->range, 48, c); Draw3D_Circle(p, Y, Z, l->range, 48, c); }
+        break;
+    case LIGHT_SPOT: {
+        Draw3D_Sphere(p, 0.1f, c);
+        float len = selected ? l->range : 1.5f, r = len * tanf(l->spot_angle * 0.5f * DEG2RAD);
+        Vector3 end = Vector3Add(p, Vector3Scale(f, len));
+        Draw3D_Circle(end, x, y, r, 24, c);
+        for (int i = 0; i < 4; i++) Draw3D_Line(p, Vector3Add(end, Vector3Scale(i < 2 ? x : y, (i & 1) ? r : -r)), c);
+        break;
+    }
+    case LIGHT_AREA: {
+        Vector3 hx = Vector3Scale(x, l->area_size.x * 0.5f), hy = Vector3Scale(y, l->area_size.y * 0.5f);
+        Vector3 k[4] = { Vector3Subtract(Vector3Subtract(p, hx), hy), Vector3Subtract(Vector3Add(p, hx), hy),
+                         Vector3Add(Vector3Add(p, hx), hy), Vector3Add(Vector3Subtract(p, hx), hy) };
+        for (int i = 0; i < 4; i++) Draw3D_Line(k[i], k[(i + 1) % 4], c);
+        Draw3D_Line(p, Vector3Add(p, Vector3Scale(f, selected ? l->range : 1.0f)), c);
+        break;
+    }
+    }
+}
+
 static void draw_scene(void) {
     Scene_Draw(ed.world, ed.models);
+    ComponentId light_id = World_FindComponent(ed.world, "Light");
     ComponentId ids[] = { ed.ids.world_transform };
     for (Query q = World_Query(ed.world, ids, 1); Query_Next(&q);) {
         CModel *m = World_GetRaw(ed.world, q.entity, ed.ids.model);
@@ -284,6 +325,8 @@ static void draw_scene(void) {
         Color c = selected ? (q.entity == Selection_Primary() ? (Color){ 250, 220, 60, 255 } : (Color){ 250, 170, 60, 255 })
                            : (Color){ 60, 70, 90, 200 };
         const CCamera *camc = World_GetRaw(ed.world, q.entity, ed.ids.camera);
+        const CLight *light = light_id != COMPONENT_NONE ? World_GetRaw(ed.world, q.entity, light_id) : NULL;
+        if (light) { draw_light(((const CWorldTransform *)q.data[0])->matrix, light, selected); continue; }
         if (camc) draw_camera(((const CWorldTransform *)q.data[0])->matrix, camc, selected ? c : (Color){ 230, 230, 240, 255 });
         else Draw3D_WireBox(b, c);
         Entity parent = Scene_Parent(ed.world, q.entity);
@@ -312,6 +355,7 @@ void Viewport_Render(Terrain *t) {
     RenderState flat = Render_GetState(), deep = flat;
     deep.depth_test = true;
     Render_SetState(deep);
+    if (ed.world) Scene_Lighting(ed.world, ed.models, t, cam.position);
     if (t) Terrain_Draw(t, cam.position);
     else Draw3D_Grid(40, 10.0f);
     if (ed.world) { draw_scene(); ColliderView_Draw(); }

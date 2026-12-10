@@ -36,5 +36,12 @@ void Inspector_AddComponentDrawer(const char *type_name, InspectorComponentDraw 
 // The drawer for f, if it names one that can draw its kind, else NULL
 const InspectorFieldDrawer *Inspector_FieldDrawer(const FieldInfo *f);
 InspectorComponentDraw Inspector_ComponentDrawer(const char *type_name);
+// The Inspector's widgets for any reflected object; true if a field changed (nk_inspector.c)
+bool NkInspector_Fields(struct nk_context *ctx, const TypeInfo *t, void *obj);
+// Assets in the Inspector (asset_inspector.c): a file picked in the Files panel more
+// recently than an entity is shown instead: a material's settings, a model's slots.
+bool AssetInspector_Wanted(void);
+void AssetInspector_Draw(struct nk_context *ctx);
+bool AssetInspector_NewMaterial(char *rel, size_t size);   // assets/materials/MaterialN.mat
 
 #endif

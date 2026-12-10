@@ -14,6 +14,7 @@
 #include "engine/character.h"
 #include "engine/physics.h"
 #include "engine/migrate.h"
+#include "engine/shadows.h"
 #include <raymath.h>
 #include "project_template.h"
 #include "nk_shell.h"
@@ -439,6 +440,7 @@ static void on_shutdown(World *w) {
     Editor_CloseProject();
     Viewport_Shutdown();
     Terrain_UnloadShared();
+    Shadows_Unload();
 }
 
 // --upgrade: no window, just the files

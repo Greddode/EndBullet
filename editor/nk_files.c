@@ -9,6 +9,7 @@
 #include "editor.h"
 #include "nk_config.h"
 #include "thumbs.h"
+#include "inspector.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>
@@ -93,6 +94,7 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
     if (nk_contextual_item_label(ctx, "New folder", NK_TEXT_LEFT) && Files_NewFolder()) start_rename();
     char made[1024];
     if (nk_contextual_item_label(ctx, "New script", NK_TEXT_LEFT) && ScriptEdit_New(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
+    if (nk_contextual_item_label(ctx, "New material", NK_TEXT_LEFT) && AssetInspector_NewMaterial(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
     if (!rel[0] && nk_contextual_item_label(ctx, "Show project folder", NK_TEXT_LEFT)) Files_OpenExternal("");
 }
 

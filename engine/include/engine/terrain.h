@@ -125,6 +125,7 @@ void     Terrain_SetLighting(Vector3 sun_dir, Color sun, Color ambient);
 // The same light, as 0..1 colors (Scene_Draw lights models with it).
 void     Terrain_GetLighting(Vector3 *sun_dir, Vector3 *sun, Vector3 *ambient);
 void     Terrain_SetFog(Color color, float density);
+void     Terrain_GetFog(Vector3 *color, float *density);   // 0..1 colour
 
 // ---------- Drawing ----------
 

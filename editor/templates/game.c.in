@@ -88,6 +88,7 @@ static void draw(void *state, GameHost *host) {
     Scene_MainCamera(host->world, &cam);
     ClearBackground((Color){ 150, 185, 220, 255 });
     BeginMode3D(cam);
+    Scene_Lighting(host->world, s->models, host->terrain, cam.position);   // lights and shadows
     if (host->terrain) Terrain_Draw(host->terrain, cam.position);
     else DrawGrid(40, 1.0f);
     Scene_Draw(host->world, s->models);

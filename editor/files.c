@@ -46,6 +46,7 @@ static Kind kind_of(const char *rel, bool folder) {
     if (IsFileExtension(rel, ".scene")) return (Kind){ "SCN", (Color){ 240, 130, 130, 255 } };
     if (IsFileExtension(rel, ".prefab")) return (Kind){ "PFB", (Color){ 100, 200, 220, 255 } };
     if (IsFileExtension(rel, ".terrain")) return (Kind){ "TER", (Color){ 140, 190, 100, 255 } };
+    if (IsFileExtension(rel, ".mat")) return (Kind){ "MAT", (Color){ 240, 200, 110, 255 } };
     (void)ext;
     return (Kind){ "", (Color){ 0 } };
 }

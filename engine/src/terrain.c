@@ -1,4 +1,6 @@
 #include "engine/terrain.h"
+#include "lighting_internal.h"
+#include "shadows_internal.h"
 #include "engine/bytes.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
@@ -63,7 +65,8 @@ struct Terrain {
 
 static RenderShader shader;
 static bool     shader_ready;
-static int      loc_tint, loc_tiling, loc_sun_dir, loc_sun, loc_ambient, loc_view, loc_fog, loc_fog_density;
+static int      loc_tint, loc_tiling;
+static LightingLocs locs;
 static int      tex_index[TERRAIN_LAYERS];   // where layer i's texture binds (texture0..3)
 static Vector3  sun_dir   = { -0.4f, -1.0f, -0.3f };
 static Vector3  sun_col   = { 1.0f, 0.95f, 0.85f };
@@ -86,17 +89,14 @@ static const char *VS =
     "    return o;\n"
     "}\n";
 
-static const char *FS =
-    "cbuffer fs_params : register(b0) {\n"
-    "    float4 layerTint[4]; float4 layerTiling;\n"
-    "    float3 sunDir; float3 sunColor; float3 ambient;\n"
-    "    float3 viewPos; float3 fogColor; float fogDensity;\n"
-    "};\n"
+static const char *FS_HEAD =
+    "cbuffer fs_params : register(b0) { float4 layerTint[4]; float4 layerTiling; };\n"
     "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
     "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
     "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
     "Texture2D texture3 : register(t3); SamplerState texture3_smp : register(s3);\n"
-    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; };\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; };\n";
+static const char *FS_MAIN =
     "float4 main(ps_in i) : SV_Target0 {\n"
     "    float4 w = i.splat; float s = w.r + w.g + w.b + w.a;\n"
     "    w = s > 0.0 ? w / s : float4(1.0, 0.0, 0.0, 0.0);\n"
@@ -104,11 +104,8 @@ static const char *FS =
     "             + texture1.Sample(texture1_smp, i.uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
     "             + texture2.Sample(texture2_smp, i.uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "             + texture3.Sample(texture3_smp, i.uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    float3 n = normalize(i.normal);\n"
-    "    float d = max(dot(n, -normalize(sunDir)), 0.0);\n"
-    "    float3 lit = c * (ambient + sunColor * d);\n"
-    "    float f = 1.0 - exp(-fogDensity * length(viewPos - i.world));\n"
-    "    return float4(lerp(lit, fogColor, saturate(f)), 1.0);\n"
+    "    float3 lit = eb_lit(c, 0.0, 0.9, normalize(i.normal), i.world);\n"
+    "    return float4(eb_fog(lit, i.world), 1.0);\n"
     "}\n";
 #else
 static const char *VS =
@@ -121,15 +118,17 @@ static const char *VS =
     "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
     "}\n";
 
-static const char *FS =
+static const char *FS_HEAD =
     "#version 330\n"
     "in vec2 uv; in vec3 normal; in vec4 splat; in vec3 world;\n"
-    "uniform sampler2D texture0; uniform sampler2D texture1;\n"
-    "uniform sampler2D texture2; uniform sampler2D texture3;\n"
-    "uniform vec4 layerTint[4]; uniform vec4 layerTiling;\n"
-    "uniform vec3 sunDir; uniform vec3 sunColor; uniform vec3 ambient;\n"
-    "uniform vec3 viewPos; uniform vec3 fogColor; uniform float fogDensity;\n"
-    "out vec4 finalColor;\n"
+    "uniform sampler2D texture0;\n"
+    "uniform sampler2D texture1;\n"
+    "uniform sampler2D texture2;\n"
+    "uniform sampler2D texture3;\n"
+    "uniform vec4 layerTint[4];\n"
+    "uniform vec4 layerTiling;\n"
+    "out vec4 finalColor;\n";
+static const char *FS_MAIN =
     "void main() {\n"
     "    vec4 w = splat; float s = w.r + w.g + w.b + w.a;\n"
     "    w = s > 0.0 ? w / s : vec4(1.0, 0.0, 0.0, 0.0);\n"
@@ -137,17 +136,19 @@ static const char *FS =
     "           + texture(texture1, uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
     "           + texture(texture2, uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "           + texture(texture3, uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    vec3 n = normalize(normal);\n"
-    "    float d = max(dot(n, -normalize(sunDir)), 0.0);\n"
-    "    vec3 lit = c * (ambient + sunColor * d);\n"
-    "    float f = 1.0 - exp(-fogDensity * length(viewPos - world));\n"
-    "    finalColor = vec4(mix(lit, fogColor, clamp(f, 0.0, 1.0)), 1.0);\n"
+    "    vec3 lit = eb_lit(c, 0.0, 0.9, normalize(normal), world);\n"
+    "    finalColor = vec4(eb_fog(lit, world), 1.0);\n"
     "}\n";
 #endif
 
 static void shader_init(void) {
     if (shader_ready) return;
-    shader = Render_LoadShader(VS, FS);
+    size_t n = strlen(FS_HEAD) + strlen(LIGHTING_FS) + strlen(FS_MAIN) + 1;
+    char *fs = malloc(n);
+    if (fs) snprintf(fs, n, "%s%s%s", FS_HEAD, LIGHTING_FS, FS_MAIN);
+    shader = fs ? Render_LoadShader(VS, fs) : (RenderShader){ 0 };
+    free(fs);
+    Lighting_Locate(shader, &locs);
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         char name[16];
         snprintf(name, sizeof name, "texture%d", i);
@@ -155,12 +156,6 @@ static void shader_init(void) {
     }
     loc_tint        = Render_ShaderLocation(shader, "layerTint");
     loc_tiling      = Render_ShaderLocation(shader, "layerTiling");
-    loc_sun_dir     = Render_ShaderLocation(shader, "sunDir");
-    loc_sun         = Render_ShaderLocation(shader, "sunColor");
-    loc_ambient     = Render_ShaderLocation(shader, "ambient");
-    loc_view        = Render_ShaderLocation(shader, "viewPos");
-    loc_fog         = Render_ShaderLocation(shader, "fogColor");
-    loc_fog_density = Render_ShaderLocation(shader, "fogDensity");
 
     shader_ready = true;
 }
@@ -181,6 +176,11 @@ void Terrain_GetLighting(Vector3 *dir, Vector3 *sun, Vector3 *ambient) {
     if (dir) *dir = sun_dir;
     if (sun) *sun = sun_col;
     if (ambient) *ambient = amb_col;
+}
+
+void Terrain_GetFog(Vector3 *color, float *density) {
+    if (color) *color = fog_col;
+    if (density) *density = fog_density;
 }
 
 void Terrain_SetFog(Color color, float density) {
@@ -690,30 +690,36 @@ static void tile_build(Terrain *t, int tx, int tz) {
     tl->built = true;
 }
 
+static void draw_tiles(Terrain *t, Vector3 eye, RenderShader with);
+
 void Terrain_Draw(Terrain *t, Vector3 eye) {
     shader_init();
+    draw_tiles(t, eye, shader);
+}
+
+void Terrain_DrawWith(Terrain *t, Vector3 eye, RenderShader s) { draw_tiles(t, eye, s); }
+
+static void draw_tiles(Terrain *t, Vector3 eye, RenderShader with) {
+    bool own = with.id == shader.id;
     float tint[TERRAIN_LAYERS * 4], tiling[TERRAIN_LAYERS];
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         tint[i * 4 + 0] = t->layer_tint[i].r / 255.0f; tint[i * 4 + 1] = t->layer_tint[i].g / 255.0f;
         tint[i * 4 + 2] = t->layer_tint[i].b / 255.0f; tint[i * 4 + 3] = 1.0f;
         tiling[i] = t->layer_tiling[i];
     }
-    Render_SetUniform(shader, loc_tint, tint, (int)sizeof tint);
-    Render_SetUniform(shader, loc_tiling, tiling, (int)sizeof tiling);
-    Render_SetUniform(shader, loc_sun_dir, &sun_dir, 12);
-    Render_SetUniform(shader, loc_sun, &sun_col, 12);
-    Render_SetUniform(shader, loc_ambient, &amb_col, 12);
-    Render_SetUniform(shader, loc_view, &eye, 12);
-    Render_SetUniform(shader, loc_fog, &fog_col, 12);
-    Render_SetUniform(shader, loc_fog_density, &fog_density, 4);
+    if (own) {
+        Render_SetUniform(shader, loc_tint, tint, (int)sizeof tint);
+        Render_SetUniform(shader, loc_tiling, tiling, (int)sizeof tiling);
+        Lighting_Apply(shader, &locs, eye);
+    }
 
-    RenderDraw d = { .shader = shader, .model = MatrixIdentity() };
-    for (int i = 0; i < TERRAIN_LAYERS; i++)
+    RenderDraw d = { .shader = with, .model = MatrixIdentity() };
+    for (int i = 0; i < TERRAIN_LAYERS && own; i++)
         if (tex_index[i] >= 0 && tex_index[i] < RENDER_MAX_IMAGES) d.images[tex_index[i]].id = t->layer_tex[i].id;   // 0: white
 
     RenderState saved = Render_GetState(), st = saved;
     st.cull = RENDER_CULL_NONE;        // skirts are seen from both sides
-    st.wire = wireframe;
+    st.wire = wireframe && own;
     Render_SetState(st);
     tiles_drawn = 0;
     float tile_m = TERRAIN_TILE * t->spacing;

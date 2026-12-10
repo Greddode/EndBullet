@@ -32,7 +32,9 @@ typedef struct { char text[64]; } CName;
 typedef struct { Vector3 position; Quaternion rotation; Vector3 scale; } CTransform;
 typedef struct { Matrix matrix; } CWorldTransform;
 typedef struct { Entity parent, first_child, next_sibling, prev_sibling; } CHierarchy;
-typedef struct { char path[128]; Color tint; } CModel;
+// material: a .mat (material.h) for every slot of the model, "" = the model's own materials
+// (or its import settings' slot materials and textures: scene_render.h)
+typedef struct { char path[128]; Color tint; char material[128]; } CModel;
 // Looks down its -Z axis with +Y up (raylib's and glTF's convention), like any entity.
 typedef struct { float fov; bool main; } CCamera;   // fov: vertical, in degrees
 typedef struct { char path[128]; } CTerrain;        // relative to the project

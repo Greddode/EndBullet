@@ -9,6 +9,10 @@
 #include "cJSON.h"
 #include <raymath.h>
 #include "model_draw.h"
+#include "material_cache.h"
+#include "lighting_internal.h"
+#include "shadows_internal.h"
+#include "engine/lighting.h"
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -189,6 +193,11 @@ typedef struct {
     ModelAnimation *clips;     // loaded when an Animator first asks
     int         clip_count;
     bool        posed;         // the GPU holds an animated pose, not the rest pose
+    // Import settings (its .meta "settings": { "slots": [ { "material", "texture" } ] })
+    long        meta_mtime;
+    int         slot_n;
+    char        (*slot_mat)[128];
+    char        (*slot_tex)[128];
 } CacheEntry;
 
 struct ModelCache {
@@ -282,6 +291,31 @@ static Model load_model(ModelCache *c, CacheEntry *e, const char *full) {
     return m;
 }
 
+// The slot materials and textures from the model's meta file (import settings)
+static void read_slots(ModelCache *c, CacheEntry *e) {
+    char full[1024], meta[1100];
+    full_path(c, e->path, full, sizeof full);
+    snprintf(meta, sizeof meta, "%s.meta", full);
+    free(e->slot_mat); free(e->slot_tex);
+    e->slot_mat = NULL; e->slot_tex = NULL; e->slot_n = 0;
+    e->meta_mtime = Vfs_ModTime(meta);
+    if (!e->meta_mtime) return;
+    cJSON *doc = Vfs_LoadJSON(meta);
+    const cJSON *slots = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(doc, "settings"), "slots");
+    int n = cJSON_IsArray(slots) ? cJSON_GetArraySize(slots) : 0;
+    if (n > 0 && (e->slot_mat = calloc((size_t)n, sizeof *e->slot_mat)) && (e->slot_tex = calloc((size_t)n, sizeof *e->slot_tex))) {
+        e->slot_n = n;
+        for (int i = 0; i < n; i++) {
+            const cJSON *it = cJSON_GetArrayItem(slots, i);
+            const char *m = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "material"));
+            const char *t = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "texture"));
+            snprintf(e->slot_mat[i], sizeof e->slot_mat[i], "%s", m ? m : "");
+            snprintf(e->slot_tex[i], sizeof e->slot_tex[i], "%s", t ? t : "");
+        }
+    }
+    cJSON_Delete(doc);
+}
+
 // (Re)loads an entry from its file
 static void load_entry(ModelCache *c, CacheEntry *e) {
     char full[1024];
@@ -297,6 +331,7 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     bool exists = Vfs_Exists(full);
     e->mtime = exists ? Vfs_ModTime(full) : 0;
     e->bounds = EMPTY_BOX;
+    read_slots(c, e);
     if (exists && c->gpu) {
         Model m = load_model(c, e, full);
         if (IsModelValid(m) && m.meshCount > 0) {
@@ -369,10 +404,13 @@ void ModelCache_Destroy(ModelCache *c) {
         if (e->loaded) UnloadModel(e->model);
         free(e->tris);
         if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+        free(e->slot_mat);
+        free(e->slot_tex);
         free(e->path);
         free(e);
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
+    if (c->gpu) MatCache_Clear();                      // loaded again as they are drawn
     free(c->slots);
     free(c->root);
     free(c);
@@ -412,8 +450,19 @@ void ModelCache_ReloadChanged(ModelCache *c) {
         if (mtime != e->mtime) {
             if (mtime) Log_Info("ModelCache: reloading '%s'", e->path);
             load_entry(c, e);
+            continue;
         }
+        char meta[1100];
+        snprintf(meta, sizeof meta, "%s.meta", full);
+        if (Vfs_ModTime(meta) != e->meta_mtime) read_slots(c, e);    // import settings changed
     }
+    if (c->gpu) MatCache_ReloadChanged();
+}
+
+int ModelCache_Slots(ModelCache *c, const char *path) {
+    const Model *m = ModelCache_Get(c, path);
+    CacheEntry *e = entry_of(c, path);
+    return m && e && e->loaded ? m->materialCount : 0;
 }
 
 void ModelCache_Reload(ModelCache *c, const char *path) {
@@ -516,93 +565,247 @@ bool ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, 
 
 // ---------- Drawing ----------
 
-// Models are lit by the terrain's sun and ambient light (Terrain_SetLighting), so they sit
-// in the world instead of looking flat. Their texture, material color and vertex colors
-// are kept; a mesh with no normals gets the full light.
+// Models are shaded by their materials (material.h) under the scene's lights (lighting.h)
+// and the sun's shadows (shadows.h). A mesh's material is, first of all: the entity's
+// Model.material; else its slot's material in the model's import settings; else the
+// model file's own (its colour and texture, or the slot's texture from the settings).
+// Transparent materials are drawn after the rest, farthest first, without writing depth.
 #if defined(RLC_HLSL)
 static const char *MODEL_VS =
-    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matNormal; };\n"
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matModel; float4x4 matNormal; };\n"
     "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
-    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float4 pos : SV_Position; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) {\n"
     "    vs_out o;\n"
     "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
     "    o.normal = mul(matNormal, float4(i.vertexNormal, 0.0)).xyz;\n"
+    "    o.world = mul(matModel, float4(i.vertexPosition, 1.0)).xyz;\n"
     "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
     "    return o;\n"
     "}\n";
-static const char *MODEL_FS =
-    "cbuffer fs_params : register(b0) { float4 colDiffuse; float3 sunDir; float3 sunColor; float3 ambient; };\n"
+static const char *MODEL_FS_HEAD =
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; };\n"
     "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
-    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; };\n"
+    "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; };\n";
+static const char *MODEL_FS_MAIN =
     "float4 main(ps_in i) : SV_Target0 {\n"
-    "    float4 c = texture0.Sample(texture0_smp, i.uv) * colDiffuse * i.color;\n"
-    "    if (c.a < 0.02) discard;\n"
-    "    float d = 1.0;\n"
-    "    if (dot(i.normal, i.normal) > 1e-6) d = max(dot(normalize(i.normal), -normalize(sunDir)), 0.0);\n"
-    "    return float4(c.rgb * (ambient + sunColor * d), c.a);\n"
+    "    float2 uv = i.uv * matTiling.xy;\n"
+    "    float4 c = texture0.Sample(texture0_smp, uv) * colDiffuse * i.color;\n"
+    "    if (c.a < matParams.z) discard;\n"
+    "    float rough = matParams.y * (matParams.w > 0.5 ? texture1.Sample(texture1_smp, uv).r : 1.0);\n"
+    "    float3 lit;\n"
+    "    if (dot(i.normal, i.normal) > 1e-6) {\n"
+    "        float3 N = normalize(i.normal);\n"
+    "        if (matTiling.z > 0.5 && dot(N, ebView.xyz - i.world) < 0.0) N = -N;\n"
+    "        lit = eb_lit(c.rgb, matParams.x, rough, N, i.world);\n"
+    "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
+    "    return float4(eb_fog(lit + matEmission.rgb, i.world), c.a);\n"
     "}\n";
 #else
 static const char *MODEL_VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
-    "uniform mat4 mvp; uniform mat4 matNormal;\n"
-    "out vec2 uv; out vec3 normal; out vec4 color;\n"
+    "uniform mat4 mvp; uniform mat4 matModel; uniform mat4 matNormal;\n"
+    "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
     "void main() {\n"
     "    uv = vertexTexCoord; color = vertexColor;\n"
     "    normal = (matNormal * vec4(vertexNormal, 0.0)).xyz;\n"
+    "    world = (matModel * vec4(vertexPosition, 1.0)).xyz;\n"
     "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
     "}\n";
-static const char *MODEL_FS =
+static const char *MODEL_FS_HEAD =
     "#version 330\n"
-    "in vec2 uv; in vec3 normal; in vec4 color;\n"
-    "uniform sampler2D texture0; uniform vec4 colDiffuse;\n"
-    "uniform vec3 sunDir; uniform vec3 sunColor; uniform vec3 ambient;\n"
-    "out vec4 finalColor;\n"
+    "in vec2 uv; in vec3 normal; in vec4 color; in vec3 world;\n"
+    "uniform sampler2D texture0;\n"
+    "uniform sampler2D texture1;\n"
+    "uniform vec4 colDiffuse;\n"
+    "uniform vec4 matParams;\n"
+    "uniform vec4 matTiling;\n"
+    "uniform vec4 matEmission;\n"
+    "out vec4 finalColor;\n";
+static const char *MODEL_FS_MAIN =
     "void main() {\n"
-    "    vec4 c = texture(texture0, uv) * colDiffuse * color;\n"
-    "    if (c.a < 0.02) discard;\n"
-    "    float d = 1.0;\n"
-    "    if (dot(normal, normal) > 1e-6) d = max(dot(normalize(normal), -normalize(sunDir)), 0.0);\n"
-    "    finalColor = vec4(c.rgb * (ambient + sunColor * d), c.a);\n"
+    "    vec2 t = uv * matTiling.xy;\n"
+    "    vec4 c = texture(texture0, t) * colDiffuse * color;\n"
+    "    if (c.a < matParams.z) discard;\n"
+    "    float rough = matParams.y * (matParams.w > 0.5 ? texture(texture1, t).r : 1.0);\n"
+    "    vec3 lit;\n"
+    "    if (dot(normal, normal) > 1e-6) {\n"
+    "        vec3 N = normalize(normal);\n"
+    "        if (matTiling.z > 0.5 && dot(N, ebView.xyz - world) < 0.0) N = -N;\n"
+    "        lit = eb_lit(c.rgb, matParams.x, rough, N, world);\n"
+    "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
+    "    finalColor = vec4(eb_fog(lit + matEmission.rgb, world), c.a);\n"
     "}\n";
 #endif
 
 static RenderShader model_shader;
 static bool         model_shader_failed;
-static int          loc_sun_dir, loc_sun, loc_ambient;
+static LightingLocs model_locs;
+static int          loc_params, loc_tiling, loc_emission, tex_albedo, tex_rough;
+static bool         lighting_ready;          // Scene_Lighting ran for this frame
 
 static bool model_shader_ready(void) {
     if (!model_shader.id && !model_shader_failed) {
-        model_shader = Render_LoadShader(MODEL_VS, MODEL_FS);
+        size_t n = strlen(MODEL_FS_HEAD) + strlen(LIGHTING_FS) + strlen(MODEL_FS_MAIN) + 1;
+        char *fs = malloc(n);
+        if (fs) {
+            snprintf(fs, n, "%s%s%s", MODEL_FS_HEAD, LIGHTING_FS, MODEL_FS_MAIN);
+            model_shader = Render_LoadShader(MODEL_VS, fs);
+            free(fs);
+        }
         model_shader_failed = !model_shader.id;
-        loc_sun_dir = Render_ShaderLocation(model_shader, "sunDir");
-        loc_sun     = Render_ShaderLocation(model_shader, "sunColor");
-        loc_ambient = Render_ShaderLocation(model_shader, "ambient");
+        Lighting_Locate(model_shader, &model_locs);
+        loc_params = Render_ShaderLocation(model_shader, "matParams");
+        loc_tiling = Render_ShaderLocation(model_shader, "matTiling");
+        loc_emission = Render_ShaderLocation(model_shader, "matEmission");
+        tex_albedo = Render_ShaderLocation(model_shader, "texture0") - RENDER_IMAGE_LOC;
+        tex_rough = Render_ShaderLocation(model_shader, "texture1") - RENDER_IMAGE_LOC;
     }
     return Render_ShaderValid(model_shader);
 }
 
+static Vector3 view_eye(void) {
+    Matrix inv = MatrixInvert(Render_View());
+    return (Vector3){ inv.m12, inv.m13, inv.m14 };
+}
+
+void Scene_Lighting(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
+    Lighting_Collect(w, eye);
+    if (c && c->gpu) Shadows_Render(w, c, t, eye);
+    else Shadows_Off();
+    lighting_ready = true;
+}
+
+// What one mesh is drawn with
+typedef struct {
+    float color[4], params[4], tiling[4], emission[4];
+    unsigned albedo, rough;
+    int blend;
+} Shade;
+
+static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
+    int mi = model->meshMaterial ? model->meshMaterial[mesh] : 0;
+    const Material *own = model->materials && mi >= 0 && mi < model->materialCount ? &model->materials[mi] : NULL;
+    const char *mat_path = cm->material[0] ? cm->material : (e && mi >= 0 && mi < e->slot_n ? e->slot_mat[mi] : "");
+    const LoadedMaterial *lm = mat_path[0] ? MatCache_Material(c->root, mat_path) : NULL;
+    float tint[4] = { cm->tint.r / 255.0f, cm->tint.g / 255.0f, cm->tint.b / 255.0f, cm->tint.a / 255.0f };
+    if (lm) {
+        const SurfaceMaterial *m = &lm->m;
+        s->color[0] = tint[0] * m->albedo.r / 255.0f; s->color[1] = tint[1] * m->albedo.g / 255.0f;
+        s->color[2] = tint[2] * m->albedo.b / 255.0f; s->color[3] = tint[3] * Clamp(m->opacity, 0, 1);
+        s->params[0] = Clamp(m->metallic, 0, 1);
+        s->params[1] = Clamp(m->roughness, 0.02f, 1);
+        s->params[2] = m->blend == MATERIAL_CUTOUT ? 0.5f : m->blend == MATERIAL_TRANSPARENT ? 0.0f : 0.02f;
+        s->params[3] = lm->rough.id ? 1.0f : 0.0f;
+        s->tiling[0] = m->tiling.x; s->tiling[1] = m->tiling.y; s->tiling[2] = m->double_sided ? 1.0f : 0.0f; s->tiling[3] = 0;
+        float k = m->emission_strength / 255.0f;
+        s->emission[0] = m->emission.r * k; s->emission[1] = m->emission.g * k; s->emission[2] = m->emission.b * k; s->emission[3] = 0;
+        s->albedo = lm->albedo.id;
+        s->rough = lm->rough.id;
+        s->blend = m->blend;
+        return;
+    }
+    Color oc = own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
+    s->color[0] = tint[0] * oc.r / 255.0f; s->color[1] = tint[1] * oc.g / 255.0f;
+    s->color[2] = tint[2] * oc.b / 255.0f; s->color[3] = tint[3] * oc.a / 255.0f;
+    float metal = own && own->maps ? own->maps[MATERIAL_MAP_METALNESS].value : 0;
+    float rough = own && own->maps ? own->maps[MATERIAL_MAP_ROUGHNESS].value : 0;
+    s->params[0] = Clamp(metal, 0, 1);
+    s->params[1] = rough > 0 ? Clamp(rough, 0.02f, 1) : 0.8f;
+    s->params[2] = 0.02f;
+    s->params[3] = 0;
+    s->tiling[0] = s->tiling[1] = 1; s->tiling[2] = s->tiling[3] = 0;
+    memset(s->emission, 0, sizeof s->emission);
+    const char *tex = e && mi >= 0 && mi < e->slot_n ? e->slot_tex[mi] : "";
+    Texture2D slot = tex[0] ? MatCache_Texture(c->root, tex) : (Texture2D){ 0 };
+    s->albedo = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
+    s->rough = 0;
+    s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
+}
+
+static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId) return;
+    RenderDraw d = { .shader = model_shader, .model = MatrixMultiply(model->transform, world) };
+    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    d.diffuse = s->color;
+    if (tex_albedo >= 0 && tex_albedo < RENDER_MAX_IMAGES) d.images[tex_albedo].id = s->albedo;
+    if (tex_rough >= 0 && tex_rough < RENDER_MAX_IMAGES) d.images[tex_rough].id = s->rough;
+    Render_SetUniform(model_shader, loc_params, s->params, 16);
+    Render_SetUniform(model_shader, loc_tiling, s->tiling, 16);
+    Render_SetUniform(model_shader, loc_emission, s->emission, 16);
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+}
+
+typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; float dist; } Later;
+
+static int farthest_first(const void *a, const void *b) {
+    float x = ((const Later *)a)->dist, y = ((const Later *)b)->dist;
+    return (x < y) - (x > y);
+}
+
 void Scene_Draw(const World *w, ModelCache *c) {
     if (!c || !c->gpu) return;
-    bool lit = model_shader_ready();
-    if (lit) {
-        Vector3 dir, sun, amb;
-        Terrain_GetLighting(&dir, &sun, &amb);
-        Render_SetUniform(model_shader, loc_sun_dir, &dir, 12);
-        Render_SetUniform(model_shader, loc_sun, &sun, 12);
-        Render_SetUniform(model_shader, loc_ambient, &amb, 12);
-    }
+    Vector3 eye = view_eye();
+    if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); }
+    lighting_ready = false;
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    bool lit = model_shader_ready();
+    if (lit) Lighting_Apply(model_shader, &model_locs, eye);
     ComponentId anim_id = World_FindComponent(w, "Animator");
+    Later *later = NULL;
+    int later_n = 0, later_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
         CacheEntry *e = entry_of(c, m->path);
         if (e && e->loaded) pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
-        ModelDraw(model, ((const CWorldTransform *)q.data[1])->matrix, m->tint, lit ? model_shader : (RenderShader){ 0 });
+        Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
+        if (!lit) { ModelDraw(model, world, m->tint, (RenderShader){ 0 }); continue; }
+        for (int i = 0; i < model->meshCount; i++) {
+            Shade s;
+            shade_of(c, e && e->loaded ? e : NULL, model, m, i, &s);
+            if (s.blend != MATERIAL_TRANSPARENT) { draw_mesh(model, i, world, &s); continue; }
+            if (later_n == later_cap) {
+                int cap = later_cap ? later_cap * 2 : 32;
+                Later *grown = realloc(later, sizeof *later * (size_t)cap);
+                if (!grown) continue;
+                later = grown; later_cap = cap;
+            }
+            Vector3 at = { world.m12, world.m13, world.m14 };
+            later[later_n++] = (Later){ q.entity, model, i, world, s, Vector3DistanceSqr(at, eye) };
+        }
+    }
+    if (later_n) {
+        qsort(later, (size_t)later_n, sizeof *later, farthest_first);
+        RenderState saved = Render_GetState(), st = saved;
+        st.depth_write = false;
+        Render_SetState(st);
+        for (int i = 0; i < later_n; i++) draw_mesh(later[i].model, later[i].mesh, later[i].world, &later[i].shade);
+        Render_SetState(saved);
+    }
+    free(later);
+}
+
+// Every model with shader s (the shadow map's depth pass): no materials, no animation pose
+// change (the pose last drawn is used)
+void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s) {
+    if (!c || !c->gpu) return;
+    ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
+        const CModel *m = q.data[0];
+        const Model *model = ModelCache_Get(c, m->path);
+        if (model) ModelDraw(model, ((const CWorldTransform *)q.data[1])->matrix, WHITE, s);
     }
 }
 

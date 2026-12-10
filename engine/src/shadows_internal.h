@@ -1,0 +1,22 @@
+#ifndef ENGINE_SHADOWS_INTERNAL_H
+#define ENGINE_SHADOWS_INTERNAL_H
+// The sun's shadow map (lighting.h: Directional light, shadows Hard or Soft, Realtime or
+// Baked). Shadows_Render draws what casts shadows into it from the sun's side; the lit
+// shaders read it through Shadows_Apply (lighting_internal.h's eb_shadow).
+//   Realtime: every frame, a square shadow_distance across centred on the camera.
+//   Baked:    once for the whole scene (terrain and models), when first needed and again
+//             after Shadows_Bake; nothing is drawn for it on other frames.
+#include "engine/render.h"
+#include "engine/ecs.h"
+#include "engine/scene_render.h"
+#include "engine/terrain.h"
+
+typedef struct ModelCache ModelCache;
+void Shadows_Render(const World *w, ModelCache *c, Terrain *t, Vector3 eye);
+void Shadows_Apply(RenderShader s, int loc_vp, int loc_params, int loc_map);
+void Shadows_Off(void);                          // this frame has no shadow map
+
+// Drawing casters with a depth shader (scene_render.c, terrain.c)
+void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s);
+void Terrain_DrawWith(Terrain *t, Vector3 eye, RenderShader s);
+#endif

@@ -102,7 +102,7 @@ void NkViewport_Menu(struct nk_context *ctx) {
     }
     if (!menu_open || Play_IsPlaying()) { menu_open = false; return; }
     Entity sel = Selection_Primary();
-    int rows = sel ? 10 : 4;
+    int rows = sel ? 12 : 6;
     float row_h = 24, w = 220, h = rows * (row_h + ctx->style.window.spacing.y) + 12;
     struct nk_style_button flat = ctx->style.contextual_button;
     struct nk_style_button old = ctx->style.button;
@@ -127,6 +127,8 @@ void NkViewport_Menu(struct nk_context *ctx) {
         }
         if (item(ctx, "Create entity here")) SceneEdit_Create("Entity", ENTITY_NULL, menu_at, NULL);
         if (item(ctx, "Create camera here")) SceneEdit_CreateCamera((Vector3){ menu_at.x, menu_at.y + 1.7f, menu_at.z });
+        if (item(ctx, "Create point light here")) SceneEdit_CreateLight(1, (Vector3){ menu_at.x, menu_at.y + 2.5f, menu_at.z });
+        if (item(ctx, "Create spot light here")) SceneEdit_CreateLight(2, (Vector3){ menu_at.x, menu_at.y + 4.0f, menu_at.z });
         if (!sel && item(ctx, keyed("Frame terrain", "view.frame_terrain"))) Editor_FrameTerrain();
         if (!sel && item(ctx, "Terrain tool")) Viewport_SetTool(TOOL_TERRAIN);
         const struct nk_input *in = &ctx->input;

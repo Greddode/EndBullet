@@ -121,7 +121,7 @@ static const char *with_keys(const char *label, const char *action) {
 }
 
 static void menu(struct nk_context *ctx) {
-    menu_was_open = nk_contextual_begin(ctx, 0, nk_vec2(220, 200), list_clip);
+    menu_was_open = nk_contextual_begin(ctx, 0, nk_vec2(220, 300), list_clip);
     if (!menu_was_open) return;
     nk_layout_row_dynamic(ctx, ROW, 1);
     Vector3 at = menu_entity ? Scene_WorldPosition(ed.world, menu_entity) : Viewport_PlacePoint();
@@ -138,6 +138,9 @@ static void menu(struct nk_context *ctx) {
         if (nk_contextual_item_label(ctx, "Create entity", NK_TEXT_LEFT)) SceneEdit_Create("Entity", ENTITY_NULL, at, NULL);
         if (nk_contextual_item_label(ctx, "Create camera", NK_TEXT_LEFT)) SceneEdit_CreateCamera(Vector3Add(at, (Vector3){ 0, 1.7f, 0 }));
         if (nk_contextual_item_label(ctx, "Create terrain", NK_TEXT_LEFT)) SceneEdit_CreateTerrain();
+        static const char *lights[] = { "Create sun light", "Create point light", "Create spot light", "Create area light" };
+        for (int i = 0; i < 4; i++)
+            if (nk_contextual_item_label(ctx, lights[i], NK_TEXT_LEFT)) SceneEdit_CreateLight(i, Vector3Add(at, (Vector3){ 0, i ? 3.0f : 30.0f, 0 }));
     }
     nk_contextual_end(ctx);
 }
