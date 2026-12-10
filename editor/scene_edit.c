@@ -1,5 +1,6 @@
 #include "editor.h"
 #include "engine/lighting.h"
+#include "engine/sky.h"
 #include "engine/particles.h"
 #include "scene_cmd.h"
 #include "engine/physics.h"
@@ -115,6 +116,20 @@ Entity SceneEdit_CreateLight(int type, Vector3 world_pos) {
     if (t && (type == LIGHT_SPOT || type == LIGHT_AREA)) t->rotation = QuaternionFromEuler(-90 * DEG2RAD, 0, 0);
     Scene_UpdateTransforms(ed.world);
     begin("Create light");
+    SceneCmd_Created(&ed.world, e);
+    Selection_Set(e);
+    end();
+    return e;
+}
+
+Entity SceneEdit_CreateSky(void) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity e = Scene_Create(ed.world, "Sky", ENTITY_NULL);
+    if (!e) return ENTITY_NULL;
+    CSky *s = World_AddRaw(ed.world, e, World_RegisterComponent(ed.world, &CSkyType));
+    if (s) Reflect_SetDefaults(&CSkyType, s);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create sky");
     SceneCmd_Created(&ed.world, e);
     Selection_Set(e);
     end();

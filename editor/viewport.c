@@ -356,6 +356,7 @@ void Viewport_Render(Terrain *t) {
     RenderState flat = Render_GetState(), deep = flat;
     deep.depth_test = true;
     Render_SetState(deep);
+    Terrain_SetFog(SKY, 0.0012f);                  // a Sky in the scene recolours it
     if (ed.world) Scene_Lighting(ed.world, ed.models, t, cam.position);
     if (t) Terrain_Draw(t, cam.position);
     else Draw3D_Grid(40, 10.0f);

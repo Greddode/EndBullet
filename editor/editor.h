@@ -195,7 +195,8 @@ bool   SceneEdit_Save(void);
 void   SceneEdit_Frame(void);                     // transforms, selection upkeep
 Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, const char *model);
 Entity SceneEdit_CreateCamera(Vector3 world_pos);
-Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos);   // a particle emitter, or the fog preset
+Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos);
+Entity SceneEdit_CreateSky(void);                                 // a Sky: the background   // a particle emitter, or the fog preset
 Entity SceneEdit_CreateLight(int type, Vector3 world_pos);   // LightType (lighting.h), aimed sensibly   // main if it is the scene's first camera
 Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the scene has one
 void   SceneEdit_DeleteSelected(void);

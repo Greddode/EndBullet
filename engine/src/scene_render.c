@@ -1,4 +1,5 @@
 #include "engine/scene_render.h"
+#include "engine/sky.h"
 #include "engine/assets.h"
 #include "engine/terrain.h"
 #include "engine/scene.h"
@@ -679,6 +680,7 @@ void Scene_Lighting(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
     }
     if (c && c->gpu) Shadows_Render(w, c, t, eye);
     else Shadows_Off();
+    Sky_Draw(w, c ? c->root : NULL, eye);                             // the background, first
     lighting_ready = true;
 }
 

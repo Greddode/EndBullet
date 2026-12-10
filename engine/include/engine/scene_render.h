@@ -64,7 +64,7 @@ bool         ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int 
 int          ModelCache_Slots(ModelCache *c, const char *path);   // 0 when not loaded
 
 // The scene's lights (lighting.h) and the sun's shadows (shadows.h) for this frame, seen
-// from eye: call before drawing the terrain and the scene. The shadow map has the terrain
+// from eye, and its sky (sky.h, drawn now): call before drawing the terrain and the scene. The shadow map has the terrain
 // t (may be NULL) and every model in it. Without this call, Scene_Draw still gathers the
 // lights itself, with no shadows.
 struct Terrain;

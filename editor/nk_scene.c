@@ -121,7 +121,7 @@ static const char *with_keys(const char *label, const char *action) {
 }
 
 static void menu(struct nk_context *ctx) {
-    menu_was_open = nk_contextual_begin(ctx, 0, nk_vec2(220, 300), list_clip);
+    menu_was_open = nk_contextual_begin(ctx, 0, nk_vec2(220, 340), list_clip);
     if (!menu_was_open) return;
     nk_layout_row_dynamic(ctx, ROW, 1);
     Vector3 at = menu_entity ? Scene_WorldPosition(ed.world, menu_entity) : Viewport_PlacePoint();
@@ -143,6 +143,7 @@ static void menu(struct nk_context *ctx) {
             if (nk_contextual_item_label(ctx, lights[i], NK_TEXT_LEFT)) SceneEdit_CreateLight(i, Vector3Add(at, (Vector3){ 0, i ? 3.0f : 30.0f, 0 }));
         if (nk_contextual_item_label(ctx, "Create particles", NK_TEXT_LEFT)) SceneEdit_CreateParticles(false, Vector3Add(at, (Vector3){ 0, 1, 0 }));
         if (nk_contextual_item_label(ctx, "Create fog", NK_TEXT_LEFT)) SceneEdit_CreateParticles(true, Vector3Add(at, (Vector3){ 0, 2, 0 }));
+        if (nk_contextual_item_label(ctx, "Create sky", NK_TEXT_LEFT)) SceneEdit_CreateSky();
     }
     nk_contextual_end(ctx);
 }
