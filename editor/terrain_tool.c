@@ -38,14 +38,6 @@ static TerrainBrush brush(void) {
     return b;
 }
 
-bool TerrainTool_HandleKeys(void) {
-    if (Editor_TextEditing() || Viewport_Flying() || Play_IsPlaying()) return false;
-    bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
-    if (ctrl) return false;
-    if (ed.tool == TOOL_TERRAIN && IsKeyPressed(KEY_ESCAPE)) { TerrainTool_ResetStroke(); ed.tool = TOOL_SELECT; return true; }
-    return false;
-}
-
 void TerrainTool_SetOp(int op) {
     if (op < 0 || op >= TERRAIN_BRUSH_COUNT) return;
     set.op = op;

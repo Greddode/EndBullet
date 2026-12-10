@@ -21,6 +21,8 @@ static bool scene_keys(void) {
 
 // Terrain brush keys work wherever the mouse is, but not while flying the camera
 static bool brush_keys(void) { return editing() && !Viewport_Flying(); }
+static bool in_terrain(void) { return brush_keys() && ed.tool == TOOL_TERRAIN; }
+static bool not_terrain(void) { return brush_keys() && ed.tool != TOOL_TERRAIN; }
 static bool file_selected(void) { return project() && Files_Selected()[0]; }
 static bool entity_selected(void) { return editing() && Selection_Primary(); }
 
@@ -29,6 +31,8 @@ static void upgrade(void) { MigrateEdit_Run(); }
 static void create_entity(void) { SceneEdit_Create("Entity", ENTITY_NULL, Viewport_PlacePoint(), NULL); }
 static void create_camera(void) { SceneEdit_CreateCamera(Vector3Add(Viewport_PlacePoint(), (Vector3){ 0, 1.7f, 0 })); }
 
+static void select_tool(void)  { Viewport_SetTool(TOOL_SELECT); }
+static void terrain_tool(void) { Viewport_SetTool(TOOL_TERRAIN); }
 static void raise(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_RAISE); }
 static void lower(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_LOWER); }
 static void smooth(void)  { TerrainTool_SetOp(TERRAIN_BRUSH_SMOOTH); }
@@ -59,6 +63,8 @@ static const Action actions[] = {
     { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY }, NULL },
     { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
+    { "tool.select",         "Select tool (leave terrain)", select_tool, in_terrain, { { KEY_ESCAPE, 0 }, NOKEY }, NULL },
+    { "tool.terrain",        "Terrain tool",   terrain_tool,                not_terrain, { NOKEY, NOKEY }, NULL },
     { "terrain.raise",       "Brush: raise",   raise,                       brush_keys, { { KEY_ONE, 0 }, NOKEY }, NULL },
     { "terrain.lower",       "Brush: lower",   lower,                       brush_keys, { { KEY_TWO, 0 }, NOKEY }, NULL },
     { "terrain.smooth",      "Brush: smooth",  smooth,                      brush_keys, { { KEY_THREE, 0 }, NOKEY }, NULL },

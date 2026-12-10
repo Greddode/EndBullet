@@ -324,11 +324,10 @@ void Editor_Export(void) {
 
 // ---------- Shortcuts ----------
 
-// Bound to actions (editor_actions.c, shortcuts.cfg); the terrain tool's keys are its own
+// Bound to actions (editor_actions.c, shortcuts.cfg)
 static void shortcuts(void) {
     if (modal_open() || Editor_TextEditing()) return;
     EditorActions_Frame();
-    if (ed.has_project) TerrainTool_HandleKeys();
 }
 
 // ---------- Start screen ----------
