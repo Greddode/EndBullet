@@ -309,11 +309,21 @@ static void focus_on_right_click(void) {
     }
 }
 
+// Nuklear only activates a window (and clears its read-only flag) when it is not already on
+// top. When a window over it goes away while the menu bar holds the focus (the folder picker
+// closed by a click), the window left on top stays read-only for good: its buttons never react
+static void unlock_top_window(void) {
+    struct nk_window *top = ctx->end;
+    if (top && !(top->flags & (NK_WINDOW_BACKGROUND | NK_WINDOW_HIDDEN | NK_WINDOW_CLOSED)))
+        top->flags &= ~(nk_flags)NK_WINDOW_ROM;
+}
+
 NkSaveAnswer NkShell_Frame(bool ask_save) {
     apply_prefs();
     float w = sapp_widthf() / scale, h = sapp_heightf() / scale;
     frame_number++;
     ctx = snk_new_frame();
+    unlock_top_window();
     focus_on_right_click();
     struct nk_window *keep = ctx->active;
     menu_bar(w);
