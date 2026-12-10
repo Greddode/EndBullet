@@ -344,19 +344,27 @@ static void spread(ComponentId id, const unsigned char *before, size_t size) {
     }
 }
 
-// The header just pushed: its tooltip, and a menu to reset the component (true if picked)
-static bool header_menu(const TypeInfo *t) {
+// The header just pushed: its tooltip, and its right-click menu
+typedef enum { HEADER_NONE, HEADER_RESET, HEADER_COPY, HEADER_PASTE, HEADER_REMOVE } HeaderPick;
+static unsigned char clip[MAX_COMP_BYTES];      // Copy values: one component's bytes
+static ComponentId   clip_id;
+static bool          clip_full;
+
+static HeaderPick header_menu(const TypeInfo *t, ComponentId id, bool removable) {
     struct nk_rect at = nk_layout_widget_bounds(ctx);   // the header's row, in panel space
     at.x -= (float)*ctx->current->layout->offset_x;
     at.y -= (float)*ctx->current->layout->offset_y;
     if (t->tooltip && nk_input_is_mouse_hovering_rect(&ctx->input, at)) nk_tooltip(ctx, t->tooltip);
-    bool reset = false;
-    if (nk_contextual_begin(ctx, 0, nk_vec2(190, 40), at)) {
+    HeaderPick pick = HEADER_NONE;
+    if (nk_contextual_begin(ctx, 0, nk_vec2(200, 130), at)) {
         nk_layout_row_dynamic(ctx, ROW, 1);
-        reset = nk_contextual_item_label(ctx, "Reset component", NK_TEXT_LEFT);
+        if (nk_contextual_item_label(ctx, "Reset component", NK_TEXT_LEFT)) pick = HEADER_RESET;
+        if (nk_contextual_item_label(ctx, "Copy values", NK_TEXT_LEFT)) pick = HEADER_COPY;
+        if (clip_full && clip_id == id && nk_contextual_item_label(ctx, "Paste values", NK_TEXT_LEFT)) pick = HEADER_PASTE;
+        if (removable && nk_contextual_item_label(ctx, "Remove component", NK_TEXT_LEFT)) pick = HEADER_REMOVE;
         nk_contextual_end(ctx);
     }
-    return reset;
+    return pick;
 }
 
 void NkInspector_Panel(struct nk_context *c, void *user) {
@@ -393,8 +401,11 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
         }
         defaults = !fits ? NULL : t->defaults ? t->defaults : zero;
         if (fits) memcpy(before, data, t->size);
-        if (header_menu(t) && fits && id != ed.ids.name) {      // reset the whole component (not the name)
-            memcpy(data, defaults, t->size);
+        HeaderPick pick = header_menu(t, id, !SceneEdit_IsCore(id));
+        if (pick == HEADER_COPY && fits) { memcpy(clip, data, t->size); clip_id = id; clip_full = true; }
+        if (pick == HEADER_REMOVE) removed = true;
+        if ((pick == HEADER_RESET || pick == HEADER_PASTE) && fits && id != ed.ids.name) {   // the whole component (not the name)
+            memcpy(data, pick == HEADER_PASTE ? clip : defaults, t->size);
             History_Values(e, id, before, data, t->size);
             edits[0].off = 0;
             edits[0].size = t->size;
@@ -404,7 +415,15 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
             memcpy(before, data, t->size);
             edit_n = 0;
         }
-        if (!open) { other_n = 0; continue; }
+        if (!open || removed) {
+            other_n = 0;
+            if (open) nk_tree_pop(ctx);
+            if (!removed) continue;
+            History_Begin("Remove component");
+            for (int i = 0; i < picked_n; i++) SceneEdit_RemoveComponent(picked[i], id);
+            History_End();
+            break;
+        }
         struct_fields(t, data, 0);
         InspectorComponentDraw extra = multi ? NULL : Inspector_ComponentDrawer(t->name);
         if (extra) gone = extra(ctx, e, data);           // e or its components may have changed

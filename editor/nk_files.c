@@ -69,7 +69,46 @@ static struct nk_vec2 os_drop_point(bool *drop) {
     return nk_vec2(m.x / k, m.y / k);
 }
 
-static void row(struct nk_context *ctx, const FileItem *it) {
+// Right-click menu items for the selection (or, with none, for the project)
+static void file_menu(struct nk_context *ctx, const char *rel) {
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    bool folder = rel[0] && DirectoryExists(Project_Path(&ed.project, rel));
+    if (rel[0] && !folder) {
+        if (Files_Placeable(rel) && nk_contextual_item_label(ctx, "Place in scene", NK_TEXT_LEFT)) Files_Place(rel, Viewport_PlacePoint());
+        if (IsFileExtension(rel, ".lua") && nk_contextual_item_label(ctx, "Edit script", NK_TEXT_LEFT)) ScriptEdit_Open(rel, 0);
+        if (nk_contextual_item_label(ctx, "Open with system", NK_TEXT_LEFT)) Files_OpenExternal(rel);
+    }
+    if (rel[0]) {
+        if (nk_contextual_item_label(ctx, "Show in file manager", NK_TEXT_LEFT)) Files_ShowInFolder(rel);
+        if (nk_contextual_item_label(ctx, "Copy path", NK_TEXT_LEFT)) SetClipboardText(rel);
+        if (nk_contextual_item_label(ctx, "Rename", NK_TEXT_LEFT)) start_rename();
+        bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0;
+        if (armed) { if (nk_contextual_item_label(ctx, "Really delete?", NK_TEXT_LEFT)) ask_delete(); }
+        else {                                                          // stays open: asks again
+            struct nk_style_button st = ctx->style.contextual_button;
+            st.text_alignment = NK_TEXT_LEFT;
+            if (nk_button_label_styled(ctx, &st, "Delete")) ask_delete();
+        }
+    }
+    if (nk_contextual_item_label(ctx, "New folder", NK_TEXT_LEFT) && Files_NewFolder()) start_rename();
+    char made[1024];
+    if (nk_contextual_item_label(ctx, "New script", NK_TEXT_LEFT) && ScriptEdit_New(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
+    if (!rel[0] && nk_contextual_item_label(ctx, "Show project folder", NK_TEXT_LEFT)) Files_OpenExternal("");
+}
+
+static void row_menu(struct nk_context *ctx, const FileItem *it, struct nk_rect r) {
+    const struct nk_mouse_button *b = &ctx->input.mouse.buttons[NK_BUTTON_RIGHT];
+    if (b->clicked && b->down && NK_INBOX(b->clicked_pos.x, b->clicked_pos.y, r.x, r.y, r.w, r.h)) {
+        Files_Select(it->rel);
+        renaming = false;
+    }
+    if (nk_contextual_begin(ctx, 0, nk_vec2(210, 300), r)) {
+        file_menu(ctx, it->rel);
+        nk_contextual_end(ctx);
+    }
+}
+
+static void row_body(struct nk_context *ctx, const FileItem *it, struct nk_rect *bounds) {
     bool drop;
     struct nk_vec2 at = os_drop_point(&drop);
     bool sel = strcmp(it->rel, Files_Selected()) == 0;
@@ -85,6 +124,7 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_end(ctx);
     struct nk_rect first = nk_widget_bounds(ctx);
+    *bounds = nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, rh);
     struct nk_vec2 mouse = ctx->input.mouse.pos;
     if (drag[0] && mouse.y >= first.y && mouse.y < first.y + rh) {   // the folder a dragged file would go to
         if (it->folder) snprintf(move_folder, sizeof move_folder, "%s", it->rel);
@@ -128,6 +168,12 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     last_click = GetTime();
     renaming = false;
     if (twice) Files_Activate(it->rel);
+}
+
+static void row(struct nk_context *ctx, const FileItem *it) {
+    struct nk_rect r = { 0 };
+    row_body(ctx, it, &r);
+    if (r.h > 0 && !(renaming && strcmp(it->rel, Files_Selected()) == 0)) row_menu(ctx, it, r);
 }
 
 // One "Uses" or "Used by" list; a click goes to the file
@@ -216,6 +262,18 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     if (nk_group_begin(ctx, "files_list", 0)) {
         for (int i = 0; i < n; i++) row(ctx, Files_At(i));
         if (!n) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130)); }
+        // Below the rows: a menu for the project itself
+        struct nk_rect rest = nk_widget_bounds(ctx), clip = ctx->current->layout->clip;
+        rest.h = clip.y + clip.h - rest.y;
+        rest.w = clip.w;
+        if (rest.h > 4) {
+            nk_layout_row_dynamic(ctx, rest.h, 1);
+            nk_spacer(ctx);
+            if (nk_contextual_begin(ctx, 0, nk_vec2(210, 120), rest)) {
+                file_menu(ctx, "");
+                nk_contextual_end(ctx);
+            }
+        }
         nk_group_end(ctx);
     }
     if (details) details_pane(ctx, sel);

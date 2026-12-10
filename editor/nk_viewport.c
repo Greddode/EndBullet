@@ -57,14 +57,88 @@ static void text(struct nk_command_buffer *canvas, const struct nk_user_font *fo
     nk_draw_text(canvas, nk_rect(r.x + 4, r.y + 3, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), nk_rgb(235, 238, 242));
 }
 
+// The view's right-click menu: a small window at the mouse, closed by a choice or a click
+// elsewhere
+static bool menu_open;
+static struct nk_vec2 menu_pos;
+static struct nk_rect menu_rect;
+static Vector3 menu_at;
+
 // Another window's open popup (a menu) is under the mouse. Docked windows never overlap, so
 // that is the only thing over the view; whether this window has focus does not matter
 // (Nuklear focuses on left clicks only, and the right button flies).
 static bool covered(const struct nk_context *ctx) {
+    if (menu_open && nk_input_is_mouse_hovering_rect(&ctx->input, menu_rect)) return true;
     for (const struct nk_window *w = ctx->begin; w; w = w->next)
         if (w != ctx->current && w->popup.active && w->popup.win &&
             nk_input_is_mouse_hovering_rect(&ctx->input, w->popup.win->bounds)) return true;
     return false;
+}
+
+
+static const char *keyed(const char *label, const char *action) {
+    static char text[4][64];
+    static int which;
+    char *t = text[which = (which + 1) & 3];
+    const char *keys = Actions_KeyText(action);
+    snprintf(t, sizeof text[0], keys[0] ? "%s  (%s)" : "%s", label, keys);
+    return t;
+}
+
+static bool item(struct nk_context *ctx, const char *label) {
+    if (!nk_button_label(ctx, label)) return false;
+    menu_open = false;
+    return true;
+}
+
+void NkViewport_Menu(struct nk_context *ctx) {
+    Vector3 at;
+    if (Viewport_TakeMenuClick(&at)) {
+        Vector2 m = GetMousePosition();
+        float k = NkShell_Scale();
+        menu_pos = nk_vec2(m.x / k, m.y / k);
+        menu_at = at;
+        menu_open = true;
+    }
+    if (!menu_open || Play_IsPlaying()) { menu_open = false; return; }
+    Entity sel = Selection_Primary();
+    int rows = sel ? 10 : 4;
+    float row_h = 24, w = 220, h = rows * (row_h + ctx->style.window.spacing.y) + 12;
+    struct nk_style_button flat = ctx->style.contextual_button;
+    struct nk_style_button old = ctx->style.button;
+    ctx->style.button = flat;
+    ctx->style.button.text_alignment = NK_TEXT_LEFT;
+    float sw = sapp_widthf() / NkShell_Scale(), sh = sapp_heightf() / NkShell_Scale();
+    if (menu_pos.x + w > sw) menu_pos.x = sw - w;                 // inside the window
+    if (menu_pos.y + h > sh) menu_pos.y = sh - h;
+    if (nk_begin(ctx, "##viewport_menu", nk_rect(menu_pos.x, menu_pos.y, w, h), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
+        menu_rect = nk_rect(menu_pos.x, menu_pos.y, w, h);
+        nk_window_set_bounds(ctx, "##viewport_menu", menu_rect);
+        nk_layout_row_dynamic(ctx, row_h, 1);
+        if (sel) {
+            if (item(ctx, keyed("Frame", "view.frame"))) Viewport_FrameSelection();
+            if (item(ctx, keyed("Duplicate", "scene.duplicate"))) SceneEdit_DuplicateSelected();
+            if (item(ctx, keyed("Rename", "scene.rename"))) NkScene_Rename();
+            if (item(ctx, keyed("Delete", "scene.delete"))) SceneEdit_DeleteSelected();
+            if (item(ctx, "Save as prefab")) PrefabEdit_Save(sel);
+            if (item(ctx, keyed("Move tool", "gizmo.move"))) Gizmo_SetMode(GIZMO_MOVE);
+            if (item(ctx, keyed("Rotate tool", "gizmo.rotate"))) Gizmo_SetMode(GIZMO_ROTATE);
+            if (item(ctx, keyed("Scale tool", "gizmo.scale"))) Gizmo_SetMode(GIZMO_SCALE);
+        }
+        if (item(ctx, "Create entity here")) SceneEdit_Create("Entity", ENTITY_NULL, menu_at, NULL);
+        if (item(ctx, "Create camera here")) SceneEdit_CreateCamera((Vector3){ menu_at.x, menu_at.y + 1.7f, menu_at.z });
+        if (!sel && item(ctx, keyed("Frame terrain", "view.frame_terrain"))) Editor_FrameTerrain();
+        if (!sel && item(ctx, "Terrain tool")) Viewport_SetTool(TOOL_TERRAIN);
+        const struct nk_input *in = &ctx->input;
+        struct nk_rect b = nk_window_get_bounds(ctx);
+        bool outside = !nk_input_is_mouse_hovering_rect(in, b);
+        if ((outside && (nk_input_is_mouse_pressed(in, NK_BUTTON_LEFT) || nk_input_is_mouse_pressed(in, NK_BUTTON_RIGHT) ||
+                         nk_input_is_mouse_pressed(in, NK_BUTTON_MIDDLE))) || IsKeyPressed(KEY_ESCAPE))
+            menu_open = false;
+    }
+    nk_end(ctx);
+    ctx->style.button = old;
+    if (menu_open) nk_window_set_focus(ctx, "##viewport_menu");
 }
 
 void NkViewport_Panel(struct nk_context *ctx, void *user) {

@@ -332,6 +332,41 @@ static int splitters(struct nk_context *ctx) {
     return hover;
 }
 
+static char default_layout[256];      // for "Reset layout" (NkDock_SetDefault)
+
+void NkDock_SetDefault(const char *line) { snprintf(default_layout, sizeof default_layout, "%s", line); }
+
+// A tab's right-click menu: close it, bring a closed panel here, reset the layout. The choice
+// is made after the tab row is drawn (it changes the stacks).
+static int  menu_close = -1, menu_open_panel = -1, menu_leaf = -1;
+static bool menu_reset;
+
+static void tab_menu(struct nk_context *ctx, int n, int p, struct nk_rect at) {
+    if (!nk_contextual_begin(ctx, 0, nk_vec2(220, 60 + 26.0f * panel_count), at)) return;
+    nk_layout_row_dynamic(ctx, 22, 1);
+    char label[96];
+    snprintf(label, sizeof label, "Close %s", panels[p].title);
+    if (nk_contextual_item_label(ctx, label, NK_TEXT_LEFT)) menu_close = p;
+    for (int i = 0; i < panel_count; i++) {
+        if (panels[i].leaf >= 0) continue;
+        snprintf(label, sizeof label, "Open %s here", panels[i].title);
+        if (nk_contextual_item_label(ctx, label, NK_TEXT_LEFT)) { menu_open_panel = i; menu_leaf = n; }
+    }
+    if (default_layout[0] && nk_contextual_item_label(ctx, "Reset layout", NK_TEXT_LEFT)) menu_reset = true;
+    nk_contextual_end(ctx);
+}
+
+static void tab_menu_apply(void) {
+    if (menu_close >= 0) NkDock_SetOpen(menu_close, false);
+    if (menu_open_panel >= 0 && menu_leaf >= 0 && nodes[menu_leaf].used && !nodes[menu_leaf].split) {
+        add_tab(menu_leaf, menu_open_panel);
+        nodes[menu_leaf].active = nodes[menu_leaf].count - 1;
+    }
+    if (menu_reset) NkDock_SetLayout(default_layout);
+    menu_close = menu_open_panel = menu_leaf = -1;
+    menu_reset = false;
+}
+
 static void leaf_window(struct nk_context *ctx, int n) {
     Node *nd = &nodes[n];
     char name[16];
@@ -355,7 +390,9 @@ static void leaf_window(struct nk_context *ctx, int n) {
                 && ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked)
                 tab_pressed = nd->tabs[i];
             bool on = i == nd->active;
+            struct nk_rect tb = nk_widget_bounds(ctx);
             if (nk_selectable_label(ctx, title, NK_TEXT_CENTERED, &on) && on) nd->active = i;
+            tab_menu(ctx, n, nd->tabs[i], tb);
         }
         nk_layout_row_end(ctx);
         Panel *p = &panels[nd->tabs[nd->active]];
@@ -378,6 +415,7 @@ void NkDock_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
     place(root, nk_rect(x, y, w, h));                // again, with a dragged ratio or a drop
     for (int n = 0; n < MAX_NODES; n++)
         if (nodes[n].used && !nodes[n].split) leaf_window(ctx, n);
+    tab_menu_apply();
     if (hover >= 0)                                  // after the windows, which reset it
         ctx->style.cursor_active = ctx->style.cursors[nodes[hover].vertical ? NK_CURSOR_RESIZE_VERTICAL : NK_CURSOR_RESIZE_HORIZONTAL];
 }

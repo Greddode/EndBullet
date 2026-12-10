@@ -20,5 +20,6 @@ bool NkDock_IsOpen(int panel);
 void NkDock_SetOpen(int panel, bool open);        // closed: off its tab stack; open: back in one
 int  NkDock_Find(const char *id);                 // a panel's index, or -1
 void NkDock_Show(int panel);                      // opens it and makes it its stack's shown tab
+void NkDock_SetDefault(const char *line);         // the layout a tab's "Reset layout" goes back to
 void NkDock_Frame(struct nk_context *ctx, float x, float y, float w, float h);
 #endif

@@ -23,6 +23,10 @@ static RenderImage rt;               // the view is drawn here (a render target)
 static Rectangle rect;              // where the view is on screen this frame
 static bool has_rect, hovered, flying, panning;
 static bool area_mouse_free;        // the Viewport panel reports the view's area (Viewport_SetArea)
+static double fly_start;           // a short right click without moving: the view's menu
+static float  fly_moved;
+static bool   menu_click;
+static Vector3 menu_point;
 static Vector2 grab_pos;           // where the cursor was when flying began: put back after
 static bool gliding;               // easing toward glide_to after F
 static Vector3 glide_to;
@@ -134,6 +138,28 @@ Ray Viewport_MouseRay(void) {
     return GetScreenToWorldRayEx((Vector2){ m.x - rect.x, m.y - rect.y }, cam, (int)rect.width, (int)rect.height);
 }
 
+// A right click (no drag): what is under the mouse is selected, and where it points is kept
+// for "Create here"
+static void open_menu(void) {
+    Ray ray = Viewport_MouseRay();
+    menu_point = Viewport_PlacePoint();
+    if (ed.terrain && Terrain_Raycast(ed.terrain, ray, 8000.0f, &menu_point)) { /* on the ground */ }
+    else if (ray.direction.y < -1e-4f) menu_point = Vector3Add(ray.position, Vector3Scale(ray.direction, -ray.position.y / ray.direction.y));
+    if (ed.world && ed.tool == TOOL_SELECT) {
+        Entity e = Scene_Pick(ed.world, ed.models, ray, NULL);
+        if (e && !Selection_Has(e)) Selection_Set(e);
+        else if (!e) Selection_Clear();
+    }
+    menu_click = true;
+}
+
+bool Viewport_TakeMenuClick(Vector3 *at) {
+    if (!menu_click) return false;
+    menu_click = false;
+    if (at) *at = menu_point;
+    return true;
+}
+
 static void select_tool(Terrain *t) {
     bool usable = hovered && !flying && !panning;
     Ray ray = Viewport_MouseRay();
@@ -178,11 +204,18 @@ void Viewport_Frame(Terrain *t) {
     float dt = GetFrameTime();
 
     // Look and fly
-    if (!flying && hovered && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) { flying = true; settle = 3; grab_pos = m; DisableCursor(); }
-    if (flying && !IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) { flying = false; EnableCursor(); SetMousePosition((int)grab_pos.x, (int)grab_pos.y); }
+    if (!flying && hovered && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+        flying = true; settle = 3; grab_pos = m; DisableCursor();
+        fly_start = GetTime(); fly_moved = 0;
+    }
+    if (flying && !IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+        flying = false; EnableCursor(); SetMousePosition((int)grab_pos.x, (int)grab_pos.y);
+        if (GetTime() - fly_start < 0.3 && fly_moved < 6 && !Play_IsPlaying()) open_menu();
+    }
     if (flying) {
         Vector2 d = GetMouseDelta();
         if (settle > 0) { settle--; d = (Vector2){ 0, 0 }; }
+        fly_moved += fabsf(d.x) + fabsf(d.y);
         float look = 0.0035f * Prefs()->look_speed;
         yaw += d.x * look;
         pitch = Clamp(pitch - d.y * look * (Prefs()->invert_y ? -1.0f : 1.0f), -1.55f, 1.55f);
@@ -196,6 +229,7 @@ void Viewport_Frame(Terrain *t) {
         if (IsKeyDown(KEY_A)) move = Vector3Subtract(move, r);
         if (IsKeyDown(KEY_E)) move.y += 1;
         if (IsKeyDown(KEY_Q)) move.y -= 1;
+        if (move.x != 0 || move.y != 0 || move.z != 0) fly_moved += 100;   // flew: not a click
         float k = speed * dt * (IsKeyDown(KEY_LEFT_SHIFT) ? 3.0f : 1.0f);
         cam.position = Vector3Add(cam.position, Vector3Scale(move, k));
     } else if (hovered) {

@@ -418,6 +418,16 @@ bool Files_IsOpen(const char *rel) { return is_open(rel); }
 void Files_SetOpen(const char *rel, bool open) { set_open(rel, open); next_scan = 0; }
 bool Files_Placeable(const char *rel) { return placeable(rel); }
 
+void Files_OpenExternal(const char *rel) { open_external(rel); }
+
+void Files_ShowInFolder(const char *rel) {
+    if (DirectoryExists(full_of(rel))) { open_external(rel); return; }
+    const char *slash = strrchr(rel, '/');
+    char dir[PATH_MAX_];
+    snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - rel) : 0, rel);
+    open_external(dir);
+}
+
 const char *Files_Tag(const char *rel, bool folder, Color *color) {
     Kind k = kind_of(rel, folder);
     if (color) *color = k.color;

@@ -233,6 +233,7 @@ static void add_panels(const Config *settings) {
     NkDock_Add("project", "Project", project_panel, NULL);
     NkDock_Add("game", "Game", NkGame_Panel, NULL);
     panel_count = NkDock_Add("log", "Log", NkLog_Panel, NULL) + 1;
+    NkDock_SetDefault(DEFAULT_LAYOUT);
     if (!NkDock_SetLayout(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT))) NkDock_SetLayout(DEFAULT_LAYOUT);
 }
 
@@ -293,16 +294,40 @@ struct nk_vec2 NkDropSize(struct nk_context *c, float w, float h) {
     return nk_vec2(w, h < room ? h : room);
 }
 
+// Nuklear focuses a window on a left click only, and a right-click menu opens only in the
+// focused window: a right click focuses the window under the mouse first
+static void focus_on_right_click(void) {
+    const struct nk_input *in = &ctx->input;
+    if (!in->mouse.buttons[NK_BUTTON_RIGHT].clicked || !in->mouse.buttons[NK_BUTTON_RIGHT].down) return;
+    for (struct nk_window *w = ctx->begin; w; w = w->next)            // over an open menu: leave it
+        if (w->popup.win && w->popup.active && nk_input_is_mouse_hovering_rect(in, w->popup.win->bounds)) return;
+    for (struct nk_window *w = ctx->end; w; w = w->prev) {
+        if (w->flags & (NK_WINDOW_HIDDEN | NK_WINDOW_CLOSED | NK_WINDOW_MINIMIZED)) continue;
+        if (!nk_input_is_mouse_hovering_rect(in, w->bounds)) continue;
+        if (w != ctx->active && !(w->flags & NK_WINDOW_BACKGROUND)) nk_window_set_focus(ctx, w->name_string);
+        return;
+    }
+}
+
 NkSaveAnswer NkShell_Frame(bool ask_save) {
     apply_prefs();
     float w = sapp_widthf() / scale, h = sapp_heightf() / scale;
     frame_number++;
     ctx = snk_new_frame();
+    focus_on_right_click();
+    struct nk_window *keep = ctx->active;
     menu_bar(w);
+    // The menu bar (a background window) takes the focus on any frame; give it back unless
+    // the bar was clicked or has a menu open, so panels keep their right-click menus
+    struct nk_window *bar = ctx->active;
+    if (keep && bar != keep && bar && strcmp(bar->name_string, "menubar") == 0 && !(bar->popup.win && bar->popup.active) &&
+        !ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked)
+        ctx->active = keep;
     if (ed.has_project) NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     NkLog_Window(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
+    if (ed.has_project) NkViewport_Menu(ctx);
     NkSettings_Window(ctx, w, h);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (!ask_save && ed.has_project) recover_question(w, h);

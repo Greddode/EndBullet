@@ -99,6 +99,7 @@ RenderImage Viewport_Image(void);                 // what Viewport_Render drew (
 void Viewport_Status(char *out, size_t size);     // FPS, tiles, fly speed
 const char *Viewport_Hint(void);                  // the mouse and key help line (NULL while flying)
 void Viewport_SetTool(EditorTool tool);
+bool Viewport_TakeMenuClick(Vector3 *at);        // a right click (no drag) on the view: once, with where it hit
 bool Viewport_DropFile(const char *path);         // a file dropped at the mouse: placed if over the view
 
 // ---------- terrain_tool.c ----------

@@ -36,6 +36,8 @@ void        Files_Reveal(const char *rel);          // selects it and opens the 
 // Double-click: opens or closes a folder, places a model or prefab, opens anything else
 // with the system's program
 void Files_Activate(const char *rel);
+void Files_OpenExternal(const char *rel);           // with the system's program
+void Files_ShowInFolder(const char *rel);           // its folder in the system's file manager
 void Files_Place(const char *rel, Vector3 at);
 void Files_Rename(const char *new_name);            // the selection
 void Files_Move(const char *rel, const char *folder); // into folder ("" the project), with its .meta

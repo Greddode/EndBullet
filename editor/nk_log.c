@@ -121,6 +121,8 @@ static void toolbar(struct nk_context *ctx, int n) {
     if (nk_button_label(ctx, "Copy all")) copy(n, 0);
 }
 
+static int shown_n;             // rows the filters show (for Copy all)
+
 static void row(struct nk_context *ctx, const LogEntry *e) {
     char when[16], line[LOG_STORE_TEXT + 32];
     LogStore_FormatTime(e->time, when, sizeof when);
@@ -134,6 +136,8 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
     if (at) nk_layout_row_template_push_static(ctx, 48);
     if (e->repeats > 1) nk_layout_row_template_push_static(ctx, 44);
     nk_layout_row_template_end(ctx);
+    struct nk_rect first = nk_widget_bounds(ctx);
+    struct nk_rect whole = nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, first.h);
     nk_label_colored(ctx, when, NK_TEXT_LEFT, nk_rgb(130, 130, 130));
     nk_label_colored(ctx, level_mark(e->level), NK_TEXT_CENTERED, level_color(e->level, nk_rgb(130, 130, 130)));
     nk_bool on = e->id == selected;
@@ -143,6 +147,15 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
     if (nk_selectable_label(ctx, line, NK_TEXT_LEFT, &on)) selected = on ? e->id : 0;
     ctx->style.selectable = old;
     if (at && nk_button_label(ctx, "Open")) ScriptEdit_OpenLocation(e->text);
+    if (nk_contextual_begin(ctx, 0, nk_vec2(190, 140), whole)) {
+        selected = e->id;
+        nk_layout_row_dynamic(ctx, ROW_H, 1);
+        if (nk_contextual_item_label(ctx, "Copy", NK_TEXT_LEFT)) copy(1, e->id);
+        if (at && nk_contextual_item_label(ctx, "Open at the line", NK_TEXT_LEFT)) ScriptEdit_OpenLocation(e->text);
+        if (nk_contextual_item_label(ctx, "Copy all shown", NK_TEXT_LEFT)) copy(shown_n, 0);
+        if (nk_contextual_item_label(ctx, "Clear", NK_TEXT_LEFT)) NkLog_Clear();
+        nk_contextual_end(ctx);
+    }
     if (e->repeats > 1) {
         char times[16];
         snprintf(times, sizeof times, "x%d", e->repeats);
@@ -156,6 +169,7 @@ void NkLog_Panel(struct nk_context *ctx, void *user) {
     int n = LogStore_Filter(show, search, ids, LOG_STORE_LINES);
     struct nk_rect area = nk_window_get_content_region(ctx);
     toolbar(ctx, n);
+    shown_n = n;
 
     LogEntry sel;
     bool has_sel = selected && LogStore_Get(selected, &sel);
