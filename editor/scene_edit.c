@@ -108,9 +108,8 @@ Entity SceneEdit_CreateLight(int type, Vector3 world_pos) {
     if (l) {
         Reflect_SetDefaults(&CLightType, l);
         l->type = type;
-        if (type == LIGHT_DIRECTIONAL) { l->intensity = 1; l->color = (Color){ 255, 244, 228, 255 }; }
-        if (type == LIGHT_SPOT) { l->intensity = 8; l->range = 15; }
-        if (type == LIGHT_AREA) { l->intensity = 4; }
+        l->intensity = Light_DefaultIntensity(type);
+        if (type == LIGHT_SPOT) l->range = 15;
     }
     if (t && type == LIGHT_DIRECTIONAL) t->rotation = QuaternionFromEuler(-50 * DEG2RAD, 30 * DEG2RAD, 0);
     if (t && (type == LIGHT_SPOT || type == LIGHT_AREA)) t->rotation = QuaternionFromEuler(-90 * DEG2RAD, 0, 0);

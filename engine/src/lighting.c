@@ -47,6 +47,15 @@ static const CLight defaults = {
 const TypeInfo CLightType = REFLECT_NAMED_TYPE(CLight, "Light", fields, &defaults,
                                                .tooltip = "Lights the scene: sun, bulb, spotlight or panel");
 
+float Light_DefaultIntensity(LightType type) {
+    switch (type) {
+    case LIGHT_DIRECTIONAL: return 1;
+    case LIGHT_SPOT:        return 8;
+    case LIGHT_AREA:        return 4;
+    default:                return 3;
+    }
+}
+
 // ---------- Gathering ----------
 
 typedef struct { float pos[4], color[4], dir[4], right[4], up[4]; float dist; } GpuLight;

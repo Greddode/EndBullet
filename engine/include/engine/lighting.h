@@ -42,6 +42,9 @@ typedef struct {
 
 extern const TypeInfo CLightType;
 
+// A new light's intensity for its type: 1 for the sun, brighter for the local lights
+float Light_DefaultIntensity(LightType type);
+
 // The scene's lights for this frame: gathered from w's Light components, nearest to eye
 // first. Scene_Lighting (scene_render.h) calls it; call it yourself only to light things
 // drawn without a scene.

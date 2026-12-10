@@ -24,8 +24,15 @@ static void add_builtins(void);
 // ---------- Light: bake the shadows ----------
 
 static bool light(struct nk_context *ctx, Entity e, void *data) {
-    (void)e;
-    const CLight *l = data;
+    CLight *l = data;
+    // A new type gets its own default intensity, unless the old one had been changed
+    // (the Inspector records it in the same undo step as the type)
+    static Entity seen;
+    static int32_t seen_type;
+    if (seen == e && seen_type != l->type && l->intensity == Light_DefaultIntensity((LightType)seen_type))
+        l->intensity = Light_DefaultIntensity((LightType)l->type);
+    seen = e;
+    seen_type = l->type;
     if (l->type != LIGHT_DIRECTIONAL || l->shadows == SHADOWS_OFF || l->shadow_mode != SHADOWS_BAKED) return false;
     nk_layout_row_dynamic(ctx, 26, 2);
     char text[48];
