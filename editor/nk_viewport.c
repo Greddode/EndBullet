@@ -2,6 +2,8 @@
 #include "nk_panels.h"
 #include "nk_shell.h"
 #include "editor.h"
+#include "actions.h"
+#include <stdio.h>
 #include "nk_config.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
@@ -79,14 +81,21 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6.0f + BAR_H + 4 : 6.0f, 104, BAR_H);
     nk_layout_space_begin(ctx, NK_STATIC, play.y + BAR_H, 8);
     nk_layout_space_push(ctx, play);
-    if (nk_button_label(ctx, playing ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
+    char label[48];
+    const char *key = Actions_KeyText("play.toggle");             // labels show the current shortcuts
+    snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", playing ? "Stop" : "Play", key);
+    if (nk_button_label(ctx, label)) Play_Toggle();
     if (!playing) {
         if (toggle(ctx, nk_rect(6, 6, 72, BAR_H), "Select", ed.tool == TOOL_SELECT)) Viewport_SetTool(TOOL_SELECT);
         if (toggle(ctx, nk_rect(82, 6, 72, BAR_H), "Terrain", ed.tool == TOOL_TERRAIN)) Viewport_SetTool(TOOL_TERRAIN);
         if (ed.tool == TOOL_SELECT) {
-            static const char *names[] = { "Move (W)", "Rotate (E)", "Scale (R)" };
-            for (int i = 0; i < 3; i++)
-                if (toggle(ctx, nk_rect(170 + i * 100.0f, 6, 96, BAR_H), names[i], Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
+            static const char *names[] = { "Move", "Rotate", "Scale" };
+            static const char *ids[] = { "gizmo.move", "gizmo.rotate", "gizmo.scale" };
+            for (int i = 0; i < 3; i++) {
+                key = Actions_KeyText(ids[i]);
+                snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", names[i], key);
+                if (toggle(ctx, nk_rect(170 + i * 100.0f, 6, 96, BAR_H), label, Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
+            }
         }
     }
     nk_layout_space_end(ctx);

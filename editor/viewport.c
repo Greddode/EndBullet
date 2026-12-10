@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "actions.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include <rlgl.h>
@@ -80,8 +81,12 @@ void Viewport_Status(char *out, size_t size) {
 
 const char *Viewport_Hint(void) {
     if (flying) return NULL;
-    return ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy   Right mouse + WASD: fly   F: frame"
-                                  : "Left: brush   Right mouse + WASD: fly   Middle: pan   F: frame";
+    static char hint[160];
+    const char *key = Actions_KeyText("view.frame");
+    snprintf(hint, sizeof hint, "%s   Right mouse + WASD: fly%s%s%s",
+             ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy" : "Left: brush   Middle: pan",
+             key[0] ? "   " : "", key, key[0] ? ": frame" : "");
+    return hint;
 }
 
 void Viewport_SetTool(EditorTool tool) {
@@ -105,6 +110,23 @@ bool Viewport_ScreenRect(Rectangle *out) {
     return has_rect;
 }
 
+// The view glides to the selection (or the whole terrain); the view.frame action (F)
+void Viewport_FrameSelection(void) {
+    if (flying) return;
+    if (Selection_Primary() && ed.world) {
+        BoundingBox b = Scene_EntityBounds(ed.world, ed.models, Selection_Primary());
+        Vector3 c = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
+        float radius = fmaxf(0.5f, Vector3Distance(b.min, b.max) * 0.5f);
+        float dist = radius / sinf(30.0f * DEG2RAD) * 1.2f;          // the whole box fits the 60 degree view
+        glide_to = Vector3Add(c, Vector3Scale(forward(), -dist));
+        gliding = true;
+    } else if (ed.terrain) {
+        speed = fmaxf(30.0f, Terrain_Size(ed.terrain) / 12.0f);
+        glide_to = Vector3Add(Terrain_Center(ed.terrain), Vector3Scale(forward(), -Terrain_Size(ed.terrain) * 0.8f));
+        gliding = true;
+    }
+}
+
 Ray Viewport_MouseRay(void) {
     Vector2 m = GetMousePosition();
     return GetScreenToWorldRayEx((Vector2){ m.x - rect.x, m.y - rect.y }, cam, (int)rect.width, (int)rect.height);
@@ -112,11 +134,6 @@ Ray Viewport_MouseRay(void) {
 
 static void select_tool(Terrain *t) {
     bool usable = hovered && !flying && !panning;
-    if (usable && !Editor_TextEditing() && !IsKeyDown(KEY_LEFT_CONTROL)) {
-        if (IsKeyPressed(KEY_W)) Gizmo_SetMode(GIZMO_MOVE);
-        if (IsKeyPressed(KEY_E)) Gizmo_SetMode(GIZMO_ROTATE);
-        if (IsKeyPressed(KEY_R)) Gizmo_SetMode(GIZMO_SCALE);
-    }
     Ray ray = Viewport_MouseRay();
     if (Gizmo_Frame(cam, ray, usable)) return;          // the handles have the mouse
     if (!usable || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
@@ -190,21 +207,6 @@ void Viewport_Frame(Terrain *t) {
         Vector3 u = Vector3CrossProduct(r, f);
         float k = speed * 0.004f;
         cam.position = Vector3Add(cam.position, Vector3Add(Vector3Scale(r, -d.x * k), Vector3Scale(u, d.y * k)));
-    }
-    // F frames the selection (or the terrain) wherever the mouse is, e.g. right after
-    // picking an entity in the Scene panel, unless a text field has the keyboard.
-    bool frame_key = IsKeyPressed(KEY_F) && !flying && !Editor_TextEditing() && !IsKeyDown(KEY_LEFT_CONTROL) && !IsKeyDown(KEY_RIGHT_CONTROL);
-    if (frame_key && Selection_Primary() && ed.world) {
-        BoundingBox b = Scene_EntityBounds(ed.world, ed.models, Selection_Primary());
-        Vector3 c = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
-        float radius = fmaxf(0.5f, Vector3Distance(b.min, b.max) * 0.5f);
-        float dist = radius / sinf(30.0f * DEG2RAD) * 1.2f;          // the whole box fits the 60 degree view
-        glide_to = Vector3Add(c, Vector3Scale(forward(), -dist));
-        gliding = true;
-    } else if (frame_key && t) {
-        speed = fmaxf(30.0f, Terrain_Size(t) / 12.0f);
-        glide_to = Vector3Add(Terrain_Center(t), Vector3Scale(forward(), -Terrain_Size(t) * 0.8f));
-        gliding = true;
     }
     if (gliding) {
         bool user_moved = flying || panning || (hovered && GetMouseWheelMove() != 0);

@@ -81,6 +81,7 @@ void Viewport_Shutdown(void);
 void Viewport_Frame(Terrain *t);                  // camera move + pick (before drawing UI)
 void Viewport_Render(Terrain *t);                 // the 3D scene into the view's texture
 void Viewport_FocusOn(Vector3 target);
+void Viewport_FrameSelection(void);              // glide to the selection, or the whole terrain
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
 bool Viewport_Hovered(void);                      // the mouse is over the 3D view, nothing in front
 bool Viewport_Flying(void);                       // right mouse held: keys move the camera

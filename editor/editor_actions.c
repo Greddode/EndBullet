@@ -23,6 +23,8 @@ static bool scene_keys(void) {
 static bool brush_keys(void) { return editing() && !Viewport_Flying(); }
 static bool in_terrain(void) { return brush_keys() && ed.tool == TOOL_TERRAIN; }
 static bool not_terrain(void) { return brush_keys() && ed.tool != TOOL_TERRAIN; }
+static bool gizmo_keys(void) { return editing() && ed.tool == TOOL_SELECT && !Viewport_Flying(); }
+static bool can_frame(void) { return project() && !Viewport_Flying(); }
 static bool file_selected(void) { return project() && Files_Selected()[0]; }
 static bool entity_selected(void) { return editing() && Selection_Primary(); }
 
@@ -33,6 +35,9 @@ static void create_camera(void) { SceneEdit_CreateCamera(Vector3Add(Viewport_Pla
 
 static void select_tool(void)  { Viewport_SetTool(TOOL_SELECT); }
 static void terrain_tool(void) { Viewport_SetTool(TOOL_TERRAIN); }
+static void move(void)    { Gizmo_SetMode(GIZMO_MOVE); }
+static void rotate(void)  { Gizmo_SetMode(GIZMO_ROTATE); }
+static void scale(void)   { Gizmo_SetMode(GIZMO_SCALE); }
 static void raise(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_RAISE); }
 static void lower(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_LOWER); }
 static void smooth(void)  { TerrainTool_SetOp(TERRAIN_BRUSH_SMOOTH); }
@@ -60,6 +65,7 @@ static const Action actions[] = {
     { "scene.duplicate",     "Duplicate",      SceneEdit_DuplicateSelected, scene_keys, { { KEY_D, CTRL }, NOKEY }, NULL },
     { "scene.create_entity", "Create entity",  create_entity,               editing,    { NOKEY, NOKEY }, NULL },
     { "scene.create_camera", "Create camera",  create_camera,               editing,    { NOKEY, NOKEY }, NULL },
+    { "view.frame",          "Frame selection", Viewport_FrameSelection,   can_frame,  { { KEY_F, 0 }, NOKEY }, NULL },
     { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY }, NULL },
     { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
@@ -75,6 +81,9 @@ static const Action actions[] = {
     { "terrain.larger",      "Brush larger",   larger,                      brush_keys, { { KEY_RIGHT_BRACKET, 0 }, NOKEY }, NULL },
     // Scoped (actions.h): only while the mouse is over that panel
     { "scene.rename",        "Rename entity",  NkScene_Rename,              entity_selected, { { KEY_F2, 0 }, NOKEY }, "scene" },
+    { "gizmo.move",          "Move tool",      move,                        gizmo_keys,      { { KEY_W, 0 }, NOKEY }, "viewport" },
+    { "gizmo.rotate",        "Rotate tool",    rotate,                      gizmo_keys,      { { KEY_E, 0 }, NOKEY }, "viewport" },
+    { "gizmo.scale",         "Scale tool",     scale,                       gizmo_keys,      { { KEY_R, 0 }, NOKEY }, "viewport" },
     { "files.rename",        "Rename file",    NkFiles_Rename,              file_selected,   { { KEY_F2, 0 }, NOKEY }, "files" },
     { "files.delete",        "Delete file",    NkFiles_Delete,              file_selected,   { { KEY_DELETE, 0 }, NOKEY }, "files" },
 };
