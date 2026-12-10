@@ -14,12 +14,6 @@
 
 // ---------- Core component descriptions ----------
 
-// Like REFLECT_TYPE, with the name files and the editor use instead of the C name
-#define NAMED_TYPE(T, nm, fields_, defaults_)                                      \
-    { .name = (nm), .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T),   \
-      .fields = (fields_), .field_count = (int)(sizeof(fields_) / sizeof((fields_)[0])), \
-      .defaults = (defaults_) }
-
 static const FieldInfo name_fields[] = {
     REFLECT_FIELD(CName, text, FIELD_STRING, .tooltip = "What the Scene panel calls it"),
 };
@@ -64,14 +58,14 @@ static const CTransform transform_defaults = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1,
 static const CWorldTransform world_defaults = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
 static const CModel model_defaults = { "", { 255, 255, 255, 255 } };
 
-const TypeInfo CNameType           = NAMED_TYPE(CName, "Name", name_fields, NULL);
-const TypeInfo CTransformType      = NAMED_TYPE(CTransform, "Transform", transform_fields, &transform_defaults);
-const TypeInfo CWorldTransformType = NAMED_TYPE(CWorldTransform, "WorldTransform", world_fields, &world_defaults);
-const TypeInfo CHierarchyType      = NAMED_TYPE(CHierarchy, "Hierarchy", hierarchy_fields, NULL);
-const TypeInfo CModelType          = NAMED_TYPE(CModel, "Model", model_fields, &model_defaults);
-const TypeInfo CCameraType         = NAMED_TYPE(CCamera, "Camera", camera_fields, &camera_defaults);
-const TypeInfo CTerrainType        = NAMED_TYPE(CTerrain, "Terrain", terrain_fields, &terrain_defaults);
-const TypeInfo CAnimatorType       = NAMED_TYPE(CAnimator, "Animator", animator_fields, &animator_defaults);
+const TypeInfo CNameType           = REFLECT_NAMED_TYPE(CName, "Name", name_fields, NULL);
+const TypeInfo CTransformType      = REFLECT_NAMED_TYPE(CTransform, "Transform", transform_fields, &transform_defaults);
+const TypeInfo CWorldTransformType = REFLECT_NAMED_TYPE(CWorldTransform, "WorldTransform", world_fields, &world_defaults);
+const TypeInfo CHierarchyType      = REFLECT_NAMED_TYPE(CHierarchy, "Hierarchy", hierarchy_fields, NULL);
+const TypeInfo CModelType          = REFLECT_NAMED_TYPE(CModel, "Model", model_fields, &model_defaults, .tooltip = "Draws a model file");
+const TypeInfo CCameraType         = REFLECT_NAMED_TYPE(CCamera, "Camera", camera_fields, &camera_defaults, .tooltip = "A view into the scene; the main one is what the game shows");
+const TypeInfo CTerrainType        = REFLECT_NAMED_TYPE(CTerrain, "Terrain", terrain_fields, &terrain_defaults);
+const TypeInfo CAnimatorType       = REFLECT_NAMED_TYPE(CAnimator, "Animator", animator_fields, &animator_defaults, .tooltip = "Plays the Model's animation clips");
 
 SceneIds Scene_Register(World *w) {
     SceneIds ids;

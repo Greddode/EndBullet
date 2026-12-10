@@ -421,6 +421,53 @@ TEST(long_strings) {
     for (int i = 6; i < 8; i++) CHECK_EQ_INT(t.name[i], 0);
 }
 
+TEST(visible_if) {
+    Thing t = thing_defaults;                       // mode walk, flag false, i 7
+    FieldInfo f = thing_fields[1];
+    struct { const char *expr; bool shown; } cases[] = {
+        { "flag", false }, { "!flag", true }, { "mode==walk", true }, { "mode==idle|run", false },
+        { "mode != idle | run", true }, { "i==7", true }, { "i!=7", false }, { "flag==false", true },
+        { "mode==1", true },
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        f.visible_if = cases[k].expr;
+        CHECK(Reflect_FieldVisible(&ThingType, &f, &t) == cases[k].shown);
+    }
+    t.flag = true;
+    f.visible_if = "flag";
+    CHECK(Reflect_FieldVisible(&ThingType, &f, &t));
+    f.visible_if = NULL;
+    CHECK(Reflect_FieldVisible(&ThingType, &f, &t));
+
+    // Bad ones: shown, and refused by Reflect_Validate
+    const char *bad[] = { "nothing", "name", "mode==jog", "!mode==walk", "mode=walk", "mode==walk|", "v3" };
+    FieldInfo fields[19];
+    TypeInfo type = ThingType;
+    type.fields = fields;
+    for (size_t k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+        memcpy(fields, thing_fields, sizeof fields);
+        fields[1].visible_if = bad[k];
+        CHECK(Reflect_FieldVisible(&type, &fields[1], &t));
+        errors = 0;
+        CHECK(!Reflect_Validate(&type));
+        CHECK(errors > 0);
+    }
+    fields[1].visible_if = "mode==run|walk";
+    CHECK(Reflect_Validate(&type));
+
+    // Kept by Reflect_Own's copy
+    fields[1].drawer = "slider";
+    type.name = "VisibleThing";
+    type.tooltip = "A thing";
+    const TypeInfo *own = Reflect_Own(&type);
+    CHECK(own && own != &type);
+    if (own) {
+        CHECK(strcmp(own->tooltip, "A thing") == 0);
+        CHECK(strcmp(own->fields[1].visible_if, "mode==run|walk") == 0);
+        CHECK(strcmp(own->fields[1].drawer, "slider") == 0);
+    }
+}
+
 int main(void) {
     Log_SetHook(CountErrors, NULL);
     RUN(field_macro);
@@ -433,5 +480,6 @@ int main(void) {
     RUN(missing_extra_wrong);
     RUN(numbers);
     RUN(long_strings);
+    RUN(visible_if);
     return TEST_RESULT();
 }

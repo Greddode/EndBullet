@@ -8,15 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define NAMED_TYPE(T, nm, fields_, defaults_)                                      \
-    { .name = (nm), .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T),   \
-      .fields = (fields_), .field_count = (int)(sizeof(fields_) / sizeof((fields_)[0])), \
-      .defaults = (defaults_) }
-
 static const FieldInfo prefab_fields[] = {
     REFLECT_FIELD(CPrefab, path, FIELD_ASSET, .flags = FIELD_READONLY, .tooltip = "The prefab file this entity is an instance of"),
 };
-const TypeInfo CPrefabType = NAMED_TYPE(CPrefab, "Prefab", prefab_fields, NULL);
+const TypeInfo CPrefabType = REFLECT_NAMED_TYPE(CPrefab, "Prefab", prefab_fields, NULL);
 
 ComponentId Prefab_Register(World *w) { return World_RegisterComponent(w, &CPrefabType); }
 

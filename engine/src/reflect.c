@@ -1,6 +1,7 @@
 #include "engine/reflect.h"
 #include "engine/log.h"
 #include "cJSON.h"
+#include <ctype.h>
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
@@ -77,11 +78,12 @@ static bool same_everything(const TypeInfo *a, const TypeInfo *b) {
     if (!Reflect_SameLayout(a, b)) return false;
     for (int i = 0; i < a->field_count; i++) {
         const FieldInfo *x = &a->fields[i], *y = &b->fields[i];
-        if (x->flags != y->flags || x->min != y->min || x->max != y->max || x->step != y->step || !same_text(x->tooltip, y->tooltip))
+        if (x->flags != y->flags || x->min != y->min || x->max != y->max || x->step != y->step || !same_text(x->tooltip, y->tooltip) ||
+            !same_text(x->visible_if, y->visible_if) || !same_text(x->drawer, y->drawer))
             return false;
         for (int k = 0; k < x->enum_count; k++) if (!same_text(x->enum_names[k], y->enum_names[k])) return false;
     }
-    if (!a->defaults != !b->defaults) return false;
+    if (!same_text(a->tooltip, b->tooltip) || !a->defaults != !b->defaults) return false;
     return !a->defaults || memcmp(a->defaults, b->defaults, a->size) == 0;
 }
 
@@ -93,11 +95,14 @@ static const TypeInfo *own_copy(const TypeInfo *t, int depth) {
     if (!c || (t->field_count && !fields)) { free(c); free(fields); return NULL; }
     *c = *t;
     c->name = dup_str(t->name);
+    c->tooltip = dup_str(t->tooltip);
     for (int i = 0; i < t->field_count; i++) {
         FieldInfo *f = &fields[i];
         *f = t->fields[i];
         f->name = dup_str(f->name);
         f->tooltip = dup_str(f->tooltip);
+        f->visible_if = dup_str(f->visible_if);
+        f->drawer = dup_str(f->drawer);
         if (f->enum_names && f->enum_count > 0) {
             const char **names = calloc((size_t)f->enum_count, sizeof *names);
             for (int k = 0; names && k < f->enum_count; k++) names[k] = dup_str(t->fields[i].enum_names[k]);
@@ -145,6 +150,83 @@ const FieldInfo *Reflect_FindField(const TypeInfo *t, const char *name) {
 // ---------- Validation ----------
 
 static bool ValidateType(const TypeInfo *t, int depth);
+
+// ---------- Conditional visibility ----------
+// "name", "!name", "name==A|B|...", "name!=A|B|..." (A: an enum name, a number, true/false)
+
+static bool cond_kind(FieldKind k) {
+    return k == FIELD_BOOL || k == FIELD_I32 || k == FIELD_U32 || k == FIELD_F32 || k == FIELD_ENUM;
+}
+
+static double field_number(const FieldInfo *f, const unsigned char *p) {
+    switch (f->kind) {
+    case FIELD_BOOL: return *p != 0;
+    case FIELD_U32: { uint32_t v; memcpy(&v, p, 4); return v; }
+    case FIELD_F32: { float v; memcpy(&v, p, 4); return v; }
+    default: { int32_t v; memcpy(&v, p, 4); return v; }
+    }
+}
+
+// The number a value token stands for; false if it is none
+static bool token_value(const FieldInfo *f, const char *s, size_t n, double *out) {
+    for (int i = 0; f->kind == FIELD_ENUM && i < f->enum_count; i++)
+        if (f->enum_names[i] && strlen(f->enum_names[i]) == n && strncmp(f->enum_names[i], s, n) == 0) { *out = i; return true; }
+    if (n == 4 && strncmp(s, "true", 4) == 0) { *out = 1; return true; }
+    if (n == 5 && strncmp(s, "false", 5) == 0) { *out = 0; return true; }
+    char buf[32], *end;
+    if (n == 0 || n >= sizeof buf) return false;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    *out = strtod(buf, &end);
+    return *end == 0;
+}
+
+// Parses expr against t's fields; with obj, also works out whether it holds (*shown).
+// False if it does not parse.
+static bool eval_visible(const TypeInfo *t, const char *expr, const void *obj, bool *shown) {
+    const char *s = expr;
+    while (*s == ' ') s++;
+    bool neg = *s == '!';
+    if (neg) s++;
+    const char *name = s;
+    while (*s == '_' || isalnum((unsigned char)*s)) s++;
+    size_t len = (size_t)(s - name);
+    const FieldInfo *f = NULL;
+    for (int i = 0; i < t->field_count && !f; i++)
+        if (t->fields[i].name && strlen(t->fields[i].name) == len && strncmp(t->fields[i].name, name, len) == 0) f = &t->fields[i];
+    if (!f || !cond_kind(f->kind)) return false;
+    double v = obj ? field_number(f, (const unsigned char *)obj + f->offset) : 0;
+    while (*s == ' ') s++;
+    bool result;
+    if (!*s) {
+        result = v != 0;
+    } else {
+        if ((s[0] != '=' && s[0] != '!') || s[1] != '=' || neg) return false;
+        neg = s[0] == '!';
+        s += 2;
+        result = false;
+        for (;;) {                                    // A|B|C: any of them
+            while (*s == ' ') s++;
+            const char *tok = s;
+            while (*s && *s != '|') s++;
+            size_t n = (size_t)(s - tok);
+            while (n && tok[n - 1] == ' ') n--;           // names may hold spaces ("Third person")
+            double want;
+            if (!token_value(f, tok, n, &want)) return false;
+            if (v == want) result = true;
+            if (!*s) break;
+            s++;                                          // past '|'
+        }
+    }
+    if (shown) *shown = neg ? !result : result;
+    return true;
+}
+
+bool Reflect_FieldVisible(const TypeInfo *t, const FieldInfo *f, const void *obj) {
+    bool shown = true;
+    if (t && f && f->visible_if && obj && !eval_visible(t, f->visible_if, obj, &shown)) return true;
+    return shown;
+}
 
 static bool ValidateField(const TypeInfo *t, const FieldInfo *f, int depth) {
     const char *tn = t->name, *fn = f->name ? f->name : "(no name)";
@@ -194,6 +276,11 @@ static bool ValidateField(const TypeInfo *t, const FieldInfo *f, int depth) {
             if (!f->enum_names[i]) { Log_Error("Reflect %s.%s: enum name %d is missing", tn, fn, i); ok = false; }
         break;
     default: break;
+    }
+    if (f->visible_if && !eval_visible(t, f->visible_if, NULL, NULL)) {
+        Log_Error("Reflect %s.%s: visible_if \"%s\" names no bool, number or enum field, or a value it does not have",
+                  tn, fn, f->visible_if);
+        ok = false;
     }
     return ok;
 }

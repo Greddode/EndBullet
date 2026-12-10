@@ -1,0 +1,39 @@
+#ifndef EDITOR_INSPECTOR_H
+#define EDITOR_INSPECTOR_H
+// Inspector drawers: custom ways to draw what the Inspector shows (nk_inspector.c).
+//
+// A field drawer draws a field's value in place of its kind's own widgets. A field picks
+// one by name in its reflection data (FieldInfo.drawer, e.g. "slider"), so game code can
+// ask for one without linking the editor. A component drawer adds UI under a component's
+// fields (by type name), shown when one entity is selected.
+//
+// Built in: field drawers "slider" (F32/I32 between min and max) and "layers" (U32 bits);
+// component drawers for Animator (clip buttons) and Prefab (Apply, Revert).
+#include "engine/ecs.h"
+#include "engine/reflect.h"
+#include <stdbool.h>
+
+struct nk_context;
+
+// Draws value (one element of f) on the current row: `parts` widgets after the label,
+// sharing width w (a fraction of the row). True if it changed the value.
+typedef bool (*InspectorFieldDraw)(struct nk_context *ctx, const FieldInfo *f, void *value, float w);
+typedef struct {
+    const char        *name;
+    unsigned           kinds;      // the field kinds it can draw: 1u << FIELD_F32 | ...
+    int                parts;      // widgets it puts on the row
+    InspectorFieldDraw draw;
+} InspectorFieldDrawer;
+
+// Draws under the component's fields. True if it changed the entity's components or
+// deleted it (the Inspector stops drawing it this frame).
+typedef bool (*InspectorComponentDraw)(struct nk_context *ctx, Entity e, void *data);
+
+// Registering a name again replaces it. Strings and functions must outlive the editor.
+void Inspector_AddFieldDrawer(const InspectorFieldDrawer *d);
+void Inspector_AddComponentDrawer(const char *type_name, InspectorComponentDraw draw);
+// The drawer for f, if it names one that can draw its kind, else NULL
+const InspectorFieldDrawer *Inspector_FieldDrawer(const FieldInfo *f);
+InspectorComponentDraw Inspector_ComponentDrawer(const char *type_name);
+
+#endif

@@ -13,24 +13,19 @@
 
 // ---------- Components ----------
 
-#define NAMED_TYPE(T, nm, fields_, defaults_)                                      \
-    { .name = (nm), .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T),   \
-      .fields = (fields_), .field_count = (int)(sizeof(fields_) / sizeof((fields_)[0])), \
-      .defaults = (defaults_) }
-
 static const char *const shape_names[] = { "Sphere", "Capsule", "Box", "Mesh" };
 
 static const FieldInfo collider_fields[] = {
     REFLECT_FIELD(CCollider, shape, FIELD_ENUM, .enum_names = shape_names, .enum_count = PHYS_SHAPE_COUNT),
-    REFLECT_FIELD(CCollider, radius, FIELD_F32, .min = 0, .max = 100, .step = 0.05f, .tooltip = "Sphere and capsule"),
+    REFLECT_FIELD(CCollider, radius, FIELD_F32, .min = 0, .max = 100, .step = 0.05f, .tooltip = "Sphere and capsule", .visible_if = "shape==Sphere|Capsule"),
     REFLECT_FIELD(CCollider, half_height, FIELD_F32, .min = 0, .max = 100, .step = 0.05f,
-                  .tooltip = "Capsule: half the straight part, along local Y"),
-    REFLECT_FIELD(CCollider, half_extents, FIELD_VEC3, .min = 0, .max = 1000, .step = 0.05f, .tooltip = "Box"),
-    REFLECT_FIELD(CCollider, offset, FIELD_VEC3, .step = 0.05f, .tooltip = "Centre, in the entity's own space (not used by Mesh)"),
+                  .tooltip = "Capsule: half the straight part, along local Y", .visible_if = "shape==Capsule"),
+    REFLECT_FIELD(CCollider, half_extents, FIELD_VEC3, .min = 0, .max = 1000, .step = 0.05f, .tooltip = "Box (and a dynamic Mesh body)", .visible_if = "shape==Box|Mesh"),
+    REFLECT_FIELD(CCollider, offset, FIELD_VEC3, .step = 0.05f, .tooltip = "Centre, in the entity's own space", .visible_if = "shape!=Mesh"),
     REFLECT_FIELD(CCollider, is_trigger, FIELD_BOOL, .tooltip = "Found by overlap queries; nothing collides with it"),
-    REFLECT_FIELD(CCollider, layer, FIELD_U32, .tooltip = "Layer bits it is on"),
-    REFLECT_FIELD(CCollider, mask, FIELD_U32, .tooltip = "Layer bits a rigid body collides with"),
-    REFLECT_FIELD(CCollider, mesh, FIELD_ASSET, .tooltip = "Mesh: the model whose triangles collide (empty: this entity's Model). A dynamic body uses the Box instead"),
+    REFLECT_FIELD(CCollider, layer, FIELD_U32, .tooltip = "Layer bits it is on", .drawer = "layers"),
+    REFLECT_FIELD(CCollider, mask, FIELD_U32, .tooltip = "Layer bits a rigid body collides with", .drawer = "layers"),
+    REFLECT_FIELD(CCollider, mesh, FIELD_ASSET, .tooltip = "Mesh: the model whose triangles collide (empty: this entity's Model). A dynamic body uses the Box instead", .visible_if = "shape==Mesh"),
 };
 static const CCollider collider_defaults = {
     .shape = PHYS_SHAPE_BOX, .radius = 0.5f, .half_height = 0.5f, .half_extents = { 0.5f, 0.5f, 0.5f },
@@ -41,8 +36,8 @@ static const FieldInfo body_fields[] = {
     REFLECT_FIELD(CRigidBody, mass, FIELD_F32, .min = 0, .max = 100000, .step = 0.1f, .tooltip = "kg; 0 = kinematic"),
     REFLECT_FIELD(CRigidBody, velocity, FIELD_VEC3, .step = 0.1f),
     REFLECT_FIELD(CRigidBody, angular_velocity, FIELD_VEC3, .step = 0.1f, .tooltip = "rad/s"),
-    REFLECT_FIELD(CRigidBody, restitution, FIELD_F32, .min = 0, .max = 1, .step = 0.05f),
-    REFLECT_FIELD(CRigidBody, friction, FIELD_F32, .min = 0, .max = 1, .step = 0.05f),
+    REFLECT_FIELD(CRigidBody, restitution, FIELD_F32, .min = 0, .max = 1, .step = 0.05f, .drawer = "slider", .tooltip = "Bounciness"),
+    REFLECT_FIELD(CRigidBody, friction, FIELD_F32, .min = 0, .max = 1, .step = 0.05f, .drawer = "slider"),
     REFLECT_FIELD(CRigidBody, gravity_scale, FIELD_F32, .min = -10, .max = 10, .step = 0.1f),
     REFLECT_FIELD(CRigidBody, linear_damping, FIELD_F32, .min = 0, .max = 10, .step = 0.01f),
     REFLECT_FIELD(CRigidBody, angular_damping, FIELD_F32, .min = 0, .max = 10, .step = 0.01f),
@@ -54,8 +49,10 @@ static const CRigidBody body_defaults = {
     .linear_damping = 0.05f, .angular_damping = 0.1f,
 };
 
-const TypeInfo CColliderType  = NAMED_TYPE(CCollider, "Collider", collider_fields, &collider_defaults);
-const TypeInfo CRigidBodyType = NAMED_TYPE(CRigidBody, "RigidBody", body_fields, &body_defaults);
+const TypeInfo CColliderType  = REFLECT_NAMED_TYPE(CCollider, "Collider", collider_fields, &collider_defaults,
+                                                 .tooltip = "A shape for physics: with a RigidBody it moves, without one it is static");
+const TypeInfo CRigidBodyType = REFLECT_NAMED_TYPE(CRigidBody, "RigidBody", body_fields, &body_defaults,
+                                                 .tooltip = "Moved by physics; needs a Collider");
 
 PhysicsIds Physics_Register(World *w) {
     Scene_Register(w);

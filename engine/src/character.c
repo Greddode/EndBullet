@@ -5,11 +5,6 @@
 #include <raymath.h>
 #include <math.h>
 
-#define NAMED_TYPE(T, nm, fields_, defaults_)                                      \
-    { .name = (nm), .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T),   \
-      .fields = (fields_), .field_count = (int)(sizeof(fields_) / sizeof((fields_)[0])), \
-      .defaults = (defaults_) }
-
 #define RUNTIME (FIELD_TRANSIENT)
 #define STATE   (FIELD_TRANSIENT | FIELD_READONLY)
 
@@ -42,10 +37,10 @@ static const char *const mode_names[] = { "Third person", "First person" };
 static const FieldInfo follow_fields[] = {
     REFLECT_FIELD(CFollowCamera, target, FIELD_ENTITY, .tooltip = "The character it follows"),
     REFLECT_FIELD(CFollowCamera, mode, FIELD_ENUM, .enum_names = mode_names, .enum_count = FOLLOW_MODE_COUNT),
-    REFLECT_FIELD(CFollowCamera, distance, FIELD_F32, .min = 0, .max = 100, .step = 0.1f, .tooltip = "Third person: metres behind"),
+    REFLECT_FIELD(CFollowCamera, distance, FIELD_F32, .min = 0, .max = 100, .step = 0.1f, .tooltip = "Metres behind", .visible_if = "mode==Third person"),
     REFLECT_FIELD(CFollowCamera, height, FIELD_F32, .min = -10, .max = 10, .step = 0.05f, .tooltip = "Eyes / pivot above the feet"),
     REFLECT_FIELD(CFollowCamera, sensitivity, FIELD_F32, .min = 0, .max = 0.05f, .step = 0.0005f, .tooltip = "Radians per pixel"),
-    REFLECT_FIELD(CFollowCamera, collide, FIELD_BOOL, .tooltip = "Third person: stays out of walls"),
+    REFLECT_FIELD(CFollowCamera, collide, FIELD_BOOL, .tooltip = "Stays out of walls", .visible_if = "mode==Third person"),
     REFLECT_FIELD(CFollowCamera, yaw, FIELD_F32, .flags = RUNTIME | FIELD_ANGLE | FIELD_HIDDEN),
     REFLECT_FIELD(CFollowCamera, pitch, FIELD_F32, .flags = RUNTIME | FIELD_ANGLE | FIELD_HIDDEN),
     REFLECT_FIELD(CFollowCamera, started, FIELD_BOOL, .flags = RUNTIME | FIELD_HIDDEN),
@@ -54,8 +49,8 @@ static const CFollowCamera follow_defaults = {
     .mode = FOLLOW_THIRD_PERSON, .distance = 4.0f, .height = 1.6f, .sensitivity = 0.003f, .collide = true,
 };
 
-const TypeInfo CCharacterType    = NAMED_TYPE(CCharacter, "CharacterController", character_fields, &character_defaults);
-const TypeInfo CFollowCameraType = NAMED_TYPE(CFollowCamera, "FollowCamera", follow_fields, &follow_defaults);
+const TypeInfo CCharacterType    = REFLECT_NAMED_TYPE(CCharacter, "CharacterController", character_fields, &character_defaults);
+const TypeInfo CFollowCameraType = REFLECT_NAMED_TYPE(CFollowCamera, "FollowCamera", follow_fields, &follow_defaults);
 
 CharacterIds Character_Register(World *w) {
     return (CharacterIds){ World_RegisterComponent(w, &CCharacterType), World_RegisterComponent(w, &CFollowCameraType) };

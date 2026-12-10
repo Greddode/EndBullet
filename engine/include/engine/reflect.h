@@ -17,6 +17,15 @@
 //         REFLECT_FIELD(Hero, lives, FIELD_I32),
 //         REFLECT_FIELD(Hero, title, FIELD_STRING),
 //     };
+//
+// The inspector also reads:
+//   .tooltip     on a field (and on a type: its component's header)
+//   .visible_if  shown only when another field of the same struct says so:
+//                "flag", "!flag", "shape==Sphere|Capsule", "mode!=0" (enum names,
+//                numbers, true/false; the field must be a bool, number or enum)
+//   .drawer      the name of an inspector drawer to use instead of the kind's own
+//                (the editor's: "slider" for a number in min..max, "layers" for U32 bits)
+//
 //     static const Hero hero_defaults = { .speed = 5, .lives = 3 };
 //     const TypeInfo HeroType = REFLECT_TYPE(Hero, hero_fields, &hero_defaults);
 //
@@ -63,6 +72,8 @@ typedef struct FieldInfo {
     const struct TypeInfo *type;               // FIELD_STRUCT
     const char *const     *enum_names;         // FIELD_ENUM: value i is called enum_names[i]
     int                    enum_count;
+    const char *visible_if;      // inspector: when it is shown (see above); NULL = always
+    const char *drawer;          // inspector: a named drawer instead of the kind's own
 } FieldInfo;
 
 typedef struct TypeInfo {
@@ -71,6 +82,7 @@ typedef struct TypeInfo {
     const FieldInfo *fields;
     int              field_count;
     const void      *defaults;   // a value new objects start as (NULL = all zero)
+    const char      *tooltip;    // inspector: what the component is for
 } TypeInfo;
 
 // Field description. The array count is worked out from the field's size (1 for STRING,
@@ -91,10 +103,13 @@ typedef struct TypeInfo {
 #define REFLECT_COUNT_OF(k, size)                                                  \
     (REFLECT_KIND_SIZE(k) == 0u ? 1u : (uint32_t)(size) / (REFLECT_KIND_SIZE(k) ? REFLECT_KIND_SIZE(k) : 1u))   // never / 0, even unevaluated (clang warns)
 
-#define REFLECT_TYPE(T, fields_, defaults_)                                        \
-    { .name = #T, .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T),     \
+// Type description: REFLECT_TYPE names it after the C type; REFLECT_NAMED_TYPE gives the
+// name files and the editor use. Add designated initialisers for the rest (.tooltip).
+#define REFLECT_NAMED_TYPE(T, name_, fields_, defaults_, ...)                      \
+    { .name = (name_), .size = (uint32_t)sizeof(T), .align = (uint32_t)_Alignof(T), \
       .fields = (fields_), .field_count = (int)(sizeof(fields_) / sizeof((fields_)[0])), \
-      .defaults = (defaults_) }
+      .defaults = (defaults_), __VA_ARGS__ }
+#define REFLECT_TYPE(T, fields_, defaults_, ...) REFLECT_NAMED_TYPE(T, #T, fields_, defaults_, __VA_ARGS__)
 
 const char *Reflect_KindName(FieldKind kind);
 
@@ -118,6 +133,9 @@ bool             Reflect_Validate(const TypeInfo *t);
 
 static inline void *Reflect_FieldPtr(void *obj, const FieldInfo *f) { return (char *)obj + f->offset; }
 void Reflect_SetDefaults(const TypeInfo *t, void *obj);   // the type's defaults, or zero
+// Whether f (a field of t) is shown for obj, by its visible_if. True when it has none, or
+// one that does not parse (Reflect_Validate reports those).
+bool Reflect_FieldVisible(const TypeInfo *t, const FieldInfo *f, const void *obj);
 
 // ---------- JSON ----------
 // Written as an object of field name -> value: numbers, true/false, strings, arrays of

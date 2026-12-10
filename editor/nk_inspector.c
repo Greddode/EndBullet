@@ -5,9 +5,14 @@
 // With several entities selected it shows the components they all have, with the first
 // one's values; a field whose values differ has its label tinted. An edit sets that field
 // (only the changed parts of a vector) on every selected entity, as one undo step.
+//
+// Fields follow their reflection data: a tooltip on the label, visible_if (hidden while
+// another field says so), a named drawer (inspector.h). Right-click a label to reset that
+// field to its default, or a component's header to reset all of it.
 #include "nk_panels.h"
 #include "editor.h"
 #include "nk_config.h"
+#include "inspector.h"
 #include <raymath.h>
 #include <float.h>
 #include <limits.h>
@@ -33,8 +38,10 @@ static const struct nk_color differs = { 230, 180, 90, 255 };
 static unsigned char *base;
 static unsigned char *others[MAX_OTHERS];
 static int other_n;
-static struct { size_t off, size; FieldKind kind; } edits[MAX_EDITS];
+static struct { size_t off, size; bool axes; } edits[MAX_EDITS];   // axes: only the floats that changed
 static int edit_n;
+static const unsigned char *defaults;   // the component type's defaults (all zero if it has none)
+static bool reset_asked;                // the label's menu asked for its default this frame
 
 static bool mixed(const void *p, size_t size) {
     size_t off = (size_t)((const unsigned char *)p - base);
@@ -60,8 +67,15 @@ static void label_row(const char *label, const char *tooltip, int parts, bool mi
     nk_layout_row_push(ctx, parts ? LABEL_W : 1.0f);
     if (mix && !tooltip) tooltip = "Differs across the selection (showing the first)";
     if (tooltip && nk_input_is_mouse_hovering_rect(&ctx->input, nk_widget_bounds(ctx))) nk_tooltip(ctx, tooltip);
+    struct nk_rect at = nk_widget_bounds(ctx);
     if (mix) nk_label_colored(ctx, label, NK_TEXT_LEFT, differs);
     else nk_label(ctx, label, NK_TEXT_LEFT);
+    reset_asked = false;
+    if (nk_contextual_begin(ctx, 0, nk_vec2(170, 40), at)) {
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        reset_asked = nk_contextual_item_label(ctx, "Reset to default", NK_TEXT_LEFT);
+        nk_contextual_end(ctx);
+    }
 }
 
 static float lo(const FieldInfo *f) { return f->min < f->max ? f->min : -FLT_MAX; }
@@ -117,7 +131,7 @@ static bool struct_fields(const TypeInfo *t, void *obj, int depth) {
     bool changed = false;
     for (int i = 0; i < t->field_count; i++) {
         const FieldInfo *f = &t->fields[i];
-        if (f->flags & FIELD_HIDDEN) continue;
+        if ((f->flags & FIELD_HIDDEN) || !Reflect_FieldVisible(t, f, obj)) continue;
         char label[64];
         pretty(f->name, label, sizeof label, depth);
         int n = f->count > 1 ? (int)f->count : 1;
@@ -139,10 +153,14 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
     }
     bool readonly = f->flags & FIELD_READONLY, changed = false, missing = false;
     bool vector = f->kind == FIELD_VEC2 || f->kind == FIELD_VEC3 || f->kind == FIELD_VEC4 || f->kind == FIELD_QUAT;
-    label_row(label, f->tooltip, vector ? 0 : f->kind == FIELD_ENTITY ? 3 : 1, other_n && mixed(p, elem));
+    const InspectorFieldDrawer *drawer = Inspector_FieldDrawer(f);
+    label_row(label, f->tooltip, drawer ? drawer->parts : vector ? 0 : f->kind == FIELD_ENTITY ? 3 : 1, other_n && mixed(p, elem));
+    bool reset = reset_asked && !readonly && defaults;
     if (readonly) nk_widget_disable_begin(ctx);
     float step = f->step > 0 ? f->step : 0.01f;
-    switch (f->kind) {
+    if (drawer) {
+        changed = drawer->draw(ctx, f, p, 1.0f - LABEL_W);
+    } else switch (f->kind) {
     case FIELD_BOOL: {
         nk_layout_row_push(ctx, 1.0f - LABEL_W);
         bool b = *(bool *)p;
@@ -250,43 +268,23 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
     }
     nk_layout_row_end(ctx);
     if (readonly) { nk_widget_disable_end(ctx); changed = false; }
+    size_t off = (size_t)((unsigned char *)p - base);
+    bool axes = f->kind == FIELD_VEC2 || f->kind == FIELD_VEC3 || f->kind == FIELD_VEC4;
+    if (reset && (memcmp(p, defaults + off, elem) != 0 || (other_n && mixed(p, elem)))) {
+        memcpy(p, defaults + off, elem);
+        changed = true;
+        axes = false;                            // every selected one gets the whole default
+    }
     if (changed && other_n && edit_n < MAX_EDITS) {
-        edits[edit_n].off = (size_t)((unsigned char *)p - base);
+        edits[edit_n].off = off;
         edits[edit_n].size = elem;
-        edits[edit_n++].kind = f->kind;
+        edits[edit_n++].axes = axes;
     }
     if (missing) {
         nk_layout_row_dynamic(ctx, ROW - 4, 1);
         nk_label_colored(ctx, "missing asset", NK_TEXT_RIGHT, nk_rgb(240, 90, 80));
     }
     return changed;
-}
-
-// Under an Animator: the model's clips, one button each (picks it and starts it over)
-static void clip_buttons(Entity e, CAnimator *a) {
-    const CModel *m = World_GetRaw(ed.world, e, ed.ids.model);
-    const ModelAnimation *clips = NULL;
-    int n = m ? ModelCache_Clips(ed.models, m->path, &clips) : 0;
-    nk_layout_row_dynamic(ctx, ROW, 1);
-    if (n == 0) { nk_label_colored(ctx, "The model has no animation clips", NK_TEXT_LEFT, dim); return; }
-    for (int i = 0; i < n; i++) {
-        char label[96];
-        bool on = a->clip[0] ? strcmp(a->clip, clips[i].name) == 0 : i == 0;
-        snprintf(label, sizeof label, "%s%s  (%.1f s)", on ? "> " : "", clips[i].name, ModelCache_ClipLength(&clips[i]));
-        if (nk_button_label(ctx, label)) {
-            snprintf(a->clip, sizeof a->clip, "%s", clips[i].name);
-            a->time = 0;
-            a->playing = true;
-        }
-    }
-}
-
-// Under a Prefab: Apply (this instance becomes the prefab, others follow) and Revert
-static bool prefab_buttons(Entity e) {
-    nk_layout_row_dynamic(ctx, ROW, 2);
-    if (nk_button_label(ctx, "Apply to prefab")) { PrefabEdit_Apply(e); return true; }
-    if (nk_button_label(ctx, "Revert")) { PrefabEdit_Revert(e); return true; }
-    return false;
 }
 
 static Entity picked[MAX_OTHERS + 1];   // the selection (primary first)
@@ -331,8 +329,7 @@ static void spread(ComponentId id, const unsigned char *before, size_t size) {
         memcpy(was, o, size);
         for (int k = 0; k < edit_n; k++) {
             size_t off = edits[k].off, n = edits[k].size;
-            FieldKind kind = edits[k].kind;
-            if (kind == FIELD_VEC2 || kind == FIELD_VEC3 || kind == FIELD_VEC4) {
+            if (edits[k].axes) {
                 for (size_t j = 0; j + sizeof(float) <= n; j += sizeof(float))   // just the axes that changed
                     if (memcmp(before + off + j, base + off + j, sizeof(float)) != 0)
                         memcpy(o + off + j, base + off + j, sizeof(float));
@@ -342,6 +339,21 @@ static void spread(ComponentId id, const unsigned char *before, size_t size) {
         }
         History_ValuesAlso(picked[i + 1], id, was, o, (unsigned)size);
     }
+}
+
+// The header just pushed: its tooltip, and a menu to reset the component (true if picked)
+static bool header_menu(const TypeInfo *t) {
+    struct nk_rect at = nk_layout_widget_bounds(ctx);   // the header's row, in panel space
+    at.x -= (float)*ctx->current->layout->offset_x;
+    at.y -= (float)*ctx->current->layout->offset_y;
+    if (t->tooltip && nk_input_is_mouse_hovering_rect(&ctx->input, at)) nk_tooltip(ctx, t->tooltip);
+    bool reset = false;
+    if (nk_contextual_begin(ctx, 0, nk_vec2(190, 40), at)) {
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        reset = nk_contextual_item_label(ctx, "Reset component", NK_TEXT_LEFT);
+        nk_contextual_end(ctx);
+    }
+    return reset;
 }
 
 void NkInspector_Panel(struct nk_context *c, void *user) {
@@ -361,26 +373,38 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
     ComponentId ids[64];
     int n = World_EntityComponents(ed.world, e, ids, 64);
     if (n > 64) n = 64;
-    static unsigned char before[MAX_COMP_BYTES];
+    static unsigned char before[MAX_COMP_BYTES], zero[MAX_COMP_BYTES];
     for (int k = 0; k < n; k++) {
         ComponentId id = ids[k];
         const TypeInfo *t = World_ComponentType(ed.world, id);
         if (!t || id == ed.ids.hierarchy || id == ed.ids.world_transform || !all_have(id)) continue;
         void *data = World_GetRaw(ed.world, e, id);
         if (!data) continue;
-        if (!nk_tree_push_id(ctx, NK_TREE_TAB, t->name, NK_MAXIMIZED, (int)id)) continue;
+        bool open = nk_tree_push_id(ctx, NK_TREE_TAB, t->name, NK_MAXIMIZED, (int)id);
         bool removed = false, gone = false, fits = t->size <= MAX_COMP_BYTES;
-        if (fits) memcpy(before, data, t->size);
         base = data;
-        other_n = 0;
-        edit_n = 0;
+        other_n = edit_n = 0;
         for (int i = 1; fits && i < picked_n; i++) {
             unsigned char *o = World_GetRaw(ed.world, picked[i], id);
             if (o) others[other_n++] = o;
         }
+        defaults = !fits ? NULL : t->defaults ? t->defaults : zero;
+        if (fits) memcpy(before, data, t->size);
+        if (header_menu(t) && fits && id != ed.ids.name) {      // reset the whole component (not the name)
+            memcpy(data, defaults, t->size);
+            History_Values(e, id, before, data, t->size);
+            edits[0].off = 0;
+            edits[0].size = t->size;
+            edits[0].axes = false;
+            edit_n = 1;
+            spread(id, before, t->size);
+            memcpy(before, data, t->size);
+            edit_n = 0;
+        }
+        if (!open) { other_n = 0; continue; }
         struct_fields(t, data, 0);
-        if (!multi && id == ed.ids.animator) clip_buttons(e, data);
-        if (!multi && id == World_FindComponent(ed.world, "Prefab")) gone = prefab_buttons(e);   // e may be gone
+        InspectorComponentDraw extra = multi ? NULL : Inspector_ComponentDrawer(t->name);
+        if (extra) gone = extra(ctx, e, data);           // e or its components may have changed
         if (fits && !gone) History_Values(e, id, before, data, t->size);
         if (fits && !gone && edit_n) spread(id, before, t->size);
         other_n = 0;
