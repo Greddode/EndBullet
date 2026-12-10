@@ -90,6 +90,9 @@ bool      ScriptVM_Call(ScriptVM *vm, const char *function, const char *fmt, ...
 bool      ScriptVM_ReloadFile(ScriptVM *vm, const char *path);
 // Reloads every watched file that changed on disk; returns how many were reloaded.
 int       ScriptVM_ReloadChanged(ScriptVM *vm);
+// The next ReloadChanged reloads path even if its time and size look the same (saved twice
+// within a second). Nothing happens for a file the VM does not watch.
+void      ScriptVM_MarkChanged(ScriptVM *vm, const char *path);
 
 // ---------- Entity scripts ----------
 

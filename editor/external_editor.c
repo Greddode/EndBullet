@@ -80,7 +80,7 @@ static bool spawn(char **argv) {
 
 bool ExternalEditor_Open(const char *full, int line) {
     char buf[2048], *argv[16];
-    int argc = ExternalEditor_Args(command, full, line, buf, sizeof buf, argv, 16);
+    int argc = strcmp(command, "system") == 0 ? 0 : ExternalEditor_Args(command, full, line, buf, sizeof buf, argv, 16);
     if (argc == 0) {                                 // the system's program for the file
         char path[1024];
         snprintf(path, sizeof path, "%s", full);

@@ -125,13 +125,28 @@ static const char *full_rel(const char *rel) {
     return rel;
 }
 
-bool ScriptEdit_Open(const char *stored, int line) {
+static bool open_at(const char *stored, int line, const char *message) {
     if (!ed.has_project || !stored || !stored[0]) return false;
-    const char *rel = full_rel(path_of(stored));
+    char rel[256];
+    snprintf(rel, sizeof rel, "%s", full_rel(path_of(stored)));
     const char *full = Project_Path(&ed.project, rel);
     if (!FileExists(full)) { Log_Warning("Script: %s is not in the project", rel); return false; }
-    return ExternalEditor_Open(full, line);
+    if (ExternalEditor_Command()[0]) return ExternalEditor_Open(full, line);   // script_editor in editor.cfg
+    return NkScript_Open(rel, line, message);
 }
+
+bool ScriptEdit_Open(const char *stored, int line) { return open_at(stored, line, NULL); }
+
+void ScriptEdit_Saved(const char *rel) {
+    for (int i = 0; i < lua_n; i++)                  // checked again, even within the same second
+        if (strcmp(lua[i].rel, rel) == 0) lua[i].mtime = -1;
+    next_scan = 0;
+    struct ScriptVM *vm = Play_Scripts();
+    if (vm) ScriptVM_MarkChanged(vm, rel);           // and reloaded by the game
+}
+
+int ScriptEdit_LuaCount(void) { return lua_n; }
+const char *ScriptEdit_LuaAt(int i) { return i >= 0 && i < lua_n ? lua[i].rel : ""; }
 
 bool ScriptEdit_HasLocation(const char *text) {
     char rel[256];
@@ -142,7 +157,7 @@ bool ScriptEdit_HasLocation(const char *text) {
 bool ScriptEdit_OpenLocation(const char *text) {
     char rel[256];
     int line;
-    return ExternalEditor_FindLocation(text, rel, sizeof rel, &line) && ScriptEdit_Open(rel, line);
+    return ExternalEditor_FindLocation(text, rel, sizeof rel, &line) && open_at(rel, line, text);
 }
 
 static const char *new_script_text =
@@ -214,7 +229,7 @@ bool ScriptEdit_Drawer(struct nk_context *ctx, Entity e, void *data) {
     }
     bool none = !s->path[0];
     if (none) nk_widget_disable_begin(ctx);
-    if (nk_button_label(ctx, "Edit")) ScriptEdit_Open(s->path, 1);
+    if (nk_button_label(ctx, "Edit")) ScriptEdit_Open(s->path, 0);
     if (none) nk_widget_disable_end(ctx);
 
     struct ScriptVM *vm = Play_Scripts();

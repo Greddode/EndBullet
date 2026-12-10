@@ -17,6 +17,7 @@ typedef struct {
     NkDockDraw draw;
     void *user;
     int leaf;                 // its tab stack, or -1 when closed
+    bool no_scroll;           // draws to fit: its group has no scrollbar
 } Panel;
 
 typedef struct {
@@ -158,6 +159,12 @@ void NkDock_Layout(char *out, size_t size) {
 // ---------- Opening and closing ----------
 
 const char *NkDock_Title(int p) { return p >= 0 && p < panel_count ? panels[p].title : ""; }
+
+void NkDock_SetTitle(int p, const char *title) {
+    if (p >= 0 && p < panel_count) snprintf(panels[p].title, sizeof panels[p].title, "%s", title);
+}
+
+void NkDock_SetNoScroll(int p, bool on) { if (p >= 0 && p < panel_count) panels[p].no_scroll = on; }
 
 bool NkDock_IsOpen(int p) { return p >= 0 && p < panel_count && panels[p].leaf >= 0; }
 
@@ -398,7 +405,7 @@ static void leaf_window(struct nk_context *ctx, int n) {
         Panel *p = &panels[nd->tabs[nd->active]];
         float body = nk_window_get_content_region(ctx).h - TAB_H - ctx->style.window.spacing.y;
         nk_layout_row_dynamic(ctx, body > 1 ? body : 1, 1);
-        if (nk_group_begin_titled(ctx, p->id, "", 0)) {
+        if (nk_group_begin_titled(ctx, p->id, "", p->no_scroll ? NK_WINDOW_NO_SCROLLBAR : 0)) {
             p->draw(ctx, p->user);
             nk_group_end(ctx);
         }

@@ -30,6 +30,7 @@
 //   gizmo.c         move / rotate / scale handles in the viewport
 //   autosave_edit.c copies of unsaved work, and offering them back after a crash (autosave.c)
 //   play.c          Play mode, building the game, hot reload (game_module.c, build_runner.c)
+//   nk_script.c     the built-in Lua editor (script_docs.c, script_view.c, text_buffer.c, lua_lex.c)
 
 #define EDITOR_NAME          "EndBullet Editor"
 #define DEFAULT_SCENE_PATH   "scenes/main.scene"
@@ -71,6 +72,8 @@ void Editor_TerrainMoved(const char *from, const char *to);   // its file moved 
 const char *Editor_TerrainRel(void);              // the file ed.terrain belongs to ("" if none)
 void Editor_MarkDirty(void);                      // a change: unsaved, and counted in ed.revision
 bool Editor_TextEditing(void);                    // a text field has the keyboard (nk_shell.c)
+bool Editor_ModalOpen(void);                      // a question waits for an answer (save, recover)
+bool Editor_Unsaved(void);                        // the project or an open script has unsaved changes
 
 // ---------- editor_actions.c (actions.h: menus, shortcuts, macros) ----------
 void EditorActions_Init(const char *settings_dir);   // registers them; reads shortcuts.cfg
@@ -213,9 +216,14 @@ struct nk_context;
 void ScriptEdit_Frame(void);                      // finds saved .lua files: checks them, reloads them in Play
 void ScriptEdit_Rescan(void);                     // look again at the next frame
 const char *ScriptEdit_FileError(const char *path);   // its syntax error (path or "guid:..."), or NULL
-bool ScriptEdit_Open(const char *path, int line); // in the script editor (external_editor.h)
+// Opens a script at a line (0: where it was): in the built-in editor (nk_script.c), or in
+// the program editor.cfg's script_editor names (external_editor.h)
+bool ScriptEdit_Open(const char *path, int line);
 bool ScriptEdit_HasLocation(const char *text);    // names "file.lua:line:"
-bool ScriptEdit_OpenLocation(const char *text);   // opens that file at that line
+bool ScriptEdit_OpenLocation(const char *text);   // opens that file at that line, showing text
+void ScriptEdit_Saved(const char *rel);           // written by the script editor: check it, reload it in Play
+int  ScriptEdit_LuaCount(void);                   // the project's .lua files
+const char *ScriptEdit_LuaAt(int i);
 bool ScriptEdit_New(char *rel, size_t size);      // assets/scripts/ScriptN.lua from a template
 bool ScriptEdit_Drawer(struct nk_context *ctx, Entity e, void *data);   // the Script component's
 

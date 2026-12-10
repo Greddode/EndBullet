@@ -12,7 +12,7 @@ typedef struct {
     int         font_px;           // 11..22
     EditorTheme theme;
     int         autosave_seconds;  // 0: off
-    char        script_editor[CONFIG_VALUE_MAX];   // "" = the system's default program
+    char        script_editor[CONFIG_VALUE_MAX];   // "" = the built-in editor, "system" = the system's program
     float       look_speed;        // mouse look, 1 = default
     bool        invert_y;          // mouse look
     float       fly_speed;         // m/s the camera starts at

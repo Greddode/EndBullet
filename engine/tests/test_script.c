@@ -169,6 +169,25 @@ TEST(entity_scripts_and_reload) {
     World_Destroy(w);
 }
 
+// A file saved twice within a second, at the same size, still reloads once marked changed
+TEST(marked_files_reload) {
+    World *w = World_Create();
+    ScriptVM *vm = vm_new(w);
+    put("mark.lua", "value = 1\n");
+    CHECK(ScriptVM_RunFile(vm, "mark.lua"));
+    put("mark.lua", "value = 2\n");                      // same size; maybe the same second
+    ScriptVM_MarkChanged(vm, "mark.lua");
+    ScriptVM_MarkChanged(vm, "not_watched.lua");          // nothing happens
+    CHECK_EQ_INT(ScriptVM_ReloadChanged(vm), 1);
+    CHECK_EQ_INT(ScriptVM_ReloadChanged(vm), 0);          // once
+    int value = 0;
+    CHECK(ScriptVM_RunString(vm, "function get() return value end", NULL));
+    CHECK(ScriptVM_Call(vm, "get", ">i", &value));
+    CHECK_EQ_INT(value, 2);
+    ScriptVM_Destroy(vm);
+    World_Destroy(w);
+}
+
 TEST(limits_and_sandbox) {
     World *w = World_Create();
     ScriptVM *vm = vm_new(w);
@@ -224,6 +243,7 @@ int main(void) {
     RUN(run_and_call);
     RUN(world_and_views);
     RUN(entity_scripts_and_reload);
+    RUN(marked_files_reload);
     RUN(limits_and_sandbox);
     RUN(bindings);
     RUN(syntax_check);

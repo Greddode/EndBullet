@@ -7,7 +7,8 @@
 // is known). Without {file} the path goes last. Examples:
 //     code -g {file}:{line}        subl {file}:{line}        kate -l {line} {file}
 //     gvim +{line} {file}          notepad++ -n{line} {file}
-// An empty command opens the file with the system's program (no line).
+// "system" opens the file with the system's program (no line). An empty command means the
+// built-in script editor: the editor does not call this module then.
 #include <stdbool.h>
 #include <stddef.h>
 

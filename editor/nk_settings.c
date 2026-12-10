@@ -75,7 +75,7 @@ void NkSettings_Window(struct nk_context *ctx, float w, float h) {
         nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, p->script_editor, (int)sizeof p->script_editor, nk_filter_default);
         nk_layout_row_end(ctx);
         nk_layout_row_dynamic(ctx, 20, 1);
-        nk_label_colored(ctx, "e.g. code -g {file}:{line}  (empty: the system's choice)", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+        nk_label_colored(ctx, "Empty: the built-in editor. system: the system's program. Or e.g. code -g {file}:{line}", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
 
         nk_layout_row_dynamic(ctx, 30, 2);
         if (nk_button_label(ctx, "Defaults")) {

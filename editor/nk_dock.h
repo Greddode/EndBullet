@@ -16,6 +16,8 @@ int  NkDock_Add(const char *id, const char *title, NkDockDraw draw, void *user);
 bool NkDock_SetLayout(const char *line);          // false (layout unchanged) if it doesn't parse
 void NkDock_Layout(char *out, size_t size);       // the current layout as one line
 const char *NkDock_Title(int panel);
+void NkDock_SetTitle(int panel, const char *title);   // its tab's text
+void NkDock_SetNoScroll(int panel, bool on);      // it fits its drawing to the panel: no scrollbar
 bool NkDock_IsOpen(int panel);
 void NkDock_SetOpen(int panel, bool open);        // closed: off its tab stack; open: back in one
 int  NkDock_Find(const char *id);                 // a panel's index, or -1

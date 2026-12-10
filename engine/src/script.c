@@ -616,6 +616,11 @@ bool Script_CheckSyntax(const char *code, const char *chunk_name, char *err, siz
     return ok;
 }
 
+void ScriptVM_MarkChanged(ScriptVM *vm, const char *path) {
+    Watched *f = vm && path ? watched(vm, path) : NULL;
+    if (f) f->mtime = -1;
+}
+
 int ScriptVM_ReloadChanged(ScriptVM *vm) {
     int n = 0;
     for (int i = 0; i < vm->file_count; i++) {

@@ -6,6 +6,7 @@
 #include "editor.h"
 #include "prefs.h"
 #include "actions.h"
+#include "script_docs.h"
 #include "engine/app.h"
 #include "engine/render.h"
 #include "ui_font.h"
@@ -31,6 +32,7 @@ static unsigned frame_number;
 static int  panel_count;
 static int  font_px, theme = -1;     // what the font and colours were made for
 static float scale;
+static NkWorkspace workspace;
 
 void EbNk_SetScale(float scale);     // nuklear_impl.c
 
@@ -108,12 +110,41 @@ static void menu_action(const char *id, const char *label) {
     if (!can) nk_widget_disable_end(ctx);
 }
 
+NkWorkspace NkShell_Workspace(void) { return workspace; }
+
+void NkShell_SetWorkspace(NkWorkspace w) {
+    workspace = w;
+    int p = NkDock_Find("viewport");
+    NkDock_SetTitle(p, w == NK_WORKSPACE_SCRIPT ? "Script" : "Viewport");
+    NkDock_Show(p);
+}
+
+// In the middle of the menu bar, as in Godot: 3D or Script in the Viewport panel's place.
+// used: the bar's width taken so far (grows)
+static void workspace_tabs(float width, float *used) {
+    float sx = ctx->style.window.spacing.x, w[2] = { 64, 84 };
+    float left = width * 0.5f - (w[0] + w[1] + sx) * 0.5f - *used;
+    if (left < 0) left = 0;
+    nk_layout_row_push(ctx, left);
+    nk_spacing(ctx, 1);
+    *used += left + sx;
+    const char *names[2] = { "3D", "Script" };
+    if (ScriptDocs_AnyModified()) names[1] = "Script *";
+    for (int i = 0; i < 2; i++) {
+        nk_layout_row_push(ctx, w[i]);
+        bool on = (int)workspace == i;
+        if (!ed.has_project) nk_spacing(ctx, 1);
+        else if (nk_select_label(ctx, names[i], NK_TEXT_CENTERED, on) != on) NkShell_SetWorkspace((NkWorkspace)i);
+        *used += w[i] + sx;
+    }
+}
+
 // At the right end of the menu bar: errors and warnings logged while the Log panel was not
 // on screen. A click shows the panel.
-static void log_alert(float width) {
+static void log_alert(float width, float used) {
     int errors = NkLog_Unseen(LOG_LEVEL_ERROR), warnings = NkLog_Unseen(LOG_LEVEL_WARNING);
-    float w = 190;
-    nk_layout_row_push(ctx, width - 4 * 60 - w - 4 * ctx->style.window.spacing.x - 16);
+    float w = 190, gap = width - used - w - ctx->style.window.spacing.x - 16;
+    nk_layout_row_push(ctx, gap > 0 ? gap : 0);
     nk_spacing(ctx, 1);
     nk_layout_row_push(ctx, w);
     if (!errors && !warnings) { nk_spacing(ctx, 1); return; }
@@ -130,7 +161,7 @@ static void log_alert(float width) {
 static void menu_bar(float width) {
     if (!nk_begin(ctx, "menubar", nk_rect(0, 0, width, MENU_H), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BACKGROUND)) { nk_end(ctx); return; }
     nk_menubar_begin(ctx);
-    nk_layout_row_begin(ctx, NK_STATIC, MENU_H - 8, 6);
+    nk_layout_row_begin(ctx, NK_STATIC, MENU_H - 8, 9);
     for (int i = 0; i < 4; i++) nk_layout_row_push(ctx, 60);   // File Edit View Help
     if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
@@ -176,7 +207,9 @@ static void menu_bar(float width) {
         if (nk_menu_item_label(ctx, "About", NK_TEXT_LEFT)) show_about = true;
         nk_menu_end(ctx);
     }
-    log_alert(width);
+    float used = 4 * (60 + ctx->style.window.spacing.x);
+    workspace_tabs(width, &used);
+    log_alert(width, used);
     nk_layout_row_end(ctx);
     nk_menubar_end(ctx);
     nk_end(ctx);
@@ -226,7 +259,7 @@ static void about(float width) {
 static void add_panels(const Config *settings) {
     NkDock_Add("scene", "Scene", NkScene_Panel, NULL);
     NkDock_Add("files", "Files", NkFiles_Panel, NULL);
-    NkDock_Add("viewport", "Viewport", NkViewport_Panel, NULL);
+    NkDock_SetNoScroll(NkDock_Add("viewport", "Viewport", NkViewport_Panel, NULL), true);   // or the script editor
     NkDock_Add("inspector", "Inspector", NkInspector_Panel, NULL);
     NkDock_Add("terrain_tools", "Terrain Tools", NkTerrainTools_Panel, NULL);
     NkDock_Add("terrain", "Terrain", NkTerrain_Panel, NULL);
@@ -320,6 +353,9 @@ static void unlock_top_window(void) {
 
 NkSaveAnswer NkShell_Frame(bool ask_save) {
     apply_prefs();
+    static bool was_playing;                        // Play shows the game: the 3D view
+    if (Play_IsPlaying() && !was_playing && workspace != NK_WORKSPACE_3D) NkShell_SetWorkspace(NK_WORKSPACE_3D);
+    was_playing = Play_IsPlaying();
     float w = sapp_widthf() / scale, h = sapp_heightf() / scale;
     frame_number++;
     ctx = snk_new_frame();
@@ -339,6 +375,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkLog_Window(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
     if (ed.has_project) NkViewport_Menu(ctx);
+    if (ed.has_project) NkScript_Window(ctx, w, h);
     NkSettings_Window(ctx, w, h);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (!ask_save && ed.has_project) recover_question(w, h);

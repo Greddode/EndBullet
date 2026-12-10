@@ -21,6 +21,7 @@
 #include "nk_shell.h"
 #include "nk_panels.h"
 #include "thumbs.h"
+#include "script_docs.h"
 #include "engine/app.h"
 #include "engine/config.h"
 #include "engine/log.h"
@@ -88,7 +89,7 @@ void Editor_SaveSettings(void) {
 static void update_title(void) {
     static char last[256];
     char title[256];
-    if (ed.has_project) snprintf(title, sizeof title, "%s%s - %s", ed.project.name, ed.dirty ? " *" : "", EDITOR_NAME);
+    if (ed.has_project) snprintf(title, sizeof title, "%s%s - %s", ed.project.name, Editor_Unsaved() ? " *" : "", EDITOR_NAME);
     else snprintf(title, sizeof title, "%s", EDITOR_NAME);
     if (strcmp(title, last) != 0) { SetWindowTitle(title); snprintf(last, sizeof last, "%s", title); }
 }
@@ -269,6 +270,8 @@ bool Editor_CreateProject(const char *folder, const char *name) {
 
 void Editor_CloseProject(void) {
     Thumbs_Clear();
+    NkScript_CloseAll();
+    NkShell_SetWorkspace(NK_WORKSPACE_3D);    // a project opens on its 3D view
     AutosaveEdit_ProjectClosed();
     Play_ProjectClosed();
     Editor_ReplaceTerrain(NULL);
@@ -295,6 +298,7 @@ bool Editor_Save(void) {
     }
     if (!SceneEdit_Save()) return false;
     if (!Project_Save(&ed.project)) return false;
+    if (!ScriptDocs_SaveAll()) return false;      // the scripts open in the script editor too
     ed.dirty = false;
     AutosaveEdit_Discard();                       // the project's own files have it all now
     Log_Info("Saved %s", ed.project.name);
@@ -312,12 +316,15 @@ static void run_pending(void) {
     pending = PENDING_NONE;
 }
 
+bool Editor_Unsaved(void) { return ed.dirty || ScriptDocs_AnyModified(); }
+
 static void ask_or_run(Pending what) {
     pending = what;
-    if (!ed.dirty) run_pending();
+    if (!Editor_Unsaved()) run_pending();
 }
 
 static bool modal_open(void) { return pending != PENDING_NONE || AutosaveEdit_Offered(NULL, 0); }
+bool Editor_ModalOpen(void) { return modal_open(); }
 
 void Editor_Quit(void) { ask_or_run(PENDING_QUIT); }
 void Editor_Close(void) { ask_or_run(PENDING_CLOSE); }
@@ -403,6 +410,7 @@ static void project_frame(float dt) {
     Play_Frame(dt, vw, vh);
     AutosaveEdit_Frame();
     ScriptEdit_Frame();
+    ScriptDocs_Poll();                                   // open scripts changed outside
 }
 
 static void on_update(World *w, float dt) {
@@ -421,7 +429,7 @@ static void on_draw(World *w) {
     ClearBackground((Color){ 34, 35, 38, 255 });
     switch (NkShell_Frame(pending != PENDING_NONE)) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
-    case NK_SAVE_NO:   ed.dirty = false; AutosaveEdit_Discard(); run_pending(); break;
+    case NK_SAVE_NO:   ed.dirty = false; AutosaveEdit_Discard(); NkScript_CloseAll(); run_pending(); break;
     case NK_SAVE_CANCEL: pending = PENDING_NONE; break;
     default: break;
     }
@@ -429,7 +437,7 @@ static void on_draw(World *w) {
 
 static bool on_close_requested(World *w) {
     (void)w;
-    if (!ed.dirty) return true;
+    if (!Editor_Unsaved()) return true;
     pending = PENDING_QUIT;           // ask first; the dialog quits if they agree
     return false;
 }

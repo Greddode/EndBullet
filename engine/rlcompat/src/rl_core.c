@@ -322,7 +322,7 @@ int RLC_Run(const RLC_RunDesc *desc) {
         .enable_dragndrop = true,
         .max_dropped_files = 64,
         .max_dropped_file_path_length = 4096,
-        .clipboard_size = 1 << 16,
+        .clipboard_size = 1 << 20,          // a whole script fits
         .logger.func = rlc_sokol_log,
     });
     return 0;

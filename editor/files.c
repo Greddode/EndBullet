@@ -1,6 +1,7 @@
 // The Files panel's model (files.h).
 #include "files.h"
 #include "editor.h"
+#include "script_docs.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
 #include <stdio.h>
@@ -224,6 +225,7 @@ static void move_selected(const char *to) {
     }
     if (!ok) { Log_Error("Files: could not rename %s", selected); AssetDeps_Free(before); return; }
     Log_Info("Files: %s -> %s", selected, to);
+    ScriptDocs_Moved(selected, to);                    // open in the script editor: follow it
     update_references(before, selected, to);
     AssetDeps_Free(before);
     deps_stale = true;

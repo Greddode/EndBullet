@@ -148,6 +148,11 @@ void NkViewport_Menu(struct nk_context *ctx) {
 
 void NkViewport_Panel(struct nk_context *ctx, void *user) {
     (void)user;
+    if (NkShell_Workspace() == NK_WORKSPACE_SCRIPT) {     // the script editor in its place
+        Viewport_SetArea((Rectangle){ 0 }, false);
+        NkScript_Panel(ctx);
+        return;
+    }
     drawn_frame = NkShell_FrameNumber();
     struct nk_rect area = nk_window_get_content_region(ctx);
     struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);

@@ -36,5 +36,29 @@ void NkViewport_Menu(struct nk_context *ctx);                // the view's right
 void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an EditorTheme
 void NkSettings_Show(void);                                  // nk_settings.c: the Settings window
 void NkSettings_Window(struct nk_context *ctx, float w, float h);
+// nk_script.c: the built-in script editor, drawn in the Viewport panel's place in the Script
+// workspace (nk_shell.h). Its commands are the "script" actions (editor_actions.c).
+void NkScript_Panel(struct nk_context *ctx);
+void NkScript_Window(struct nk_context *ctx, float w, float h);   // "save changes?" for a closing tab
+bool NkScript_Open(const char *rel, int line, const char *message);   // shows it (at a line, 0: as it was)
+bool NkScript_Focused(void);        // its text has the keyboard
+void NkScript_CloseAll(void);       // without asking (the project closes)
+void NkScript_Save(void);
+void NkScript_Close(void);
+void NkScript_Undo(void);
+void NkScript_Redo(void);
+void NkScript_Cut(void);
+void NkScript_Copy(void);
+void NkScript_Paste(void);
+void NkScript_SelectAll(void);
+void NkScript_Comment(void);
+void NkScript_Duplicate(void);
+void NkScript_Find(void);
+void NkScript_Replace(void);
+void NkScript_FindNext(void);
+void NkScript_FindPrev(void);
+void NkScript_GotoLine(void);
+void NkScript_NextTab(void);
+void NkScript_PrevTab(void);
 float NkShell_Scale(void);          // pixels per UI unit: the screen's scale times ui_scale
 #endif

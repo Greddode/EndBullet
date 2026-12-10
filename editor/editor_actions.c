@@ -2,6 +2,7 @@
 #include "actions.h"
 #include "nk_panels.h"
 #include "files.h"
+#include "nk_shell.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>
@@ -48,6 +49,10 @@ static void paint(void)   { TerrainTool_SetOp(TERRAIN_BRUSH_PAINT); }
 static void smaller(void) { TerrainTool_ScaleRadius(1.0f / 1.2f); }
 static void larger(void)  { TerrainTool_ScaleRadius(1.2f); }
 
+static void show_3d(void) { NkShell_SetWorkspace(NK_WORKSPACE_3D); }
+static void show_script(void) { NkShell_SetWorkspace(NK_WORKSPACE_SCRIPT); }
+static bool script_keys(void) { return NkScript_Focused(); }
+
 #define NOKEY { 0, 0 }
 #define CTRL ACTION_CTRL
 #define SHIFT ACTION_SHIFT
@@ -73,6 +78,8 @@ static const Action actions[] = {
     { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
     { "editor.settings",     "Settings",       NkSettings_Show,             NULL,       { { KEY_COMMA, CTRL }, NOKEY }, NULL },
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
+    { "view.3d",             "3D view",        show_3d,                     project,    { { KEY_F2, CTRL }, NOKEY }, NULL },
+    { "view.script",         "Script editor",  show_script,                 project,    { { KEY_F3, CTRL }, NOKEY }, NULL },
     { "tool.select",         "Select tool (leave terrain)", select_tool, in_terrain, { { KEY_ESCAPE, 0 }, NOKEY }, NULL },
     { "tool.terrain",        "Terrain tool",   terrain_tool,                not_terrain, { NOKEY, NOKEY }, NULL },
     { "terrain.raise",       "Brush: raise",   raise,                       brush_keys, { { KEY_ONE, 0 }, NOKEY }, NULL },
@@ -90,6 +97,25 @@ static const Action actions[] = {
     { "gizmo.scale",         "Scale tool",     scale,                       gizmo_keys,      { { KEY_R, 0 }, NOKEY }, "viewport" },
     { "files.rename",        "Rename file",    NkFiles_Rename,              file_selected,   { { KEY_F2, 0 }, NOKEY }, "files" },
     { "files.delete",        "Delete file",    NkFiles_Delete,              file_selected,   { { KEY_DELETE, 0 }, NOKEY }, "files" },
+    // The script editor (nk_script.c), while its text has the keyboard. Keys without Ctrl or
+    // Alt type there (see EditorActions_Frame), so these need one (F keys excepted).
+    { "script.save",         "Save script",    NkScript_Save,               script_keys,     { { KEY_S, CTRL }, NOKEY }, "script" },
+    { "script.close",        "Close script",   NkScript_Close,              script_keys,     { { KEY_W, CTRL }, NOKEY }, "script" },
+    { "script.undo",         "Undo typing",    NkScript_Undo,               script_keys,     { { KEY_Z, CTRL }, NOKEY }, "script" },
+    { "script.redo",         "Redo typing",    NkScript_Redo,               script_keys,     { { KEY_Z, CTRL | SHIFT }, { KEY_Y, CTRL } }, "script" },
+    { "script.cut",          "Cut",            NkScript_Cut,                script_keys,     { { KEY_X, CTRL }, NOKEY }, "script" },
+    { "script.copy",         "Copy",           NkScript_Copy,               script_keys,     { { KEY_C, CTRL }, NOKEY }, "script" },
+    { "script.paste",        "Paste",          NkScript_Paste,              script_keys,     { { KEY_V, CTRL }, NOKEY }, "script" },
+    { "script.select_all",   "Select all",     NkScript_SelectAll,          script_keys,     { { KEY_A, CTRL }, NOKEY }, "script" },
+    { "script.comment",      "Comment lines",  NkScript_Comment,            script_keys,     { { KEY_SLASH, CTRL }, { KEY_K, CTRL } }, "script" },
+    { "script.duplicate",    "Duplicate lines", NkScript_Duplicate,         script_keys,     { { KEY_D, CTRL }, NOKEY }, "script" },
+    { "script.find",         "Find",           NkScript_Find,               script_keys,     { { KEY_F, CTRL }, NOKEY }, "script" },
+    { "script.replace",      "Replace",        NkScript_Replace,            script_keys,     { { KEY_H, CTRL }, { KEY_R, CTRL } }, "script" },
+    { "script.find_next",    "Find next",      NkScript_FindNext,           script_keys,     { { KEY_F3, 0 }, { KEY_G, CTRL } }, "script" },
+    { "script.find_prev",    "Find previous",  NkScript_FindPrev,           script_keys,     { { KEY_F3, SHIFT }, { KEY_G, CTRL | SHIFT } }, "script" },
+    { "script.goto_line",    "Go to line",     NkScript_GotoLine,           script_keys,     { { KEY_L, CTRL }, NOKEY }, "script" },
+    { "script.next_tab",     "Next script",    NkScript_NextTab,            script_keys,     { { KEY_TAB, CTRL }, { KEY_PAGE_DOWN, CTRL } }, "script" },
+    { "script.prev_tab",     "Previous script", NkScript_PrevTab,           script_keys,     { { KEY_TAB, CTRL | SHIFT }, { KEY_PAGE_UP, CTRL } }, "script" },
 };
 
 static void macro_begin(const char *label) { History_Begin(label); }
@@ -117,18 +143,25 @@ void EditorActions_Init(const char *settings_dir) {
     EditorActions_Reload();
 }
 
-// The panel under the mouse has the focus for scoped shortcuts
+// The script editor while it has the keyboard, else the panel under the mouse, has the focus
+// for scoped shortcuts
 static const char *focus(void) {
+    if (NkScript_Focused()) return "script";
     if (NkFiles_Hovered()) return "files";
     if (NkScene_Hovered()) return "scene";
     if (Viewport_Hovered()) return "viewport";
     return NULL;
 }
 
+// While the script editor has the keyboard, keys typed without Ctrl or Alt are text: only
+// F keys reach the actions then
+static bool command_key(int key) { return IsKeyPressed(key) && key >= KEY_F1 && key <= KEY_F12; }
+
 void EditorActions_Frame(void) {
     Actions_SetFocus(focus());
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
-    Actions_Poll(IsKeyPressed, (ctrl ? ACTION_CTRL : 0) | (shift ? ACTION_SHIFT : 0) | (alt ? ACTION_ALT : 0));
+    bool typing = NkScript_Focused() && !ctrl && !alt;
+    Actions_Poll(typing ? command_key : IsKeyPressed, (ctrl ? ACTION_CTRL : 0) | (shift ? ACTION_SHIFT : 0) | (alt ? ACTION_ALT : 0));
 }
