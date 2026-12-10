@@ -551,13 +551,19 @@ void ScriptVM_StopAll(ScriptVM *vm) {
 
 // ---------- Hot reload ----------
 
+// A script's name for messages: its file, not its GUID
+static const char *shown_name(const ScriptVM *vm, const char *path) {
+    const char *shown = Asset_IsRef(path) ? Assets_Resolve(vm->base, path) : NULL;
+    return shown ? shown : path;
+}
+
 bool ScriptVM_ReloadFile(ScriptVM *vm, const char *path) {
     lua_State *L = vm->L;
     lua_settop(L, 0);
     if (!is_module(vm, path)) {
-        if (!watched(vm, path)) { Log_Error("Script: %s was never run", path); vm->errors++; return false; }
+        if (!watched(vm, path)) { Log_Error("Script: %s was never run", shown_name(vm, path)); vm->errors++; return false; }
         bool ok = ScriptVM_RunFile(vm, path);
-        if (ok) Log_Info("Script: reloaded %s", path);
+        if (ok) Log_Info("Script: reloaded %s", shown_name(vm, path));
         return ok;
     }
     watch(vm, path, true);
@@ -586,7 +592,7 @@ bool ScriptVM_ReloadFile(ScriptVM *vm, const char *path) {
         }
         lua_settop(L, 0);
     }
-    Log_Info("Script: reloaded %s", path);
+    Log_Info("Script: reloaded %s", shown_name(vm, path));
     for (int i = 0; i < vm->run_count; i++) {
         Instance *in = &vm->run[i];
         if (strcmp(in->path, path) != 0) continue;

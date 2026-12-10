@@ -350,8 +350,8 @@ void Editor_Export(void) {
 
 // Bound to actions (editor_actions.c, shortcuts.cfg)
 static void shortcuts(void) {
-    if (modal_open() || Editor_TextEditing()) return;
-    EditorActions_Frame();
+    if (modal_open()) return;
+    EditorActions_Frame();                              // (text fields: F keys and Ctrl ones)
 }
 
 // ---------- Start screen ----------

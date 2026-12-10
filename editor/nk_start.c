@@ -98,7 +98,15 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
         for (int i = 0; shown < SHOWN_RECENT && Editor_Recent(i)[0]; i++, shown++) {
             char copy[PROJECT_PATH_MAX];
             snprintf(copy, sizeof copy, "%s", Editor_Recent(i));     // opening rewrites the list
-            if (nk_button_label(ctx, copy)) { Editor_OpenProject(copy); break; }
+            // The folder's name first: a long path would hide it at the end
+            const char *name = copy + strlen(copy);
+            while (name > copy && (name[-1] == '/' || name[-1] == '\\')) name--;
+            size_t name_end = (size_t)(name - copy);
+            while (name > copy && name[-1] != '/' && name[-1] != '\\') name--;
+            char label[PROJECT_PATH_MAX + 80];
+            snprintf(label, sizeof label, "%.*s   %s", (int)(copy + name_end - name), name, copy);
+            if (nk_widget_is_hovered(ctx)) nk_tooltip(ctx, copy);
+            if (nk_button_label(ctx, label)) { Editor_OpenProject(copy); break; }
         }
         if (!shown) nk_label_colored(ctx, "No recent projects", NK_TEXT_LEFT, dim);
 

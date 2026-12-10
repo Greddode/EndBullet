@@ -14,7 +14,7 @@
 
 #define CONFIG_MAX_KEYS  64
 #define CONFIG_KEY_MAX   32
-#define CONFIG_VALUE_MAX 128
+#define CONFIG_VALUE_MAX 512    // room for a long folder path
 
 typedef struct {
     char key[CONFIG_MAX_KEYS][CONFIG_KEY_MAX];

@@ -231,12 +231,15 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     Files_Update();
 
     bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0;
+    // The buttons' names need about 380 px in one row; a narrower panel takes two
+    bool narrow = ctx->current->layout->bounds.w < 380;
     nk_layout_row_template_begin(ctx, ROW + 4);
-    for (int i = 0; i < 3; i++) nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 64);
+    for (int i = 0; i < (narrow ? 2 : 3); i++) nk_layout_row_template_push_dynamic(ctx);
+    if (!narrow) nk_layout_row_template_push_static(ctx, 64);
     nk_layout_row_template_end(ctx);
     if (nk_button_label(ctx, "New folder") && Files_NewFolder()) start_rename();
     if (nk_button_label(ctx, "Rename")) start_rename();
+    if (narrow) nk_layout_row_dynamic(ctx, ROW + 4, 2);
     if (nk_button_label(ctx, armed ? "Really delete?" : "Delete")) ask_delete();
     nk_bool thumbs_on = show_thumbs;
     nk_selectable_label(ctx, "Thumbs", NK_TEXT_CENTERED, &thumbs_on);

@@ -157,11 +157,28 @@ static const char *focus(void) {
 // F keys reach the actions then
 static bool command_key(int key) { return IsKeyPressed(key) && key >= KEY_F1 && key <= KEY_F12; }
 
+// While a text field has the keyboard: F keys, and Ctrl or Alt with a key the field does not
+// use itself (it copies, cuts, pastes, selects all, undoes and moves by words)
+static bool field_key(int key) {
+    if (command_key(key)) return true;
+    switch (key) {
+    case KEY_C: case KEY_X: case KEY_V: case KEY_A: case KEY_Z: case KEY_Y:
+    case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN: case KEY_HOME: case KEY_END:
+    case KEY_BACKSPACE: case KEY_DELETE: case KEY_ENTER: case KEY_TAB:
+        return false;
+    default:
+        return IsKeyPressed(key);
+    }
+}
+
 void EditorActions_Frame(void) {
-    Actions_SetFocus(focus());
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
-    bool typing = NkScript_Focused() && !ctrl && !alt;
-    Actions_Poll(typing ? command_key : IsKeyPressed, (ctrl ? ACTION_CTRL : 0) | (shift ? ACTION_SHIFT : 0) | (alt ? ACTION_ALT : 0));
+    bool field = Editor_TextEditing();
+    Actions_SetFocus(NkScript_Focused() ? "script" : field ? NULL : focus());   // a field: the global ones
+    bool typing = (field || NkScript_Focused()) && !ctrl && !alt;
+    unsigned mods = (ctrl ? ACTION_CTRL : 0) | (shift ? ACTION_SHIFT : 0) | (alt ? ACTION_ALT : 0);
+    if (field && !typing) { Actions_Poll(field_key, mods); return; }
+    Actions_Poll(typing ? command_key : IsKeyPressed, mods);
 }

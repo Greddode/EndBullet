@@ -408,6 +408,21 @@ static void live_check(ScriptDoc *d) {
     if (!ExternalEditor_FindLocation(err, path, sizeof path, &syntax_line)) syntax_line = 0;
 }
 
+
+// An error as the status line shows it: "Line 8: ..." for "assets/x.lua:8: ..." (the tab
+// already names the file)
+static const char *short_message(const char *msg) {
+    static char out[512];
+    const char *p = strstr(msg, ".lua:");
+    if (!p) return msg;
+    p += 5;
+    const char *digits = p;
+    while (*p >= '0' && *p <= '9') p++;
+    if (p == digits || *p != ':') return msg;
+    snprintf(out, sizeof out, "Line %.*s:%s", (int)(p - digits), digits, p + 1);
+    return out;
+}
+
 static void status_bar(struct nk_context *ctx, ScriptDoc *d) {
     TextBuffer *t = d->text;
     size_t cur = TextBuffer_Cursor(t), from, to;
@@ -430,9 +445,13 @@ static void status_bar(struct nk_context *ctx, ScriptDoc *d) {
     int at = d->mark[0] ? d->mark_line : syntax_line;
     struct nk_rect b = nk_widget_bounds(ctx);
     if (msg) {
-        nk_label_colored(ctx, msg, NK_TEXT_LEFT, red);
+        nk_label_colored(ctx, short_message(msg), NK_TEXT_LEFT, red);
         if (at > 0 && nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, b) && ScriptView_MouseFree(ctx)) go_to_line(d, at);
-        if (nk_input_is_mouse_hovering_rect(&ctx->input, b) && ScriptView_MouseFree(ctx)) nk_tooltip(ctx, at > 0 ? "Click to go to the line" : msg);
+        if (nk_input_is_mouse_hovering_rect(&ctx->input, b) && ScriptView_MouseFree(ctx)) {
+            char tip[600];
+            snprintf(tip, sizeof tip, at > 0 ? "%s  (click: go to the line)" : "%s", msg);
+            nk_tooltip(ctx, tip);
+        }
     } else {
         char info[320];
         snprintf(info, sizeof info, "%s%s", d->rel, d->missing ? "  (deleted: saving writes it again)" : "");

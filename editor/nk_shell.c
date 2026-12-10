@@ -171,6 +171,7 @@ static void menu_bar(float width) {
         menu_action("file.upgrade", NULL);
         menu_action("file.close", NULL);
         menu_action("app.quit", NULL);
+        if (IsKeyPressed(KEY_ESCAPE)) nk_menu_close(ctx);     // Escape closes an open menu
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "Edit", NK_TEXT_LEFT, nk_vec2(260, 400))) {
@@ -189,6 +190,7 @@ static void menu_bar(float width) {
         }
         if (nk_menu_item_label(ctx, "Reload shortcuts", NK_TEXT_LEFT)) EditorActions_Reload();
         menu_action("editor.settings", "Settings...");
+        if (IsKeyPressed(KEY_ESCAPE)) nk_menu_close(ctx);     // Escape closes an open menu
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 320))) {
@@ -200,11 +202,13 @@ static void menu_bar(float width) {
             bool open = NkDock_IsOpen(p);
             if (nk_checkbox_label(ctx, NkDock_Title(p), &open)) NkDock_SetOpen(p, open);
         }
+        if (IsKeyPressed(KEY_ESCAPE)) nk_menu_close(ctx);     // Escape closes an open menu
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "Help", NK_TEXT_LEFT, nk_vec2(180, 200))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         if (nk_menu_item_label(ctx, "About", NK_TEXT_LEFT)) show_about = true;
+        if (IsKeyPressed(KEY_ESCAPE)) nk_menu_close(ctx);     // Escape closes an open menu
         nk_menu_end(ctx);
     }
     float used = 4 * (60 + ctx->style.window.spacing.x);
@@ -351,6 +355,21 @@ static void unlock_top_window(void) {
         top->flags &= ~(nk_flags)NK_WINDOW_ROM;
 }
 
+// A text field keeps the keyboard only while its window is the active one: Nuklear stops
+// giving an inactive window input, so a field there would stay "editing" (with its caret,
+// and holding back the shortcuts) until the window is clicked again
+static void drop_stale_fields(void) {
+    for (struct nk_window *w = ctx->begin; w; w = w->next)
+        if (w != ctx->active) w->edit.active = nk_false;
+}
+
+// The panels drawn after the menu bar would also take a click meant for its open menu (the
+// menu is the bar's popup, and the bar sits below them): over the menu, hide the mouse from them
+static bool over_menu(void) {
+    struct nk_window *bar = nk_window_find(ctx, "menubar");
+    return bar && bar->popup.win && bar->popup.active && nk_input_is_mouse_hovering_rect(&ctx->input, bar->popup.win->bounds);
+}
+
 NkSaveAnswer NkShell_Frame(bool ask_save) {
     apply_prefs();
     static bool was_playing;                        // Play shows the game: the 3D view
@@ -360,9 +379,17 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     frame_number++;
     ctx = snk_new_frame();
     unlock_top_window();
+    drop_stale_fields();
     focus_on_right_click();
     struct nk_window *keep = ctx->active;
+    bool hide_mouse = over_menu();
     menu_bar(w);
+    struct nk_mouse mouse = ctx->input.mouse;
+    if (hide_mouse) {
+        ctx->input.mouse.pos = nk_vec2(-100000, -100000);
+        for (int b = 0; b < NK_BUTTON_MAX; b++) { ctx->input.mouse.buttons[b].down = nk_false; ctx->input.mouse.buttons[b].clicked = 0; }
+        ctx->input.mouse.scroll_delta = nk_vec2(0, 0);
+    }
     // The menu bar (a background window) takes the focus on any frame; give it back unless
     // the bar was clicked or has a menu open, so panels keep their right-click menus
     struct nk_window *bar = ctx->active;
@@ -379,6 +406,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkSettings_Window(ctx, w, h);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (!ask_save && ed.has_project) recover_question(w, h);
+    if (hide_mouse) ctx->input.mouse = mouse;
     if (Render_Target().id) Render_SetTarget((RenderImage){ 0 });
     Render_BeginNative();                           // the screen's pass, for sokol_nuklear
     snk_render(sapp_width(), sapp_height());
