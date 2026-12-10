@@ -175,11 +175,43 @@ static void parent_of(const char *rel, char *out, size_t cap) {
 }
 
 // Moves or renames the selection to 'to' (relative), with its meta(s)
+static void file_rewritten(const char *rel, void *user) {
+    (void)user;
+    Log_Info("Files: updated the paths in %s", rel);
+}
+
+// After 'from' moved to 'to': what named it by its path names the new place
+static void update_references(AssetDeps *before, const char *from, const char *to) {
+    int files = AssetDeps_Retarget(before, ed.project.root, from, to, file_rewritten, NULL);
+    World *w = Play_EditedWorld();
+    int fields = Scene_RetargetPaths(w, from, to);
+    if (w != ed.world) fields += Scene_RetargetPaths(ed.world, from, to);
+    if (fields) Editor_MarkDirty();
+    if (Project_RetargetPaths(&ed.project, from, to)) Project_Save(&ed.project);
+    Editor_TerrainMoved(from, to);
+    if (files || fields) Log_Info("Files: %d file%s and %d field%s of the open scene now name %s", files, files == 1 ? "" : "s", fields, fields == 1 ? "" : "s", to);
+    // Models read their own files (textures, buffers) by paths relative to themselves
+    const char *list[64];
+    int n = AssetDeps_UsedBy(before, from, list, 64);
+    for (int i = 0; i < n && i < 64; i++) {
+        char tmp[PATH_MAX_];
+        if (!IsFileExtension(list[i], ".scene;.prefab;.json;.lua") && !AssetDeps_MovedPath(list[i], from, to, tmp, sizeof tmp))
+            Log_Warning("Files: %s reads %s by a relative path: move them together, or it will miss it", list[i], from);
+    }
+    char pf[PATH_MAX_], pt[PATH_MAX_];
+    parent_of(from, pf, sizeof pf);
+    parent_of(to, pt, sizeof pt);
+    n = is_model(from) && strcmp(pf, pt) != 0 ? AssetDeps_Uses(before, from, list, 64) : 0;   // a rename in place keeps them
+    for (int i = 0; i < n && i < 64; i++)
+        if (!Asset_IsRef(list[i])) Log_Warning("Files: %s reads %s by a relative path: move them together, or it will miss it", to, list[i]);
+}
+
 static void move_selected(const char *to) {
     char src[PATH_MAX_ * 2], dst[PATH_MAX_ * 2];
     snprintf(src, sizeof src, "%s", full_of(selected));
     snprintf(dst, sizeof dst, "%s", full_of(to));
     if (FileExists(dst) || DirectoryExists(dst)) { Log_Error("Files: %s already exists", to); return; }
+    AssetDeps *before = AssetDeps_Build(ed.project.root, ed.assets);   // who names it, while it is still there
     bool ok;
     if (AssetDB_FindPath(ed.assets, selected)) ok = AssetDB_Move(ed.assets, selected, to);   // with its meta
     else {
@@ -189,8 +221,11 @@ static void move_selected(const char *to) {
         snprintf(md, sizeof md, "%s.meta", dst);
         if (ok && FileExists(ms)) rename(ms, md);
     }
-    if (!ok) { Log_Error("Files: could not rename %s", selected); return; }
+    if (!ok) { Log_Error("Files: could not rename %s", selected); AssetDeps_Free(before); return; }
     Log_Info("Files: %s -> %s", selected, to);
+    update_references(before, selected, to);
+    AssetDeps_Free(before);
+    deps_stale = true;
     if (is_open(selected)) { set_open(selected, false); set_open(to, true); }
     snprintf(selected, sizeof selected, "%s", to);
     AssetDB_Poll(ed.assets);
@@ -225,6 +260,11 @@ void Files_Delete(void) {
     char full[PATH_MAX_ * 2], meta[PATH_MAX_ * 2 + 8];
     snprintf(full, sizeof full, "%s", full_of(selected));
     snprintf(meta, sizeof meta, "%s.meta", full);
+    const AssetDeps *d = Files_Deps();                                // who will miss it
+    const char *users[8];
+    int used = AssetDeps_UsedBy(d, selected, users, 8);
+    if (used) Log_Warning("Files: %s is used by %s%s: it will show there as a missing asset", selected, users[0],
+                          used > 1 ? TextFormat(" and %d more", used - 1) : "");
     if (!remove_tree(full)) { Log_Error("Files: could not delete all of %s", selected); }
     else Log_Info("Files: deleted %s", selected);
     if (FileExists(meta)) remove(meta);

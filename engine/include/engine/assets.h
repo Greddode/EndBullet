@@ -112,5 +112,9 @@ const char *Assets_Resolve(const char *root, const char *name);
 void        Assets_SetCurrent(AssetDB *db);       // not owned; NULL to clear
 AssetDB    *Assets_Current(void);
 void        Assets_Shutdown(void);                // closes a database Assets_Resolve opened
+// Why 'name' (an asset reference or a path relative to root) cannot be loaded: "no asset has
+// this GUID (deleted, or its .meta file was lost)" or "no such file". NULL when it can, and
+// for "".
+const char *Assets_Problem(const char *root, const char *name);
 
 #endif

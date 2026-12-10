@@ -2,6 +2,9 @@
 #include "test.h"
 #include "test_files.h"
 #include "engine/asset_deps.h"
+#include "engine/scene.h"
+#include "engine/project.h"
+#include <stdlib.h>
 #include <raylib.h>
 #include <string.h>
 
@@ -64,9 +67,76 @@ TEST(finds_uses_both_ways) {
     remove_tree(DIR);
 }
 
+TEST(moved_paths) {
+    char out[64];
+    CHECK(AssetDeps_MovedPath("assets/a.png", "assets/a.png", "art/b.png", out, sizeof out) && strcmp(out, "art/b.png") == 0);
+    CHECK(AssetDeps_MovedPath("assets/x/a.png", "assets/x", "assets/y", out, sizeof out) && strcmp(out, "assets/y/a.png") == 0);
+    CHECK(!AssetDeps_MovedPath("assets/xy/a.png", "assets/x", "assets/y", out, sizeof out));   // not a folder boundary
+    CHECK(!AssetDeps_MovedPath("other.png", "assets/a.png", "b.png", out, sizeof out));
+
+    int n;
+    char *t = AssetDeps_ReplaceInText("{\"a\": \"assets/x/a.png\", \"b\": \"assets/xy.png\", \"c\": \"say \\\"assets/x\\\"\"}\n"
+                                      "x = 'assets/x' .. \"assets/x\"", "assets/x", "art", &n);
+    CHECK(t != NULL);
+    CHECK_EQ_INT(n, 3);
+    if (t) CHECK(strcmp(t, "{\"a\": \"art/a.png\", \"b\": \"assets/xy.png\", \"c\": \"say \\\"assets/x\\\"\"}\n"
+                           "x = 'art' .. \"art\"") == 0);
+    free(t);
+    CHECK(AssetDeps_ReplaceInText("\"nothing\" here", "assets/x", "art", &n) == NULL && n == 0);
+}
+
+TEST(retargets_files_scenes_and_project) {
+    remove_tree(DIR);
+    put_text(PROJ "/project.json", "{\"format\": 1, \"name\": \"P\", \"main_terrain\": \"terrain/t.terrain\", \"main_scene\": \"scenes/main.scene\"}");
+    put_text(PROJ "/terrain/t.terrain", "t");
+    put_text(PROJ "/scripts/a.lua", "return 1");
+    put_text(PROJ "/scenes/main.scene", "{\"Script\": {\"path\": \"scripts/a.lua\"}, \"Terrain\": {\"path\": \"terrain/t.terrain\"}}");
+    AssetDeps *d = AssetDeps_Build(PROJ, NULL);
+    // the scripts folder and the scene move; the scene's new place is found
+    CHECK(rename(PROJ "/scripts", PROJ "/code") == 0);
+    CHECK_EQ_INT(AssetDeps_Retarget(d, PROJ, "scripts", "code", NULL, NULL), 1);
+    char *text = LoadFileText(PROJ "/scenes/main.scene");
+    CHECK(text && strstr(text, "\"code/a.lua\"") && strstr(text, "\"terrain/t.terrain\""));
+    UnloadFileText(text);
+    AssetDeps_Free(d);
+
+    Project p;
+    CHECK(Project_Open(&p, PROJ));
+    CHECK_EQ_INT(Project_RetargetPaths(&p, "terrain", "land"), 1);
+    CHECK(strcmp(p.main_terrain, "land/t.terrain") == 0);
+    CHECK_EQ_INT(Project_RetargetPaths(&p, "scenes/main.scene", "scenes/start.scene"), 1);
+    CHECK(strcmp(Project_GetString(&p, "main_scene", ""), "scenes/start.scene") == 0);
+    CHECK(Project_Save(&p));
+    Project_Close(&p);
+    CHECK(Project_Open(&p, PROJ));
+    CHECK(strcmp(p.main_terrain, "land/t.terrain") == 0);
+    Project_Close(&p);
+
+    World *w = World_Create();
+    SceneIds ids = Scene_Register(w);
+    Entity a = World_CreateEntity(w), b = World_CreateEntity(w);
+    CModel *m = World_Add(w, a, CModel, ids.model);
+    snprintf(m->path, sizeof m->path, "assets/old/rock.obj");
+    m = World_Add(w, b, CModel, ids.model);
+    snprintf(m->path, sizeof m->path, "guid:0123456789abcdef0123456789abcdef");
+    CHECK_EQ_INT(Scene_RetargetPaths(w, "assets/old", "assets/new"), 1);
+    CHECK(strcmp(World_Get(w, a, CModel, ids.model)->path, "assets/new/rock.obj") == 0);
+    put_text(PROJ "/assets/new/rock.obj", "v 0 0 0\n");
+    CHECK_EQ_INT(Scene_MissingAssets(w, PROJ, NULL, NULL), 1);   // the unknown GUID only
+    snprintf(World_Get(w, a, CModel, ids.model)->path, 128, "assets/gone.obj");
+    CHECK_EQ_INT(Scene_MissingAssets(w, PROJ, NULL, NULL), 2);
+    CHECK(Assets_Problem(PROJ, "assets/gone.obj") && strcmp(Assets_Problem(PROJ, "assets/gone.obj"), "no such file") == 0);
+    CHECK(Assets_Problem(PROJ, "assets/new/rock.obj") == NULL && Assets_Problem(PROJ, "") == NULL);
+    World_Destroy(w);
+    Assets_Shutdown();
+    remove_tree(DIR);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     ChangeDirectory(GetApplicationDirectory());
     RUN(finds_uses_both_ways);
+    RUN(moved_paths);
+    RUN(retargets_files_scenes_and_project);
     return TEST_RESULT();
 }

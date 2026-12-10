@@ -41,7 +41,7 @@ static const FieldInfo camera_fields[] = {
     REFLECT_FIELD(CCamera, main, FIELD_BOOL, .tooltip = "The game looks through this camera"),
 };
 static const FieldInfo terrain_fields[] = {
-    REFLECT_FIELD(CTerrain, path, FIELD_STRING, .tooltip = "The .terrain file, relative to the project"),
+    REFLECT_FIELD(CTerrain, path, FIELD_ASSET, .tooltip = "The .terrain file, relative to the project"),
 };
 static const FieldInfo animator_fields[] = {
     REFLECT_FIELD(CAnimator, clip, FIELD_STRING, .tooltip = "The clip to play, by name (empty: the model's first clip)"),

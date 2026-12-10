@@ -12,6 +12,7 @@
 // Paths are relative to the project, '/' separated. The graph is a snapshot: build it again
 // after files change.
 #include "engine/assets.h"
+#include <stddef.h>
 
 typedef struct AssetDeps AssetDeps;
 
@@ -24,4 +25,20 @@ int        AssetDeps_EdgeCount(const AssetDeps *d);
 // "guid:..." reference.
 int        AssetDeps_Uses(const AssetDeps *d, const char *path, const char **out, int max);
 int        AssetDeps_UsedBy(const AssetDeps *d, const char *path, const char **out, int max);
+
+// ---------- Moving files ----------
+// GUID references survive a move by themselves; paths do not. After a file or folder moved
+// from 'from' to 'to' (project-relative), these put the new place into what named the old.
+
+// The path 'path' names after the move: true (and the new path in out) when it is 'from'
+// or lies under the folder 'from'.
+bool       AssetDeps_MovedPath(const char *path, const char *from, const char *to, char *out, size_t size);
+// The text with each quoted string that names a moved path replaced (escaped as it was not:
+// paths are plain). NULL when nothing changed; else free() it. *count: strings replaced.
+char      *AssetDeps_ReplaceInText(const char *text, const char *from, const char *to, int *count);
+// Rewrites every text file of the graph that uses 'from' or anything under it (the graph
+// must be built before the move; a user that moved too is found at its new place). Calls
+// on_file (may be NULL) for each file changed and returns how many changed.
+int        AssetDeps_Retarget(const AssetDeps *d, const char *root, const char *from, const char *to,
+                              void (*on_file)(const char *rel, void *user), void *user);
 #endif

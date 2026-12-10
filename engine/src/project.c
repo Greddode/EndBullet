@@ -3,6 +3,7 @@
 #include "engine/log.h"
 #include "engine/vfs.h"
 #include "engine/migrate.h"
+#include "engine/asset_deps.h"
 #include "cJSON.h"
 #include <raylib.h>
 #include <stdio.h>
@@ -143,4 +144,19 @@ const char *Project_GetString(const Project *p, const char *key, const char *fal
 void Project_SetString(Project *p, const char *key, const char *value) {
     if (!p->doc) p->doc = cJSON_CreateObject();
     if (p->doc) json_set_str(p->doc, key, value ? value : "");
+}
+
+int Project_RetargetPaths(Project *p, const char *from, const char *to) {
+    int n = 0;
+    char moved[PROJECT_PATH_MAX * 2];
+    cJSON *doc = p ? p->doc : NULL;
+    for (cJSON *v = doc ? doc->child : NULL; v; v = v->next) {
+        if (!cJSON_IsString(v) || !v->string || !AssetDeps_MovedPath(v->valuestring, from, to, moved, sizeof moved)) continue;
+        if (cJSON_SetValuestring(v, moved)) n++;
+    }
+    if (p && AssetDeps_MovedPath(p->main_terrain, from, to, moved, sizeof moved) && strlen(moved) < sizeof p->main_terrain) {
+        if (strcmp(json_str(doc, "main_terrain", ""), moved) != 0) n++;   // not counted twice
+        memcpy(p->main_terrain, moved, strlen(moved) + 1);
+    }
+    return n;
 }

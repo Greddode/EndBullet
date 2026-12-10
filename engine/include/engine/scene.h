@@ -97,4 +97,15 @@ int    Scene_FromJSON(World *w, const struct cJSON *json, Entity parent, Entity 
 bool   Scene_Save(const World *w, const char *path);
 bool   Scene_Load(World *w, const char *path);           // adds the file's entities to w
 
+// ---------- Asset fields (scene_assets.c) ----------
+// Every FIELD_ASSET of every component (nested structs too) that is not "".
+
+// Each one that cannot be loaded (Assets_Problem): fn(entity, "Component.field", the value,
+// why) for each; returns how many. fn may be NULL.
+typedef void (*SceneMissingFn)(Entity e, const char *field, const char *value, const char *problem, void *user);
+int    Scene_MissingAssets(const World *w, const char *root, SceneMissingFn fn, void *user);
+// A file or folder moved (project-relative paths): each asset field naming it, or a file
+// under it, by its path now names the new place. Returns how many fields changed.
+int    Scene_RetargetPaths(World *w, const char *from, const char *to);
+
 #endif

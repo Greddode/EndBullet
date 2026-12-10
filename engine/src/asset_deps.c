@@ -135,3 +135,87 @@ static int query(const AssetDeps *d, const char *path, bool uses, const char **o
 
 int AssetDeps_Uses(const AssetDeps *d, const char *path, const char **out, int max) { return query(d, path, true, out, max); }
 int AssetDeps_UsedBy(const AssetDeps *d, const char *path, const char **out, int max) { return query(d, path, false, out, max); }
+
+// ---------- Moving files ----------
+
+bool AssetDeps_MovedPath(const char *path, const char *from, const char *to, char *out, size_t size) {
+    size_t n = strlen(from);
+    if (!n || strncmp(path, from, n) != 0 || (path[n] != '\0' && path[n] != '/')) return false;
+    return snprintf(out, size, "%s%s", to, path + n) < (int)size;
+}
+
+typedef struct { char *p; size_t n, cap; bool failed; } Buf;
+
+static void put(Buf *b, const char *s, size_t n) {
+    if (b->failed) return;
+    if (b->n + n + 1 > b->cap) {
+        size_t cap = (b->n + n + 1) * 2;
+        char *g = realloc(b->p, cap);
+        if (!g) { b->failed = true; return; }
+        b->p = g;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->n, s, n);
+    b->n += n;
+    b->p[b->n] = '\0';
+}
+
+char *AssetDeps_ReplaceInText(const char *text, const char *from, const char *to, int *count) {
+    *count = 0;
+    Buf b = { 0 };
+    const char *p = text;
+    while (*p) {
+        if (*p != '"' && *p != '\'') { const char *q = p; while (*q && *q != '"' && *q != '\'') q++; put(&b, p, (size_t)(q - p)); p = q; continue; }
+        char q = *p;                                     // a quoted string: to its closing quote
+        const char *end = p + 1;
+        bool plain = true;
+        while (*end && *end != q && *end != '\n') { if (*end == '\\' && end[1]) { plain = false; end++; } end++; }
+        size_t sl = (size_t)(end - p - 1);
+        char s[PATH_LEN], moved[PATH_LEN];
+        if (*end == q && plain && sl < PATH_LEN) {
+            memcpy(s, p + 1, sl);
+            s[sl] = '\0';
+            if (AssetDeps_MovedPath(s, from, to, moved, sizeof moved)) {
+                put(&b, &q, 1);
+                put(&b, moved, strlen(moved));
+                put(&b, &q, 1);
+                p = end + 1;
+                (*count)++;
+                continue;
+            }
+        }
+        if (*end == q) end++;
+        put(&b, p, (size_t)(end - p));
+        p = end;
+    }
+    if (b.failed || !*count) { free(b.p); return NULL; }
+    return b.p;
+}
+
+int AssetDeps_Retarget(const AssetDeps *d, const char *root, const char *from, const char *to,
+                       void (*on_file)(const char *rel, void *user), void *user) {
+    int changed = 0;
+    for (int i = 0; d && i < d->count; i++) {
+        const Edge *e = &d->edges[i];
+        char tmp[PATH_LEN];
+        if (!AssetDeps_MovedPath(e->to, from, to, tmp, sizeof tmp)) continue;
+        if (!IsFileExtension(e->from, ".scene;.prefab;.json;.lua")) continue;   // a model's own files: not ours to edit
+        bool done = false;                                 // the same user seen through another edge
+        for (int k = 0; k < i && !done; k++)
+            done = strcmp(d->edges[k].from, e->from) == 0 && AssetDeps_MovedPath(d->edges[k].to, from, to, tmp, sizeof tmp) &&
+                   IsFileExtension(e->from, ".scene;.prefab;.json;.lua");
+        if (done) continue;
+        char rel[PATH_LEN], full[PATH_LEN * 2 + 2];
+        if (!AssetDeps_MovedPath(e->from, from, to, rel, sizeof rel)) snprintf(rel, sizeof rel, "%s", e->from);
+        snprintf(full, sizeof full, "%s/%s", root, rel);
+        char *text = LoadFileText(full);
+        if (!text) continue;
+        int count;
+        char *now = AssetDeps_ReplaceInText(text, from, to, &count);
+        UnloadFileText(text);
+        if (!now) continue;
+        if (SaveFileText(full, now)) { changed++; if (on_file) on_file(rel, user); }
+        free(now);
+    }
+    return changed;
+}

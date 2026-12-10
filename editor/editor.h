@@ -66,6 +66,7 @@ void Editor_FrameTerrain(void);                 // the view looks at the whole t
 void Editor_Export(void);                       // saves, then builds export/ (export.h)
 void Editor_ReplaceTerrain(Terrain *t);           // takes ownership; clears undo
 void Editor_SyncTerrain(void);                    // follows the scene's Terrain entity (each frame)
+void Editor_TerrainMoved(const char *from, const char *to);   // its file moved (Files panel)
 const char *Editor_TerrainRel(void);              // the file ed.terrain belongs to ("" if none)
 void Editor_MarkDirty(void);                      // a change: unsaved, and counted in ed.revision
 bool Editor_TextEditing(void);                    // a text field has the keyboard (nk_shell.c)
@@ -185,6 +186,9 @@ int    Selection_Roots(Entity *out, int max);     // selected, without ones unde
 void   SceneEdit_Open(void);                      // the project's main scene (or an empty one)
 bool   SceneEdit_Load(const char *path);          // that file instead; false keeps the scene
 void   SceneEdit_Close(void);
+// Missing assets (missing_assets.c): logs the scene's, returns how many; whether e uses one
+int    MissingAssets_Report(void);
+bool   MissingAssets_Has(Entity e);
 bool   SceneEdit_Save(void);
 void   SceneEdit_Frame(void);                     // transforms, selection upkeep
 Entity SceneEdit_Create(const char *name, Entity parent, Vector3 world_pos, const char *model);

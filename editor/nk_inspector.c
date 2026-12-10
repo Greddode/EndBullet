@@ -96,7 +96,7 @@ static bool floats(float *v, int n, float step, float min, float max) {
     return changed;
 }
 
-static bool asset_field(const FieldInfo *f, void *p, bool *missing) {
+static bool asset_field(const FieldInfo *f, void *p, const char **missing) {
     // Stored as "guid:..." when the file is a known asset (so renames keep working),
     // shown and typed as the file's path
     const char *now = p;
@@ -120,7 +120,7 @@ static bool asset_field(const FieldInfo *f, void *p, bool *missing) {
         if (strlen(store) < f->size && strcmp(store, now) != 0) { snprintf(p, f->size, "%s", store); changed = true; }
         if (ev & NK_EDIT_COMMITED) nk_edit_unfocus(ctx);
     }
-    *missing = !path;
+    *missing = Assets_Problem(ed.project.root, p);
     return changed;
 }
 
@@ -151,7 +151,8 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
         nk_label_colored(ctx, label, NK_TEXT_LEFT, dim);
         return struct_fields(f->type, p, depth + 1);
     }
-    bool readonly = f->flags & FIELD_READONLY, changed = false, missing = false;
+    bool readonly = f->flags & FIELD_READONLY, changed = false;
+    const char *missing = NULL;
     bool vector = f->kind == FIELD_VEC2 || f->kind == FIELD_VEC3 || f->kind == FIELD_VEC4 || f->kind == FIELD_QUAT;
     const InspectorFieldDrawer *drawer = Inspector_FieldDrawer(f);
     label_row(label, f->tooltip, drawer ? drawer->parts : vector ? 0 : f->kind == FIELD_ENTITY ? 3 : 1, other_n && mixed(p, elem));
@@ -282,7 +283,9 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
     }
     if (missing) {
         nk_layout_row_dynamic(ctx, ROW - 4, 1);
-        nk_label_colored(ctx, "missing asset", NK_TEXT_RIGHT, nk_rgb(240, 90, 80));
+        char why[160];
+        snprintf(why, sizeof why, "missing: %s", missing);
+        nk_label_colored(ctx, why, NK_TEXT_LEFT, nk_rgb(240, 90, 80));
     }
     return changed;
 }

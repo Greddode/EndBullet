@@ -32,6 +32,7 @@ void SceneEdit_Open(void) {
     if (FileExists(path)) {
         if (Scene_Load(ed.world, path)) Log_Info("Loaded scene %s (%d entities)", scene_rel(), World_EntityCount(ed.world));
     }
+    MissingAssets_Report();
 }
 
 bool SceneEdit_Load(const char *path) {
@@ -41,6 +42,7 @@ bool SceneEdit_Load(const char *path) {
     SceneEdit_Close();
     ed.world = w;
     ed.ids = ids;
+    MissingAssets_Report();
     return true;
 }
 

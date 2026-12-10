@@ -924,3 +924,14 @@ const char *Assets_Resolve(const char *root, const char *name) {
     const AssetInfo *a = AssetDB_FindGuid(current, name);
     return a ? a->path : NULL;
 }
+
+const char *Assets_Problem(const char *root, const char *name) {
+    if (!name || !name[0]) return NULL;
+    const char *path = Assets_Resolve(root, name);
+    if (!path) return "no asset has this GUID (deleted, or its .meta file was lost)";
+    char full[PATH_UTIL_MAX * 2 + 2];
+    bool absolute = path[0] == '/' || path[0] == '\\' || (path[0] && path[1] == ':');
+    if (absolute || !root || !root[0]) snprintf(full, sizeof full, "%s", path);
+    else snprintf(full, sizeof full, "%s/%s", root, path);
+    return Vfs_Exists(full) ? NULL : "no such file";
+}

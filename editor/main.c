@@ -144,6 +144,12 @@ void Editor_SyncTerrain(void) {
     ed.terrain = t;
 }
 
+void Editor_TerrainMoved(const char *from, const char *to) {
+    char moved[PROJECT_PATH_MAX * 2];
+    if (AssetDeps_MovedPath(terrain_rel, from, to, moved, sizeof moved) && strlen(moved) < sizeof terrain_rel) strcpy(terrain_rel, moved);
+    if (AssetDeps_MovedPath(parked_rel, from, to, moved, sizeof moved) && strlen(moved) < sizeof parked_rel) strcpy(parked_rel, moved);
+}
+
 const char *Editor_TerrainRel(void) {
     if (!ed.terrain) return "";
     return legacy_terrain ? ed.project.main_terrain : terrain_rel;

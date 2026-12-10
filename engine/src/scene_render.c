@@ -322,7 +322,8 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     }
     bool bad = !exists || (c->gpu && !e->loaded);
     if (bad && !e->warned) {
-        Log_Error("ModelCache: %s '%s', using a 1 m cube", exists ? "cannot load" : "no such file", full);
+        const char *why = exists ? "cannot load it" : Assets_Problem(c->root, e->path);
+        Log_Error("Missing model: %s: %s; drawing a magenta checker cube in its place", e->path, why ? why : "no such file");
         e->warned = true;
     }
     if (!bad) e->warned = false;
@@ -383,7 +384,13 @@ const Model *ModelCache_Get(ModelCache *c, const char *path) {
     if (!e) return NULL;
     if (e->loaded) return &e->model;
     if (!c->has_placeholder) {
+        // Magenta and black checks: unmistakably not a real model
         c->placeholder = LoadModelFromMesh(GenMeshCube(1, 1, 1));
+        Image img = GenImageChecked(8, 8, 2, 2, (Color){ 255, 0, 220, 255 }, (Color){ 20, 0, 20, 255 });
+        Texture2D tex = LoadTextureFromImage(img);
+        UnloadImage(img);
+        if (c->placeholder.materialCount > 0 && IsTextureValid(tex))
+            c->placeholder.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = tex;
         c->has_placeholder = true;
     }
     return &c->placeholder;

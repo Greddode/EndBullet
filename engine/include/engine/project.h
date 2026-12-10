@@ -43,6 +43,9 @@ void        Project_Close(Project *p);
 // fallback if it is missing or not text; Set adds or replaces it (written by Project_Save).
 const char *Project_GetString(const Project *p, const char *key, const char *fallback);
 void        Project_SetString(Project *p, const char *key, const char *value);
+// A file or folder moved (project-relative): each top-level text setting naming it, or a
+// file under it, names the new place (in memory: Project_Save writes it). Returns how many.
+int         Project_RetargetPaths(Project *p, const char *from, const char *to);
 
 // root + "/" + relative. The answer lives in a small rotating buffer: copy it if you keep it.
 const char *Project_Path(const Project *p, const char *relative);

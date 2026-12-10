@@ -89,8 +89,16 @@ static void row(struct nk_context *ctx, Entity e, int depth) {
     } else {
         const char *name = Scene_Name(ed.world, e);
         bool on = Selection_Has(e);
+        bool miss = MissingAssets_Has(e);              // red: it uses a missing asset
+        if (miss) {
+            nk_style_push_color(ctx, &ctx->style.selectable.text_normal, nk_rgb(240, 110, 100));
+            nk_style_push_color(ctx, &ctx->style.selectable.text_hover, nk_rgb(250, 140, 130));
+            nk_style_push_color(ctx, &ctx->style.selectable.text_normal_active, nk_rgb(255, 150, 140));
+            nk_style_push_color(ctx, &ctx->style.selectable.text_hover_active, nk_rgb(255, 150, 140));
+        }
         if (name[0]) nk_selectable_label(ctx, name, NK_TEXT_LEFT, &on);
         else nk_selectable_label(ctx, "(no name)", NK_TEXT_LEFT, &on);
+        if (miss) for (int i = 0; i < 4; i++) nk_style_pop_color(ctx);
     }
     if (child && left_pressed(ctx) && in_rect(ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked_pos, arrow) && in_rect(m, list_clip)) {
         toggle_fold(e);
