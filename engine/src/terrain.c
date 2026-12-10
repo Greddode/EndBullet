@@ -16,6 +16,20 @@
 #define LODS          4                       // steps of 1, 2, 4, 8 samples
 #define FILE_VERSION  1
 
+#define UNDO_BLOCK 16            // samples per undo block side
+
+// One block's samples, before and after an edit. Blocks on the far edges are cut short (w, d).
+typedef struct {
+    int   x0, z0, w, d;
+    float before_h[UNDO_BLOCK * UNDO_BLOCK], after_h[UNDO_BLOCK * UNDO_BLOCK];
+    Color before_s[UNDO_BLOCK * UNDO_BLOCK], after_s[UNDO_BLOCK * UNDO_BLOCK];
+} UndoBlock;
+
+struct TerrainUndo {
+    UndoBlock *block;         // only the blocks whose samples changed
+    int        count;
+};
+
 typedef struct {
     Mesh  mesh[LODS];
     bool  built;              // the meshes match the heights
@@ -36,17 +50,13 @@ struct Terrain {
     Color     layer_tint[TERRAIN_LAYERS];
     float     layer_tiling[TERRAIN_LAYERS];
 
-    // Editing: the state before BeginEdit, and the samples touched since
+    // Editing: the samples are kept in blocks of UNDO_BLOCK x UNDO_BLOCK. The first write
+    // to a block during an edit saves what the block held before it.
     bool     editing;
-    float   *before_h;
-    Color   *before_s;
-    int      tx0, tz0, tx1, tz1;        // touched rectangle (inclusive), tx0 > tx1 = none
-};
-
-struct TerrainUndo {
-    int    x0, z0, w, d;                 // rectangle of samples
-    float *before_h, *after_h;
-    Color *before_s, *after_s;
+    int      blocks;          // blocks per side
+    int     *slot;            // blocks * blocks: index in saved, -1 = untouched
+    UndoBlock *saved;
+    int      saved_count, saved_cap;
 };
 
 // ---------- Shared drawing state ----------
@@ -213,7 +223,6 @@ Terrain *Terrain_Create(int cells, float spacing) {
         t->layer_tint[i] = default_tint[i];
         t->layer_tiling[i] = 0.25f;
     }
-    t->tx0 = 1; t->tx1 = 0;
     return t;
 }
 
@@ -231,8 +240,8 @@ void Terrain_Free(Terrain *t) {
     free(t->tile);
     free(t->h);
     free(t->splat);
-    free(t->before_h);
-    free(t->before_s);
+    free(t->slot);
+    free(t->saved);
     free(t);
 }
 
@@ -266,12 +275,31 @@ static inline float H(const Terrain *t, int ix, int iz) {
     return t->h[iz * t->n + ix];
 }
 
+static void block_read(const Terrain *t, UndoBlock *b, float *h, Color *s) {
+    for (int z = 0; z < b->d; z++) {
+        size_t src = (size_t)(b->z0 + z) * t->n + b->x0;
+        memcpy(h + z * UNDO_BLOCK, t->h + src, b->w * sizeof *h);
+        memcpy(s + z * UNDO_BLOCK, t->splat + src, b->w * sizeof *s);
+    }
+}
+
+// Called before a sample changes: while editing, its block's first change saves the block
 static void touch(Terrain *t, int ix, int iz) {
-    if (t->tx0 > t->tx1) { t->tx0 = t->tx1 = ix; t->tz0 = t->tz1 = iz; return; }
-    if (ix < t->tx0) t->tx0 = ix;
-    if (ix > t->tx1) t->tx1 = ix;
-    if (iz < t->tz0) t->tz0 = iz;
-    if (iz > t->tz1) t->tz1 = iz;
+    if (!t->editing) return;
+    int bi = (iz / UNDO_BLOCK) * t->blocks + ix / UNDO_BLOCK;
+    if (t->slot[bi] >= 0) return;
+    if (t->saved_count == t->saved_cap) {
+        int cap = t->saved_cap ? t->saved_cap * 2 : 16;
+        UndoBlock *nb = realloc(t->saved, (size_t)cap * sizeof *nb);
+        if (!nb) return;                                    // this block can't be undone
+        t->saved = nb; t->saved_cap = cap;
+    }
+    UndoBlock *b = &t->saved[t->saved_count];
+    b->x0 = ix / UNDO_BLOCK * UNDO_BLOCK; b->z0 = iz / UNDO_BLOCK * UNDO_BLOCK;
+    b->w = t->n - b->x0 < UNDO_BLOCK ? t->n - b->x0 : UNDO_BLOCK;
+    b->d = t->n - b->z0 < UNDO_BLOCK ? t->n - b->z0 : UNDO_BLOCK;
+    block_read(t, b, b->before_h, b->before_s);
+    t->slot[bi] = t->saved_count++;
 }
 
 // Tiles whose meshes use samples in [x0..x1] x [z0..z1] (normals reach one sample further)
@@ -289,10 +317,10 @@ float Terrain_GetSample(const Terrain *t, int ix, int iz) {
 
 static void set_h(Terrain *t, int ix, int iz, float h) {
     if (!isfinite(h)) return;
+    touch(t, ix, iz);
     t->h[iz * t->n + ix] = h;
     if (h < t->min_h) t->min_h = h;
     if (h > t->max_h) t->max_h = h;
-    touch(t, ix, iz);
 }
 
 void Terrain_SetSample(Terrain *t, int ix, int iz, float h) {
@@ -323,8 +351,8 @@ static Color normalize_splat(float w[4]) {
 void Terrain_SetSplat(Terrain *t, int ix, int iz, Color c) {
     if (ix < 0 || iz < 0 || ix > t->cells || iz > t->cells) return;
     float w[4] = { c.r, c.g, c.b, c.a };
-    t->splat[iz * t->n + ix] = normalize_splat(w);
     touch(t, ix, iz);
+    t->splat[iz * t->n + ix] = normalize_splat(w);
     dirty_rect(t, ix, iz, ix, iz);
 }
 
@@ -473,8 +501,8 @@ void Terrain_ApplyBrush(Terrain *t, const TerrainBrush *b, float dt) {
                 float target = Clamp(wt[L] + add, 0.0f, 1.0f), rest = 1.0f - wt[L];
                 for (int i = 0; i < 4; i++)
                     wt[i] = (i == L) ? target : (rest > 0.0f ? wt[i] / rest * (1.0f - target) : 0.0f);
-                t->splat[iz * t->n + ix] = normalize_splat(wt);
                 touch(t, ix, iz);
+                t->splat[iz * t->n + ix] = normalize_splat(wt);
                 break;
             }
             default: break;
@@ -488,63 +516,80 @@ void Terrain_ApplyBrush(Terrain *t, const TerrainBrush *b, float dt) {
 // ---------- Undo ----------
 
 void Terrain_BeginEdit(Terrain *t) {
-    size_t count = (size_t)t->n * t->n;
-    if (!t->before_h) t->before_h = malloc(count * sizeof *t->before_h);
-    if (!t->before_s) t->before_s = malloc(count * sizeof *t->before_s);
-    if (!t->before_h || !t->before_s) { t->editing = false; return; }
-    memcpy(t->before_h, t->h, count * sizeof *t->h);
-    memcpy(t->before_s, t->splat, count * sizeof *t->splat);
-    t->tx0 = 1; t->tx1 = 0;
+    t->editing = false;
+    t->blocks = (t->n + UNDO_BLOCK - 1) / UNDO_BLOCK;
+    if (!t->slot) t->slot = malloc((size_t)t->blocks * t->blocks * sizeof *t->slot);
+    if (!t->slot) return;
+    memset(t->slot, 0xff, (size_t)t->blocks * t->blocks * sizeof *t->slot);   // all -1
+    t->saved_count = 0;
     t->editing = true;
+}
+
+static bool block_same(const UndoBlock *b) {
+    for (int z = 0; z < b->d; z++) {
+        int i = z * UNDO_BLOCK;
+        if (memcmp(b->before_h + i, b->after_h + i, b->w * sizeof(float)) ||
+            memcmp(b->before_s + i, b->after_s + i, b->w * sizeof(Color))) return false;
+    }
+    return true;
 }
 
 TerrainUndo *Terrain_EndEdit(Terrain *t) {
     if (!t->editing) return NULL;
     t->editing = false;
-    if (t->tx0 > t->tx1) return NULL;
-    TerrainUndo *u = calloc(1, sizeof *u);
-    if (!u) return NULL;
-    u->x0 = t->tx0; u->z0 = t->tz0;
-    u->w = t->tx1 - t->tx0 + 1; u->d = t->tz1 - t->tz0 + 1;
-    size_t count = (size_t)u->w * u->d;
-    u->before_h = malloc(count * sizeof(float)); u->after_h = malloc(count * sizeof(float));
-    u->before_s = malloc(count * sizeof(Color)); u->after_s = malloc(count * sizeof(Color));
-    if (!u->before_h || !u->after_h || !u->before_s || !u->after_s) { Terrain_FreeUndo(u); return NULL; }
-    for (int z = 0; z < u->d; z++) {
-        size_t src = (size_t)(u->z0 + z) * t->n + u->x0, dst = (size_t)z * u->w;
-        memcpy(u->before_h + dst, t->before_h + src, u->w * sizeof(float));
-        memcpy(u->after_h + dst,  t->h + src,        u->w * sizeof(float));
-        memcpy(u->before_s + dst, t->before_s + src, u->w * sizeof(Color));
-        memcpy(u->after_s + dst,  t->splat + src,    u->w * sizeof(Color));
+    int kept = 0;                                   // blocks that really changed move to the front
+    for (int i = 0; i < t->saved_count; i++) {
+        UndoBlock *b = &t->saved[i];
+        block_read(t, b, b->after_h, b->after_s);
+        if (block_same(b)) continue;
+        if (kept != i) t->saved[kept] = *b;
+        kept++;
     }
+    t->saved_count = 0;
+    TerrainUndo *u = NULL;
+    if (kept) {
+        u = malloc(sizeof *u);
+        UndoBlock *blk = malloc((size_t)kept * sizeof *blk);
+        if (!u || !blk) { free(u); free(blk); return NULL; }
+        memcpy(blk, t->saved, (size_t)kept * sizeof *blk);
+        u->block = blk; u->count = kept;
+    }
+    if (t->saved_cap > 256) { free(t->saved); t->saved = NULL; t->saved_cap = 0; }   // a big edit's buffer
     return u;
 }
 
-static void put_back(Terrain *t, const TerrainUndo *u, const float *h, const Color *s) {
-    if (u->x0 + u->w > t->n || u->z0 + u->d > t->n) return;     // from another terrain
-    for (int z = 0; z < u->d; z++) {
-        size_t dst = (size_t)(u->z0 + z) * t->n + u->x0, src = (size_t)z * u->w;
-        for (int x = 0; x < u->w; x++) {
-            float v = h[src + x];
-            if (v < t->min_h) t->min_h = v;
-            if (v > t->max_h) t->max_h = v;
+static void put_back(Terrain *t, const TerrainUndo *u, bool after) {
+    for (int i = 0; i < u->count; i++) {
+        const UndoBlock *b = &u->block[i];
+        if (b->x0 + b->w > t->n || b->z0 + b->d > t->n) continue;     // from another terrain
+        const float *h = after ? b->after_h : b->before_h;
+        const Color *s = after ? b->after_s : b->before_s;
+        for (int z = 0; z < b->d; z++) {
+            size_t dst = (size_t)(b->z0 + z) * t->n + b->x0;
+            for (int x = 0; x < b->w; x++) {
+                float v = h[z * UNDO_BLOCK + x];
+                if (v < t->min_h) t->min_h = v;
+                if (v > t->max_h) t->max_h = v;
+            }
+            memcpy(t->h + dst, h + z * UNDO_BLOCK, b->w * sizeof(float));
+            memcpy(t->splat + dst, s + z * UNDO_BLOCK, b->w * sizeof(Color));
         }
-        memcpy(t->h + dst, h + src, u->w * sizeof(float));
-        memcpy(t->splat + dst, s + src, u->w * sizeof(Color));
+        dirty_rect(t, b->x0, b->z0, b->x0 + b->w - 1, b->z0 + b->d - 1);
     }
-    dirty_rect(t, u->x0, u->z0, u->x0 + u->w - 1, u->z0 + u->d - 1);
 }
 
-void Terrain_Undo(Terrain *t, const TerrainUndo *u) { if (u) put_back(t, u, u->before_h, u->before_s); }
-void Terrain_Redo(Terrain *t, const TerrainUndo *u) { if (u) put_back(t, u, u->after_h, u->after_s); }
+void Terrain_Undo(Terrain *t, const TerrainUndo *u) { if (u) put_back(t, u, false); }
+void Terrain_Redo(Terrain *t, const TerrainUndo *u) { if (u) put_back(t, u, true); }
 
 int Terrain_UndoBytes(const TerrainUndo *u) {
-    return u ? (int)sizeof *u + u->w * u->d * (int)(2 * sizeof(float) + 2 * sizeof(Color)) : 0;
+    return u ? (int)(sizeof *u + (size_t)u->count * sizeof(UndoBlock)) : 0;
 }
+
+int Terrain_UndoBlocks(const TerrainUndo *u) { return u ? u->count : 0; }
 
 void Terrain_FreeUndo(TerrainUndo *u) {
     if (!u) return;
-    free(u->before_h); free(u->after_h); free(u->before_s); free(u->after_s);
+    free(u->block);
     free(u);
 }
 

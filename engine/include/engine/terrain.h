@@ -95,8 +95,10 @@ float    Terrain_BrushWeight(const TerrainBrush *b, float dist);
 
 // ---------- Undo ----------
 
-// Everything changed between BeginEdit and EndEdit becomes one undo record (only the
-// rectangle that changed is kept). EndEdit returns NULL if nothing changed.
+// Everything changed between BeginEdit and EndEdit becomes one undo record: a delta that
+// keeps, for each 16 x 16 block of samples that changed, its samples before and after.
+// BeginEdit copies nothing; a block is saved the first time an edit writes to it.
+// EndEdit returns NULL if nothing changed (writes that put back the same values count as none).
 typedef struct TerrainUndo TerrainUndo;
 
 void         Terrain_BeginEdit(Terrain *t);
@@ -104,6 +106,7 @@ TerrainUndo *Terrain_EndEdit(Terrain *t);
 void         Terrain_Undo(Terrain *t, const TerrainUndo *u);   // back to before the edit
 void         Terrain_Redo(Terrain *t, const TerrainUndo *u);   // forward to after it
 int          Terrain_UndoBytes(const TerrainUndo *u);          // memory it holds
+int          Terrain_UndoBlocks(const TerrainUndo *u);         // changed blocks it keeps
 void         Terrain_FreeUndo(TerrainUndo *u);
 
 // ---------- Look ----------

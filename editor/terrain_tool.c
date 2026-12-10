@@ -23,7 +23,10 @@ int TerrainTool_SizeCells(int choice) { return sizes[choice >= 0 && choice < 5 ?
 void TerrainTool_Init(void) {}
 
 void TerrainTool_ResetStroke(void) {
-    if (stroking && ed.terrain) History_Push(Terrain_EndEdit(ed.terrain));
+    if (stroking && ed.terrain) {
+        TerrainUndo *u = Terrain_EndEdit(ed.terrain);
+        if (u) { History_Push(u); Editor_MarkDirty(); }
+    }
     stroking = false;
 }
 
