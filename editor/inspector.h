@@ -8,7 +8,8 @@
 // fields (by type name), shown when one entity is selected.
 //
 // Built in: field drawers "slider" (F32/I32 between min and max) and "layers" (U32 bits);
-// component drawers for Animator (clip buttons) and Prefab (Apply, Revert).
+// component drawers for Animator (clip buttons), Prefab (Apply, Revert) and Script
+// (script_edit.c: pick, New, Edit, its error).
 #include "engine/ecs.h"
 #include "engine/reflect.h"
 #include <stdbool.h>

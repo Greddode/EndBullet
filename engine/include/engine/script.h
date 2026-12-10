@@ -102,6 +102,13 @@ void      ScriptVM_StopAll(ScriptVM *vm);           // stop(self) on every runni
 // ENTITY_NULL). False if it has no running script, no such method, or the call failed.
 bool      ScriptVM_CallMethod(ScriptVM *vm, Entity e, const char *method, Entity arg);
 int       ScriptVM_RunningCount(const ScriptVM *vm);
+// Why e's script stopped ("file:line: message"), or NULL if it has none or it runs fine.
+// Cleared when its file reloads.
+const char *ScriptVM_EntityError(const ScriptVM *vm, Entity e);
+
+// Compiles code without running it (no VM needed). False with "name:line: message" in err
+// (may be NULL) on a syntax error. chunk_name is the file's path as errors should show it.
+bool      Script_CheckSyntax(const char *code, const char *chunk_name, char *err, size_t size);
 
 // ---------- Inspection ----------
 

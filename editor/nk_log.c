@@ -130,6 +130,8 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
     nk_layout_row_template_push_static(ctx, 58);
     nk_layout_row_template_push_static(ctx, 12);
     nk_layout_row_template_push_dynamic(ctx);
+    bool at = ScriptEdit_HasLocation(e->text);           // a Lua error: open the file at its line
+    if (at) nk_layout_row_template_push_static(ctx, 48);
     if (e->repeats > 1) nk_layout_row_template_push_static(ctx, 44);
     nk_layout_row_template_end(ctx);
     nk_label_colored(ctx, when, NK_TEXT_LEFT, nk_rgb(130, 130, 130));
@@ -140,6 +142,7 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
         st->text_pressed_active = level_color(e->level, normal);
     if (nk_selectable_label(ctx, line, NK_TEXT_LEFT, &on)) selected = on ? e->id : 0;
     ctx->style.selectable = old;
+    if (at && nk_button_label(ctx, "Open")) ScriptEdit_OpenLocation(e->text);
     if (e->repeats > 1) {
         char times[16];
         snprintf(times, sizeof times, "x%d", e->repeats);

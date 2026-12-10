@@ -1,5 +1,5 @@
 -- A starter script for @NAME@. To use it: select an entity, Add component > Script, and
--- pick assets/scripts/spin.lua for its path (or drag it there from the Files panel). Press
+-- pick assets/scripts/spin.lua in its list (or drag it there from the Files panel). Press
 -- Play (F5): the entity turns. Edit this file while playing and the change is picked up at
 -- once (self keeps its values).
 --

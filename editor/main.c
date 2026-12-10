@@ -9,6 +9,7 @@
 //   --upgrade <folder>       back up and upgrade that project's older files (migrate.h), then
 //                            quit without opening a window (exit code 1 if any failed)
 #include "editor.h"
+#include "external_editor.h"
 #include "engine/character.h"
 #include "engine/physics.h"
 #include "engine/migrate.h"
@@ -363,6 +364,8 @@ static void on_init(World *w) {
     Config_Load(&settings, settings_path);
     AutosaveEdit_SetInterval(Config_GetInt(&settings, "autosave_seconds", 120, 0, 3600));   // 0: off
     Config_SetInt(&settings, "autosave_seconds", Config_GetInt(&settings, "autosave_seconds", 120, 0, 3600));
+    ExternalEditor_SetCommand(Config_Get(&settings, "script_editor", ""));    // e.g. code -g {file}:{line}
+    Config_Set(&settings, "script_editor", ExternalEditor_Command());
     Viewport_Init();
     TerrainTool_Init();
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
@@ -389,6 +392,7 @@ static void project_frame(float dt) {
     Viewport_Size(&vw, &vh);
     Play_Frame(dt, vw, vh);
     AutosaveEdit_Frame();
+    ScriptEdit_Frame();
 }
 
 static void on_update(World *w, float dt) {

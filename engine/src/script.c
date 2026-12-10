@@ -45,6 +45,7 @@ typedef struct {
     char   path[128];
     int    self_ref;          // LUA_NOREF until started
     bool   started, failed;
+    char   error[256];        // why it failed
 } Instance;
 
 struct ScriptVM {
@@ -56,6 +57,7 @@ struct ScriptVM {
     size_t     mem, mem_limit;
     uint32_t   instr_limit, instr_used;
     int        errors;
+    char       last_error[256];
     Watched   *files;
     int        file_count, file_cap;
     Instance  *run;
@@ -106,7 +108,8 @@ static void count_hook(lua_State *L, lua_Debug *ar) {
 
 static void report(ScriptVM *vm) {
     const char *msg = lua_tostring(vm->L, -1);
-    Log_Error("%s", msg ? msg : "(error object is not a string)");
+    snprintf(vm->last_error, sizeof vm->last_error, "%s", msg ? msg : "(error object is not a string)");
+    Log_Error("%s", vm->last_error);
     vm->errors++;
     lua_pop(vm->L, 1);
 }
@@ -296,8 +299,14 @@ static bool load_file(ScriptVM *vm, const char *path) {
     char full[1024], name[256];
     full_path(vm, path, full, sizeof full);
     char *text = FileExists(full) ? LoadFileText(full) : NULL;
-    if (!text) { Log_Error("Script: could not read %s", full); vm->errors++; return false; }
-    snprintf(name, sizeof name, "@%s", path);
+    if (!text) {
+        snprintf(vm->last_error, sizeof vm->last_error, "%.200s: could not read the file", path);
+        Log_Error("Script: could not read %s", full);
+        vm->errors++;
+        return false;
+    }
+    const char *shown = Asset_IsRef(path) ? Assets_Resolve(vm->base, path) : NULL;
+    snprintf(name, sizeof name, "@%s", shown ? shown : path);   // errors name the file, not its GUID
     int r = luaL_loadbufferx(vm->L, text, strlen(text), name, "t");
     UnloadFileText(text);
     if (r != LUA_OK) { report(vm); return false; }
@@ -401,7 +410,8 @@ static bool load_module_table(ScriptVM *vm, const char *path) {
     if (!pcall(vm, 0, 1)) return false;
     if (!lua_istable(vm->L, -1)) {
         lua_pop(vm->L, 1);
-        Log_Error("%s: an entity script must return a table", path);
+        snprintf(vm->last_error, sizeof vm->last_error, "%s: an entity script must return a table", path);
+        Log_Error("%s", vm->last_error);
         vm->errors++;
         return false;
     }
@@ -433,6 +443,11 @@ static bool is_module(ScriptVM *vm, const char *path) {
 
 // Calls self's method 'name' (if the module has it) with optional dt. Marks the instance
 // failed on an error.
+static void fail(ScriptVM *vm, int idx) {
+    vm->run[idx].failed = true;
+    snprintf(vm->run[idx].error, sizeof vm->run[idx].error, "%s", vm->last_error);
+}
+
 static void call_method(ScriptVM *vm, int idx, const char *name, bool with_dt, float dt) {
     Instance *in = &vm->run[idx];
     if (in->failed || in->self_ref == LUA_NOREF) return;
@@ -441,7 +456,7 @@ static void call_method(ScriptVM *vm, int idx, const char *name, bool with_dt, f
     if (lua_getfield(L, -1, name) != LUA_TFUNCTION) { lua_pop(L, 2); return; }
     lua_insert(L, -2);                   // function, self
     if (with_dt) lua_pushnumber(L, dt);
-    if (!pcall(vm, with_dt ? 2 : 1, 0)) vm->run[idx].failed = true;
+    if (!pcall(vm, with_dt ? 2 : 1, 0)) fail(vm, idx);
 }
 
 static int find_instance(ScriptVM *vm, Entity e);
@@ -456,7 +471,7 @@ bool ScriptVM_CallMethod(ScriptVM *vm, Entity e, const char *method, Entity arg)
     if (lua_getfield(L, -1, method) != LUA_TFUNCTION) { lua_pop(L, 2); return false; }
     lua_insert(L, -2);                   // function, self
     Script_PushEntity(L, arg);
-    if (!pcall(vm, 2, 0)) { vm->run[idx].failed = true; return false; }
+    if (!pcall(vm, 2, 0)) { fail(vm, idx); return false; }
     return true;
 }
 
@@ -464,7 +479,7 @@ static void start_instance(ScriptVM *vm, int idx) {
     lua_State *L = vm->L;
     Instance *in = &vm->run[idx];
     in->started = true;
-    if (!push_module(vm, in->path)) { in->failed = true; return; }
+    if (!push_module(vm, in->path)) { fail(vm, idx); return; }
     lua_newtable(L);                       // self
     lua_newtable(L);                       // its metatable: falls back to the module
     lua_pushvalue(L, -3);
@@ -576,10 +591,29 @@ bool ScriptVM_ReloadFile(ScriptVM *vm, const char *path) {
         Instance *in = &vm->run[i];
         if (strcmp(in->path, path) != 0) continue;
         in->failed = false;
+        in->error[0] = 0;
         if (in->self_ref == LUA_NOREF) start_instance(vm, i);    // its first load had failed
         else call_method(vm, i, "reload", false, 0);
     }
     return true;
+}
+
+const char *ScriptVM_EntityError(const ScriptVM *vm, Entity e) {
+    for (int i = 0; i < vm->run_count; i++)
+        if (vm->run[i].e == e) return vm->run[i].failed ? vm->run[i].error : NULL;
+    return NULL;
+}
+
+bool Script_CheckSyntax(const char *code, const char *chunk_name, char *err, size_t size) {
+    if (err && size) err[0] = 0;
+    lua_State *L = luaL_newstate();
+    if (!L) { if (err && size) snprintf(err, size, "out of memory"); return false; }
+    char name[256];
+    snprintf(name, sizeof name, "@%s", chunk_name && chunk_name[0] ? chunk_name : "string");
+    bool ok = luaL_loadbufferx(L, code, strlen(code), name, "t") == LUA_OK;
+    if (!ok && err && size) snprintf(err, size, "%s", lua_tostring(L, -1) ? lua_tostring(L, -1) : "syntax error");
+    lua_close(L);
+    return ok;
 }
 
 int ScriptVM_ReloadChanged(ScriptVM *vm) {

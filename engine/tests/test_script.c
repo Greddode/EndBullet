@@ -152,6 +152,12 @@ TEST(entity_scripts_and_reload) {
     errors = 0;
     for (int i = 0; i < 5; i++) ScriptVM_Update(vm, 0.1f);
     CHECK_EQ_INT(errors, 1);
+    const char *why = ScriptVM_EntityError(vm, b);          // kept with its line number
+    CHECK(why && strstr(why, "bad.lua:1:") && strstr(why, "nope"));
+    CHECK(ScriptVM_EntityError(vm, e) == NULL);
+    put("bad.lua", "return { update = function(self) end }\n");
+    CHECK(ScriptVM_ReloadFile(vm, "bad.lua"));
+    CHECK(ScriptVM_EntityError(vm, b) == NULL);
 
     // Disabling stops it
     World_Get(w, e, CScript, World_FindComponent(w, "Script"))->enabled = false;
@@ -202,6 +208,15 @@ TEST(bindings) {
     World_Destroy(w);
 }
 
+TEST(syntax_check) {
+    char err[256];
+    CHECK(Script_CheckSyntax("return { x = 1 }", "a.lua", err, sizeof err));
+    CHECK_EQ_INT(err[0], 0);
+    CHECK(!Script_CheckSyntax("local x = 1\nreturn {", "scripts/a.lua", err, sizeof err));
+    CHECK(strncmp(err, "scripts/a.lua:2:", 16) == 0);
+    CHECK(!Script_CheckSyntax("x = = 1", NULL, NULL, 0));
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     Log_SetHook(hook, NULL);
@@ -211,6 +226,7 @@ int main(void) {
     RUN(entity_scripts_and_reload);
     RUN(limits_and_sandbox);
     RUN(bindings);
+    RUN(syntax_check);
     remove(DIR "/spin.lua");
     remove(DIR "/bad.lua");
     return TEST_RESULT();

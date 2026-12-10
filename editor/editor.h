@@ -203,6 +203,17 @@ void   SceneEdit_AddComponent(Entity e, ComponentId c);
 void   SceneEdit_RemoveComponent(Entity e, ComponentId c);
 bool   SceneEdit_IsCore(ComponentId c);
 
+// ---------- script_edit.c: the Lua workflow ----------
+struct nk_context;
+void ScriptEdit_Frame(void);                      // finds saved .lua files: checks them, reloads them in Play
+void ScriptEdit_Rescan(void);                     // look again at the next frame
+const char *ScriptEdit_FileError(const char *path);   // its syntax error (path or "guid:..."), or NULL
+bool ScriptEdit_Open(const char *path, int line); // in the script editor (external_editor.h)
+bool ScriptEdit_HasLocation(const char *text);    // names "file.lua:line:"
+bool ScriptEdit_OpenLocation(const char *text);   // opens that file at that line
+bool ScriptEdit_New(char *rel, size_t size);      // assets/scripts/ScriptN.lua from a template
+bool ScriptEdit_Drawer(struct nk_context *ctx, Entity e, void *data);   // the Script component's
+
 // ---------- autosave_edit.c ----------
 void AutosaveEdit_SetInterval(int seconds);       // 0: off
 void AutosaveEdit_ProjectOpened(void);            // finds a copy left by a crash: offers it

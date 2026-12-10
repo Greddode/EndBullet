@@ -142,4 +142,5 @@ static void add_builtins(void) {
     Inspector_AddFieldDrawer(&layers_d);
     Inspector_AddComponentDrawer("Animator", animator);
     Inspector_AddComponentDrawer("Prefab", prefab);
+    Inspector_AddComponentDrawer("Script", ScriptEdit_Drawer);
 }
