@@ -34,6 +34,7 @@ void NkViewport_Render(void);                                // after Viewport_R
 void NkViewport_Shutdown(void);
 void NkViewport_Menu(struct nk_context *ctx);                // the view's right-click menu (a window)
 void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an EditorTheme
+void NkTheme_Backdrop(int theme, unsigned char rgb[3]);      // the colour behind the panels
 void NkSettings_Show(void);                                  // nk_settings.c: the Settings window
 void NkSettings_Window(struct nk_context *ctx, float w, float h);
 // nk_script.c: the built-in script editor, drawn in the Viewport panel's place in the Script

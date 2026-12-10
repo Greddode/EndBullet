@@ -159,11 +159,13 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
 
     bool playing = Play_IsPlaying();
-    struct nk_rect tools = playing ? nk_rect(area.w - 110 - 204, 6, 200, BAR_H)   // Pause and Step
+    // While playing, the buttons sit at the bottom right: games put their own text at the top
+    float play_y = playing ? area.h - BAR_H - 6 : 6;
+    struct nk_rect tools = playing ? nk_rect(area.w - 110 - 204, play_y, 200, BAR_H)   // Pause and Step
                                    : nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470.0f : 156.0f, BAR_H);
     // Play sits at the right end, or under the tools when the view is too narrow for both
     bool below = !playing && tools.x + tools.w + 10 + 104 > area.w;
-    struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6.0f + BAR_H + 4 : 6.0f, 104, BAR_H);
+    struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6.0f + BAR_H + 4 : play_y, 104, BAR_H);
     nk_layout_space_begin(ctx, NK_STATIC, play.y + BAR_H, 8);
     nk_layout_space_push(ctx, play);
     char label[48];
@@ -174,11 +176,11 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
         bool paused = Play_IsPaused();
         key = Actions_KeyText("play.pause");
         snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", paused ? "Resume" : "Pause", key);
-        nk_layout_space_push(ctx, nk_rect(tools.x, 6, 108, BAR_H));
+        nk_layout_space_push(ctx, nk_rect(tools.x, play_y, 108, BAR_H));
         if (nk_button_label(ctx, label)) Play_TogglePause();
         key = Actions_KeyText("play.step");
         snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", "Step", key);
-        nk_layout_space_push(ctx, nk_rect(tools.x + 112, 6, 88, BAR_H));
+        nk_layout_space_push(ctx, nk_rect(tools.x + 112, play_y, 88, BAR_H));
         if (nk_button_label(ctx, label)) Play_Step();
     } else {
         if (toggle(ctx, nk_rect(6, 6, 72, BAR_H), "Select", ed.tool == TOOL_SELECT)) Viewport_SetTool(TOOL_SELECT);

@@ -426,7 +426,9 @@ static void on_update(World *w, float dt) {
 static void on_draw(World *w) {
     (void)w;
     if (ed.has_project) { Viewport_Render(ed.terrain); NkViewport_Render(); Thumbs_Render(); }
-    ClearBackground((Color){ 34, 35, 38, 255 });
+    unsigned char back[3];
+    NkTheme_Backdrop(Prefs()->theme, back);
+    ClearBackground((Color){ back[0], back[1], back[2], 255 });
     switch (NkShell_Frame(pending != PENDING_NONE)) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
     case NK_SAVE_NO:   ed.dirty = false; AutosaveEdit_Discard(); NkScript_CloseAll(); run_pending(); break;

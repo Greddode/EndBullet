@@ -47,3 +47,11 @@ void NkTheme_Apply(struct nk_context *ctx, int theme) {
     ctx->style.option.border_color = table[NK_COLOR_BORDER];
     ctx->style.property.padding = nk_vec2(2, 4);    // narrow number boxes keep room for the value
 }
+
+// The colour behind the panels (the gaps between them, the start screen around its window)
+void NkTheme_Backdrop(int theme, unsigned char rgb[3]) {
+    static const RGB back[THEME_COUNT] = {
+        [THEME_DARK] = { 34, 35, 38 }, [THEME_DARKER] = { 12, 12, 14 }, [THEME_LIGHT] = { 196, 198, 206 } };
+    if (theme < 0 || theme >= THEME_COUNT) theme = THEME_DARK;
+    rgb[0] = back[theme].r; rgb[1] = back[theme].g; rgb[2] = back[theme].b;
+}

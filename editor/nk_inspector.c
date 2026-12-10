@@ -81,6 +81,14 @@ static void label_row(const char *label, const char *tooltip, int parts, bool mi
 static float lo(const FieldInfo *f) { return f->min < f->max ? f->min : -FLT_MAX; }
 static float hi(const FieldInfo *f) { return f->min < f->max ? f->max : FLT_MAX; }
 
+// A number box. A value a hair from zero (say -0.0001, left by a float sum) shows as 0, not
+// "-0.00"; it is only written back when the box changes it
+static void property(const char *name, float min, float *v, float max, float step, float inc) {
+    float shown = fabsf(*v) < 0.005f ? 0.0f : *v, s0 = shown;
+    nk_property_float(ctx, name, min, &shown, max, step, inc);
+    if (shown != s0) *v = shown;
+}
+
 // Vectors: the parts get the whole next row (a property needs room for its arrows)
 static bool floats(float *v, int n, float step, float min, float max) {
     static const char *axis[] = { "#", "#", "#", "#" };   // no names (x y z w in order): the room goes to the value
@@ -90,7 +98,7 @@ static bool floats(float *v, int n, float step, float min, float max) {
     for (int i = 0; i < n; i++) {
         nk_layout_row_push(ctx, 1.0f / (float)n);
         float before = v[i];
-        nk_property_float(ctx, axis[i], min, &v[i], max, step, step * 0.5f);
+        property(axis[i], min, &v[i], max, step, step * 0.5f);
         changed |= v[i] != before;
     }
     return changed;
@@ -191,11 +199,11 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
         float *v = p, before = *v;
         if (f->flags & FIELD_ANGLE) {
             float deg = *v * RAD2DEG, d0 = deg;
-            nk_property_float(ctx, "#", f->min < f->max ? f->min * RAD2DEG : -FLT_MAX, &deg, f->min < f->max ? f->max * RAD2DEG : FLT_MAX,
-                              f->step > 0 ? f->step : 0.5f, 0.25f);
+            property("#", f->min < f->max ? f->min * RAD2DEG : -FLT_MAX, &deg, f->min < f->max ? f->max * RAD2DEG : FLT_MAX,
+                     f->step > 0 ? f->step : 0.5f, 0.25f);
             if (deg != d0) *v = deg * DEG2RAD;
         } else {
-            nk_property_float(ctx, "#", lo(f), v, hi(f), step, step * 0.5f);
+            property("#", lo(f), v, hi(f), step, step * 0.5f);
         }
         changed = *v != before;
         break;
