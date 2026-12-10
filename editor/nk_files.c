@@ -2,18 +2,24 @@
 //   click: select   double-click: open a folder, place a model, open a file with its program
 //   the arrow left of a folder opens it   F2 / Rename, Del / Delete, New folder
 //   drag a model or prefab into the view: placed where it lands
+//   Thumbs: rows show thumbnails; below the list, the selection's preview, what it uses and
+//   what uses it (click one to go to it)
 #include "nk_panels.h"
 #include "nk_shell.h"
 #include "editor.h"
 #include "nk_config.h"
+#include "thumbs.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <string.h>
 
 #define ROW    22
+#define BIG    40                         // a row with its thumbnail
 #define INDENT 14
+#define DETAILS_H (THUMB_SIZE + 12)
 
+static bool   show_thumbs;
 static bool   renaming, rename_focus;
 static char   rename_buf[256];
 static double delete_armed;           // time "Delete" was pressed once
@@ -68,21 +74,24 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     bool sel = strcmp(it->rel, Files_Selected()) == 0;
     Color c;
     const char *tag = Files_Tag(it->rel, it->folder, &c);
-    nk_layout_row_template_begin(ctx, ROW);
+    bool thumb = show_thumbs && !it->folder && Thumbs_Has(it->rel);
+    float rh = thumb ? BIG : ROW;
+    nk_layout_row_template_begin(ctx, rh);
     nk_layout_row_template_push_static(ctx, (float)(1 + it->depth * INDENT));
     nk_layout_row_template_push_static(ctx, 12);
-    if (tag[0]) nk_layout_row_template_push_static(ctx, 36);
+    if (thumb) nk_layout_row_template_push_static(ctx, BIG - 4);
+    else if (tag[0]) nk_layout_row_template_push_static(ctx, 36);
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_end(ctx);
     struct nk_rect first = nk_widget_bounds(ctx);
     struct nk_vec2 mouse = ctx->input.mouse.pos;
-    if (drag[0] && mouse.y >= first.y && mouse.y < first.y + ROW) {   // the folder a dragged file would go to
+    if (drag[0] && mouse.y >= first.y && mouse.y < first.y + rh) {   // the folder a dragged file would go to
         if (it->folder) snprintf(move_folder, sizeof move_folder, "%s", it->rel);
         else { const char *s = strrchr(it->rel, '/'); snprintf(move_folder, sizeof move_folder, "%.*s", s ? (int)(s - it->rel) : 0, it->rel); }
         if (strcmp(move_folder, drag) != 0)                           // show where it goes
-            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, ROW), 0, nk_rgba(70, 110, 160, 90));
+            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, rh), 0, nk_rgba(70, 110, 160, 90));
     }
-    if (drop && at.y >= first.y && at.y < first.y + ROW) {           // a folder takes them in, a file next to it
+    if (drop && at.y >= first.y && at.y < first.y + rh) {           // a folder takes them in, a file next to it
         if (it->folder) snprintf(drop_folder, sizeof drop_folder, "%s", it->rel);
         else { const char *s = strrchr(it->rel, '/'); snprintf(drop_folder, sizeof drop_folder, "%.*s", s ? (int)(s - it->rel) : 0, it->rel); }
         drop_on_row = true;
@@ -93,7 +102,9 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     nk_label_colored(ctx, it->folder ? (Files_IsOpen(it->rel) ? "v" : ">") : "", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
     if (it->folder && pressed_in(ctx, arrow)) { Files_SetOpen(it->rel, !Files_IsOpen(it->rel)); return; }
 
-    if (tag[0]) nk_label_colored(ctx, tag, NK_TEXT_LEFT, nk_rgb(c.r, c.g, c.b));
+    struct nk_image img;
+    if (thumb && Thumbs_Get(it->rel, &img)) nk_image(ctx, img);
+    else if (tag[0] || thumb) nk_label_colored(ctx, tag, NK_TEXT_LEFT, nk_rgb(c.r, c.g, c.b));
 
     if (sel && renaming) {
         // (not while a click is new: the edit would take it as a click away, e.g. on Rename)
@@ -118,16 +129,69 @@ static void row(struct nk_context *ctx, const FileItem *it) {
     if (twice) Files_Activate(it->rel);
 }
 
+// One "Uses" or "Used by" list; a click goes to the file
+static void dep_list(struct nk_context *ctx, const char *title, const char **list, int n, int shown) {
+    char head[64];
+    snprintf(head, sizeof head, "%s (%d)", title, n);
+    nk_layout_row_dynamic(ctx, ROW - 4, 1);
+    nk_label_colored(ctx, head, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_layout_row_dynamic(ctx, ROW - 2, 1);
+    for (int i = 0; i < shown; i++) {
+        if (Asset_IsRef(list[i])) {
+            char miss[96];
+            snprintf(miss, sizeof miss, "missing asset %.40s", list[i]);
+            nk_label_colored(ctx, miss, NK_TEXT_LEFT, nk_rgb(240, 110, 100));
+        } else if (nk_select_label(ctx, list[i], NK_TEXT_LEFT, 0)) {
+            static char go[1024];              // list[i] belongs to a graph the next frame may rebuild
+            snprintf(go, sizeof go, "%s", list[i]);
+            Files_Reveal(go);
+        }
+    }
+    if (n > shown) { char more[32]; snprintf(more, sizeof more, "... %d more", n - shown); nk_label(ctx, more, NK_TEXT_LEFT); }
+}
+
+// The selection's thumbnail, what it uses and what uses it
+static void details_pane(struct nk_context *ctx, const char *sel) {
+    struct nk_image img;
+    bool has_img = Thumbs_Has(sel) && Thumbs_Get(sel, &img);
+    nk_layout_row_template_begin(ctx, DETAILS_H);
+    if (has_img) nk_layout_row_template_push_static(ctx, THUMB_SIZE + 8);
+    nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_end(ctx);
+    if (has_img) {
+        if (nk_group_begin(ctx, "files_thumb", NK_WINDOW_NO_SCROLLBAR)) {
+            nk_layout_row_static(ctx, THUMB_SIZE, THUMB_SIZE, 1);
+            nk_image(ctx, img);
+            nk_group_end(ctx);
+        }
+    }
+    if (nk_group_begin(ctx, "files_deps", 0)) {
+        enum { SHOWN = 64 };
+        const char *uses[SHOWN], *users[SHOWN];
+        const AssetDeps *d = Files_Deps();
+        int nu = AssetDeps_Uses(d, sel, uses, SHOWN), nb = AssetDeps_UsedBy(d, sel, users, SHOWN);
+        dep_list(ctx, "Used by", users, nb, nb < SHOWN ? nb : SHOWN);
+        dep_list(ctx, "Uses", uses, nu, nu < SHOWN ? nu : SHOWN);
+        nk_group_end(ctx);
+    }
+}
+
 void NkFiles_Panel(struct nk_context *ctx, void *user) {
     (void)user;
     if (!ed.has_project) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); return; }
     Files_Update();
 
     bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0;
-    nk_layout_row_dynamic(ctx, ROW + 4, 3);
+    nk_layout_row_template_begin(ctx, ROW + 4);
+    for (int i = 0; i < 3; i++) nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_push_static(ctx, 64);
+    nk_layout_row_template_end(ctx);
     if (nk_button_label(ctx, "New folder") && Files_NewFolder()) start_rename();
     if (nk_button_label(ctx, "Rename")) start_rename();
     if (nk_button_label(ctx, armed ? "Really delete?" : "Delete")) ask_delete();
+    nk_bool thumbs_on = show_thumbs;
+    nk_selectable_label(ctx, "Thumbs", NK_TEXT_CENTERED, &thumbs_on);
+    show_thumbs = thumbs_on;
 
     char info[1100];
     bool error;
@@ -143,8 +207,17 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     move_folder[0] = '\0';
     panel_frame = NkShell_FrameNumber();
     over_panel = nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx));
-    for (int i = 0; i < n; i++) row(ctx, Files_At(i));
-    if (!n) nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+    const char *sel = Files_Selected();
+    bool details = sel[0] && !DirectoryExists(Project_Path(&ed.project, sel));
+    struct nk_rect next = nk_widget_bounds(ctx), area = nk_window_get_content_region(ctx);
+    float list_h = area.y + area.h - next.y - (details ? DETAILS_H + ctx->style.window.spacing.y : 0) - ctx->style.window.padding.y - 2;
+    nk_layout_row_dynamic(ctx, list_h > ROW ? list_h : ROW, 1);
+    if (nk_group_begin(ctx, "files_list", 0)) {
+        for (int i = 0; i < n; i++) row(ctx, Files_At(i));
+        if (!n) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130)); }
+        nk_group_end(ctx);
+    }
+    if (details) details_pane(ctx, sel);
 
     // Files dragged in from the system's file manager are copied into the project
     bool drop;

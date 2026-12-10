@@ -26,6 +26,9 @@ static char   open_dirs[256][PATH_MAX_ / 2];       // folders shown open
 static int    open_count;
 static char   selected[PATH_MAX_];
 static double next_scan;
+static AssetDeps *deps;
+static bool   deps_stale;
+static double deps_built;
 
 // ---------- Kinds ----------
 
@@ -109,15 +112,19 @@ static void rescan(void) {
         snprintf(root, sizeof root, "%s", ed.has_project ? ed.project.root : "");
         selected[0] = '\0';
         open_count = 0;
+        AssetDeps_Free(deps);
+        deps = NULL;
         set_open("assets", true);
     }
+    int before = count;
     for (int i = 0; i < count; i++) free(items[i].rel);
     count = 0;
     if (ed.has_project) scan_dir("", 0);
+    if (count != before) deps_stale = true;
     next_scan = GetTime() + 1.5;
 }
 
-void Files_Refresh(void) { next_scan = 0; }
+void Files_Refresh(void) { next_scan = 0; deps_stale = true; }
 
 // ---------- File operations ----------
 
@@ -337,6 +344,27 @@ void Files_Info(char *text, size_t size, bool *error) {
     else if (a->type == ASSET_AUDIO) snprintf(text, size, "Sound: %.2f s, %d Hz, %d channel%s", a->seconds, a->sample_rate, a->channels, a->channels == 1 ? "" : "s");
     else snprintf(text, size, "%s", a->path);
     *error = a && a->error[0];
+}
+
+const AssetDeps *Files_Deps(void) {
+    if (!ed.has_project) return NULL;
+    if (!deps || deps_stale || GetTime() - deps_built > 5.0) {
+        AssetDeps_Free(deps);
+        deps = AssetDeps_Build(ed.project.root, ed.assets);
+        deps_stale = false;
+        deps_built = GetTime();
+    }
+    return deps;
+}
+
+void Files_Reveal(const char *rel) {
+    char dir[PATH_MAX_];
+    for (const char *s = strchr(rel, '/'); s; s = strchr(s + 1, '/')) {
+        snprintf(dir, sizeof dir, "%.*s", (int)(s - rel), rel);
+        set_open(dir, true);
+    }
+    Files_Select(rel);
+    next_scan = 0;
 }
 
 // ---------- The list ----------

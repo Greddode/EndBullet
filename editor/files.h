@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <raylib.h>
+#include "engine/asset_deps.h"
 
 typedef struct {
     char *rel;                 // relative to the project, '/' separated
@@ -27,6 +28,10 @@ const char *Files_Tag(const char *rel, bool folder, Color *color);
 bool        Files_HasError(const char *rel);        // its import failed or it misses files
 bool        Files_Placeable(const char *rel);       // a model or prefab
 void        Files_Info(char *out, size_t size, bool *error);   // about the selection
+// What uses what (asset_deps.h): built again when asked for after files changed (or every few
+// seconds, for edits made elsewhere). NULL without a project.
+const AssetDeps *Files_Deps(void);
+void        Files_Reveal(const char *rel);          // selects it and opens the folders it is in
 
 // Double-click: opens or closes a folder, places a model or prefab, opens anything else
 // with the system's program

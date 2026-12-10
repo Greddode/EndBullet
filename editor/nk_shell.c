@@ -1,6 +1,7 @@
 #include "nk_shell.h"
 #include "nk_dock.h"
 #include "nk_panels.h"
+#include "thumbs.h"
 #include "engine/config.h"
 #include "editor.h"
 #include "actions.h"
@@ -292,6 +293,7 @@ void NkShell_Shutdown(Config *settings) {
     NkDock_Layout(layout, sizeof layout);
     if (layout[0]) Config_Set(settings, LAYOUT_KEY, layout);
     NkViewport_Shutdown();
+    Thumbs_Clear();
     nk_font_atlas_clear(&atlas);
     snk_destroy_image(font_snk);
     sg_destroy_sampler(font_smp);

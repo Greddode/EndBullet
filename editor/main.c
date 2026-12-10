@@ -16,6 +16,7 @@
 #include "project_template.h"
 #include "nk_shell.h"
 #include "nk_panels.h"
+#include "thumbs.h"
 #include "engine/app.h"
 #include "engine/config.h"
 #include "engine/log.h"
@@ -252,6 +253,7 @@ bool Editor_CreateProject(const char *folder, const char *name) {
 }
 
 void Editor_CloseProject(void) {
+    Thumbs_Clear();
     AutosaveEdit_ProjectClosed();
     Play_ProjectClosed();
     Editor_ReplaceTerrain(NULL);
@@ -395,7 +397,7 @@ static void on_update(World *w, float dt) {
 
 static void on_draw(World *w) {
     (void)w;
-    if (ed.has_project) { Viewport_Render(ed.terrain); NkViewport_Render(); }
+    if (ed.has_project) { Viewport_Render(ed.terrain); NkViewport_Render(); Thumbs_Render(); }
     ClearBackground((Color){ 34, 35, 38, 255 });
     switch (NkShell_Frame(pending != PENDING_NONE)) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
