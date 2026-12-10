@@ -1,5 +1,6 @@
 #include "editor.h"
 #include "engine/lighting.h"
+#include "engine/particles.h"
 #include "scene_cmd.h"
 #include "engine/physics.h"
 #include <raymath.h>
@@ -115,6 +116,24 @@ Entity SceneEdit_CreateLight(int type, Vector3 world_pos) {
     if (t && (type == LIGHT_SPOT || type == LIGHT_AREA)) t->rotation = QuaternionFromEuler(-90 * DEG2RAD, 0, 0);
     Scene_UpdateTransforms(ed.world);
     begin("Create light");
+    SceneCmd_Created(&ed.world, e);
+    Selection_Set(e);
+    end();
+    return e;
+}
+
+Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity e = Scene_Create(ed.world, fog ? "Fog" : "Particles", ENTITY_NULL);
+    if (!e) return ENTITY_NULL;
+    Scene_SetWorldPosition(ed.world, e, world_pos);
+    CParticles *p = World_AddRaw(ed.world, e, World_RegisterComponent(ed.world, &CParticlesType));
+    if (p) {
+        if (fog) *p = Particles_FogPreset();
+        else Reflect_SetDefaults(&CParticlesType, p);
+    }
+    Scene_UpdateTransforms(ed.world);
+    begin(fog ? "Create fog" : "Create particles");
     SceneCmd_Created(&ed.world, e);
     Selection_Set(e);
     end();

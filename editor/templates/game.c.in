@@ -10,6 +10,7 @@
 #include "engine/scene_render.h"
 #include "engine/character.h"
 #include "engine/terrain.h"
+#include "engine/particles.h"
 #include <raylib.h>
 #include <raymath.h>
 #include <math.h>
@@ -52,7 +53,8 @@ static void update(void *state, GameHost *host, float dt) {
     if (!host->in_editor && IsKeyPressed(KEY_ESCAPE)) { host->quit(); return; }
     CTransform *t = World_GetRaw(host->world, s->camera, World_FindComponent(host->world, "Transform"));
     if (!t || World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera"))) {
-        Scene_Animate(host->world, dt);                 // a FollowCamera moves it (character.h)
+        Particles_Update(host->world, dt);                  // smoke, sparks, fog
+    Scene_Animate(host->world, dt);                 // a FollowCamera moves it (character.h)
         Scene_UpdateTransforms(host->world);
         return;
     }
@@ -102,6 +104,7 @@ static void draw(void *state, GameHost *host) {
         DrawCapsule(Vector3Add(feet, (Vector3){ 0, c->radius, 0 }), Vector3Add(feet, (Vector3){ 0, c->height - c->radius, 0 }),
                     c->radius, 12, 6, (Color){ 230, 140, 60, 255 });
     }
+    Particles_Draw(host->world, cam, host->project->root);   // after the solid things
     EndMode3D();
     if (World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera")))
         DrawText("WASD: walk   Shift: run   Space: jump   right mouse: look", 12, 12, 20, RAYWHITE);

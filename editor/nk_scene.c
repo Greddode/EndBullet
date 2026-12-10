@@ -141,6 +141,8 @@ static void menu(struct nk_context *ctx) {
         static const char *lights[] = { "Create sun light", "Create point light", "Create spot light", "Create area light" };
         for (int i = 0; i < 4; i++)
             if (nk_contextual_item_label(ctx, lights[i], NK_TEXT_LEFT)) SceneEdit_CreateLight(i, Vector3Add(at, (Vector3){ 0, i ? 3.0f : 30.0f, 0 }));
+        if (nk_contextual_item_label(ctx, "Create particles", NK_TEXT_LEFT)) SceneEdit_CreateParticles(false, Vector3Add(at, (Vector3){ 0, 1, 0 }));
+        if (nk_contextual_item_label(ctx, "Create fog", NK_TEXT_LEFT)) SceneEdit_CreateParticles(true, Vector3Add(at, (Vector3){ 0, 2, 0 }));
     }
     nk_contextual_end(ctx);
 }

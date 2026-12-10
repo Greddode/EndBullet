@@ -3,7 +3,7 @@
 //   ebeditor                 start screen (recent projects, open, new)
 //   ebeditor <folder>        open that project straight away
 //   --play                   start Play mode once the project is open
-//   --select <name>          select the top-level entity with that name once open (for screenshots)
+//   --select <name>          select and frame the top-level entity with that name once open (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 //   --upgrade <folder>       back up and upgrade that project's older files (migrate.h), then
@@ -15,6 +15,7 @@
 #include "engine/physics.h"
 #include "engine/migrate.h"
 #include "engine/shadows.h"
+#include "engine/particles.h"
 #include <raymath.h>
 #include "project_template.h"
 #include "nk_shell.h"
@@ -385,6 +386,8 @@ static void on_init(World *w) {
 
 // The project's work each frame: camera and picking, edits, play
 static void project_frame(float dt) {
+    static int frames;
+    if (select_name && ++frames == 5) Viewport_FrameSelection();     // once the view has a size
     Viewport_Frame(ed.terrain);
     SceneEdit_Frame();
     Editor_SyncTerrain();                                // the Terrain entity may have changed
@@ -441,6 +444,7 @@ static void on_shutdown(World *w) {
     Viewport_Shutdown();
     Terrain_UnloadShared();
     Shadows_Unload();
+    Particles_Unload();
 }
 
 // --upgrade: no window, just the files

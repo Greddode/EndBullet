@@ -6,6 +6,7 @@
 #include <raymath.h>
 #include "prefs.h"
 #include "engine/lighting.h"
+#include "engine/particles.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -359,6 +360,7 @@ void Viewport_Render(Terrain *t) {
     if (t) Terrain_Draw(t, cam.position);
     else Draw3D_Grid(40, 10.0f);
     if (ed.world) { draw_scene(); ColliderView_Draw(); }
+    if (ed.world) { Particles_Update(ed.world, GetFrameTime()); Particles_Draw(ed.world, cam, ed.project.root); }   // a preview
     if (t && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(t);
     if (ed.tool == TOOL_SELECT) Gizmo_Draw3D(cam);
     Render_SetState(flat);

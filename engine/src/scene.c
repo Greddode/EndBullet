@@ -1,5 +1,6 @@
 #include "engine/scene.h"
 #include "engine/lighting.h"
+#include "engine/particles.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include "engine/script.h"
@@ -85,6 +86,7 @@ SceneIds Scene_Register(World *w) {
     World_RegisterComponent(w, &CRigidBodyType);    // everywhere (not Physics_Register: it calls this)
     Character_Register(w);
     World_RegisterComponent(w, &CLightType);
+    World_RegisterComponent(w, &CParticlesType);
     return ids;
 }
 
