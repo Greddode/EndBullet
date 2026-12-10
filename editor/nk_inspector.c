@@ -1,6 +1,10 @@
 // The Inspector on Nuklear: the selected entity's components, drawn from their reflection
 // data. Every field kind has an editor; each change becomes an undo step (dragging a number
 // is one step however long it lasts). Add component lists the types this world knows.
+//
+// With several entities selected it shows the components they all have, with the first
+// one's values; a field whose values differ has its label tinted. An edit sets that field
+// (only the changed parts of a vector) on every selected entity, as one undo step.
 #include "nk_panels.h"
 #include "editor.h"
 #include "nk_config.h"
@@ -20,6 +24,23 @@ static const void *asset_editing;    // the asset field being typed in
 static char asset_typed[512];
 
 static const struct nk_color dim = { 150, 150, 150, 255 };
+static const struct nk_color differs = { 230, 180, 90, 255 };
+
+// Several selected: the component being drawn, the primary's and the others' copies, and
+// the fields the primary's edits changed this frame
+#define MAX_OTHERS 1024
+#define MAX_EDITS 64
+static unsigned char *base;
+static unsigned char *others[MAX_OTHERS];
+static int other_n;
+static struct { size_t off, size; FieldKind kind; } edits[MAX_EDITS];
+static int edit_n;
+
+static bool mixed(const void *p, size_t size) {
+    size_t off = (size_t)((const unsigned char *)p - base);
+    for (int i = 0; i < other_n; i++) if (memcmp(others[i] + off, p, size) != 0) return true;
+    return false;
+}
 
 static void pretty(const char *name, char *out, int cap, int depth) {
     // "first_child" -> "First child", indented by depth
@@ -34,11 +55,13 @@ static void pretty(const char *name, char *out, int cap, int depth) {
 }
 
 // A row: the label, then `parts` value widgets sharing the rest
-static void label_row(const char *label, const char *tooltip, int parts) {
+static void label_row(const char *label, const char *tooltip, int parts, bool mix) {
     nk_layout_row_begin(ctx, NK_DYNAMIC, ROW, 1 + parts);
     nk_layout_row_push(ctx, parts ? LABEL_W : 1.0f);
+    if (mix && !tooltip) tooltip = "Differs across the selection (showing the first)";
     if (tooltip && nk_input_is_mouse_hovering_rect(&ctx->input, nk_widget_bounds(ctx))) nk_tooltip(ctx, tooltip);
-    nk_label(ctx, label, NK_TEXT_LEFT);
+    if (mix) nk_label_colored(ctx, label, NK_TEXT_LEFT, differs);
+    else nk_label(ctx, label, NK_TEXT_LEFT);
 }
 
 static float lo(const FieldInfo *f) { return f->min < f->max ? f->min : -FLT_MAX; }
@@ -88,7 +111,7 @@ static bool asset_field(const FieldInfo *f, void *p, bool *missing) {
 }
 
 // One field, or one element of an array field. Returns true if it changed the value.
-static bool field_editor(const FieldInfo *f, void *p, const char *label, int depth);
+static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *label, int depth);
 
 static bool struct_fields(const TypeInfo *t, void *obj, int depth) {
     bool changed = false;
@@ -102,13 +125,13 @@ static bool struct_fields(const TypeInfo *t, void *obj, int depth) {
         for (int k = 0; k < n; k++) {
             char l[80];
             if (n > 1) snprintf(l, sizeof l, "%s %d", label, k); else snprintf(l, sizeof l, "%s", label);
-            changed |= field_editor(f, (char *)obj + f->offset + (size_t)k * elem, l, depth);
+            changed |= field_editor(f, (char *)obj + f->offset + (size_t)k * elem, elem, l, depth);
         }
     }
     return changed;
 }
 
-static bool field_editor(const FieldInfo *f, void *p, const char *label, int depth) {
+static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *label, int depth) {
     if (f->kind == FIELD_STRUCT && f->type) {
         nk_layout_row_dynamic(ctx, ROW - 4, 1);
         nk_label_colored(ctx, label, NK_TEXT_LEFT, dim);
@@ -116,7 +139,7 @@ static bool field_editor(const FieldInfo *f, void *p, const char *label, int dep
     }
     bool readonly = f->flags & FIELD_READONLY, changed = false, missing = false;
     bool vector = f->kind == FIELD_VEC2 || f->kind == FIELD_VEC3 || f->kind == FIELD_VEC4 || f->kind == FIELD_QUAT;
-    label_row(label, f->tooltip, vector ? 0 : f->kind == FIELD_ENTITY ? 3 : 1);
+    label_row(label, f->tooltip, vector ? 0 : f->kind == FIELD_ENTITY ? 3 : 1, other_n && mixed(p, elem));
     if (readonly) nk_widget_disable_begin(ctx);
     float step = f->step > 0 ? f->step : 0.01f;
     switch (f->kind) {
@@ -227,6 +250,11 @@ static bool field_editor(const FieldInfo *f, void *p, const char *label, int dep
     }
     nk_layout_row_end(ctx);
     if (readonly) { nk_widget_disable_end(ctx); changed = false; }
+    if (changed && other_n && edit_n < MAX_EDITS) {
+        edits[edit_n].off = (size_t)((unsigned char *)p - base);
+        edits[edit_n].size = elem;
+        edits[edit_n++].kind = f->kind;
+    }
     if (missing) {
         nk_layout_row_dynamic(ctx, ROW - 4, 1);
         nk_label_colored(ctx, "missing asset", NK_TEXT_RIGHT, nk_rgb(240, 90, 80));
@@ -261,7 +289,15 @@ static bool prefab_buttons(Entity e) {
     return false;
 }
 
-static void add_component(Entity e) {
+static Entity picked[MAX_OTHERS + 1];   // the selection (primary first)
+static int picked_n;
+
+static bool all_have(ComponentId id) {
+    for (int i = 0; i < picked_n; i++) if (!World_Has(ed.world, picked[i], id)) return false;
+    return true;
+}
+
+static void add_component(void) {
     nk_layout_row_dynamic(ctx, ROW + 4, 1);
     if (!nk_combo_begin_label(ctx, "Add component", NkDropSize(ctx, nk_widget_width(ctx), 300))) {
         nk_layout_row_dynamic(ctx, 200, 1);           // room under it, so the panel scrolls far enough for the list
@@ -273,8 +309,12 @@ static void add_component(Entity e) {
     for (int i = 0; i < World_ComponentTypeCount(ed.world); i++) {
         ComponentId id = (ComponentId)i;
         const TypeInfo *t = World_ComponentType(ed.world, id);
-        if (!t || World_Has(ed.world, e, id) || id == ed.ids.hierarchy || id == ed.ids.world_transform) continue;
-        if (nk_combo_item_label(ctx, t->name, NK_TEXT_LEFT)) SceneEdit_AddComponent(e, id);
+        if (!t || all_have(id) || id == ed.ids.hierarchy || id == ed.ids.world_transform) continue;
+        if (nk_combo_item_label(ctx, t->name, NK_TEXT_LEFT)) {     // to each selected one without it
+            History_Begin("Add component");
+            for (int k = 0; k < picked_n; k++) SceneEdit_AddComponent(picked[k], id);
+            History_End();
+        }
         shown++;
     }
     if (!shown) nk_label_colored(ctx, "Nothing more to add", NK_TEXT_LEFT, dim);
@@ -283,15 +323,39 @@ static void add_component(Entity e) {
     nk_spacer(ctx);
 }
 
+// The primary's edits this frame, made to the others too (the same undo step)
+static void spread(ComponentId id, const unsigned char *before, size_t size) {
+    static unsigned char was[MAX_COMP_BYTES];
+    for (int i = 0; i < other_n; i++) {
+        unsigned char *o = others[i];
+        memcpy(was, o, size);
+        for (int k = 0; k < edit_n; k++) {
+            size_t off = edits[k].off, n = edits[k].size;
+            FieldKind kind = edits[k].kind;
+            if (kind == FIELD_VEC2 || kind == FIELD_VEC3 || kind == FIELD_VEC4) {
+                for (size_t j = 0; j + sizeof(float) <= n; j += sizeof(float))   // just the axes that changed
+                    if (memcmp(before + off + j, base + off + j, sizeof(float)) != 0)
+                        memcpy(o + off + j, base + off + j, sizeof(float));
+            } else {
+                memcpy(o + off, base + off, n);
+            }
+        }
+        History_ValuesAlso(picked[i + 1], id, was, o, (unsigned)size);
+    }
+}
+
 void NkInspector_Panel(struct nk_context *c, void *user) {
     (void)user;
     ctx = c;
     Entity e = ed.world ? Selection_Primary() : ENTITY_NULL;
     if (!e || Selection_Count() > 1) nk_layout_row_dynamic(ctx, ROW, 1);
     if (!e) { nk_label_colored(ctx, "Select something in the Scene panel or the viewport.", NK_TEXT_LEFT, dim); return; }
-    if (Selection_Count() > 1) {
+    picked_n = Selection_Count() < MAX_OTHERS + 1 ? Selection_Count() : MAX_OTHERS + 1;
+    for (int i = 0; i < picked_n; i++) picked[i] = Selection_Get(i);
+    bool multi = picked_n > 1;
+    if (multi) {
         char t[64];
-        snprintf(t, sizeof t, "%d selected (showing the first)", Selection_Count());
+        snprintf(t, sizeof t, "%d selected: editing what they share", Selection_Count());
         nk_label_colored(ctx, t, NK_TEXT_LEFT, dim);
     }
     ComponentId ids[64];
@@ -301,16 +365,25 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
     for (int k = 0; k < n; k++) {
         ComponentId id = ids[k];
         const TypeInfo *t = World_ComponentType(ed.world, id);
-        if (!t || id == ed.ids.hierarchy || id == ed.ids.world_transform) continue;
+        if (!t || id == ed.ids.hierarchy || id == ed.ids.world_transform || !all_have(id)) continue;
         void *data = World_GetRaw(ed.world, e, id);
         if (!data) continue;
         if (!nk_tree_push_id(ctx, NK_TREE_TAB, t->name, NK_MAXIMIZED, (int)id)) continue;
         bool removed = false, gone = false, fits = t->size <= MAX_COMP_BYTES;
         if (fits) memcpy(before, data, t->size);
+        base = data;
+        other_n = 0;
+        edit_n = 0;
+        for (int i = 1; fits && i < picked_n; i++) {
+            unsigned char *o = World_GetRaw(ed.world, picked[i], id);
+            if (o) others[other_n++] = o;
+        }
         struct_fields(t, data, 0);
-        if (id == ed.ids.animator) clip_buttons(e, data);
-        if (id == World_FindComponent(ed.world, "Prefab")) gone = prefab_buttons(e);   // e may be gone
+        if (!multi && id == ed.ids.animator) clip_buttons(e, data);
+        if (!multi && id == World_FindComponent(ed.world, "Prefab")) gone = prefab_buttons(e);   // e may be gone
         if (fits && !gone) History_Values(e, id, before, data, t->size);
+        if (fits && !gone && edit_n) spread(id, before, t->size);
+        other_n = 0;
         if (!gone && !SceneEdit_IsCore(id)) {
             nk_layout_row_dynamic(ctx, ROW, 3);
             nk_spacer(ctx);
@@ -318,8 +391,13 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
             removed = nk_button_label(ctx, "Remove");
         }
         nk_tree_pop(ctx);
-        if (removed) { SceneEdit_RemoveComponent(e, id); break; }    // the list changed under us
+        if (removed) {                                                 // from every selected one
+            History_Begin("Remove component");
+            for (int i = 0; i < picked_n; i++) SceneEdit_RemoveComponent(picked[i], id);
+            History_End();
+            break;                                                     // the list changed under us
+        }
         if (gone) break;
     }
-    add_component(e);
+    add_component();
 }

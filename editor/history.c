@@ -101,17 +101,26 @@ static long long value_bytes(const void *d) { return 2LL * ((const ValueEdit *)d
 
 static const CommandType value_cmd = { "Change", NULL, value_redo, value_undo, value_merge, value_free, value_bytes };
 
-void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size) {
+static void values(Entity e, ComponentId c, const void *before, const void *after, unsigned size, bool also) {
     if (!size || memcmp(before, after, size) == 0 || Play_IsPlaying()) return;
     Editor_MarkDirty();
     const ValueEdit *last = Command_Last(&value_cmd);
-    bool join = Command_InTransaction() ||
+    bool join = also || Command_InTransaction() ||
                 (last && ((last->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing()));   // one drag, or typing
     ValueEdit v = { e, c, size, press_id, malloc(size), malloc(size) };
     if (!v.before || !v.after) { free(v.before); free(v.after); return; }
     memcpy(v.before, before, size);
     memcpy(v.after, after, size);
     Command_Record(&value_cmd, &v, sizeof v, join);
+}
+
+void History_Values(Entity e, ComponentId c, const void *before, const void *after, unsigned size) {
+    values(e, c, before, after, size, false);
+}
+
+// The same edit made to more entities: joins the step History_Values just made or joined
+void History_ValuesAlso(Entity e, ComponentId c, const void *before, const void *after, unsigned size) {
+    values(e, c, before, after, size, true);
 }
 
 // ---------- Project files ----------
