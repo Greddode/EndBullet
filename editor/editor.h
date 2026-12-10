@@ -129,6 +129,10 @@ void Play_Shutdown(void);
 bool Play_IsPlaying(void);
 World *Play_EditedWorld(void);                    // the scene Stop puts back (ed.world when not playing)
 bool Play_EditedDirty(void);                      // whether that has unsaved changes
+bool Play_IsPaused(void);
+void Play_TogglePause(void);                      // while playing
+void Play_Step(void);                             // one 1/60 s update (pauses first if running)
+struct ScriptVM *Play_Scripts(void);              // the playing game's script VM (NULL if none)
 void Play_Toggle(void);
 void Play_Frame(float dt, int view_w, int view_h);   // builds, file watching, the game's update
 void Play_Draw(int view_w, int view_h);              // the game's frame (into the viewport)

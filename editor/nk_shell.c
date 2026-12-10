@@ -121,6 +121,8 @@ static void menu_bar(float width) {
         menu_action("edit.undo", undo);
         menu_action("edit.redo", redo);
         menu_action("play.toggle", Play_IsPlaying() ? "Stop" : "Play");
+        menu_action("play.pause", Play_IsPaused() ? "Resume" : "Pause");
+        menu_action("play.step", NULL);
         for (int i = 0; i < Actions_Count(); i++) {          // macros from shortcuts.cfg
             const char *id = Actions_IdAt(i);
             if (strncmp(id, "macro.", 6) == 0) menu_action(id, NULL);

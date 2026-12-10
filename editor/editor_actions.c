@@ -13,6 +13,7 @@
 static char path[PROJECT_PATH_MAX + 32];
 
 static bool project(void) { return ed.has_project; }
+static bool playing(void) { return ed.has_project && Play_IsPlaying(); }
 static bool editing(void) { return ed.has_project && !Play_IsPlaying(); }
 // Delete and duplicate act on the selection when the mouse is over the scene
 static bool scene_keys(void) {
@@ -61,6 +62,8 @@ static const Action actions[] = {
     { "edit.undo",           "Undo",           Editor_Undo,                 project,    { { KEY_Z, CTRL }, NOKEY }, NULL },
     { "edit.redo",           "Redo",           Editor_Redo,                 project,    { { KEY_Z, CTRL | SHIFT }, { KEY_Y, CTRL } }, NULL },
     { "play.toggle",         "Play / Stop",    Play_Toggle,                 project,    { { KEY_F5, 0 }, NOKEY }, NULL },
+    { "play.pause",          "Pause / Resume", Play_TogglePause,            playing,    { { KEY_F6, 0 }, NOKEY }, NULL },
+    { "play.step",           "Step one frame", Play_Step,                   playing,    { { KEY_F7, 0 }, NOKEY }, NULL },
     { "scene.delete",        "Delete",         SceneEdit_DeleteSelected,    scene_keys, { { KEY_DELETE, 0 }, NOKEY }, NULL },
     { "scene.duplicate",     "Duplicate",      SceneEdit_DuplicateSelected, scene_keys, { { KEY_D, CTRL }, NOKEY }, NULL },
     { "scene.create_entity", "Create entity",  create_entity,               editing,    { NOKEY, NOKEY }, NULL },

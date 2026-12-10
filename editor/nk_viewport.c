@@ -75,7 +75,8 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
 
     bool playing = Play_IsPlaying();
-    struct nk_rect tools = nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470.0f : 156.0f, BAR_H);
+    struct nk_rect tools = playing ? nk_rect(area.w - 110 - 204, 6, 200, BAR_H)   // Pause and Step
+                                   : nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470.0f : 156.0f, BAR_H);
     // Play sits at the right end, or under the tools when the view is too narrow for both
     bool below = !playing && tools.x + tools.w + 10 + 104 > area.w;
     struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6.0f + BAR_H + 4 : 6.0f, 104, BAR_H);
@@ -85,7 +86,17 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     const char *key = Actions_KeyText("play.toggle");             // labels show the current shortcuts
     snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", playing ? "Stop" : "Play", key);
     if (nk_button_label(ctx, label)) Play_Toggle();
-    if (!playing) {
+    if (playing) {
+        bool paused = Play_IsPaused();
+        key = Actions_KeyText("play.pause");
+        snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", paused ? "Resume" : "Pause", key);
+        nk_layout_space_push(ctx, nk_rect(tools.x, 6, 108, BAR_H));
+        if (nk_button_label(ctx, label)) Play_TogglePause();
+        key = Actions_KeyText("play.step");
+        snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", "Step", key);
+        nk_layout_space_push(ctx, nk_rect(tools.x + 112, 6, 88, BAR_H));
+        if (nk_button_label(ctx, label)) Play_Step();
+    } else {
         if (toggle(ctx, nk_rect(6, 6, 72, BAR_H), "Select", ed.tool == TOOL_SELECT)) Viewport_SetTool(TOOL_SELECT);
         if (toggle(ctx, nk_rect(82, 6, 72, BAR_H), "Terrain", ed.tool == TOOL_TERRAIN)) Viewport_SetTool(TOOL_TERRAIN);
         if (ed.tool == TOOL_SELECT) {
@@ -105,12 +116,12 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     struct nk_rect play_abs = nk_rect(area.x + play.x, area.y + play.y, play.w, play.h);
     struct nk_rect tools_abs = nk_rect(area.x + tools.x, area.y + tools.y, tools.w, tools.h);
     bool free = !covered(ctx) && nk_input_is_mouse_hovering_rect(in, area) &&
-                !nk_input_is_mouse_hovering_rect(in, play_abs) && (playing || !nk_input_is_mouse_hovering_rect(in, tools_abs));
+                !nk_input_is_mouse_hovering_rect(in, play_abs) && !nk_input_is_mouse_hovering_rect(in, tools_abs);
     float dpi = sapp_dpi_scale();
     Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, free);
 
     if (playing) {
-        nk_stroke_rect(canvas, area, 0, 3, nk_rgb(230, 80, 70));
+        nk_stroke_rect(canvas, area, 0, 3, Play_IsPaused() ? nk_rgb(230, 190, 90) : nk_rgb(230, 80, 70));
         return;                                  // the game draws its own information
     }
     const struct nk_user_font *font = ctx->style.font;

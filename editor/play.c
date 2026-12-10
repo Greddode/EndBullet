@@ -16,6 +16,9 @@
 //     game does changes the level being edited; Stop throws the copy away. Edits made in the
 //     editor while playing are thrown away too: Stop puts back the scene, the selection and
 //     the unsaved-changes mark as they were when Play started (and they are not undo steps)
+//   - while playing, ed.world IS the game's world, so the Scene panel and the Inspector show
+//     it live and an edit changes the running game (and is thrown away on Stop like the rest)
+//   - Pause stops the game's updates (it still draws); Step runs one 1/60 s update, paused
 //   - watches the code folder: a saved change starts a build in the background (if Auto
 //     rebuild is on), and a library file that changed is loaded again, keeping the running
 //     game's state (see the rules in engine/game_api.h)
@@ -30,6 +33,7 @@ static long       mod_time;               // modification time of the library we
 static long       seen_time;              // last time seen on disk (a write must settle first)
 
 static bool       playing, quit_asked, start_after_build;
+static bool       paused, step_once, cursor_was_locked;
 static GameHost   host;
 static void      *state;
 static size_t     state_size;
@@ -92,11 +96,13 @@ static void session_start(void) {
     GameRuntime_Start(&host, &limits);
     TerrainTool_ResetStroke();
     if (scene_before) World_Destroy(scene_before);
-    scene_before = ed.world ? World_Clone(ed.world) : NULL;
+    scene_before = ed.world;                              // kept aside; the panels show the game's world
+    ed.world = host.world;
     kept_count = Selection_Count() < MAX_KEPT ? Selection_Count() : MAX_KEPT;
     for (int i = 0; i < kept_count; i++) kept_selection[i] = Selection_Get(i);
     dirty_before = ed.dirty;
     playing = true;
+    paused = step_once = false;
     History_SetRecording(false);
     quit_asked = false;
     mod.api->start(state, &host);
@@ -110,13 +116,14 @@ static void session_end(bool call_stop) {
     free(state);
     state = NULL;
     Terrain_Free(host.terrain);
+    if (ed.world == host.world) ed.world = NULL;
     World_Destroy(host.world);
     host = (GameHost){ 0 };
-    playing = false;
+    playing = paused = step_once = false;
     History_SetRecording(true);
     EnableCursor();
     if (scene_before) {                                   // the scene as it was
-        World_Destroy(ed.world);
+        if (ed.world) World_Destroy(ed.world);
         ed.world = scene_before;
         scene_before = NULL;
         Play_ApplyGameTypes(ed.world);                    // the game may have been rebuilt meanwhile
@@ -144,7 +151,7 @@ static void load_module(void) {
 
     // The game's component types are copied into the engine first, so the old library
     // can go; the edited scene (and a running game's world) take the new descriptions.
-    Game_ApplyTypes(fresh.api, ed.world);
+    Game_ApplyTypes(fresh.api, Play_EditedWorld());
     if (mod_loaded) History_Clear();     // its steps hold component bytes of the old types
     if (!mod_loaded) {
         mod = fresh;
@@ -202,6 +209,24 @@ void Play_Shutdown(void) {
 
 bool Play_IsPlaying(void) { return playing; }
 World *Play_EditedWorld(void) { return playing && scene_before ? scene_before : ed.world; }
+bool Play_IsPaused(void) { return playing && paused; }
+ScriptVM *Play_Scripts(void) { return playing ? host.scripts : NULL; }
+
+// A paused game lets go of the mouse; resuming locks it again if the game had
+void Play_TogglePause(void) {
+    if (!playing) return;
+    paused = !paused;
+    step_once = false;
+    if (paused) { cursor_was_locked = IsCursorHidden(); EnableCursor(); }
+    else if (cursor_was_locked) DisableCursor();
+    Log_Info(paused ? "Paused" : "Resumed");
+}
+
+void Play_Step(void) {
+    if (!playing) return;
+    if (!paused) Play_TogglePause();
+    else step_once = true;
+}
 bool Play_EditedDirty(void) { return playing && scene_before ? dirty_before : ed.dirty; }
 
 void Play_Toggle(void) {
@@ -249,13 +274,16 @@ void Play_Frame(float dt, int view_w, int view_h) {
     }
 
     // The game
-    if (playing) {
+    if (playing && (!paused || step_once)) {
+        if (step_once) dt = 1.0f / 60.0f;
+        step_once = false;
         host.width = view_w;
         host.height = view_h;
         GameRuntime_PreUpdate(&host, dt);                 // scripts (and their hot reload)
         mod.api->update(state, &host, dt);
         GameRuntime_PostUpdate(&host, dt);                // physics
         if (quit_asked) session_end(true);
+        else ed.world = host.world;                       // in case the game swapped its world
     }
 }
 

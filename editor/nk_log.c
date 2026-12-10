@@ -3,6 +3,7 @@
 #include "log_store.h"
 #include "editor.h"
 #include "nk_config.h"
+#include "console.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,8 @@
 // The Log panel: the store's lines (log_store.h) with level toggles, a search, Clear and Copy.
 // It follows the newest line while scrolled to the bottom. A click selects a line and shows
 // all of it below the list (a Lua error's traceback, say). The menu bar shows the errors and
-// warnings that came in while the panel was hidden.
+// warnings that came in while the panel was hidden. Its last row is the console (console.h):
+// Lua run in the playing game, Enter to run, Up and Down for earlier lines.
 
 #define ROW_H    18
 #define BAR_H    26
@@ -24,6 +26,26 @@ static unsigned selected;               // an entry's id, or 0
 static unsigned seen_version;
 static bool     at_bottom = true;       // the list was scrolled to its end last frame
 static int      seen[3];                // totals when the panel was last on screen
+static char     command[CONSOLE_LINE];
+
+static void console_row(struct nk_context *ctx) {
+    nk_layout_row_template_begin(ctx, BAR_H);
+    nk_layout_row_template_push_static(ctx, 30);
+    nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_push_static(ctx, 56);
+    nk_layout_row_template_end(ctx);
+    bool live = Play_Scripts() != NULL;
+    nk_label_colored(ctx, "Lua", NK_TEXT_LEFT, live ? nk_rgb(120, 170, 240) : nk_rgb(110, 110, 110));
+    if (!live && nk_widget_is_hovered(ctx)) nk_tooltip(ctx, "Runs in the game while playing");
+    nk_flags f = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, command,
+                                                (int)sizeof command, nk_filter_default);
+    if (f & NK_EDIT_ACTIVE) {
+        int dir = IsKeyPressed(KEY_UP) ? -1 : IsKeyPressed(KEY_DOWN) ? 1 : 0;
+        if (dir) snprintf(command, sizeof command, "%s", Console_Recall(dir));
+    }
+    bool run = nk_button_label(ctx, "Run") || (f & NK_EDIT_COMMITED);
+    if (run && Console_Run(Play_Scripts(), command)) command[0] = '\0';
+}
 
 static struct nk_color level_color(LogLevel level, struct nk_color normal) {
     if (level == LOG_LEVEL_ERROR) return nk_rgb(240, 110, 100);
@@ -136,7 +158,7 @@ void NkLog_Panel(struct nk_context *ctx, void *user) {
     bool has_sel = selected && LogStore_Get(selected, &sel);
     if (!has_sel) selected = 0;
     float spacing = ctx->style.window.spacing.y;
-    float list_h = area.h - BAR_H - spacing * 3 - ctx->style.window.group_padding.y * 2
+    float list_h = area.h - 2 * BAR_H - spacing * 4 - ctx->style.window.group_padding.y * 2
                  - (has_sel ? DETAIL_H + spacing : 0);
     nk_layout_row_dynamic(ctx, list_h > ROW_H ? list_h : ROW_H, 1);
     unsigned version = LogStore_Version();
@@ -185,6 +207,7 @@ void NkLog_Panel(struct nk_context *ctx, void *user) {
             nk_group_end(ctx);
         }
     }
+    console_row(ctx);
 }
 
 void NkLog_Clear(void) {
