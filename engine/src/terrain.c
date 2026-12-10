@@ -49,6 +49,7 @@ struct Terrain {
     Tile    *tile;
 
     Texture2D layer_tex[TERRAIN_LAYERS];
+    char      layer_path[TERRAIN_LAYERS][TERRAIN_PATH_MAX];   // "" = plain white
     Color     layer_tint[TERRAIN_LAYERS];
     float     layer_tiling[TERRAIN_LAYERS];
 
@@ -252,6 +253,7 @@ Terrain *Terrain_Clone(const Terrain *t) {
     memcpy(c->h, t->h, count * sizeof *t->h);
     memcpy(c->splat, t->splat, count * sizeof *t->splat);
     memcpy(c->layer_tex, t->layer_tex, sizeof c->layer_tex);
+    memcpy(c->layer_path, t->layer_path, sizeof c->layer_path);
     memcpy(c->layer_tint, t->layer_tint, sizeof c->layer_tint);
     memcpy(c->layer_tiling, t->layer_tiling, sizeof c->layer_tiling);
     c->min_h = t->min_h;
@@ -604,6 +606,15 @@ void Terrain_SetLayer(Terrain *t, int layer, Texture2D tex, Color tint, float ti
 
 Color Terrain_LayerTint(const Terrain *t, int layer)   { return t->layer_tint[clampi(layer, 0, TERRAIN_LAYERS - 1)]; }
 float Terrain_LayerTiling(const Terrain *t, int layer) { return t->layer_tiling[clampi(layer, 0, TERRAIN_LAYERS - 1)]; }
+void Terrain_SetLayerTiling(Terrain *t, int layer, float tiling) {
+    if (layer >= 0 && layer < TERRAIN_LAYERS) t->layer_tiling[layer] = tiling > 0.0f ? tiling : 0.25f;
+}
+const char *Terrain_LayerTexture(const Terrain *t, int layer) { return t->layer_path[clampi(layer, 0, TERRAIN_LAYERS - 1)]; }
+void Terrain_SetLayerTexture(Terrain *t, int layer, const char *path) {
+    if (layer < 0 || layer >= TERRAIN_LAYERS) return;
+    snprintf(t->layer_path[layer], sizeof t->layer_path[layer], "%s", path ? path : "");
+    if (!t->layer_path[layer][0]) t->layer_tex[layer] = (Texture2D){ 0 };
+}
 void  Terrain_SetLayerTint(Terrain *t, int layer, Color tint) {
     if (layer >= 0 && layer < TERRAIN_LAYERS) t->layer_tint[layer] = tint;
 }
@@ -928,6 +939,7 @@ static bool terrain_save_json(const Terrain *t, const char *path) {
         if (!l) break;
         cJSON_AddItemToObject(l, "tint", color_json(t->layer_tint[i]));
         cJSON_AddNumberToObject(l, "tiling", t->layer_tiling[i]);
+        if (t->layer_path[i][0]) cJSON_AddStringToObject(l, "texture", t->layer_path[i]);
         cJSON_AddItemToArray(layers, l);
     }
     cJSON_AddStringToObject(doc, "heights", hname);
@@ -980,6 +992,12 @@ static bool json_layers(Terrain *t, const cJSON *layers, const char *path) {
         }
         t->layer_tint[i] = (Color){ c[0], c[1], c[2], c[3] };
         t->layer_tiling[i] = (float)tiling->valuedouble;
+        const cJSON *tex = cJSON_GetObjectItemCaseSensitive(l, "texture");   // optional
+        if (tex && (!cJSON_IsString(tex) || strlen(tex->valuestring) >= TERRAIN_PATH_MAX)) {
+            Log_Error("Terrain: %s: layer %d \"texture\" must be a path shorter than %d", path, i, TERRAIN_PATH_MAX);
+            return false;
+        }
+        if (tex) snprintf(t->layer_path[i], sizeof t->layer_path[i], "%s", tex->valuestring);
         i++;
     }
     return true;

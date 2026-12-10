@@ -111,6 +111,22 @@ TEST(json_round_trip) {
     Terrain_Free(t);
 }
 
+TEST(layer_texture_round_trip) {
+    Terrain *t = make_sample();
+    Terrain_SetLayerTexture(t, 1, "textures/rock.png");
+    CHECK(Terrain_Save(t, P("main.terrain")));
+    Terrain *u = Terrain_Load(P("main.terrain"));
+    CHECK(u != NULL);
+    if (u) {
+        CHECK(strcmp(Terrain_LayerTexture(u, 1), "textures/rock.png") == 0);
+        CHECK(strcmp(Terrain_LayerTexture(u, 0), "") == 0);
+        Terrain_SetLayerTexture(u, 1, "");
+        CHECK(strcmp(Terrain_LayerTexture(u, 1), "") == 0);
+    }
+    Terrain_Free(u);
+    Terrain_Free(t);
+}
+
 TEST(legacy_binary_loads) {
     Terrain *t = make_sample();
     SaveFile *sf = SaveFile_Create();
@@ -251,6 +267,7 @@ int main(void) {
     SaveFile_MakeFolder(dir);
     Log_SetHook(count_errors, NULL);
     RUN(json_round_trip);
+    RUN(layer_texture_round_trip);
     RUN(legacy_binary_loads);
     RUN(layers_optional_and_leading_space);
     RUN(bad_input_fails_cleanly);

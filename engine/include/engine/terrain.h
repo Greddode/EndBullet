@@ -30,6 +30,7 @@
 #define TERRAIN_TILE       32     // cells per tile side
 #define TERRAIN_FORMAT     2      // the JSON file's "format"; the old binary files count as 1 (migrate.h)
 #define TERRAIN_LAYERS     4
+#define TERRAIN_PATH_MAX   128   // a layer texture path
 #define TERRAIN_MIN_CELLS  64
 #define TERRAIN_MAX_CELLS  2048
 
@@ -118,6 +119,11 @@ void     Terrain_SetLayer(Terrain *t, int layer, Texture2D tex, Color tint, floa
 Color    Terrain_LayerTint(const Terrain *t, int layer);
 float    Terrain_LayerTiling(const Terrain *t, int layer);
 void     Terrain_SetLayerTint(Terrain *t, int layer, Color tint);
+void     Terrain_SetLayerTiling(Terrain *t, int layer, float tiling);
+// A layer's texture file (relative to the project, or an asset reference; "" = none). It is
+// saved with the terrain; Scene_Lighting loads it and hands it to Terrain_SetLayer.
+const char *Terrain_LayerTexture(const Terrain *t, int layer);
+void     Terrain_SetLayerTexture(Terrain *t, int layer, const char *path);
 
 // Sun direction (the way the light travels), sun and ambient colours, and distance fog
 // (density 0 = none). Shared by every terrain.

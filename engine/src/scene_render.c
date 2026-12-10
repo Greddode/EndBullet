@@ -673,6 +673,10 @@ static Vector3 view_eye(void) {
 
 void Scene_Lighting(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
     Lighting_Collect(w, eye);
+    for (int i = 0; t && c && c->gpu && i < TERRAIN_LAYERS; i++) {     // layer textures (cached)
+        const char *tex = Terrain_LayerTexture(t, i);
+        if (tex[0]) Terrain_SetLayer(t, i, MatCache_Texture(c->root, tex), Terrain_LayerTint(t, i), Terrain_LayerTiling(t, i));
+    }
     if (c && c->gpu) Shadows_Render(w, c, t, eye);
     else Shadows_Off();
     lighting_ready = true;

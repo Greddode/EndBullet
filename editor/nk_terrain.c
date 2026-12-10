@@ -3,6 +3,10 @@
 #include "editor.h"
 #include "actions.h"
 #include "nk_config.h"
+#include "thumbs.h"
+#include "inspector.h"
+#include "engine/assets.h"
+#include "engine/reflect.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -36,12 +40,28 @@ static bool slider(struct nk_context *ctx, const char *label, float *v, float lo
     return *v != before;
 }
 
+// A layer's texture as a thumbnail (an asset reference is looked up first)
+static bool layer_thumb(const Terrain *t, int layer, struct nk_image *out) {
+    const char *tex = Terrain_LayerTexture(t, layer);
+    if (!tex[0]) return false;
+    const char *rel = Asset_IsRef(tex) ? Assets_Resolve(ed.project.root, tex) : tex;
+    return rel && rel[0] && Thumbs_Get(rel, out);
+}
+
+typedef struct { char texture[TERRAIN_PATH_MAX]; } LayerLook;
+static const FieldInfo layer_fields[] = {
+    REFLECT_FIELD(LayerLook, texture, FIELD_ASSET, .tooltip = "A picture from the Files panel (empty: plain colour)"),
+};
+static const TypeInfo LayerLookType = REFLECT_NAMED_TYPE(LayerLook, "TerrainLayer", layer_fields, NULL);
+
 static void layer_picker(struct nk_context *ctx, Terrain *t, int *layer) {
     static const char *names[TERRAIN_LAYERS] = { "Grass", "Dirt", "Rock", "Sand" };
     nk_layout_row_dynamic(ctx, ROW - 6, TERRAIN_LAYERS);
+    nk_layout_row_dynamic(ctx, 48, TERRAIN_LAYERS);
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         Color c = Terrain_LayerTint(t, i);
-        if (nk_button_color(ctx, nk_rgb(c.r, c.g, c.b))) *layer = i;
+        struct nk_image img;
+        if (layer_thumb(t, i, &img) ? nk_button_image(ctx, img) : nk_button_color(ctx, nk_rgb(c.r, c.g, c.b))) *layer = i;
     }
     nk_layout_row_dynamic(ctx, ROW, TERRAIN_LAYERS);
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
@@ -106,6 +126,15 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
 
     heading(ctx, "Layer look");
     layer_picker(ctx, t, &s->layer);
+    LayerLook look;
+    snprintf(look.texture, sizeof look.texture, "%s", Terrain_LayerTexture(t, s->layer));
+    bool had = look.texture[0] != 0;
+    if (NkInspector_Fields(ctx, &LayerLookType, &look)) {
+        Terrain_SetLayerTexture(t, s->layer, look.texture);
+        if (!had && look.texture[0]) Terrain_SetLayerTint(t, s->layer, WHITE);  // show the picture as it is
+        Editor_MarkDirty();
+    }
+    hint(ctx, "The colour below tints the texture.");
     Color tint = Terrain_LayerTint(t, s->layer);
     struct nk_colorf cf = nk_color_cf(nk_rgb(tint.r, tint.g, tint.b));
     nk_layout_row_dynamic(ctx, 120, 1);
@@ -116,7 +145,7 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     }
     float tiling = 1.0f / Terrain_LayerTiling(t, s->layer);
     if (slider(ctx, "Repeat", &tiling, 0.5f, 32, "%.1f m")) {
-        Terrain_SetLayer(t, s->layer, (Texture2D){ 0 }, Terrain_LayerTint(t, s->layer), 1.0f / tiling);
+        Terrain_SetLayerTiling(t, s->layer, 1.0f / tiling);
         Editor_MarkDirty();
     }
 
