@@ -64,8 +64,9 @@ static bool pressed_in(struct nk_context *ctx, struct nk_rect r) {
 // Where files from outside were dropped, in Nuklear's units ("drop" false: none this frame)
 static struct nk_vec2 os_drop_point(bool *drop) {
     *drop = IsFileDropped();
-    Vector2 m = GetMousePosition(), dpi = GetWindowScaleDPI();
-    return nk_vec2(m.x / dpi.x, m.y / dpi.y);
+    Vector2 m = GetMousePosition();
+    float k = NkShell_Scale();
+    return nk_vec2(m.x / k, m.y / k);
 }
 
 static void row(struct nk_context *ctx, const FileItem *it) {

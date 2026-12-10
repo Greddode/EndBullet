@@ -4,6 +4,7 @@
 #include "engine/render.h"
 #include <rlgl.h>
 #include <raymath.h>
+#include "prefs.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -36,6 +37,7 @@ static Vector3 forward(void) {
 void Viewport_Init(void) {
     cam = (Camera3D){ .position = { -40, 60, -40 }, .up = { 0, 1, 0 }, .fovy = 60, .projection = CAMERA_PERSPECTIVE };
     cam.target = Vector3Add(cam.position, forward());
+    speed = Prefs()->fly_speed;
     Terrain_SetFog(SKY, 0.0012f);
 }
 
@@ -121,7 +123,7 @@ void Viewport_FrameSelection(void) {
         glide_to = Vector3Add(c, Vector3Scale(forward(), -dist));
         gliding = true;
     } else if (ed.terrain) {
-        speed = fmaxf(30.0f, Terrain_Size(ed.terrain) / 12.0f);
+        speed = fmaxf(Prefs()->fly_speed, Terrain_Size(ed.terrain) / 12.0f);
         glide_to = Vector3Add(Terrain_Center(ed.terrain), Vector3Scale(forward(), -Terrain_Size(ed.terrain) * 0.8f));
         gliding = true;
     }
@@ -181,8 +183,9 @@ void Viewport_Frame(Terrain *t) {
     if (flying) {
         Vector2 d = GetMouseDelta();
         if (settle > 0) { settle--; d = (Vector2){ 0, 0 }; }
-        yaw += d.x * 0.0035f;
-        pitch = Clamp(pitch - d.y * 0.0035f, -1.55f, 1.55f);
+        float look = 0.0035f * Prefs()->look_speed;
+        yaw += d.x * look;
+        pitch = Clamp(pitch - d.y * look * (Prefs()->invert_y ? -1.0f : 1.0f), -1.55f, 1.55f);
         float wheel = GetMouseWheelMove();
         if (wheel != 0) speed = Clamp(speed * (wheel > 0 ? 1.25f : 0.8f), 2.0f, 600.0f);
         Vector3 f = forward(), r = Vector3Normalize(Vector3CrossProduct(f, (Vector3){ 0, 1, 0 }));

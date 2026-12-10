@@ -71,6 +71,7 @@ static const Action actions[] = {
     { "view.frame",          "Frame selection", Viewport_FrameSelection,   can_frame,  { { KEY_F, 0 }, NOKEY }, NULL },
     { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY }, NULL },
     { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
+    { "editor.settings",     "Settings",       NkSettings_Show,             NULL,       { { KEY_COMMA, CTRL }, NOKEY }, NULL },
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
     { "tool.select",         "Select tool (leave terrain)", select_tool, in_terrain, { { KEY_ESCAPE, 0 }, NOKEY }, NULL },
     { "tool.terrain",        "Terrain tool",   terrain_tool,                not_terrain, { NOKEY, NOKEY }, NULL },

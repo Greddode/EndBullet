@@ -1,0 +1,44 @@
+// Tests for prefs.c: editor.cfg keys round-trip, and bad values fall back or clamp.
+#include "test.h"
+#include "prefs.h"
+#include <string.h>
+
+TEST(round_trip) {
+    EditorPrefs a, b;
+    Prefs_Defaults(&a);
+    a.ui_scale = 150; a.font_px = 18; a.theme = THEME_LIGHT; a.autosave_seconds = 0;
+    strcpy(a.script_editor, "code -g {file}:{line}");
+    a.look_speed = 1.5f; a.invert_y = true; a.fly_speed = 12.0f;
+    Config c;
+    Config_Clear(&c);
+    Prefs_Write(&a, &c);
+    Prefs_Read(&b, &c);
+    CHECK_EQ_INT(b.ui_scale, 150);
+    CHECK_EQ_INT(b.font_px, 18);
+    CHECK_EQ_INT(b.theme, THEME_LIGHT);
+    CHECK_EQ_INT(b.autosave_seconds, 0);
+    CHECK(strcmp(b.script_editor, a.script_editor) == 0);
+    CHECK(b.invert_y);
+    CHECK(b.look_speed > 1.49f && b.look_speed < 1.51f);
+    CHECK(b.fly_speed > 11.9f && b.fly_speed < 12.1f);
+}
+
+TEST(bad_values) {
+    Config c;
+    Config_Clear(&c);
+    Config_Set(&c, "ui_scale", "900");
+    Config_Set(&c, "font_size", "big");
+    Config_Set(&c, "theme", "neon");
+    EditorPrefs p;
+    Prefs_Read(&p, &c);
+    CHECK_EQ_INT(p.ui_scale, 200);
+    CHECK_EQ_INT(p.font_px, 15);
+    CHECK_EQ_INT(p.theme, THEME_DARK);
+    CHECK_EQ_INT(p.autosave_seconds, 120);
+}
+
+int main(void) {
+    RUN(round_trip);
+    RUN(bad_values);
+    return TEST_RESULT();
+}

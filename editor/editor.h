@@ -56,6 +56,7 @@ bool Editor_OpenProject(const char *folder);
 bool Editor_CreateProject(const char *folder, const char *name);
 void Editor_CloseProject(void);
 bool Editor_Save(void);
+void Editor_SaveSettings(void);                 // prefs.h into editor.cfg, now
 void Editor_Quit(void);                         // asks about unsaved changes first
 void Editor_Close(void);                        // the project (asks first, too)
 const char *Editor_Recent(int i);               // recently opened project folders ("" past the end)

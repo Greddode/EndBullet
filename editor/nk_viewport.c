@@ -117,7 +117,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     struct nk_rect tools_abs = nk_rect(area.x + tools.x, area.y + tools.y, tools.w, tools.h);
     bool free = !covered(ctx) && nk_input_is_mouse_hovering_rect(in, area) &&
                 !nk_input_is_mouse_hovering_rect(in, play_abs) && !nk_input_is_mouse_hovering_rect(in, tools_abs);
-    float dpi = sapp_dpi_scale();
+    float dpi = NkShell_Scale();
     Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, free);
 
     if (playing) {

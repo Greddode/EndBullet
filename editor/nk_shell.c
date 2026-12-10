@@ -4,6 +4,7 @@
 #include "thumbs.h"
 #include "engine/config.h"
 #include "editor.h"
+#include "prefs.h"
 #include "actions.h"
 #include "engine/app.h"
 #include "engine/render.h"
@@ -16,7 +17,6 @@
 #include <string.h>
 
 #define MENU_H   30
-#define FONT_PX  15
 #define LAYOUT_KEY     "nk.layout"
 #define DEFAULT_LAYOUT "v0.72(h0.18(scene|terrain_tools|files,h0.68(viewport,inspector|terrain|project|game)),log)"
 
@@ -29,14 +29,28 @@ static snk_image_t font_snk;
 static bool show_about;
 static unsigned frame_number;
 static int  panel_count;
+static int  font_px, theme = -1;     // what the font and colours were made for
+static float scale;
 
-// Inter (generated/ui_font.h), baked at the screen's pixel density; Nuklear lays text out
-// at FONT_PX, so it stays sharp on high-DPI screens.
+void EbNk_SetScale(float scale);     // nuklear_impl.c
+
+float NkShell_Scale(void) { return scale > 0 ? scale : sapp_dpi_scale(); }
+
+// Inter (generated/ui_font.h), baked at the UI's pixel scale; Nuklear lays text out at
+// font_px, so it stays sharp on high-DPI screens and at any UI scale.
+static void free_font(void) {
+    nk_font_atlas_clear(&atlas);
+    snk_destroy_image(font_snk);
+    sg_destroy_sampler(font_smp);
+    sg_destroy_view(font_view);
+    sg_destroy_image(font_img);
+}
+
 static void load_font(void) {
-    float dpi = sapp_dpi_scale();
+    font_px = Prefs()->font_px;
     nk_font_atlas_init_default(&atlas);
     nk_font_atlas_begin(&atlas);
-    struct nk_font *font = nk_font_atlas_add_from_memory(&atlas, (void *)ui_font, ui_font_size, FONT_PX * dpi, NULL);
+    struct nk_font *font = nk_font_atlas_add_from_memory(&atlas, (void *)ui_font, ui_font_size, font_px * scale, NULL);
     int w = 0, h = 0;
     const void *pixels = nk_font_atlas_bake(&atlas, &w, &h, NK_FONT_ATLAS_RGBA32);
     font_img = sg_make_image(&(sg_image_desc){ .width = w, .height = h, .pixel_format = SG_PIXELFORMAT_RGBA8,
@@ -47,7 +61,24 @@ static void load_font(void) {
     font_snk = snk_make_image(&(snk_image_desc_t){ .texture_view = font_view, .sampler = font_smp });
     nk_font_atlas_end(&atlas, snk_nkhandle(font_snk), NULL);
     nk_font_atlas_cleanup(&atlas);
-    font->handle.height = FONT_PX;
+    font->handle.height = (float)font_px;
+}
+
+// Settings changed (or the window moved to a screen of another density): scale, font, colours
+static void apply_prefs(void) {
+    float want = sapp_dpi_scale() * Prefs()->ui_scale / 100.0f;
+    bool rescale = want != scale;
+    if (rescale) { scale = want; EbNk_SetScale(scale); }
+    if (rescale || font_px != Prefs()->font_px) {
+        if (font_px) free_font();
+        load_font();
+        nk_style_set_font(ctx, &atlas.fonts->handle);
+    }
+    if (theme != (int)Prefs()->theme) {
+        theme = (int)Prefs()->theme;
+        NkTheme_Apply(ctx, theme);
+        nk_style_hide_cursor(ctx);      // the system cursor shows (sokol_app sets its shape); no drawn copy
+    }
 }
 
 static void add_panels(const Config *settings);
@@ -58,10 +89,7 @@ void NkShell_Init(const Config *settings) {
     snk_setup(&(snk_desc_t){ .dpi_scale = sapp_dpi_scale(), .sample_count = sapp_sample_count(),
                              .enable_set_mouse_cursor = true });   // (its default font stays: snk_shutdown expects it)
     ctx = snk_new_frame();               // a context to style; the real first frame starts later
-    load_font();
-    nk_style_set_font(ctx, &atlas.fonts->handle);
-    nk_style_hide_cursor(ctx);
-    ctx->style.property.padding = nk_vec2(2, 4);   // narrow number boxes keep room for the value           // the system cursor shows (sokol_app sets its shape); no drawn copy
+    apply_prefs();
 }
 
 void NkShell_Event(const void *ev) { if (ctx) snk_handle_event(ev); }
@@ -129,6 +157,7 @@ static void menu_bar(float width) {
             if (strncmp(id, "macro.", 6) == 0) menu_action(id, NULL);
         }
         if (nk_menu_item_label(ctx, "Reload shortcuts", NK_TEXT_LEFT)) EditorActions_Reload();
+        menu_action("editor.settings", "Settings...");
         nk_menu_end(ctx);
     }
     if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(180, 320))) {
@@ -265,8 +294,8 @@ struct nk_vec2 NkDropSize(struct nk_context *c, float w, float h) {
 }
 
 NkSaveAnswer NkShell_Frame(bool ask_save) {
-    float dpi = sapp_dpi_scale();
-    float w = sapp_widthf() / dpi, h = sapp_heightf() / dpi;
+    apply_prefs();
+    float w = sapp_widthf() / scale, h = sapp_heightf() / scale;
     frame_number++;
     ctx = snk_new_frame();
     menu_bar(w);
@@ -274,6 +303,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     NkLog_Window(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);
+    NkSettings_Window(ctx, w, h);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (!ask_save && ed.has_project) recover_question(w, h);
     if (Render_Target().id) Render_SetTarget((RenderImage){ 0 });
@@ -294,11 +324,8 @@ void NkShell_Shutdown(Config *settings) {
     if (layout[0]) Config_Set(settings, LAYOUT_KEY, layout);
     NkViewport_Shutdown();
     Thumbs_Clear();
-    nk_font_atlas_clear(&atlas);
-    snk_destroy_image(font_snk);
-    sg_destroy_sampler(font_smp);
-    sg_destroy_view(font_view);
-    sg_destroy_image(font_img);
+    free_font();
+    font_px = 0;
     snk_shutdown();
     ctx = NULL;
 }

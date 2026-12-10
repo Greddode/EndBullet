@@ -9,6 +9,7 @@
 //   --upgrade <folder>       back up and upgrade that project's older files (migrate.h), then
 //                            quit without opening a window (exit code 1 if any failed)
 #include "editor.h"
+#include "prefs.h"
 #include "external_editor.h"
 #include "engine/character.h"
 #include "engine/physics.h"
@@ -72,6 +73,11 @@ static void recent_add(const char *folder) {
         snprintf(key, sizeof key, "recent%d", i);
         Config_Set(&settings, key, i < n ? list[i] : "");
     }
+    Config_Save(&settings, settings_path, "EndBullet Editor settings");
+}
+
+void Editor_SaveSettings(void) {
+    Prefs_Write(Prefs(), &settings);
     Config_Save(&settings, settings_path, "EndBullet Editor settings");
 }
 
@@ -362,10 +368,10 @@ static void on_init(World *w) {
     History_Init();
     settings_locate();
     Config_Load(&settings, settings_path);
-    AutosaveEdit_SetInterval(Config_GetInt(&settings, "autosave_seconds", 120, 0, 3600));   // 0: off
-    Config_SetInt(&settings, "autosave_seconds", Config_GetInt(&settings, "autosave_seconds", 120, 0, 3600));
-    ExternalEditor_SetCommand(Config_Get(&settings, "script_editor", ""));    // e.g. code -g {file}:{line}
-    Config_Set(&settings, "script_editor", ExternalEditor_Command());
+    Prefs_Read(Prefs(), &settings);
+    Prefs_Write(Prefs(), &settings);                     // every setting shows in the file
+    AutosaveEdit_SetInterval(Prefs()->autosave_seconds);   // 0: off
+    ExternalEditor_SetCommand(Prefs()->script_editor);     // e.g. code -g {file}:{line}
     Viewport_Init();
     TerrainTool_Init();
     if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
@@ -427,6 +433,7 @@ static bool on_close_requested(World *w) {
 static void on_shutdown(World *w) {
     (void)w;
     NkShell_Shutdown(&settings);
+    Prefs_Write(Prefs(), &settings);
     Config_Save(&settings, settings_path, "EndBullet Editor settings");
     Play_Shutdown();
     Editor_CloseProject();

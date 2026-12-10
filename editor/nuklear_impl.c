@@ -22,3 +22,7 @@ char *EbNk_Dtoa(char *s, double n) {
     }
     return s;
 }
+
+// The UI scale can change while the editor runs (Settings): sokol_nuklear reads this for
+// mouse positions and drawing
+void EbNk_SetScale(float scale) { _snuklear.desc.dpi_scale = scale; }

@@ -32,4 +32,8 @@ int  NkLog_Unseen(LogLevel level);   // messages of the level since the panel wa
 void NkViewport_Panel(struct nk_context *ctx, void *user);   // nk_viewport.c
 void NkViewport_Render(void);                                // after Viewport_Render, before the UI
 void NkViewport_Shutdown(void);
+void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an EditorTheme
+void NkSettings_Show(void);                                  // nk_settings.c: the Settings window
+void NkSettings_Window(struct nk_context *ctx, float w, float h);
+float NkShell_Scale(void);          // pixels per UI unit: the screen's scale times ui_scale
 #endif
