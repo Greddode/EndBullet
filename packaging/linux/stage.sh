@@ -20,6 +20,7 @@ cp "$BUILD/editor/ebeditor" "$BUILD/editor/ebgame.so" "$DEST/"
 cp "$BUILD/engine/libebengine.so" "$DEST/"
 cp "$BUILD/editor/player/ebplayer" "$DEST/player/"
 cp "$ROOT"/editor/templates/*.in "$DEST/templates/"
+cp -r "$ROOT"/editor/templates/projects "$DEST/templates/"
 sed -n '/---------- The Lua API ----------/,/^#endif/p' "$ROOT/engine/include/engine/script.h" |
     sed -e '/^#endif/d' -e 's|^// \{0,1\}||' > "$DEST/Lua-API.txt"
 sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/linux/README.txt" > "$DEST/README.txt"
