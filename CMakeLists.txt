@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(EndBullet C)
+# The one place the version number is set (engine, editor, exported games; it becomes
+# engine/version.h). Bump it for a release, set PKGBUILD's pkgver to match, then tag v<version>:
+# the release workflow refuses a tag that differs from this.
+project(EndBullet VERSION 0.1.2 LANGUAGES C)
 
 # EndBullet Engine and its editor. Builds on its own, or inside a game's build
 # (add_subdirectory) where the game adds its own targets next to these.

@@ -126,6 +126,21 @@ packages put the program in `/opt/endbullet`, with an `ebeditor` command, a menu
 icon. `packaging/linux/arch/PKGBUILD` builds the Arch package from a tagged release's source
 and is ready for the AUR.
 
+### Version numbers and crashes
+
+The version is set once, in `project(EndBullet VERSION ...)` in the top `CMakeLists.txt`, and
+becomes `engine/version.h` (`EB_VERSION_STRING`). The editor shows it in its title, start screen
+and Help > About, every program logs it at startup, and `ebeditor --version` (and an exported
+game's `--version`) prints it. Bump it for a release, set `pkgver` in `packaging/linux/arch/PKGBUILD`
+to match, and tag `v<version>`; the release workflow stops if the tag and the CMake version differ.
+
+`engine/crash.h` makes crashes visible: the editor and exported games write `log.txt` and, on a
+crash, `crash-<date>.txt` (version, system, backtrace, end of the log) and show a dialog saying
+where it is. The editor keeps them next to `editor.cfg` (`~/.config/endbullet`,
+`%APPDATA%\EndBulletEditor`); a game keeps them in `~/.local/share/<name>` or `%APPDATA%\<name>`.
+A game also shows its first Lua error in a dialog (later ones only go to the log).
+`ebeditor --crash-test` crashes on purpose to see it.
+
 ### Releases
 
 Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which builds the Windows

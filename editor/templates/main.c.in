@@ -4,12 +4,15 @@
 #include "engine/app.h"
 #include "engine/game_api.h"
 #include "engine/log.h"
+#include "engine/crash.h"
+#include "engine/version.h"
 #include "engine/pack.h"
 #include "engine/scene.h"
 #include "engine/game_runtime.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static Project        project;
 static GameHost       host;
@@ -62,7 +65,12 @@ static void on_shutdown(World *w) {
     Project_Close(&project);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "--version") == 0) { printf("@NAME@, made with EndBullet %s\n", EB_VERSION_STRING); return 0; }
+    Crash_Install("@NAME@", NULL);       // a crash writes a report and says where; log.txt is next to it
+    Crash_ShowScriptErrors(true);        // a script error is shown once, not only logged
+    Log_TakeTraceLog();
     AppConfig cfg = {
         .title = "@NAME@",
         .width = 1280, .height = 720, .target_fps = 144,

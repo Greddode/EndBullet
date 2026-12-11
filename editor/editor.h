@@ -1,5 +1,6 @@
 #ifndef EDITOR_EDITOR_H
 #define EDITOR_EDITOR_H
+#include "engine/version.h"
 #include <stdbool.h>
 #include <raylib.h>
 #include "engine/render.h"
@@ -33,6 +34,7 @@
 //   nk_script.c     the built-in Lua editor (script_docs.c, script_view.c, text_buffer.c, lua_lex.c)
 
 #define EDITOR_NAME          "EndBullet Editor"
+#define EDITOR_TITLE         EDITOR_NAME " " EB_VERSION_STRING
 #define DEFAULT_SCENE_PATH   "scenes/main.scene"
 
 typedef enum { TOOL_SELECT, TOOL_TERRAIN } EditorTool;

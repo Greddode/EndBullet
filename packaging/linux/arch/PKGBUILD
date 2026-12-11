@@ -4,7 +4,7 @@
 # it with makepkg and attaches the package; for the AUR, set pkgver, run updpkgsums, then
 # makepkg --printsrcinfo > .SRCINFO, and push PKGBUILD and .SRCINFO to the AUR repository.
 pkgname=endbullet
-pkgver=0.1.0
+pkgver=0.1.2
 pkgrel=1
 pkgdesc='Game engine and editor: 3D scenes, terrain, physics and Lua scripts'
 arch=('x86_64')

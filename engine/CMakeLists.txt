@@ -36,6 +36,9 @@ else()
     set_source_files_properties(src/third_party/asset_libs.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
+# engine/version.h, with the version from the top CMakeLists.txt (EB_VERSION_STRING...)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/include/engine/version.h @ONLY)
+
 # The engine is built two ways from the same sources:
 #   engine         a static library: linked into a shipped game, one self-contained program
 #   engine_shared  a shared library: the editor and the game module it loads both use this
@@ -45,7 +48,7 @@ function(engine_target name kind)
     add_library(${name} ${kind} ${ENGINE_SOURCES} third_party/ufbx/ufbx.c ${SCRIPT_BINDINGS} $<TARGET_OBJECTS:lua_core>
                 $<TARGET_OBJECTS:rlcompat_objs> $<TARGET_OBJECTS:render_objs>)
     add_dependencies(${name} engine_script_bindings)
-    target_include_directories(${name} PUBLIC include)
+    target_include_directories(${name} PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/generated/include)
     target_include_directories(${name} PUBLIC src/third_party/cjson)
     target_include_directories(${name} PUBLIC third_party/lua/src)   # lua.h, for code that adds its own Lua functions
     target_include_directories(${name} PRIVATE src)                  # script_internal.h, for the generated glue

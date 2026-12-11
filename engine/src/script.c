@@ -3,6 +3,7 @@
 #include "engine/script.h"
 #include "engine/scene.h"
 #include "engine/log.h"
+#include "engine/crash.h"
 #include "engine/assets.h"
 #include "script_internal.h"
 #include "lualib.h"
@@ -110,6 +111,7 @@ static void report(ScriptVM *vm) {
     const char *msg = lua_tostring(vm->L, -1);
     snprintf(vm->last_error, sizeof vm->last_error, "%s", msg ? msg : "(error object is not a string)");
     Log_Error("%s", vm->last_error);
+    Crash_ScriptError(vm->last_error);
     vm->errors++;
     lua_pop(vm->L, 1);
 }

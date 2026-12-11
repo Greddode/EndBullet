@@ -1,5 +1,6 @@
 #include "engine/export.h"
 #include "model_cook.h"
+#include "engine/version.h"
 #include "engine/assets.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
@@ -336,7 +337,7 @@ static void write_listing(Job *j, const char *path) {
     if (!pk) { fail(j, "the pack just written does not open: %s", j->opt->pak_path); return; }
     FILE *f = fopen(path, "w");
     if (f) {
-        fprintf(f, "Export of \"%s\" %s\n", j->p->name, j->p->version);
+        fprintf(f, "Export of \"%s\" %s, made with EndBullet %s\n", j->p->name, j->p->version, EB_VERSION_STRING);
         fprintf(f, "pack: %s (%d files)\n\n", GetFileName(j->opt->pak_path), Pack_Count(pk));
         fprintf(f, "%12s %12s  %-5s  %s\n", "bytes", "stored", "form", "path");
     }

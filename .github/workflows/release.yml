@@ -24,9 +24,15 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
+      - uses: actions/checkout@v5
       - id: v
         run: |
           if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-${GITHUB_SHA::7}"; fi
+          # The program's own version (project(EndBullet VERSION ...) in CMakeLists.txt) must be the tag's
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            cm=$(sed -n 's/^project(EndBullet VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+            if [ "${v%%-*}" != "$cm" ]; then echo "::error::tag $GITHUB_REF_NAME does not match the version $cm in CMakeLists.txt; change it there and tag again"; exit 1; fi
+          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
   windows:

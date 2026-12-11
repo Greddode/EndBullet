@@ -94,7 +94,7 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
     if (nk_begin(ctx, "start", r, flags)) {
         nk_window_set_bounds(ctx, "start", r);
         nk_layout_row_dynamic(ctx, 36, 1);
-        nk_label_colored(ctx, EDITOR_NAME, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
+        nk_label_colored(ctx, EDITOR_TITLE, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
 
         heading(ctx, "Open a project folder");
         bool go = field_row(ctx, NULL, open_path, sizeof open_path, 2) & NK_EDIT_COMMITED;

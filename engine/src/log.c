@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
+static char file_path[1024];
 static FILE *file;    // optional copy of everything logged (Log_OpenFile)
 static LogHook hook;  // optional listener (Log_SetHook)
 static void   *hook_user;
@@ -61,10 +62,14 @@ void Log_TakeTraceLog(void) { SetTraceLogCallback(from_trace_log); }
 bool Log_OpenFile(const char *path) {
     Log_CloseFile();
     file = fopen(path, "w");          // a fresh log every run
+    snprintf(file_path, sizeof file_path, "%s", file ? path : "");
     return file != NULL;
 }
 
 void Log_CloseFile(void) {
     if (file) fclose(file);
     file = NULL;
+    file_path[0] = 0;
 }
+
+const char *Log_FilePath(void) { return file ? file_path : NULL; }

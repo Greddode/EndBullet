@@ -16,6 +16,7 @@ EB_SCRIPT void Log_PrintWarning(const char *text); // Log_Warning("%s", text)
 EB_SCRIPT void Log_PrintError(const char *text);   // Log_Error("%s", text)
 bool Log_OpenFile(const char *path);   // starts the file empty
 void Log_CloseFile(void);
+const char *Log_FilePath(void);        // the open file, or NULL
 
 // Also send every message to 'fn' (an editor's log panel, say). NULL stops it. The text
 // has no tag and no newline, and is only valid during the call. 'fn' runs on the thread

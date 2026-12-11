@@ -8,6 +8,8 @@
 #include "actions.h"
 #include "script_docs.h"
 #include "engine/app.h"
+#include "engine/crash.h"
+#include "engine/version.h"
 #include "engine/render.h"
 #include "ui_font.h"
 #include "nk_config.h"
@@ -250,10 +252,13 @@ static void project_panel(struct nk_context *c, void *user) {
 
 static void about(float width) {
     if (!show_about) return;
-    if (nk_begin(ctx, "About", nk_rect(width / 2 - 160, 120, 320, 120), NK_WINDOW_BORDER | NK_WINDOW_TITLE | NK_WINDOW_CLOSABLE | NK_WINDOW_MOVABLE)) {
+    if (nk_begin(ctx, "About", nk_rect(width / 2 - 200, 120, 400, 170), NK_WINDOW_BORDER | NK_WINDOW_TITLE | NK_WINDOW_CLOSABLE | NK_WINDOW_MOVABLE)) {
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label(ctx, EDITOR_NAME, NK_TEXT_LEFT);
+        nk_label(ctx, EDITOR_TITLE, NK_TEXT_LEFT);
+        nk_label(ctx, "Engine " EB_VERSION_STRING, NK_TEXT_LEFT);
         nk_label(ctx, "UI: Nuklear on sokol_gfx", NK_TEXT_LEFT);
+        nk_label(ctx, "Log and crash reports:", NK_TEXT_LEFT);
+        nk_label_colored(ctx, Crash_Folder() ? Crash_Folder() : "(none)", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
     } else {
         show_about = false;
     }

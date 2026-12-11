@@ -6,11 +6,15 @@
 //   --select <name>          select and frame the top-level entity with that name once open (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
+//   --version                print the version and quit
+//   --crash-test             crash on purpose, to see the crash report (for testing)
 //   --upgrade <folder>       back up and upgrade that project's older files (migrate.h), then
 //                            quit without opening a window (exit code 1 if any failed)
 //   --export <folder>        export that project into <folder>/export, then quit without
 //                            opening a window (exit code 1 if it failed)
 #include "editor.h"
+#include "engine/crash.h"
+#include "engine/version.h"
 #include "prefs.h"
 #include "external_editor.h"
 #include "engine/character.h"
@@ -41,6 +45,7 @@ Editor ed;
 static const char *start_folder;          // from the command line
 static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
+static bool        crash_test;            // --crash-test
 static bool        play_on_open;          // --play
 static const char *select_name;           // --select
 static Config settings;
@@ -48,16 +53,20 @@ static char   settings_path[PROJECT_PATH_MAX + 16];
 
 // ---------- Settings (recent projects, panel layout) ----------
 
-static void settings_locate(void) {
+static void config_dir(char *dir, size_t size) {
     const char *base = getenv("XDG_CONFIG_HOME");
-    char dir[PROJECT_PATH_MAX];
 #ifdef _WIN32
     if (!base) base = getenv("APPDATA");
-    snprintf(dir, sizeof dir, "%s/EndBulletEditor", base ? base : ".");
+    snprintf(dir, size, "%s/EndBulletEditor", base ? base : ".");
 #else
-    if (base && base[0]) snprintf(dir, sizeof dir, "%s/endbullet", base);
-    else snprintf(dir, sizeof dir, "%s/.config/endbullet", getenv("HOME") ? getenv("HOME") : ".");
+    if (base && base[0]) snprintf(dir, size, "%s/endbullet", base);
+    else snprintf(dir, size, "%s/.config/endbullet", getenv("HOME") ? getenv("HOME") : ".");
 #endif
+}
+
+static void settings_locate(void) {
+    char dir[PROJECT_PATH_MAX];
+    config_dir(dir, sizeof dir);
     SaveFile_MakeFolder(dir);
     snprintf(settings_path, sizeof settings_path, "%s/editor.cfg", dir);
     EditorActions_Init(dir);
@@ -91,8 +100,8 @@ void Editor_SaveSettings(void) {
 static void update_title(void) {
     static char last[256];
     char title[256];
-    if (ed.has_project) snprintf(title, sizeof title, "%s%s - %s", ed.project.name, Editor_Unsaved() ? " *" : "", EDITOR_NAME);
-    else snprintf(title, sizeof title, "%s", EDITOR_NAME);
+    if (ed.has_project) snprintf(title, sizeof title, "%s%s - %s", ed.project.name, Editor_Unsaved() ? " *" : "", EDITOR_TITLE);
+    else snprintf(title, sizeof title, "%s", EDITOR_TITLE);
     if (strcmp(title, last) != 0) { SetWindowTitle(title); snprintf(last, sizeof last, "%s", title); }
 }
 
@@ -414,7 +423,7 @@ static void on_init(World *w) {
         for (Entity e = Scene_FirstRoot(ed.world); e; e = Scene_NextSibling(ed.world, e))
             if (strcmp(Scene_Name(ed.world, e), select_name) == 0) { Selection_Set(e); break; }
     NkShell_Init(&settings);
-    Log_Info("%s ready", EDITOR_NAME);
+    Log_Info("%s ready", EDITOR_TITLE);
 }
 
 // The project's work each frame: camera and picking, edits, play
@@ -441,6 +450,7 @@ static void project_frame(float dt) {
 
 static void on_update(World *w, float dt) {
     (void)w;
+    if (crash_test) *(volatile int *)0 = 1;       // --crash-test
     History_Frame();
     shortcuts();
     if (ed.has_project) project_frame(dt);
@@ -504,6 +514,8 @@ static int upgrade_only(const char *folder) {
 
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--version") == 0) { printf("%s\n", EDITOR_TITLE); return 0; }
+        if (strcmp(argv[i], "--crash-test") == 0) { crash_test = true; continue; }
         if (strcmp(argv[i], "--upgrade") == 0 && i + 1 < argc) return upgrade_only(argv[i + 1]);
         if (strcmp(argv[i], "--export") == 0 && i + 1 < argc) return export_only(argv[i + 1]);
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
@@ -512,6 +524,9 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else start_folder = argv[i];
     }
+    char dir[PROJECT_PATH_MAX];
+    config_dir(dir, sizeof dir);
+    Crash_Install(EDITOR_NAME, dir);   // crash reports and log.txt go next to editor.cfg
     LogStore_Init();            // the Log panel hears everything from here on
     Log_TakeTraceLog();         // the raylib API's and sokol's messages too
     SetConfigFlags(FLAG_MSAA_4X_HINT);

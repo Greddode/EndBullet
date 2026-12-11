@@ -1,5 +1,7 @@
 #include "engine/app.h"
 #include "engine/log.h"
+#include "engine/crash.h"
+#include "engine/version.h"
 #include "engine/jobs.h"
 #include <raylib.h>
 #include "rlcompat.h"
@@ -18,6 +20,7 @@ static bool start(void) {
     world = World_Create();
     if (!world) {
         Log_Error("World_Create failed");
+        Crash_ShowError("Could not start", "The game world could not be created (out of memory?).");
         Jobs_Shutdown();
         return false;
     }
@@ -56,6 +59,7 @@ static void run_event(const void *ev, void *u) { (void)u; if (app->on_event) app
 
 int App_Run(const AppConfig *cfg) {
     app = cfg;
+    Log_Info("EndBullet engine %s", EB_VERSION_STRING);
     if (cfg->resizable) SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     InitWindow(cfg->width, cfg->height, cfg->title);
     SetTargetFPS(cfg->target_fps);
