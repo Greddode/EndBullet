@@ -118,8 +118,19 @@ program folder, an installer (with NSIS's `makensis`), and the tester's guide
 (`docs/guide/getting-started.html`) as a PDF (with Chrome, Chromium or LibreOffice). The
 installer installs for the current user, with Start menu shortcuts and an uninstaller.
 
-Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which builds the same
-files and attaches them to a draft GitHub Release to review and publish.
+### Linux packages
+
+`packaging/linux/build.sh <version>` builds a Release and writes into `dist/`: a tar.gz of the
+program folder, a `.deb` for Debian and Ubuntu, and an AppImage (with `appimagetool`). The
+packages put the program in `/opt/endbullet`, with an `ebeditor` command, a menu entry and an
+icon. `packaging/linux/arch/PKGBUILD` builds the Arch package from a tagged release's source
+and is ready for the AUR.
+
+### Releases
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which builds the Windows
+and Linux files above, installs the Linux packages to export a small project with them, and
+attaches everything to a draft GitHub Release to review and publish.
 
 ### Checking with MSVC on Linux
 

@@ -4,8 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EndBullet Editor: Getting Started</title>
-<!-- The tester's guide shipped with the Windows release (packaging/windows/build.sh copies it
-     as Getting-Started.html and prints it to Getting-Started.pdf). @VERSION@ is filled in. -->
+<!-- The tester's guide shipped with the releases (packaging/windows/build.sh and
+     packaging/linux/stage.sh copy it as Getting-Started.html and print it to a PDF).
+     @VERSION@ is filled in. Lines between the "win" and "/win" marker comments are only in
+     the Windows copy, and lines between "linux" and "/linux" only in the Linux one; each
+     marker comment stands on a line of its own. -->
 <style>
   :root { --ink: #1d2330; --dim: #5b6475; --line: #d9dde5; --accent: #2f6fd0; --box: #f3f6fb; --warn: #fff6e0; --warnline: #e5c060; }
   @page { size: A4; margin: 18mm 16mm; }
@@ -40,7 +43,12 @@
 <body>
 
 <h1>EndBullet Editor</h1>
+<!--win-->
 <p class="sub">Getting Started for testers &middot; version @VERSION@ &middot; Windows 10 and 11 (64-bit)</p>
+<!--/win-->
+<!--linux-->
+<p class="sub">Getting Started for testers &middot; version @VERSION@ &middot; Linux (64-bit)</p>
+<!--/linux-->
 
 <p>Thank you for trying EndBullet. This guide takes you from installing the editor to making a
 small 3D scene, scripting it in Lua, playing it and exporting it as a game you can send to
@@ -62,6 +70,7 @@ someone else. It takes about 20 minutes.</p>
 </ol>
 
 <h2 id="install">1. Install</h2>
+<!--win-->
 <ol>
   <li>Download <b>EndBullet-@VERSION@-windows-x64-setup.exe</b> from the release page you were sent.
       If your browser says the file "isn't commonly downloaded", choose <b class="ui">Keep</b>
@@ -79,10 +88,37 @@ example your Documents folder) and run <code>ebeditor.exe</code> inside it. Wind
 "protected your PC" box the first time.</div>
 <p><b>To uninstall:</b> Windows Settings &gt; Apps &gt; Installed apps &gt; EndBullet Editor &gt;
 Uninstall. Your projects are not touched.</p>
+<!--/win-->
+<!--linux-->
+<p>Download the file for your system from the release page you were sent:</p>
+<table>
+  <tr><th>System</th><th>File</th><th>Install</th></tr>
+  <tr><td>Debian, Ubuntu, Mint, Pop!_OS</td><td><code>endbullet_@VERSION@_amd64.deb</code></td>
+      <td><code>sudo apt install ./endbullet_@VERSION@_amd64.deb</code></td></tr>
+  <tr><td>Arch, Manjaro, EndeavourOS</td><td><code>endbullet-@VERSION@-1-x86_64.pkg.tar.zst</code></td>
+      <td><code>sudo pacman -U endbullet-@VERSION@-1-x86_64.pkg.tar.zst</code></td></tr>
+  <tr><td>Any other</td><td><code>EndBullet-@VERSION@-x86_64.AppImage</code></td>
+      <td><code>chmod +x EndBullet-*.AppImage</code>, then run it</td></tr>
+</table>
+<p>Run the install command in a terminal, in the folder you downloaded to. The editor then
+appears in your applications menu as <b>EndBullet Editor</b>, and <code>ebeditor</code> starts
+it from a terminal.</p>
+<div class="tip"><b>No package wanted?</b> The release also has a <b>.tar.gz</b>. Unpack it
+anywhere and run <code>ebeditor</code> inside it.</div>
+<p><b>To uninstall:</b> <code>sudo apt remove endbullet</code> or <code>sudo pacman -R endbullet</code>,
+or delete the AppImage. Your projects are not touched.</p>
+<p>The editor needs OpenGL 4.3 (any graphics driver from the last ten years) and an X11 or
+Wayland desktop.</p>
+<!--/linux-->
 
 <h2 id="first">2. Your first project</h2>
 <ol>
+<!--win-->
   <li>Start <b>EndBullet Editor</b> from the Start menu. You see the start screen.</li>
+<!--/win-->
+<!--linux-->
+  <li>Start <b>EndBullet Editor</b> from your applications menu. You see the start screen.</li>
+<!--/linux-->
   <li>Under <b class="ui">New project</b>, the <b class="ui">Location</b> is your Documents folder.
       Change it with <b class="ui">Browse...</b> if you like, type a <b class="ui">Name</b>
       (for example <i>My Game</i>), and click <b class="ui">Create</b>.</li>
@@ -93,9 +129,11 @@ Uninstall. Your projects are not touched.</p>
       with <kbd>Shift</kbd>, jump with <kbd>Space</kbd>, look around with the right mouse button.
       Press <kbd>F5</kbd> or <kbd>Esc</kbd> to stop. The scene goes back to how it was.</li>
 </ol>
+<!--win-->
 <div class="note"><b>Black window, no picture, wrong colours or very slow?</b> Close the editor
 and start <b>EndBullet Editor (Direct3D)</b> from the Start menu instead. It is the same editor
 drawing with Direct3D 11 in place of OpenGL. Please tell us which one worked on your computer.</div>
+<!--/win-->
 <p>Next time, open your project with one click under <b class="ui">Recent</b>, or with
 <b class="ui">Open a project folder</b>.</p>
 
@@ -121,7 +159,7 @@ between the 3D view and the built-in script editor.</p>
       <b class="ui">+ Entity</b>. You can create an entity, a camera, terrain, sun, point, spot and
       area lights, particles, fog and a sky.</li>
   <li><b>Add models:</b> drag model files (glTF <code>.glb</code>/<code>.gltf</code>, <code>.obj</code>
-      or <code>.fbx</code>) and their textures from Explorer onto the Files panel, and the editor
+      or <code>.fbx</code>) and their textures from your file manager onto the Files panel, and the editor
       copies them into your project. Then drag a model from Files into the Viewport, or right-click
       it &gt; <b class="ui">Place in scene</b>.</li>
   <li><b>Select:</b> click in the Viewport or the Scene list. <kbd>Ctrl</kbd>+click adds to or
@@ -194,8 +232,14 @@ function Bob.update(self, dt)
 end
 
 return Bob</pre>
+<!--win-->
 <p>Some of what scripts can do (the full list is in <b>Lua-API.txt</b> in the install folder;
 Start menu &gt; EndBullet &gt; right-click the editor &gt; <i>Open file location</i>):</p>
+<!--/win-->
+<!--linux-->
+<p>Some of what scripts can do (the full list is in <b>Lua-API.txt</b> in the install folder,
+<code>/opt/endbullet</code>, or next to <code>ebeditor</code> in the .tar.gz):</p>
+<!--/linux-->
 <table>
   <tr><th>Code</th><th>Does</th></tr>
   <tr><td><code>self.world:get(self.entity, "Transform")</code></td><td>A component to read and change, such as <code>t.position.y = 2</code></td></tr>
@@ -232,6 +276,7 @@ unexpectedly, it offers <b class="ui">Recover</b> or <b class="ui">Discard</b> t
 open the project. <b class="ui">File &gt; Autosave now</b> makes a copy at once.</p>
 
 <h2 id="export">10. Export and share your game</h2>
+<!--win-->
 <ol>
   <li>Choose <b class="ui">File &gt; Export game</b>. The editor saves, then writes your game into
       the <code>export</code> folder inside your project: <b>&lt;your game's name&gt;.exe</b> and a
@@ -242,10 +287,28 @@ open the project. <b class="ui">File &gt; Autosave now</b> makes a copy at once.
       <code>.exe</code>. They don't need the editor. Windows will show them the same
       "protected your PC" box: <b class="ui">More info</b>, <b class="ui">Run anyway</b>.</li>
 </ol>
+<!--/win-->
+<!--linux-->
+<ol>
+  <li>Choose <b class="ui">File &gt; Export game</b>. The editor saves, then writes your game into
+      the <code>export</code> folder inside your project: a program named after your game and a
+      <b>.pak</b> file with the scenes, models and scripts.</li>
+  <li>Run the program to play it outside the editor. <kbd>Esc</kbd> quits.</li>
+  <li>To send it to someone, pack the <code>export</code> folder into a .tar.gz or .zip. They unpack
+      it and run the program. They don't need the editor. The game is a Linux program: for
+      Windows players, export it again with the Windows editor.</li>
+</ol>
+<!--/linux-->
 
 <h2 id="settings">11. Settings and shortcuts</h2>
 <p><b>Settings</b> (<kbd>Ctrl</kbd>+<kbd>,</kbd>): interface scale, font size, theme, camera and file
-options. Settings and the list of recent projects are kept in <code>%APPDATA%\EndBulletEditor</code>.
+options. Settings and the list of recent projects are kept in
+<!--win-->
+<code>%APPDATA%\EndBulletEditor</code>.
+<!--/win-->
+<!--linux-->
+<code>~/.config/endbullet</code>.
+<!--/linux-->
 To change a shortcut, edit <code>shortcuts.cfg</code> there, then <b class="ui">Edit &gt; Reload shortcuts</b>.</p>
 <table>
   <tr><th>Shortcut</th><th>Does</th><th>Shortcut</th><th>Does</th></tr>
@@ -260,11 +323,22 @@ To change a shortcut, edit <code>shortcuts.cfg</code> there, then <b class="ui">
 
 <h2 id="trouble">12. If something goes wrong</h2>
 <ul>
+<!--win-->
   <li><b>Black window, wrong colours, or the editor closes right away:</b> use
       <b>EndBullet Editor (Direct3D)</b> from the Start menu.</li>
+<!--/win-->
+<!--linux-->
+  <li><b>The editor closes right away:</b> start <code>ebeditor</code> from a terminal and send us
+      what it prints. It needs OpenGL 4.3: <code>glxinfo -B</code> shows your version.</li>
+<!--/linux-->
   <li><b>Text or panels too small or too large:</b> Settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>) &gt; UI scale.</li>
   <li><b>The layout got messed up:</b> close the editor and delete the settings file in
+<!--win-->
       <code>%APPDATA%\EndBulletEditor</code> (type that into the Explorer address bar). Your
+<!--/win-->
+<!--linux-->
+      <code>~/.config/endbullet</code>. Your
+<!--/linux-->
       projects are not affected.</li>
   <li><b>Lost work after a crash:</b> open the project again and choose <b class="ui">Recover</b>.</li>
 </ul>
@@ -272,10 +346,16 @@ To change a shortcut, edit <code>shortcuts.cfg</code> there, then <b class="ui">
 <p>Please tell us:</p>
 <ol>
   <li>What you did, what you expected, and what happened instead.</li>
+<!--win-->
   <li>Your Windows version and graphics card (Settings &gt; System &gt; Display &gt; Advanced display),
       and whether you used the normal or the Direct3D editor.</li>
+<!--/win-->
+<!--linux-->
+  <li>Your distribution, desktop (X11 or Wayland) and graphics card (<code>glxinfo -B</code> shows it),
+      and which package you installed.</li>
+<!--/linux-->
   <li>The Log: click <b class="ui">Copy all</b> in the Log panel and paste it into your message.</li>
-  <li>A screenshot if it's about something you see (<kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>).</li>
+  <li>A screenshot if it's about something you see.</li>
 </ol>
 
 </body>

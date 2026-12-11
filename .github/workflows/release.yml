@@ -1,10 +1,14 @@
 name: Release
 
-# Pushing a version tag (v0.1.0, v0.2.0-beta, ...) builds the Windows installer, zip and guide
-# (packaging/windows/build.sh, cross-compiled with MinGW-w64 on Linux) and attaches them to a
-# draft GitHub Release for that tag; publish it on GitHub when it looks right. Running the
-# workflow by hand (Actions > Release > Run workflow) builds the same files as a download
-# from the run, with no release.
+# Pushing a version tag (v0.1.0, v0.2.0-beta, ...) builds the release files and attaches them
+# to a draft GitHub Release for that tag; publish it on GitHub when it looks right:
+#   Windows   installer, zip and guide PDF      packaging/windows/build.sh (MinGW-w64 on Linux)
+#   Linux     .deb, AppImage and tar.gz         packaging/linux/build.sh (on Ubuntu 22.04, so
+#                                               they run on that glibc and newer)
+#   Arch      .pkg.tar.zst                      packaging/linux/arch/PKGBUILD (makepkg)
+# The Linux packages are installed and used to export a small project before they ship.
+# Running the workflow by hand (Actions > Release > Run workflow) builds the same files as
+# downloads from the run, with no release.
 
 on:
   push:
@@ -15,37 +19,117 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
   windows:
     name: Windows installer
+    needs: version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - name: Install MinGW-w64 and NSIS
         run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 nsis zip
-      - name: Version
-        id: version
-        run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-${GITHUB_SHA::7}"; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Build
-        run: packaging/windows/build.sh "${{ steps.version.outputs.version }}"
+        run: packaging/windows/build.sh "${{ needs.version.outputs.version }}"
       - name: Check
         run: |
-          v="${{ steps.version.outputs.version }}"
+          v="${{ needs.version.outputs.version }}"
           test -s "dist/EndBullet-$v-windows-x64-setup.exe"
           test -s "dist/EndBullet-$v-windows-x64.zip"
           test -s dist/EndBullet-Getting-Started.pdf
       - uses: actions/upload-artifact@v4
         with:
-          name: EndBullet-${{ steps.version.outputs.version }}-windows
+          name: windows
           path: dist/*
-      - name: Draft the release
-        if: github.ref_type == 'tag'
+
+  linux:
+    name: Linux .deb, AppImage and tar.gz
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl-dev libpulse-dev libfuse2
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+      - name: Build
+        env:
+          APPIMAGETOOL: ${{ github.workspace }}/appimagetool
+        run: packaging/linux/build.sh "${{ needs.version.outputs.version }}"
+      - name: Install the .deb and export a project with it
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          sudo apt-get install -y "./dist/endbullet_${v}_amd64.deb"
+          mkdir -p smoke
+          echo '{"format": 1, "name": "Smoke Test", "game_module": "builtin", "game_program": "builtin"}' > smoke/project.json
+          ebeditor --export smoke
+          test -x "smoke/export/Smoke Test" && test -s "smoke/export/Smoke Test.pak"
+          test -s "dist/EndBullet-$v-x86_64.AppImage" && test -s "dist/EndBullet-$v-linux-x86_64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  arch:
+    name: Arch package
+    needs: version
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build with makepkg
+        run: |
+          pacman -Syu --noconfirm --needed cmake git libx11 libxi libxcursor libglvnd libpulse
+          v="${{ needs.version.outputs.version }}"
+          pkgver=$(echo "$v" | tr '-' '_')                 # pacman versions cannot hold '-'
+          useradd -m builder
+          mkdir -p /home/builder/pkg
+          sed -e "s/^pkgver=.*/pkgver=$pkgver/" packaging/linux/arch/PKGBUILD > /home/builder/pkg/PKGBUILD
+          # This checkout, as the tagged release's source tarball the PKGBUILD names
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git archive --prefix="EndBullet-$pkgver/" HEAD | gzip > "/home/builder/pkg/endbullet-$pkgver.tar.gz"
+          chown -R builder /home/builder/pkg
+          su builder -c "cd /home/builder/pkg && makepkg --noconfirm"
+          mkdir -p dist && cp /home/builder/pkg/endbullet-*.pkg.tar.zst dist/
+      - name: Install it and export a project with it
+        run: |
+          pacman -U --noconfirm dist/endbullet-*.pkg.tar.zst
+          mkdir -p smoke
+          echo '{"format": 1, "name": "Smoke Test", "game_module": "builtin", "game_program": "builtin"}' > smoke/project.json
+          ebeditor --export smoke
+          test -x "smoke/export/Smoke Test" && test -s "smoke/export/Smoke Test.pak"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/*
+
+  release:
+    name: Draft the release
+    if: github.ref_type == 'tag'
+    needs: [version, windows, linux, arch]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="${{ steps.version.outputs.version }}"
-          sed "s/@VERSION@/$v/g" packaging/windows/release-notes.md > notes.md
+          v="${{ needs.version.outputs.version }}"
+          sed -e "s/@VERSION@/$v/g" -e "s/@PKGVER@/$(echo "$v" | tr '-' '_')/g" packaging/release-notes.md > notes.md
           pre=""
           case "$v" in *-*) pre="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --draft $pre \

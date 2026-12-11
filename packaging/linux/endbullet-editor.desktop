@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=EndBullet Editor
+GenericName=Game Editor
+Comment=Make 3D games with scenes, terrain and Lua scripts
+Exec=ebeditor %f
+Icon=endbullet-editor
+Terminal=false
+Categories=Development;IDE;
+Keywords=game;engine;editor;3d;lua;

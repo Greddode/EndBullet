@@ -1,0 +1,36 @@
+# Maintainer: Greddode <191185444+Greddode@users.noreply.github.com>
+#
+# EndBullet for Arch Linux, built from a tagged release's source. The release workflow builds
+# it with makepkg and attaches the package; for the AUR, set pkgver, run updpkgsums, then
+# makepkg --printsrcinfo > .SRCINFO, and push PKGBUILD and .SRCINFO to the AUR repository.
+pkgname=endbullet
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Game engine and editor: 3D scenes, terrain, physics and Lua scripts'
+arch=('x86_64')
+url='https://github.com/Greddode/EndBullet'
+license=('MPL-2.0')
+depends=('glibc' 'libx11' 'libxi' 'libxcursor' 'libglvnd' 'libpulse')
+makedepends=('cmake')
+options=('!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "EndBullet-$pkgver"
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEB_BUILD_TESTS=OFF \
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN'
+    cmake --build build --target ebeditor
+    rm -rf stage
+    packaging/linux/stage.sh build stage "$pkgver"
+}
+
+package() {
+    cd "EndBullet-$pkgver"
+    install -d "$pkgdir/opt" "$pkgdir/usr/bin"
+    cp -a stage "$pkgdir/opt/endbullet"
+    ln -s /opt/endbullet/ebeditor "$pkgdir/usr/bin/ebeditor"
+    install -Dm644 packaging/linux/endbullet-editor.desktop "$pkgdir/usr/share/applications/endbullet-editor.desktop"
+    install -Dm644 packaging/linux/endbullet-editor.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/endbullet-editor.svg"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
