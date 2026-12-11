@@ -66,7 +66,7 @@ endfunction()
 engine_target(engine STATIC)
 engine_target(engine_shared SHARED)
 set_target_properties(engine_shared PROPERTIES OUTPUT_NAME ebengine WINDOWS_EXPORT_ALL_SYMBOLS ON)
-target_compile_definitions(engine_shared INTERFACE EB_IMPORT_DATA)   # its users import its data (reflect.h: EB_DATA)
+target_compile_definitions(engine_shared PRIVATE EB_EXPORT_DATA INTERFACE EB_IMPORT_DATA)   # its data (reflect.h: EB_DATA)
 # MinGW exports only the dllexport symbols once any exist (cJSON marks its own), so ask for all
 if (WIN32 AND NOT MSVC)
     target_link_options(engine_shared PRIVATE -Wl,--export-all-symbols)

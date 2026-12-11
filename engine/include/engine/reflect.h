@@ -4,10 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// EB_DATA marks data the engine shares, such as the TypeInfo of its components. MSVC can
-// reach data in a DLL only through __declspec(dllimport), so code using the shared engine
-// (engine_shared sets EB_IMPORT_DATA for it) imports it; functions need nothing.
-#if defined(_MSC_VER) && defined(EB_IMPORT_DATA)
+// EB_DATA marks data the engine shares, such as the TypeInfo of its components. With MSVC,
+// WINDOWS_EXPORT_ALL_SYMBOLS leaves const data out, and code can reach data in a DLL only
+// through __declspec(dllimport): engine_shared exports it (EB_EXPORT_DATA) and the code
+// using it imports it (EB_IMPORT_DATA). Functions need nothing.
+#if defined(_MSC_VER) && defined(EB_EXPORT_DATA)
+#define EB_DATA __declspec(dllexport)
+#elif defined(_MSC_VER) && defined(EB_IMPORT_DATA)
 #define EB_DATA __declspec(dllimport)
 #else
 #define EB_DATA
