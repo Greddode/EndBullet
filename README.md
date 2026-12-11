@@ -22,7 +22,10 @@ submodule.
 ## The editor
 
 `ebeditor` opens any project folder (one with a `project.json`) or makes a new one from
-`editor/templates`. Its interface is Nuklear, drawn through sokol_nuklear, with dockable
+a template: each folder in `editor/templates/projects` (a `template.cfg`, an optional
+`thumbnail.png` and the `files/` it copies into the project) is one choice on the New project
+page, so a new template is a new folder. There are Blank and Third Person.
+The editor's interface is Nuklear, drawn through sokol_nuklear, with dockable
 panels.
 
 A new project either has C game code of its own (built with CMake against this engine), or

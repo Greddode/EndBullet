@@ -43,6 +43,7 @@ Editor ed;
 #define MAX_RECENT 8
 
 static const char *start_folder;          // from the command line
+static const char *new_template;          // --new <template>: make the project there from a template, then open it
 static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
 static bool        crash_test;            // --crash-test
@@ -245,34 +246,20 @@ bool Editor_OpenProject(const char *folder) {
     return true;
 }
 
-bool Editor_CreateProject(const char *folder, const char *name, bool c_code) {
+bool Editor_CreateProject(const char *folder, const char *name, const char *template_id, bool c_code) {
     Editor_CloseProject();
     if (!Project_Create(&ed.project, folder, name)) return false;
     ed.has_project = true;
     ed.dirty = false;
-    ProjectTemplate_Write(&ed.project, c_code);   // starter files; a failure is logged, the project still opens
+    ProjectTemplate_Write(&ed.project, template_id, c_code);   // the template's files; a failure is logged, the project still opens
     load_project_terrain();
     Play_ProjectOpened();
-    open_scene();
-    // The new scene: flat terrain, a player you can walk around (WASD, Space, Shift, right
-    // mouse to look) and a camera following them
-    SceneEdit_CreateTerrain();
-    Vector3 mid = ed.terrain ? Terrain_Center(ed.terrain) : (Vector3){ 0 };
-    CharacterIds cids = Character_Register(ed.world);
-    Entity player = Scene_Create(ed.world, "Player", ENTITY_NULL);
-    Scene_SetWorldPosition(ed.world, player, mid);
-    World_AddRaw(ed.world, player, cids.character);      // its defaults: keyboard control
-    CCollider *col = World_AddRaw(ed.world, player, Physics_Register(ed.world).collider);
-    if (col) { col->shape = PHYS_SHAPE_CAPSULE; col->radius = 0.35f; col->half_height = 0.55f; col->offset = (Vector3){ 0, 0.9f, 0 }; }
-    Entity cam = Scene_Create(ed.world, "Player Camera", ENTITY_NULL);
-    Scene_SetWorldPosition(ed.world, cam, Vector3Add(mid, (Vector3){ 0, 2, 6 }));
-    World_AddRaw(ed.world, cam, ed.ids.camera);          // its defaults: 60 degrees, main
-    CFollowCamera *f = World_AddRaw(ed.world, cam, cids.follow_camera);
-    if (f) f->target = player;
+    open_scene();                                // its scene; a Terrain entity gets a flat terrain, saved below
     Scene_UpdateTransforms(ed.world);
     History_Clear();
     Selection_Clear();
-    Viewport_FocusOn(Vector3Add(mid, (Vector3){ 0, 1, 0 }));
+    Camera3D cam;
+    if (!ed.terrain && Scene_MainCamera(ed.world, &cam)) Viewport_FocusOn(cam.target);
     Editor_Save();
     recent_add(ed.project.root);
     AutosaveEdit_ProjectOpened();
@@ -418,7 +405,9 @@ static void on_init(World *w) {
     ExternalEditor_SetCommand(Prefs()->script_editor);     // e.g. code -g {file}:{line}
     Viewport_Init();
     TerrainTool_Init();
-    if (start_folder && Editor_OpenProject(start_folder) && play_on_open) Play_Toggle();
+    bool opened = start_folder && (new_template ? Editor_CreateProject(start_folder, GetFileName(start_folder), new_template, false)
+                                                : Editor_OpenProject(start_folder));
+    if (opened && play_on_open) Play_Toggle();
     if (select_name && ed.world)
         for (Entity e = Scene_FirstRoot(ed.world); e; e = Scene_NextSibling(ed.world, e))
             if (strcmp(Scene_Name(ed.world, e), select_name) == 0) { Selection_Set(e); break; }
@@ -520,6 +509,8 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--export") == 0 && i + 1 < argc) return export_only(argv[i + 1]);
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--new") == 0 && i + 1 < argc) new_template = argv[++i];
+        else if (strcmp(argv[i], "--new-page") == 0) NkStart_ShowNew();
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else start_folder = argv[i];

@@ -1,0 +1,1149 @@
+{
+	"format": 1,
+	"entities": [
+		{
+			"id": 1,
+			"components": {
+				"Name": {
+					"text": "Sun"
+				},
+				"Transform": {
+					"position": [
+						256.0,
+						20,
+						256.0
+					],
+					"rotation": [
+						-0.40821789367673483,
+						0.23456971600980447,
+						0.109381654946615,
+						0.875426098065593
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Light": {
+					"type": "Directional",
+					"intensity": 1.1
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 2,
+			"components": {
+				"Name": {
+					"text": "Sky"
+				},
+				"Transform": {
+					"position": [
+						0,
+						0,
+						0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Sky": {}
+			},
+			"parent": 0
+		},
+		{
+			"id": 3,
+			"components": {
+				"Name": {
+					"text": "Terrain"
+				},
+				"Transform": {
+					"position": [
+						0,
+						0,
+						0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Terrain": {
+					"path": "terrain/main.terrain"
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 4,
+			"components": {
+				"Name": {
+					"text": "Player"
+				},
+				"Transform": {
+					"position": [
+						256.0,
+						0.05,
+						256.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"CharacterController": {
+					"player_input": false
+				},
+				"Collider": {
+					"shape": "Capsule",
+					"radius": 0.35,
+					"half_height": 0.55,
+					"offset": [
+						0,
+						0.9,
+						0
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/player.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 5,
+			"components": {
+				"Name": {
+					"text": "Player Camera"
+				},
+				"Transform": {
+					"position": [
+						256.0,
+						2,
+						262.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Camera": {
+					"fov": 60,
+					"main": true
+				},
+				"FollowCamera": {
+					"target": 4,
+					"distance": 5.0
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 6,
+			"components": {
+				"Name": {
+					"text": "Step 1"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						0.2,
+						252.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						3,
+						0.4,
+						1.2
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 7,
+			"components": {
+				"Name": {
+					"text": "Step 2"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						0.4,
+						250.8
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						3,
+						0.8,
+						1.2
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 8,
+			"components": {
+				"Name": {
+					"text": "Step 3"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						0.6000000000000001,
+						249.6
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						3,
+						1.2000000000000002,
+						1.2
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 9,
+			"components": {
+				"Name": {
+					"text": "Step 4"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						0.8,
+						248.4
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						3,
+						1.6,
+						1.2
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 10,
+			"components": {
+				"Name": {
+					"text": "Step 5"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						1.0,
+						247.2
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						3,
+						2.0,
+						1.2
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 11,
+			"components": {
+				"Name": {
+					"text": "Step 6"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						1.2000000000000002,
+						246.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						3,
+						2.4000000000000004,
+						1.2
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 12,
+			"components": {
+				"Name": {
+					"text": "Platform"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						1.2,
+						241.5
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						8,
+						2.4,
+						8
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						176,
+						128,
+						84,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 13,
+			"components": {
+				"Name": {
+					"text": "Ramp"
+				},
+				"Transform": {
+					"position": [
+						249.0,
+						0.55,
+						250.0
+					],
+					"rotation": [
+						0.12186934340514748,
+						0.0,
+						0.0,
+						0.992546151641322
+					],
+					"scale": [
+						4,
+						0.3,
+						8
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 14,
+			"components": {
+				"Name": {
+					"text": "Pillar 1"
+				},
+				"Transform": {
+					"position": [
+						252.0,
+						0.6,
+						265.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1.4,
+						1.2,
+						1.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						200,
+						80,
+						70,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 15,
+			"components": {
+				"Name": {
+					"text": "Pillar 2"
+				},
+				"Transform": {
+					"position": [
+						254.6,
+						0.8999999999999999,
+						265.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1.4,
+						1.7999999999999998,
+						1.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						200,
+						80,
+						70,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 16,
+			"components": {
+				"Name": {
+					"text": "Pillar 3"
+				},
+				"Transform": {
+					"position": [
+						257.2,
+						1.2,
+						265.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1.4,
+						2.4,
+						1.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						200,
+						80,
+						70,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 17,
+			"components": {
+				"Name": {
+					"text": "Pillar 4"
+				},
+				"Transform": {
+					"position": [
+						259.8,
+						0.6,
+						265.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1.4,
+						1.2,
+						1.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						200,
+						80,
+						70,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 18,
+			"components": {
+				"Name": {
+					"text": "Pillar 5"
+				},
+				"Transform": {
+					"position": [
+						262.4,
+						0.8999999999999999,
+						265.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1.4,
+						1.7999999999999998,
+						1.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						200,
+						80,
+						70,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 19,
+			"components": {
+				"Name": {
+					"text": "Wall"
+				},
+				"Transform": {
+					"position": [
+						253.0,
+						1.5,
+						244.0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						10,
+						3,
+						0.6
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						170,
+						170,
+						176,
+						255
+					]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [
+						0.5,
+						0.5,
+						0.5
+					]
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 20,
+			"components": {
+				"Name": {
+					"text": "Pickup 1"
+				},
+				"Transform": {
+					"position": [
+						264.0,
+						1.0,
+						256.0
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 21,
+			"components": {
+				"Name": {
+					"text": "Pickup 2"
+				},
+				"Transform": {
+					"position": [
+						261.65685424949237,
+						1.0,
+						261.65685424949237
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 22,
+			"components": {
+				"Name": {
+					"text": "Pickup 3"
+				},
+				"Transform": {
+					"position": [
+						256.0,
+						1.0,
+						264.0
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 23,
+			"components": {
+				"Name": {
+					"text": "Pickup 4"
+				},
+				"Transform": {
+					"position": [
+						250.34314575050763,
+						1.0,
+						261.65685424949237
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 24,
+			"components": {
+				"Name": {
+					"text": "Pickup 5"
+				},
+				"Transform": {
+					"position": [
+						248.0,
+						1.0,
+						256.0
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 25,
+			"components": {
+				"Name": {
+					"text": "Pickup 6"
+				},
+				"Transform": {
+					"position": [
+						250.34314575050763,
+						1.0,
+						250.34314575050763
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 26,
+			"components": {
+				"Name": {
+					"text": "Pickup 7"
+				},
+				"Transform": {
+					"position": [
+						256.0,
+						1.0,
+						248.0
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 27,
+			"components": {
+				"Name": {
+					"text": "Pickup 8"
+				},
+				"Transform": {
+					"position": [
+						261.65685424949237,
+						1.0,
+						250.34314575050763
+					],
+					"rotation": [
+						0.0,
+						0.3826834323650898,
+						0.0,
+						0.9238795325112867
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 28,
+			"components": {
+				"Name": {
+					"text": "Pickup 9"
+				},
+				"Transform": {
+					"position": [
+						262.0,
+						3.4,
+						241.5
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						0.4,
+						0.4,
+						0.4
+					]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [
+						250,
+						200,
+						60,
+						255
+					]
+				},
+				"Script": {
+					"path": "assets/scripts/pickup.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		}
+	]
+}

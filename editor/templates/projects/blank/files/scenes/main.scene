@@ -1,0 +1,95 @@
+{
+	"format": 1,
+	"entities": [
+		{
+			"id": 1,
+			"components": {
+				"Name": {
+					"text": "Main Camera"
+				},
+				"Transform": {
+					"position": [
+						0,
+						2,
+						6
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Camera": {
+					"fov": 60,
+					"main": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 2,
+			"components": {
+				"Name": {
+					"text": "Sun"
+				},
+				"Transform": {
+					"position": [
+						0,
+						10,
+						0
+					],
+					"rotation": [
+						-0.40821789367673483,
+						0.23456971600980447,
+						0.109381654946615,
+						0.875426098065593
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Light": {
+					"type": "Directional",
+					"intensity": 1.1
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 3,
+			"components": {
+				"Name": {
+					"text": "Sky"
+				},
+				"Transform": {
+					"position": [
+						0,
+						0,
+						0
+					],
+					"rotation": [
+						0,
+						0,
+						0,
+						1
+					],
+					"scale": [
+						1,
+						1,
+						1
+					]
+				},
+				"Sky": {}
+			},
+			"parent": 0
+		}
+	]
+}

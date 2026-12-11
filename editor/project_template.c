@@ -1,10 +1,14 @@
 #include "project_template.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
+#include "engine/config.h"
+#include "engine/terrain.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define MAX_TEMPLATES 32
 
 #ifndef EB_SOURCE_DIR
 #error "EB_SOURCE_DIR (the engine's source folder) is set by editor/CMakeLists.txt"
@@ -90,24 +94,143 @@ static bool write_one(const Project *p, const char *tmpl, const char *rel, const
     return ok;
 }
 
-bool ProjectTemplate_Write(Project *p, bool c_code) {
+// ---------- The templates ----------
+
+static ProjectTemplateInfo found[MAX_TEMPLATES];
+static int  found_count;
+static bool scanned;
+
+static int by_order(const void *a, const void *b) {
+    const ProjectTemplateInfo *x = a, *y = b;
+    if (x->order != y->order) return x->order < y->order ? -1 : 1;
+    int c = strcmp(x->name, y->name);
+    return c ? c : strcmp(x->id, y->id);
+}
+
+void ProjectTemplate_Rescan(void) {
+    char root[1100];
+    snprintf(root, sizeof root, "%s/projects", template_dir());
+    found_count = 0;
+    scanned = true;
+    if (!DirectoryExists(root)) return;
+    FilePathList list = LoadDirectoryFiles(root);
+    for (unsigned i = 0; i < list.count && found_count < MAX_TEMPLATES; i++) {
+        const char *id = GetFileName(list.paths[i]);
+        char path[1200];
+        if (id[0] == '.' || !DirectoryExists(list.paths[i]) || strlen(id) >= sizeof found[0].id) continue;
+        snprintf(path, sizeof path, "%s/template.cfg", list.paths[i]);
+        Config cfg;
+        if (!Config_Load(&cfg, path)) continue;               // not a template
+        ProjectTemplateInfo *t = &found[found_count];
+        memset(t, 0, sizeof *t);
+        snprintf(t->id, sizeof t->id, "%s", id);
+        snprintf(t->name, sizeof t->name, "%s", Config_Get(&cfg, "name", id));
+        snprintf(t->description, sizeof t->description, "%s", Config_Get(&cfg, "description", ""));
+        snprintf(t->terrain, sizeof t->terrain, "%s", Config_Get(&cfg, "terrain", ""));
+        t->order = Config_GetInt(&cfg, "order", 100, -1000, 1000);
+        snprintf(path, sizeof path, "%s/thumbnail.png", list.paths[i]);
+        if (FileExists(path) && strlen(path) < sizeof t->thumbnail) strcpy(t->thumbnail, path);
+        found_count++;
+    }
+    UnloadDirectoryFiles(list);
+    qsort(found, (size_t)found_count, sizeof *found, by_order);
+}
+
+int ProjectTemplate_Count(void) {
+    if (!scanned) ProjectTemplate_Rescan();
+    return found_count;
+}
+
+const ProjectTemplateInfo *ProjectTemplate_Get(int index) {
+    return index >= 0 && index < ProjectTemplate_Count() ? &found[index] : NULL;
+}
+
+int ProjectTemplate_Find(const char *id) {
+    for (int i = 0; i < ProjectTemplate_Count(); i++) if (strcmp(found[i].id, id) == 0) return i;
+    return -1;
+}
+
+// ---------- Copying one ----------
+
+static bool is_text(const char *name) {
+    return IsFileExtension(name, ".lua;.scene;.prefab;.md;.txt;.json;.cfg;.obj;.mtl;.c;.h;.in;.gitignore");
+}
+
+// from: a template's files folder (or a folder in it); rel: the same place in the project
+static bool copy_files(Project *p, const char *from, const char *rel, const char *slug) {
+    FilePathList list = LoadDirectoryFiles(from);
+    bool ok = true;
+    for (unsigned i = 0; i < list.count; i++) {
+        const char *name = GetFileName(list.paths[i]);
+        char sub[PROJECT_PATH_MAX];
+        if (snprintf(sub, sizeof sub, "%s%s%s", rel, rel[0] ? "/" : "", name) >= (int)sizeof sub) { ok = false; continue; }
+        if (DirectoryExists(list.paths[i])) { ok = copy_files(p, list.paths[i], sub, slug) && ok; continue; }
+        char dst[PROJECT_PATH_MAX * 2];
+        snprintf(dst, sizeof dst, "%s", Project_Path(p, sub));
+        if (FileExists(dst)) continue;                          // never overwrite the person's file
+        char dir[PROJECT_PATH_MAX * 2];
+        snprintf(dir, sizeof dir, "%s", GetDirectoryPath(dst));
+        bool wrote = false;
+        if (SaveFile_MakeFolder(dir)) {
+            if (is_text(name)) {
+                char *text = LoadFileText(list.paths[i]);
+                char *out = text ? fill(text, p->name, slug) : NULL;
+                if (text) UnloadFileText(text);
+                wrote = out && SaveFileText(dst, out);
+                free(out);
+            } else {
+                int n = 0;
+                unsigned char *data = LoadFileData(list.paths[i], &n);
+                wrote = data && SaveFileData(dst, data, (unsigned)n);
+                if (data) UnloadFileData(data);
+            }
+        }
+        if (!wrote) { Log_Error("New project: could not write %s", dst); ok = false; }
+    }
+    UnloadDirectoryFiles(list);
+    return ok;
+}
+
+bool ProjectTemplate_Write(Project *p, const char *template_id, bool c_code) {
     char slug[64];
     slug_of(p->name, slug, sizeof slug);
+    int at = ProjectTemplate_Find(template_id ? template_id : "");
+    if (at < 0) {
+        Log_Warning("New project: no template called \"%s\"; using \"%s\"", template_id ? template_id : "", PROJECT_TEMPLATE_DEFAULT);
+        at = ProjectTemplate_Find(PROJECT_TEMPLATE_DEFAULT);
+    }
+    bool ok = write_one(p, "gitignore.in", ".gitignore", slug);
+    if (at >= 0) {
+        char files[1300];
+        snprintf(files, sizeof files, "%s/projects/%s/files", template_dir(), found[at].id);
+        if (DirectoryExists(files)) ok = copy_files(p, files, "", slug) && ok;
+        else Log_Error("New project: the template %s has no files folder", found[at].id);
+        if (found[at].terrain[0] && !FileExists(Project_Path(p, found[at].terrain))) {   // so the scene's Terrain finds its file
+            Terrain *t = Terrain_Create(512, 1.0f);
+            char dir[PROJECT_PATH_MAX * 2];
+            snprintf(dir, sizeof dir, "%s", GetDirectoryPath(Project_Path(p, found[at].terrain)));
+            if (!t || !SaveFile_MakeFolder(dir) || !Terrain_Save(t, Project_Path(p, found[at].terrain))) {
+                Log_Error("New project: could not make the terrain %s", found[at].terrain);
+                ok = false;
+            }
+            if (t) Terrain_Free(t);
+        }
+        Log_Info("New project: from the template %s", found[at].name);
+    } else {
+        Log_Error("New project: there are no project templates in %s", template_dir());
+        ok = false;
+    }
+    Project_SetString(p, "main_scene", "scenes/main.scene");
     if (!c_code) {
-        bool ok = write_one(p, "gitignore.in", ".gitignore", slug)
-               && write_one(p, "spin.lua.in", "assets/scripts/spin.lua", slug);
         Project_SetString(p, "game_module", PROJECT_BUILTIN_GAME);
         Project_SetString(p, "game_program", PROJECT_BUILTIN_GAME);
-        Project_SetString(p, "main_scene", "scenes/main.scene");
         Log_Info("New project: it runs on the built-in game; add behaviour with Lua scripts");
         return Project_Save(p) && ok;
     }
-    bool ok = write_one(p, "CMakeLists.txt.in", "CMakeLists.txt", slug)
-           && write_one(p, "game_CMakeLists.txt.in", "game/CMakeLists.txt", slug)
-           && write_one(p, "game.c.in", "game/game.c", slug)
-           && write_one(p, "main.c.in", "game/main.c", slug)
-           && write_one(p, "gitignore.in", ".gitignore", slug)
-           && write_one(p, "spin.lua.in", "assets/scripts/spin.lua", slug);
+    ok = write_one(p, "CMakeLists.txt.in", "CMakeLists.txt", slug) && ok
+      && write_one(p, "game_CMakeLists.txt.in", "game/CMakeLists.txt", slug)
+      && write_one(p, "game.c.in", "game/game.c", slug)
+      && write_one(p, "main.c.in", "game/main.c", slug);
     if (!ok) return false;
     char v[PROJECT_PATH_MAX];
     snprintf(v, sizeof v, "build/game/%s_game", slug);
@@ -117,7 +240,6 @@ bool ProjectTemplate_Write(Project *p, bool c_code) {
     Project_SetString(p, "game_source", "game");
     snprintf(v, sizeof v, "build/game/%s", slug);
     Project_SetString(p, "game_program", v);
-    Project_SetString(p, "main_scene", "scenes/main.scene");
     Log_Info("New project: starter game code in %s/game (Play builds it: F5)", p->root);
     return Project_Save(p);
 }

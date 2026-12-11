@@ -57,6 +57,7 @@ stage() {   # stage <gfx> <destination folder>
     cp "$(find "$b" -name libebengine.dll | head -n 1)" "$2/"
     cp "$b/editor/player/ebplayer.exe" "$2/player/"
     cp "$ROOT"/editor/templates/*.in "$2/templates/"
+    cp -r "$ROOT"/editor/templates/projects "$2/templates/"
     for f in "$2"/*.exe "$2"/*.dll "$2"/player/*.exe; do check_imports "$f"; done
     # The Lua API, from the end of script.h
     sed -n '/---------- The Lua API ----------/,/^#endif/p' "$ROOT/engine/include/engine/script.h" |
