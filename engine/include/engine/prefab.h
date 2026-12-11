@@ -19,7 +19,7 @@
 #define PREFAB_EXT ".prefab"
 
 typedef struct { char path[128]; } CPrefab;    // "Prefab": the file (a "guid:..." reference or a path)
-extern const TypeInfo CPrefabType;
+extern EB_DATA const TypeInfo CPrefabType;
 ComponentId Prefab_Register(World *w);         // harmless if already there (Scene_Register does it)
 
 struct cJSON;

@@ -37,7 +37,7 @@ typedef struct {
     bool    double_sided;                     // back faces drawn too
 } SurfaceMaterial;
 
-extern const TypeInfo SurfaceMaterialType;    // "Material"
+extern EB_DATA const TypeInfo SurfaceMaterialType;    // "Material"
 
 void Material_Defaults(SurfaceMaterial *m);   // white, opaque, rough 0.6, not metallic
 // Reads a .mat file (through vfs.h, so packed games work); missing fields keep the

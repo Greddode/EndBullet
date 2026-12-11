@@ -46,7 +46,7 @@ typedef struct {
     bool    lit;             // darker when the scene's sun and sky are darker
 } CParticles;
 
-extern const TypeInfo CParticlesType;
+extern EB_DATA const TypeInfo CParticlesType;
 
 CParticles Particles_FogPreset(void);
 

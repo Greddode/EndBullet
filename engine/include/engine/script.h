@@ -45,7 +45,7 @@ typedef struct {
     bool enabled;
 } CScript;
 
-extern const TypeInfo CScriptType;          // called "Script" in files and in the editor
+extern EB_DATA const TypeInfo CScriptType;          // called "Script" in files and in the editor
 
 ComponentId Script_Register(World *w);      // also done by Scene_Register and ScriptVM_Create
 

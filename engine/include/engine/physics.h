@@ -91,7 +91,7 @@ typedef struct {
     float   sleep_time;        // seconds spent nearly still
 } CRigidBody;
 
-extern const TypeInfo CColliderType, CRigidBodyType;
+extern EB_DATA const TypeInfo CColliderType, CRigidBodyType;
 
 typedef struct { ComponentId collider, rigid_body; } PhysicsIds;
 

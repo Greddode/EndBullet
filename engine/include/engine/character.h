@@ -54,7 +54,7 @@ typedef struct {
     bool    started;         // (not saved)
 } CFollowCamera;                                       // "FollowCamera"
 
-extern const TypeInfo CCharacterType, CFollowCameraType;
+extern EB_DATA const TypeInfo CCharacterType, CFollowCameraType;
 
 typedef struct { ComponentId character, follow_camera; } CharacterIds;
 CharacterIds Character_Register(World *w);             // harmless if already there

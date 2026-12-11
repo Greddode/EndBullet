@@ -40,7 +40,7 @@ typedef struct {
     float   shadow_distance; // metres from the camera that realtime shadows cover
 } CLight;
 
-extern const TypeInfo CLightType;
+extern EB_DATA const TypeInfo CLightType;
 
 // A new light's intensity for its type: 1 for the sun, brighter for the local lights
 float Light_DefaultIntensity(LightType type);

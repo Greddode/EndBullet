@@ -42,7 +42,7 @@ typedef struct { char path[128]; } CTerrain;        // relative to the project
 // poses the model). clip: the clip's name, "" for the first one.
 typedef struct { char clip[64]; float speed; bool loop; bool playing; float time; } CAnimator;
 
-extern const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType,
+extern EB_DATA const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType,
                       CCameraType, CTerrainType, CAnimatorType;
 
 typedef struct {

@@ -4,6 +4,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// EB_DATA marks data the engine shares, such as the TypeInfo of its components. MSVC can
+// reach data in a DLL only through __declspec(dllimport), so code using the shared engine
+// (engine_shared sets EB_IMPORT_DATA for it) imports it; functions need nothing.
+#if defined(_MSC_VER) && defined(EB_IMPORT_DATA)
+#define EB_DATA __declspec(dllimport)
+#else
+#define EB_DATA
+#endif
+
 // Reflection: a description of a C struct's fields that the engine can read at run time.
 //
 // The editor's inspector draws a component from it, scenes are saved and loaded with it,

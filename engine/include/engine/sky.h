@@ -18,7 +18,7 @@ typedef struct {
     float   rotation;        // degrees about the up axis
 } CSky;
 
-extern const TypeInfo CSkyType;
+extern EB_DATA const TypeInfo CSkyType;
 
 // The sky in w (NULL if none)
 const CSky *Sky_Find(const World *w);
