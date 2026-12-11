@@ -171,7 +171,7 @@ void NkLog_Panel(struct nk_context *ctx, void *user) {
     toolbar(ctx, n);
     shown_n = n;
 
-    LogEntry sel;
+    LogEntry sel = { 0 };
     bool has_sel = selected && LogStore_Get(selected, &sel);
     if (!has_sel) selected = 0;
     float spacing = ctx->style.window.spacing.y;

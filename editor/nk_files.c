@@ -117,7 +117,7 @@ static void row_body(struct nk_context *ctx, const FileItem *it, struct nk_rect 
     Color c;
     const char *tag = Files_Tag(it->rel, it->folder, &c);
     bool thumb = show_thumbs && !it->folder && Thumbs_Has(it->rel);
-    float rh = thumb ? BIG : ROW;
+    float rh = thumb ? (float)BIG : (float)ROW;
     nk_layout_row_template_begin(ctx, rh);
     nk_layout_row_template_push_static(ctx, (float)(1 + it->depth * INDENT));
     nk_layout_row_template_push_static(ctx, 12);

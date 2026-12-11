@@ -44,8 +44,10 @@ void AutosaveClock_Retry(AutosaveClock *c, double now) { c->changed_at = now; }
 
 // ---------- Files ----------
 
+// An empty path when it does not fit, so the write fails instead of going elsewhere
 static void path_in(char *out, size_t size, const char *folder, const char *name) {
-    snprintf(out, size, "%s/%s", folder, name);
+    int n = snprintf(out, size, "%s/%s", folder, name);
+    if (n < 0 || (size_t)n >= size) out[0] = '\0';
 }
 
 static void slot_folder(char *out, size_t size, const char *folder, int slot) {
@@ -88,8 +90,8 @@ static bool write_parts(const char *dir, const AutosaveParts *p) {
     }
     if (p->project && p->project->doc) {
         Project copy = *p->project;                    // the same settings, written into dir
-        snprintf(copy.root, sizeof copy.root, "%s", dir);
-        if (!Project_Save(&copy)) return false;
+        int n = snprintf(copy.root, sizeof copy.root, "%s", dir);
+        if (n < 0 || (size_t)n >= sizeof copy.root || !Project_Save(&copy)) return false;
     }
     return true;
 }

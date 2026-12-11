@@ -76,7 +76,8 @@ static bool write_one(const Project *p, const char *tmpl, const char *rel, const
     snprintf(dst, sizeof dst, "%s", Project_Path(p, rel));
     if (FileExists(dst)) return true;                       // never overwrite the person's code
     char src[1024];
-    snprintf(src, sizeof src, "%s/%s", template_dir(), tmpl);
+    int n = snprintf(src, sizeof src, "%s/%s", template_dir(), tmpl);
+    if (n < 0 || (size_t)n >= sizeof src) { Log_Error("New project: the template path is too long"); return false; }
     char *text = LoadFileText(src);
     if (!text) { Log_Error("New project: the template %s is missing", src); return false; }
     char *out = fill(text, p->name, slug);

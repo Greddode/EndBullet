@@ -218,7 +218,7 @@ bool ScriptEdit_Drawer(struct nk_context *ctx, Entity e, void *data) {
         for (int i = 0; i < lua_n; i++) {
             bool on = strcmp(lua[i].rel, shown) == 0;
             char label[220];
-            snprintf(label, sizeof label, "%s%s", lua[i].rel, lua[i].error[0] ? "  (error)" : "");
+            if (snprintf(label, sizeof label, "%s%s", lua[i].rel, lua[i].error[0] ? "  (error)" : "") < 0) label[0] = '\0';
             if (nk_combo_item_label(ctx, label, NK_TEXT_LEFT) && !on) set_path(s, lua[i].rel);
         }
         nk_combo_end(ctx);

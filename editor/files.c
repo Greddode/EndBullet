@@ -76,7 +76,8 @@ static void set_open(const char *rel, bool open) {
             if (!open) memmove(open_dirs[i], open_dirs[--open_count], sizeof open_dirs[i]);
             return;
         }
-    if (open && open_count < 256) snprintf(open_dirs[open_count++], sizeof open_dirs[0], "%s", rel);
+    if (open && open_count < 256 && strlen(rel) < sizeof open_dirs[0])
+        memcpy(open_dirs[open_count++], rel, strlen(rel) + 1);
 }
 
 static int cmp_names(const void *a, const void *b) {
