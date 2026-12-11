@@ -241,7 +241,7 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
         }
         filled = true;
     }
-    float W = 820, H = creating ? 590 : 350;
+    float W = 820, H = creating ? 590.0f : 350.0f;
     if (H > h - 20) H = h - 20;
     struct nk_rect r = nk_rect(x + (w - W) / 2, y + (h - H) / 2, W, H);
     nk_flags flags = NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR | (FolderPicker_IsOpen() ? NK_WINDOW_NO_INPUT : 0);
