@@ -167,7 +167,7 @@ static const char *write_report(const char *what, void *ex) {
 const char *Crash_WriteReport(const char *what) { return write_report(what, NULL); }
 
 static void announce(const char *what, const char *path) {
-    char text[PATH_MAX_ + 512];
+    char text[4096];
     char title[160];
     snprintf(title, sizeof title, "%s has stopped", program);
     snprintf(text, sizeof text,
