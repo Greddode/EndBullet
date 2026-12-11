@@ -86,10 +86,12 @@ jobs:
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     steps:
+      # git first: without it, checkout downloads the files with no repository to archive
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed cmake git libx11 libxi libxcursor libglvnd libpulse
       - uses: actions/checkout@v5
       - name: Build with makepkg
         run: |
-          pacman -Syu --noconfirm --needed cmake git libx11 libxi libxcursor libglvnd libpulse
           v="${{ needs.version.outputs.version }}"
           pkgver=$(echo "$v" | tr '-' '_')                 # pacman versions cannot hold '-'
           useradd -m builder
