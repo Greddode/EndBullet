@@ -121,6 +121,12 @@ installer installs for the current user, with Start menu shortcuts and an uninst
 Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`, which builds the same
 files and attaches them to a draft GitHub Release to review and publish.
 
+### Checking with MSVC on Linux
+
+With [msvc-wine](https://github.com/mstorsjo/msvc-wine) installed (on Arch, the AUR package
+`msvc-wine-git`, in `/opt/msvc`), `packaging/windows/build-msvc.sh [Debug|Release] [gl|d3d11]
+[--test]` builds with Microsoft's compiler under Wine, with warnings as errors as CI does.
+
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) builds Debug and Release and runs the tests on:
