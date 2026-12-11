@@ -145,7 +145,7 @@ static void row_body(struct nk_context *ctx, const FileItem *it, struct nk_rect 
     nk_label_colored(ctx, it->folder ? (Files_IsOpen(it->rel) ? "v" : ">") : "", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
     if (it->folder && pressed_in(ctx, arrow)) { Files_SetOpen(it->rel, !Files_IsOpen(it->rel)); return; }
 
-    struct nk_image img;
+    struct nk_image img = { 0 };
     if (thumb && Thumbs_Get(it->rel, &img)) nk_image(ctx, img);
     else if (tag[0] || thumb) nk_label_colored(ctx, tag, NK_TEXT_LEFT, nk_rgb(c.r, c.g, c.b));
 
@@ -201,7 +201,7 @@ static void dep_list(struct nk_context *ctx, const char *title, const char **lis
 
 // The selection's thumbnail, what it uses and what uses it
 static void details_pane(struct nk_context *ctx, const char *sel) {
-    struct nk_image img;
+    struct nk_image img = { 0 };
     bool has_img = Thumbs_Has(sel) && Thumbs_Get(sel, &img);
     nk_layout_row_template_begin(ctx, DETAILS_H);
     if (has_img) nk_layout_row_template_push_static(ctx, THUMB_SIZE + 8);
