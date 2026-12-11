@@ -166,6 +166,10 @@ static void start_page(struct nk_context *ctx) {
     if (nk_button_label(ctx, "Browse...")) FolderPicker_Open("Open a project folder", open_path, sizeof open_path);
     if (nk_button_label(ctx, "Open") || go) Editor_OpenProject(open_path);
 
+    heading(ctx, "New project");
+    nk_layout_row_dynamic(ctx, ROW + 6, 1);
+    if (nk_button_label(ctx, "New project...")) creating = true;   // above Recent: always in reach
+
     heading(ctx, "Recent");
     nk_layout_row_dynamic(ctx, ROW, 1);
     int shown = 0;
@@ -184,9 +188,6 @@ static void start_page(struct nk_context *ctx) {
     }
     if (!shown) nk_label_colored(ctx, "No recent projects", NK_TEXT_LEFT, dim);
 
-    heading(ctx, "New project");
-    nk_layout_row_dynamic(ctx, ROW + 6, 1);
-    if (nk_button_label(ctx, "New project...")) creating = true;
 }
 
 // Pick a template, a place and a name
@@ -241,10 +242,11 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
         }
         filled = true;
     }
-    float W = 820, H = creating ? 590.0f : 350.0f;
+    float W = 820, H = creating ? 590.0f : 350.0f;     // a smaller window: the page shrinks and scrolls
+    if (W > w - 20) W = w - 20;
     if (H > h - 20) H = h - 20;
     struct nk_rect r = nk_rect(x + (w - W) / 2, y + (h - H) / 2, W, H);
-    nk_flags flags = NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR | (FolderPicker_IsOpen() ? NK_WINDOW_NO_INPUT : 0);
+    nk_flags flags = NK_WINDOW_BORDER | (FolderPicker_IsOpen() ? NK_WINDOW_NO_INPUT : 0);
     if (nk_begin(ctx, "start", r, flags)) {
         nk_window_set_bounds(ctx, "start", r);
         nk_layout_row_dynamic(ctx, 36, 1);
