@@ -1,17 +1,21 @@
 #include "engine/input.h"
 #include "engine/log.h"
+#include "engine/gui.h"
 #include <raylib.h>
+
+// What the UI took (gui.h) is not the game's: keys while a TextBox is typed in, the mouse
+// buttons over an element that stops the mouse.
 
 static int bindings[INPUT_MAX_ACTIONS][2];
 static int bind_count[INPUT_MAX_ACTIONS];
 
 static bool is_down(int code) {
-    if (code >= 1000) return IsMouseButtonDown(code - 1000);
-    return IsKeyDown(code);
+    if (code >= 1000) return !Gui_WantsMouse() && IsMouseButtonDown(code - 1000);
+    return !Gui_WantsKeyboard() && IsKeyDown(code);
 }
 static bool is_pressed(int code) {
-    if (code >= 1000) return IsMouseButtonPressed(code - 1000);
-    return IsKeyPressed(code);
+    if (code >= 1000) return !Gui_WantsMouse() && IsMouseButtonPressed(code - 1000);
+    return !Gui_WantsKeyboard() && IsKeyPressed(code);
 }
 
 void Input_Bind(int action, int key) {
@@ -41,8 +45,8 @@ void Input_MouseDelta(float *dx, float *dy) {
     *dx = d.x;
     *dy = d.y;
 }
-bool Input_KeyDown(int key)        { return IsKeyDown(key); }
-bool Input_KeyPressed(int key)     { return IsKeyPressed(key); }
+bool Input_KeyDown(int key)        { return !Gui_WantsKeyboard() && IsKeyDown(key); }
+bool Input_KeyPressed(int key)     { return !Gui_WantsKeyboard() && IsKeyPressed(key); }
 bool Input_KeyReleased(int key)    { return IsKeyReleased(key); }
-bool Input_MouseDown(int button)   { return IsMouseButtonDown(button); }
-bool Input_MousePressed(int button){ return IsMouseButtonPressed(button); }
+bool Input_MouseDown(int button)   { return !Gui_WantsMouse() && IsMouseButtonDown(button); }
+bool Input_MousePressed(int button){ return !Gui_WantsMouse() && IsMouseButtonPressed(button); }

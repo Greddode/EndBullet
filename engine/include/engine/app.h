@@ -23,5 +23,8 @@ typedef struct {
 // Opens the window, starts the job threads (jobs.h), runs the loop, and stops both at the end.
 int  App_Run(const AppConfig *cfg);
 void App_RequestQuit(void);   // the loop ends after the current frame
+// Drawn after on_draw each frame, over it (NULL: nothing). The game runtime draws the UI
+// (gui.h) here, so a game's own program needs no code for it.
+void App_SetOverlay(void (*fn)(void *user), void *user);
 
 #endif

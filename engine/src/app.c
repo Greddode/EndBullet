@@ -10,7 +10,11 @@ static bool quit_requested;
 static const AppConfig *app;
 static World *world;
 
+static void (*overlay)(void *user);
+static void *overlay_user;
+
 void App_RequestQuit(void) { quit_requested = true; }
+void App_SetOverlay(void (*fn)(void *user), void *user) { overlay = fn; overlay_user = user; }
 
 // The window is open: start the job threads and the world
 static bool start(void) {
@@ -36,6 +40,7 @@ static void frame(void) {
     BeginDrawing();
     ClearBackground(BLACK);
     if (app->on_draw) app->on_draw(world);
+    if (overlay) overlay(overlay_user);
     EndDrawing();
 }
 

@@ -477,6 +477,21 @@ bool ScriptVM_CallMethod(ScriptVM *vm, Entity e, const char *method, Entity arg)
     return true;
 }
 
+bool Script_CallMethodN(ScriptVM *vm, Entity e, const char *method, int nargs) {
+    lua_State *L = vm->L;
+    int idx = find_instance(vm, e);
+    Instance *in = idx >= 0 ? &vm->run[idx] : NULL;
+    if (!in || in->failed || in->self_ref == LUA_NOREF) { lua_pop(L, nargs); return false; }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, in->self_ref);
+    if (lua_getfield(L, -1, method) != LUA_TFUNCTION) { lua_pop(L, 2 + nargs); return false; }
+    lua_insert(L, -2);                   // args, function, self
+    lua_rotate(L, -(nargs + 2), 2);      // function, self, args
+    if (!pcall(vm, 1 + nargs, 0)) { fail(vm, idx); return false; }
+    return true;
+}
+
+bool Script_PCall(ScriptVM *vm, int nargs, int nresults) { return pcall(vm, nargs, nresults); }
+
 static void start_instance(ScriptVM *vm, int idx) {
     lua_State *L = vm->L;
     Instance *in = &vm->run[idx];

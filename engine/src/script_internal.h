@@ -36,6 +36,14 @@ void Script_OpenModule(lua_State *L, const char *name, const luaL_Reg *fns);
 // script_world.c: the world object, component views and vec2/vec3/... constructors
 void Script_OpenWorld(lua_State *L);
 
+// Calls method(self, ...) on e's running script with the nargs values on top of the stack
+// (popped either way). False if it has no running script or no such method, or the call
+// failed (logged; the script stops, as for its own functions).
+struct ScriptVM;
+bool Script_CallMethodN(struct ScriptVM *vm, Entity e, const char *method, int nargs);
+// lua_pcall with the VM's instruction budget; an error is logged and popped (false)
+bool Script_PCall(struct ScriptVM *vm, int nargs, int nresults);
+
 // Generated
 void Script_OpenBindings(lua_State *L);
 extern const int script_binding_count;

@@ -5,6 +5,8 @@
 #include "engine/project.h"
 #include "engine/prefab.h"
 #include "engine/character.h"
+#include "engine/gui.h"
+#include "engine/app.h"
 #include "script_internal.h"
 #include <raylib.h>
 #include <stdlib.h>
@@ -101,6 +103,12 @@ static void open_prefab(ScriptVM *vm, World *w, const char *root) {
 
 // ---------- The host's frame ----------
 
+static void draw_overlay(void *host) { GameRuntime_DrawUI(host); }
+
+void GameRuntime_DrawUI(GameHost *h) {
+    if (h && h->world) Gui_Draw(h->world, h->width, h->height);
+}
+
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     memset(&touches, 0, sizeof touches);
     next_reload = 0;
@@ -117,15 +125,21 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         ScriptVM_SetTerrain(h->scripts, h->terrain);
         if (h->physics) open_physics(h->scripts, h->physics);
         open_prefab(h->scripts, h->world, root);
+        Gui_OpenLua(h->scripts);
     }
+    Gui_SetRoot(root);
+    Gui_Focus(h->world, ENTITY_NULL);
+    if (!h->in_editor) App_SetOverlay(draw_overlay, h);   // the editor draws it into its view (Play_Draw)
 }
 
 void GameRuntime_PreUpdate(GameHost *h, float dt) {
+    Gui_Update(h->world, h->width, h->height, dt);         // layout, clicks, typing: this frame's events
     if (!h->scripts) return;
     if (h->in_editor && GetTime() >= next_reload) {        // hot reload of edited scripts
         next_reload = GetTime() + 0.5;
         ScriptVM_ReloadChanged(h->scripts);
     }
+    Gui_DispatchLua(h->scripts);                           // on_pressed(self) ... and UI.connect's
     ScriptVM_Update(h->scripts, dt);
 }
 
@@ -158,6 +172,8 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
 }
 
 void GameRuntime_Stop(GameHost *h) {
+    if (!h->in_editor) App_SetOverlay(NULL, NULL);
+    if (h->world) Gui_Focus(h->world, ENTITY_NULL);
     ScriptVM_Destroy(h->scripts);
     Physics_Destroy(h->physics);
     ModelCache_Destroy(h->models);

@@ -6,9 +6,9 @@ add_executable(ebeditor ${EDITOR_SOURCES})
 # New projects get starter code from editor/templates and build against this engine.
 target_compile_definitions(ebeditor PRIVATE EB_SOURCE_DIR="${EndBullet_SOURCE_DIR}")
 
-# The UI font, Inter (SIL Open Font License: editor/fonts/Inter-OFL.txt), built into the editor.
-include(${CMAKE_CURRENT_SOURCE_DIR}/fonts/embed.cmake)
-embed_file(${CMAKE_CURRENT_SOURCE_DIR}/fonts/Inter-Medium.ttf ${CMAKE_CURRENT_BINARY_DIR}/generated/ui_font.h ui_font)
+# The UI font, Inter (SIL Open Font License: engine/fonts/Inter-OFL.txt), built into the editor.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../engine/fonts/embed.cmake)
+embed_file(${CMAKE_CURRENT_SOURCE_DIR}/../engine/fonts/Inter-Medium.ttf ${CMAKE_CURRENT_BINARY_DIR}/generated/ui_font.h ui_font)
 target_include_directories(ebeditor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(ebeditor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/third_party
                            ${CMAKE_CURRENT_SOURCE_DIR}/../engine/third_party/sokol)

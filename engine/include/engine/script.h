@@ -175,6 +175,28 @@ struct lua_State *ScriptVM_Lua(ScriptVM *vm);
 //     return Spin
 // self.entity and self.world are set before start().
 //
+// UI (engine/gui.h): the game's menus, HUD and text are scene entities with a Control and
+// an element component (Label, Button, TextBox, Image, Panel, CheckBox, Slider, ProgressBar,
+// Container), made in the editor's UI workspace. Their components work like any other:
+//     world:get(UI.find("HUD/Score"), "Label").text = "Score: " .. score
+// and the UI table adds:
+//   UI.find(path)               an element by name, or a path from a root ("HUD/Score"); nil
+//   UI.text(e) / UI.set_text(e, s)   a Label's, Button's, TextBox's or CheckBox's text
+//   UI.show(e [, on]) / UI.hide(e) / UI.visible(e)
+//   UI.rect(e)                  {x, y, w, h} in canvas units
+//   UI.focus(e) / UI.focused()  the TextBox that has the keyboard (nil: none)
+//   UI.wants_mouse() / UI.wants_keyboard()   the UI took the mouse / is being typed in
+//   UI.pressed(e)               the Button was pressed this frame
+//   UI.create(kind, name [, parent])   kind: "Canvas", "Label", "Button", "TextBox", "Image",
+//                               "Panel", "CheckBox", "Slider", "ProgressBar", "Control",
+//                               "Column", "Row", "Grid", "Center", "Margin"
+//   UI.connect(e, event, fn)    fn(e [, value]) on each of e's events
+// Events: "pressed", "toggled" (value: on), "text_changed" and "text_submitted" (value: the
+// text), "value_changed" (value: the number), "mouse_entered", "mouse_exited". An element's
+// own script gets them as on_pressed(self), on_toggled(self, on), on_text_submitted(self,
+// text) and so on. While a TextBox is typed in, Input.Key* see no keys; over a button (any
+// element whose Control.mouse is Stop), Input.Mouse* see no clicks.
+//
 // ENGINE FUNCTIONS marked EB_SCRIPT (engine/script_bind.h) are in tables by module:
 // Log.Print, Noise.Fbm3, Scene.Parent, Terrain.HeightAt, Input.KeyDown ... Key.W, Key.SPACE
 // and Mouse.LEFT/RIGHT/MIDDLE hold the key and button codes Input.* takes.

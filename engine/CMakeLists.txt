@@ -36,6 +36,10 @@ else()
     set_source_files_properties(src/third_party/asset_libs.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
+# The UI's built-in font (gui_draw.c): Inter, SIL Open Font License (fonts/Inter-OFL.txt)
+include(${CMAKE_CURRENT_SOURCE_DIR}/fonts/embed.cmake)
+embed_file(${CMAKE_CURRENT_SOURCE_DIR}/fonts/Inter-Medium.ttf ${CMAKE_CURRENT_BINARY_DIR}/generated/gui_font.h gui_font)
+
 # engine/version.h, with the version from the top CMakeLists.txt (EB_VERSION_STRING...)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/include/engine/version.h @ONLY)
 
@@ -52,6 +56,7 @@ function(engine_target name kind)
     target_include_directories(${name} PUBLIC src/third_party/cjson)
     target_include_directories(${name} PUBLIC third_party/lua/src)   # lua.h, for code that adds its own Lua functions
     target_include_directories(${name} PRIVATE src)                  # script_internal.h, for the generated glue
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)   # gui_font.h
     target_include_directories(${name} PRIVATE third_party/cgltf third_party/stb third_party/ufbx)   # asset importers
     target_link_libraries(${name} PUBLIC raylib Threads::Threads)   # jobs.c, thread.c
     if(WIN32)

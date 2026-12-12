@@ -25,7 +25,7 @@ sed -n '/---------- The Lua API ----------/,/^#endif/p' "$ROOT/engine/include/en
     sed -e '/^#endif/d' -e 's|^// \{0,1\}||' > "$DEST/Lua-API.txt"
 sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/linux/README.txt" > "$DEST/README.txt"
 cp "$ROOT/LICENSE" "$DEST/LICENSE.txt"
-cp "$ROOT/editor/fonts/Inter-OFL.txt" "$DEST/Inter-Font-License.txt"
+cp "$ROOT/engine/fonts/Inter-OFL.txt" "$DEST/Inter-Font-License.txt"
 sed -e "s/@VERSION@/$VERSION/g" -e '/^<!--win-->$/,/^<!--\/win-->$/d' -e '/^<!--\/\{0,1\}linux-->$/d' \
     "$ROOT/docs/guide/getting-started.html" > "$DEST/Getting-Started.html"
 cp "$ROOT/packaging/linux/endbullet-editor.svg" "$DEST/"
