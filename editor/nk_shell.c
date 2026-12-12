@@ -117,26 +117,27 @@ NkWorkspace NkShell_Workspace(void) { return workspace; }
 void NkShell_SetWorkspace(NkWorkspace w) {
     workspace = w;
     int p = NkDock_Find("viewport");
-    NkDock_SetTitle(p, w == NK_WORKSPACE_SCRIPT ? "Script" : "Viewport");
+    NkDock_SetTitle(p, w == NK_WORKSPACE_SCRIPT ? "Script" : w == NK_WORKSPACE_UI ? "UI" : "Viewport");
     NkDock_Show(p);
 }
 
-// In the middle of the menu bar, as in Godot: 3D or Script in the Viewport panel's place.
+// In the middle of the menu bar, as in Godot: 3D, UI or Script in the Viewport panel's place.
 // used: the bar's width taken so far (grows)
 static void workspace_tabs(float width, float *used) {
-    float sx = ctx->style.window.spacing.x, w[2] = { 64, 84 };
-    float left = width * 0.5f - (w[0] + w[1] + sx) * 0.5f - *used;
+    float sx = ctx->style.window.spacing.x, w[3] = { 64, 64, 84 };
+    float left = width * 0.5f - (w[0] + w[1] + w[2] + 2 * sx) * 0.5f - *used;
     if (left < 0) left = 0;
     nk_layout_row_push(ctx, left);
     nk_spacing(ctx, 1);
     *used += left + sx;
-    const char *names[2] = { "3D", "Script" };
-    if (ScriptDocs_AnyModified()) names[1] = "Script *";
-    for (int i = 0; i < 2; i++) {
+    const char *names[3] = { "3D", "UI", "Script" };
+    const NkWorkspace which[3] = { NK_WORKSPACE_3D, NK_WORKSPACE_UI, NK_WORKSPACE_SCRIPT };
+    if (ScriptDocs_AnyModified()) names[2] = "Script *";
+    for (int i = 0; i < 3; i++) {
         nk_layout_row_push(ctx, w[i]);
-        bool on = (int)workspace == i;
+        bool on = workspace == which[i];
         if (!ed.has_project) nk_spacing(ctx, 1);
-        else if (nk_select_label(ctx, names[i], NK_TEXT_CENTERED, on) != on) NkShell_SetWorkspace((NkWorkspace)i);
+        else if (nk_select_label(ctx, names[i], NK_TEXT_CENTERED, on) != on) NkShell_SetWorkspace(which[i]);
         *used += w[i] + sx;
     }
 }

@@ -47,6 +47,7 @@ static int log_level = LOG_INFO;
 static TraceLogCallback log_callback;
 
 void SetTraceLogLevel(int level) { log_level = level; }
+int RLC_TraceLogLevel(void) { return log_level; }
 void SetTraceLogCallback(TraceLogCallback cb) { log_callback = cb; }
 
 void TraceLog(int type, const char *text, ...) {

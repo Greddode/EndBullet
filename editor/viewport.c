@@ -1,4 +1,6 @@
 #include "editor.h"
+#include "nk_shell.h"
+#include "nk_panels.h"
 #include "actions.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
@@ -347,6 +349,11 @@ void Viewport_Render(Terrain *t) {
     Render_SetTarget(rt);
     if (Play_IsPlaying()) {
         Play_Draw(w, h);
+        Render_SetTarget((RenderImage){ 0 });
+        return;
+    }
+    if (NkShell_Workspace() == NK_WORKSPACE_UI) {          // the UI editor's preview (nk_ui.c)
+        NkUi_Render(w, h);
         Render_SetTarget((RenderImage){ 0 });
         return;
     }

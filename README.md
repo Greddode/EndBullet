@@ -12,6 +12,10 @@ submodule.
   sokol_gfx, with OpenGL 4.3 or Direct3D 11 on Windows (`-DEB_GFX=gl|d3d11`).
 - **World**: an ECS with scenes, prefabs, heightmap terrain, voxel chunks with liquids,
   physics (shapes, queries, a character controller, simple rigid bodies) and characters.
+- **Game UI**: Godot-style UI elements as scene entities (`engine/include/engine/gui.h`):
+  Label, Button, TextBox, Image, Panel, CheckBox, Slider, ProgressBar and layout containers,
+  placed by anchors and offsets on a canvas that scales with the window, scriptable from Lua
+  (`UI.find`, `UI.connect`, `on_pressed`) and C.
 - **Code**: Lua 5.4 scripting, with bindings generated from `EB_SCRIPT` headers
   (`engine/tools/bindgen`), reflection, a work-stealing job system, and networking.
 - **Assets**: an asset database with stable GUIDs, model cooking, and export to a game
@@ -36,6 +40,8 @@ That needs no compiler, so it is what the installed editor makes. `project.json`
 
 - **Scene editing**: a scene tree, an inspector, a gizmo, a terrain brush, prefabs, and an
   asset browser.
+- **UI workspace**: next to 3D and Script (Ctrl+F4), the game's screen at a chosen size,
+  where UI elements are added, picked, dragged, resized and anchored with Godot's presets.
 - **Play mode**: runs the game inside the editor and puts the scene back as it was on Stop.
   The game's code reloads while you edit.
 - **Log**: every message from the engine, the editor, the game and its build, with Info,

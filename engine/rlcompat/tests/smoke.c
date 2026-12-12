@@ -29,7 +29,7 @@ static void init(void *u) {
     SetTextureFilter(checker, TEXTURE_FILTER_TRILINEAR);
     scene = LoadRenderTexture(320, 240);
     cube = LoadModelFromMesh(GenMeshCube(1, 1, 1));   // a mesh through the default shader
-    const char *font = getenv("SMOKE_TTF");                  // e.g. editor/fonts/Inter-Medium.ttf
+    const char *font = getenv("SMOKE_TTF");                  // e.g. engine/fonts/Inter-Medium.ttf
     if (font) { ttf = LoadFontEx(font, 28, NULL, 0); SetTextureFilter(ttf.texture, TEXTURE_FILTER_BILINEAR); }
 }
 

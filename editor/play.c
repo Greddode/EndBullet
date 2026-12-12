@@ -1,5 +1,6 @@
 #include "editor.h"
 #include "engine/game_runtime.h"
+#include "engine/gui.h"
 #include "build_runner.h"
 #include "game_module.h"
 #include "project_template.h"
@@ -298,6 +299,8 @@ void Play_Frame(float dt, int view_w, int view_h) {
         step_once = false;
         host.width = view_w;
         host.height = view_h;
+        Rectangle view;                                   // the UI measures the mouse from the view's corner
+        if (Viewport_ScreenRect(&view)) Gui_SetViewArea(view);
         GameRuntime_PreUpdate(&host, dt);                 // scripts (and their hot reload)
         mod.api->update(state, &host, dt);
         GameRuntime_PostUpdate(&host, dt);                // physics
@@ -311,6 +314,7 @@ void Play_Draw(int view_w, int view_h) {
     host.width = view_w;
     host.height = view_h;
     mod.api->draw(state, &host);
+    GameRuntime_DrawUI(&host);                            // the game's UI over its frame (gui.h)
 }
 
 const char *Play_Status(void) { return status; }

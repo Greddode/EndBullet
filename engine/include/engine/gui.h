@@ -1,0 +1,275 @@
+#ifndef ENGINE_GUI_H
+#define ENGINE_GUI_H
+#include "engine/ecs.h"
+#include "engine/reflect.h"
+#include <stdbool.h>
+#include <stdint.h>
+#include <raylib.h>
+
+// The game's user interface: menus, HUDs, dialogs, drawn over the game.
+//
+// UI elements are scene entities, like Godot's Control nodes: they sit in the scene tree,
+// are saved with the scene (or a prefab), are edited in the editor's UI workspace and the
+// Inspector, and are reached from Lua and C through their components. An element is an
+// entity with a Control (where it is) and usually one of the element components below
+// (what it is). It has a Name and a Hierarchy, but no Transform: it lives on the screen.
+//
+//   Canvas       the root of a UI: the size it is designed for and how it scales
+//   Control      where an element is: anchors and offsets (below), visibility, mouse
+//   Panel        a box: colour, border, rounded corners
+//   Label        text
+//   Image        a picture (a texture file), scaled one of several ways
+//   Button       a button with text; can stay down (toggle)
+//   TextBox      one line of text the player types
+//   CheckBox     a box that is ticked or not, with text
+//   Slider       a value dragged between min and max
+//   ProgressBar  a value shown as a filled bar
+//   Container    places its children itself: a column, a row, a grid, centred, or inset
+//
+// PLACING (as Godot): an element's rectangle is worked out from its parent's (the nearest
+// ancestor with a Control, else its Canvas, else the screen). Each edge has an ANCHOR, a
+// fraction of the parent's size (0 = its left/top edge, 1 = its right/bottom edge), and an
+// OFFSET from that point in canvas units:
+//     left  = parent.x + anchor_left  * parent.width  + offset_left
+//     right = parent.x + anchor_right * parent.width  + offset_right   (and so on for y)
+// Anchors 0,0,0,0 pin it to the top left at a fixed size; 0,0,1,1 with offsets 0 fills the
+// parent; 1,1,1,1 with negative offsets keeps it at the bottom right. Gui_SetPreset sets the
+// usual combinations. A child of a Container is placed by the Container instead.
+//
+// SCALING: a Canvas is designed at 'size' (1280 x 720 by default). With stretch Scale, the
+// canvas is scaled to fit the window (keeping its shape) and the spare room goes to the
+// wider side, so anchors decide where things go on other window shapes; with Pixels one
+// canvas unit is one pixel. Elements with no Canvas above them use the default canvas.
+//
+// EVENTS: pressing a Button, typing in a TextBox and so on are events, kept for the frame
+// (Gui_Event*). A host running a game (game_runtime.h) passes them to Lua: the element's
+// own script gets on_pressed(self), on_toggled(self, on), on_text_changed(self, text),
+// on_text_submitted(self, text), on_value_changed(self, value), on_mouse_entered(self) and
+// on_mouse_exited(self); functions connected with UI.connect are called too (Lua below).
+//
+// INPUT: an element under the mouse with mouse = Stop takes the click (Gui_WantsMouse), and
+// a TextBox being typed in takes the keyboard (Gui_WantsKeyboard). The engine's Input_*
+// functions and the CharacterController ignore what the UI took.
+
+// ---------- Components ----------
+
+typedef enum { GUI_MOUSE_STOP, GUI_MOUSE_PASS, GUI_MOUSE_IGNORE } GuiMouseFilter;
+typedef enum { GUI_STRETCH_SCALE, GUI_STRETCH_PIXELS } GuiStretch;
+typedef enum { GUI_ALIGN_BEGIN, GUI_ALIGN_CENTER, GUI_ALIGN_END } GuiAlign;   // left/top, centre, right/bottom
+typedef enum { GUI_IMAGE_SCALE, GUI_IMAGE_KEEP_ASPECT, GUI_IMAGE_COVER, GUI_IMAGE_TILE, GUI_IMAGE_CENTER } GuiImageStretch;
+typedef enum { GUI_LAYOUT_COLUMN, GUI_LAYOUT_ROW, GUI_LAYOUT_GRID, GUI_LAYOUT_CENTER, GUI_LAYOUT_MARGIN } GuiLayout;
+
+typedef struct {
+    Vector2 size;          // the size it is designed at (canvas units)
+    int32_t stretch;       // GuiStretch
+    int32_t layer;         // higher layers are drawn over lower ones (and get the mouse first)
+    bool    visible;
+} CCanvas;
+
+typedef struct {
+    float   anchor_left, anchor_top, anchor_right, anchor_bottom;   // 0..1 of the parent
+    float   offset_left, offset_top, offset_right, offset_bottom;   // canvas units
+    Vector2 min_size;      // never smaller than this (it grows right and down)
+    bool    visible;       // hidden: it and everything under it are not drawn and take no input
+    bool    expand;        // in a Container's row or column: shares the spare room
+    bool    clip;          // what is under it is drawn only inside it
+    int32_t mouse;         // GuiMouseFilter: Stop takes clicks, Pass lets them through too, Ignore never
+    Color   modulate;      // tints it and everything under it (alpha fades)
+    Rectangle rect;        // where it is now, in canvas units (worked out each frame)
+} CControl;
+
+typedef struct { Color color, border_color; float border, radius; } CPanel;
+
+typedef struct {
+    char    text[512];
+    char    font[128];     // a .ttf/.otf in the project, "" = the built-in font
+    float   size;          // text height, canvas units
+    Color   color;
+    int32_t align, valign; // GuiAlign
+    bool    wrap;          // break lines to fit the width
+    bool    shadow;        // a dark copy behind it, to read over any background
+} CLabel;
+
+typedef struct { char path[128]; Color tint; int32_t stretch; } CImage;   // stretch: GuiImageStretch
+
+typedef struct {
+    char    text[128];
+    char    font[128];
+    float   size;
+    Color   text_color, color, hover_color, pressed_color;
+    float   radius;
+    bool    disabled;
+    bool    toggle;        // stays down when pressed, until pressed again
+    bool    on;            // a toggle button is down
+    bool    hovered, held; // now (not saved)
+} CButton;
+
+typedef struct {
+    char    text[256];
+    char    placeholder[128];   // shown, dimmed, while it is empty
+    char    font[128];
+    float   size;
+    Color   text_color, color, border_color;
+    int32_t max_length;    // characters; 0 = as many as fit
+    bool    secret;        // shows * for each character (passwords)
+    bool    editable;
+    bool    focused;       // it has the keyboard (not saved)
+} CTextBox;
+
+typedef struct {
+    char    text[128];
+    char    font[128];
+    float   size;
+    Color   text_color, box_color, check_color;
+    bool    checked;
+    bool    disabled;
+} CCheckBox;
+
+typedef struct {
+    float   value, min, max, step;   // step 0: any value
+    Color   track_color, fill_color, grab_color;
+    bool    disabled;
+} CSlider;
+
+typedef struct {
+    float   value, min, max;
+    Color   back_color, fill_color, text_color;
+    float   size;          // the percentage text
+    bool    show_percent;
+} CProgressBar;
+
+typedef struct {
+    int32_t layout;        // GuiLayout
+    float   separation;    // between children
+    int32_t columns;       // Grid
+    int32_t align;         // GuiAlign: where the children go along a row or column
+    float   padding_left, padding_top, padding_right, padding_bottom;   // inset from its edges
+} CContainer;
+
+extern EB_DATA const TypeInfo CCanvasType, CControlType, CPanelType, CLabelType, CImageType, CButtonType,
+                      CTextBoxType, CCheckBoxType, CSliderType, CProgressBarType, CContainerType;
+
+// Registers the UI types in w (done by Scene_Register too)
+void Gui_Register(World *w);
+
+// ---------- Elements ----------
+
+typedef enum {
+    GUI_KIND_CONTROL, GUI_KIND_PANEL, GUI_KIND_LABEL, GUI_KIND_IMAGE, GUI_KIND_BUTTON, GUI_KIND_TEXTBOX,
+    GUI_KIND_CHECKBOX, GUI_KIND_SLIDER, GUI_KIND_PROGRESSBAR,
+    GUI_KIND_COLUMN, GUI_KIND_ROW, GUI_KIND_GRID, GUI_KIND_CENTER, GUI_KIND_MARGIN,
+    GUI_KIND_COUNT
+} GuiKind;
+const char *Gui_KindName(GuiKind kind);          // "Label", "Column" ...
+
+// A new Canvas (no Control), or a new element of a kind with sensible defaults, as the last
+// child of parent (ENTITY_NULL: a root). ENTITY_NULL if the world is full.
+Entity Gui_CreateCanvas(World *w, const char *name, Entity parent);
+Entity Gui_Create(World *w, GuiKind kind, const char *name, Entity parent);
+
+// The usual anchor layouts (Godot's presets)
+typedef enum {
+    GUI_PRESET_TOP_LEFT, GUI_PRESET_TOP_RIGHT, GUI_PRESET_BOTTOM_LEFT, GUI_PRESET_BOTTOM_RIGHT,
+    GUI_PRESET_CENTER_LEFT, GUI_PRESET_CENTER_TOP, GUI_PRESET_CENTER_RIGHT, GUI_PRESET_CENTER_BOTTOM,
+    GUI_PRESET_CENTER,
+    GUI_PRESET_LEFT_WIDE, GUI_PRESET_TOP_WIDE, GUI_PRESET_RIGHT_WIDE, GUI_PRESET_BOTTOM_WIDE,
+    GUI_PRESET_VCENTER_WIDE, GUI_PRESET_HCENTER_WIDE, GUI_PRESET_FULL_RECT,
+    GUI_PRESET_COUNT
+} GuiPreset;
+const char *Gui_PresetName(GuiPreset p);
+// Sets the anchors, and offsets that keep the element's size (taken from its rect) at the
+// new place; margin: distance from the parent's edges.
+void Gui_SetPreset(CControl *c, GuiPreset p, Rectangle parent, float margin);
+// Anchors only, offsets recomputed so it stays where it is (rect within parent)
+void Gui_SetAnchorsKeepRect(CControl *c, float l, float t, float r, float b, Rectangle parent);
+// Offsets from a rectangle (canvas units) within parent, keeping the anchors
+void Gui_SetRect(CControl *c, Rectangle r, Rectangle parent);
+// The rectangle an element's anchors and offsets give within parent
+Rectangle Gui_AnchoredRect(const CControl *c, Rectangle parent);
+
+// ---------- Layout ----------
+
+// Works out every Control's rect for a screen of width x height pixels (also done by
+// Gui_Update and Gui_Draw). Then:
+void      Gui_Layout(World *w, int width, int height);
+// The same for a screen drawn at 'screen' (pixels in the target) showing a game window of
+// screen.size / zoom pixels, as Gui_DrawAt does (the editor's preview)
+void      Gui_LayoutAt(const World *w, Rectangle screen, float zoom);
+Rectangle Gui_Rect(const World *w, Entity e);           // canvas units (Control.rect)
+Rectangle Gui_ScreenRect(const World *w, Entity e);     // pixels: where it was drawn
+Rectangle Gui_ParentRect(const World *w, Entity e);     // the rect its anchors are fractions of
+float     Gui_Scale(const World *w, Entity e);          // pixels per canvas unit for e's canvas
+bool      Gui_IsVisible(const World *w, Entity e);      // it and every ancestor visible
+bool      Gui_InContainer(const World *w, Entity e);    // placed by its parent's Container
+Vector2   Gui_MinSize(const World *w, Entity e);        // what its content needs, canvas units
+// The topmost visible element under a point (pixels), whatever its mouse setting; NULL if none
+Entity    Gui_Pick(const World *w, Vector2 point);
+
+// ---------- Running ----------
+
+// The part of the window the game is shown in, in window pixels (the mouse is measured from
+// its corner). By default the whole window. The editor sets its viewport.
+void Gui_SetViewArea(Rectangle window_pixels);
+// The folder Image and font paths are relative to (a project's root)
+void Gui_SetRoot(const char *folder);
+
+// Once a frame: layout, the mouse and keyboard, and this frame's events. dt in seconds.
+void Gui_Update(World *w, int width, int height, float dt);
+// Draws every visible element of w over what is drawn, in a width x height target.
+void Gui_Draw(World *w, int width, int height);
+// Draws the UI as if the game window were at 'screen' (pixels inside the current target),
+// zoom target pixels to a game pixel (the editor's preview); also clips to it
+void Gui_DrawAt(World *w, Rectangle screen, float zoom);
+// Frees the fonts and textures it loaded (they load again when needed)
+void Gui_FreeResources(void);
+
+bool   Gui_WantsMouse(void);         // the mouse is over an element that takes it
+bool   Gui_WantsKeyboard(void);      // a TextBox is being typed in (or just stopped this frame)
+Entity Gui_Focused(void);            // that TextBox, or ENTITY_NULL
+void   Gui_Focus(World *w, Entity e);   // gives a TextBox the keyboard (ENTITY_NULL: none)
+
+// ---------- Events (this frame's, until the next Gui_Update) ----------
+
+typedef enum {
+    GUI_EVENT_PRESSED, GUI_EVENT_TOGGLED, GUI_EVENT_TEXT_CHANGED, GUI_EVENT_TEXT_SUBMITTED,
+    GUI_EVENT_VALUE_CHANGED, GUI_EVENT_MOUSE_ENTERED, GUI_EVENT_MOUSE_EXITED,
+    GUI_EVENT_COUNT
+} GuiEventType;
+typedef struct { GuiEventType type; Entity entity; float value; } GuiEvent;   // value: on (1/0) or the new value
+const char     *Gui_EventName(GuiEventType t);     // "pressed", "text_changed" ... (UI.connect's names)
+int             Gui_EventCount(void);
+const GuiEvent *Gui_EventAt(int i);
+bool            Gui_Pressed(Entity e);             // a Button pressed this frame
+// Adds an event this frame, as if the player had made it (a game's own shortcut pressing a
+// button, say); scripts get it at the next Gui_DispatchLua
+void            Gui_Emit(GuiEventType t, Entity e, float value);
+
+// ---------- Text helpers for C ----------
+
+Entity      Gui_Find(const World *w, const char *path);   // by name, or "Parent/Child/..." from a root
+// The text of a Label, Button, TextBox or CheckBox (whichever it has), "" if none
+const char *Gui_Text(const World *w, Entity e);
+bool        Gui_SetText(World *w, Entity e, const char *text);
+
+// ---------- Lua ----------
+//
+// Elements are entities, so world:get(e, "Label").text = "Score: " .. score works, and so
+// does every other field. The UI table adds:
+//   UI.find(path)               an element by name, or "HUD/Score" (a path from a root); nil
+//   UI.text(e) / UI.set_text(e, s)   a Label's, Button's, TextBox's or CheckBox's text
+//   UI.show(e [, on]) / UI.hide(e) / UI.visible(e)
+//   UI.rect(e)                  {x, y, w, h} in canvas units
+//   UI.focus(e) / UI.focused()  the TextBox that has the keyboard
+//   UI.wants_mouse() / UI.wants_keyboard()
+//   UI.create(kind, name [, parent])   kind: "Label", "Button", ... (Gui_KindName); "Canvas"
+//   UI.connect(e, event, fn)    fn(e, value) on each event of e: "pressed", "toggled",
+//                               "text_changed", "text_submitted", "value_changed",
+//                               "mouse_entered", "mouse_exited"
+// and an element's own script gets on_pressed(self) and the rest (EVENTS above).
+
+struct ScriptVM;
+void Gui_OpenLua(struct ScriptVM *vm);
+// This frame's events to the scripts (after Gui_Update, before ScriptVM_Update)
+void Gui_DispatchLua(struct ScriptVM *vm);
+
+#endif

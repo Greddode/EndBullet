@@ -1,4 +1,5 @@
 #include "engine/character.h"
+#include "engine/gui.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
 #include "engine/reflect.h"
@@ -74,6 +75,7 @@ static float camera_yaw(World *w, ComponentId fid, Entity e) {
 
 static void read_keys(World *w, ComponentId fid, Entity e, CCharacter *c) {
     Vector2 in = { 0 };
+    if (Gui_WantsKeyboard()) { c->move = (Vector3){ 0 }; c->run = false; return; }   // typing in a TextBox
     if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP))    in.y += 1;
     if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN))  in.y -= 1;
     if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) in.x += 1;
@@ -142,7 +144,7 @@ void FollowCamera_Update(World *w, const PhysicsWorld *p, float dt) {
     CharacterIds ids = Character_Register(w);
     ComponentId tid = World_FindComponent(w, "Transform");
     Vector2 md = GetMouseDelta();
-    bool look = IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsCursorHidden();
+    bool look = (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !Gui_WantsMouse()) || IsCursorHidden();
     for (Query q = World_Query(w, &ids.follow_camera, 1); Query_Next(&q);) {
         CFollowCamera *f = q.data[0];
         CTransform *t = World_GetRaw(w, q.entity, tid);

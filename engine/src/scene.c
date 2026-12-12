@@ -2,6 +2,7 @@
 #include "engine/lighting.h"
 #include "engine/particles.h"
 #include "engine/sky.h"
+#include "engine/gui.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include "engine/script.h"
@@ -89,6 +90,7 @@ SceneIds Scene_Register(World *w) {
     World_RegisterComponent(w, &CLightType);
     World_RegisterComponent(w, &CParticlesType);
     World_RegisterComponent(w, &CSkyType);
+    Gui_Register(w);                                // UI elements (gui.h)
     return ids;
 }
 
@@ -442,6 +444,12 @@ int Scene_FromJSON(World *w, const cJSON *json, Entity parent, Entity *out_roots
             if (cid == COMPONENT_NONE) { Log_Error("Scene: unknown component \"%s\" skipped", jc->string); continue; }
             if (cid == ids.hierarchy) continue;
             Reflect_FromJSON(World_ComponentType(w, cid), World_AddRaw(w, e, cid), jc, from_file_id, &map);
+        }
+        // A UI element or canvas (gui.h) lives on the screen: no Transform unless it has one
+        if (!cJSON_GetObjectItemCaseSensitive(comps, "Transform") &&
+            (cJSON_GetObjectItemCaseSensitive(comps, "Control") || cJSON_GetObjectItemCaseSensitive(comps, "Canvas"))) {
+            World_Remove(w, e, ids.transform);
+            World_Remove(w, e, ids.world_transform);
         }
         const cJSON *jp = cJSON_GetObjectItemCaseSensitive(je, "parent");
         Entity p = cJSON_IsNumber(jp) ? from_file_id((uint32_t)jp->valueint, &map) : ENTITY_NULL;

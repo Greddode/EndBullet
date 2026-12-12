@@ -153,6 +153,15 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
         NkScript_Panel(ctx);
         return;
     }
+    if (NkShell_Workspace() == NK_WORKSPACE_UI && !Play_IsPlaying()) {   // the UI editor: its preview is the view's image
+        drawn_frame = NkShell_FrameNumber();
+        struct nk_rect area = nk_window_get_content_region(ctx);
+        if (img_view) nk_draw_image(nk_window_get_canvas(ctx), area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
+        float dpi = NkShell_Scale();
+        Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, false);   // no 3D picking
+        NkUi_Panel(ctx, area, !covered(ctx));
+        return;
+    }
     drawn_frame = NkShell_FrameNumber();
     struct nk_rect area = nk_window_get_content_region(ctx);
     struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);

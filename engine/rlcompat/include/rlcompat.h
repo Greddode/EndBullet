@@ -26,4 +26,8 @@ void RLC_BeginScreenPass(void);
 // sokol code of one's own (an immediate-mode UI's image, say). False for an unknown id.
 bool RLC_TextureHandles(unsigned texture, unsigned *view, unsigned *sampler);
 
+// The level SetTraceLogLevel set (raylib has no way to read it back), to quiet a loader and
+// put it back after
+int RLC_TraceLogLevel(void);
+
 #endif

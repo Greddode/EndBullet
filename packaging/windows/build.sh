@@ -73,7 +73,7 @@ stage d3d11 "$STAGE/direct3d"
 crlf() { sed -e "s/@VERSION@/$VERSION/g" -e 's/$/\r/' "$1" > "$2"; }
 crlf "$HERE/README.txt" "$STAGE/README.txt"
 crlf "$ROOT/LICENSE" "$STAGE/LICENSE.txt"
-cp "$ROOT/editor/fonts/Inter-OFL.txt" "$STAGE/Inter-Font-License.txt" 2>/dev/null || true
+cp "$ROOT/engine/fonts/Inter-OFL.txt" "$STAGE/Inter-Font-License.txt" 2>/dev/null || true
 sed -e "s/@VERSION@/$VERSION/g" -e '/^<!--linux-->$/,/^<!--\/linux-->$/d' -e '/^<!--\/\{0,1\}win-->$/d' \
     "$ROOT/docs/guide/getting-started.html" > "$STAGE/Getting-Started.html"
 
