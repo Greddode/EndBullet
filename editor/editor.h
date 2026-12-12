@@ -32,6 +32,7 @@
 //   autosave_edit.c copies of unsaved work, and offering them back after a crash (autosave.c)
 //   play.c          Play mode, building the game, hot reload (game_module.c, build_runner.c)
 //   nk_script.c     the built-in Lua editor (script_docs.c, script_view.c, text_buffer.c, lua_lex.c)
+//   nk_ui.c         the UI workspace: the game's UI (engine/gui.h) on a preview of the screen
 
 #define EDITOR_NAME          "EndBullet Editor"
 #define EDITOR_TITLE         EDITOR_NAME " " EB_VERSION_STRING

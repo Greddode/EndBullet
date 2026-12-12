@@ -12,9 +12,9 @@ typedef enum { NK_SAVE_NONE, NK_SAVE_YES, NK_SAVE_NO, NK_SAVE_CANCEL } NkSaveAns
 NkSaveAnswer NkShell_Frame(bool ask_save);
 bool NkShell_TextEditing(void);      // a Nuklear text field has the keyboard
 unsigned NkShell_FrameNumber(void);
-// What the Viewport panel shows: the 3D view, or the script editor (nk_script.c), as in the
-// menu bar's 3D / Script buttons. Playing switches to 3D.
-typedef enum { NK_WORKSPACE_3D, NK_WORKSPACE_SCRIPT } NkWorkspace;
+// What the Viewport panel shows: the 3D view, the UI editor (nk_ui.c) or the script editor
+// (nk_script.c), as in the menu bar's 3D / UI / Script buttons. Playing switches to 3D.
+typedef enum { NK_WORKSPACE_3D, NK_WORKSPACE_SCRIPT, NK_WORKSPACE_UI } NkWorkspace;
 NkWorkspace NkShell_Workspace(void);
 void NkShell_SetWorkspace(NkWorkspace w);
 void NkShell_Shutdown(Config *settings);     // writes the layout

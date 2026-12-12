@@ -11,6 +11,7 @@
 #include "engine/character.h"
 #include "engine/terrain.h"
 #include "engine/particles.h"
+#include "engine/gui.h"
 #include <raylib.h>
 #include <raymath.h>
 #include <math.h>
@@ -50,15 +51,17 @@ static void start(void *state, GameHost *host) {
 
 static void update(void *state, GameHost *host, float dt) {
     State *s = state;
-    if (!host->in_editor && IsKeyPressed(KEY_ESCAPE)) { host->quit(); return; }
+    // Esc leaves (not while typing in the UI: there it lets go of the text box)
+    if (!host->in_editor && IsKeyPressed(KEY_ESCAPE) && !Gui_WantsKeyboard()) { host->quit(); return; }
     CTransform *t = World_GetRaw(host->world, s->camera, World_FindComponent(host->world, "Transform"));
     if (!t || World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera"))) {
         Particles_Update(host->world, dt);                  // smoke, sparks, fog
-    Scene_Animate(host->world, dt);                 // a FollowCamera moves it (character.h)
+        Scene_Animate(host->world, dt);             // a FollowCamera moves it (character.h)
         Scene_UpdateTransforms(host->world);
         return;
     }
-    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+    if (Gui_WantsKeyboard()) { Scene_Animate(host->world, dt); Scene_UpdateTransforms(host->world); return; }   // typing in the UI
+    if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !Gui_WantsMouse()) {
         Vector2 md = GetMouseDelta();
         s->yaw -= md.x * 0.003f;
         s->pitch = Clamp(s->pitch - md.y * 0.003f, -1.5f, 1.5f);
@@ -106,10 +109,8 @@ static void draw(void *state, GameHost *host) {
     }
     Particles_Draw(host->world, cam, host->project->root);   // after the solid things
     EndMode3D();
-    if (World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera")))
-        DrawText("WASD: walk   Shift: run   Space: jump   right mouse: look", 12, 12, 20, RAYWHITE);
-    else
-        DrawText("WASD: move   Q/E: down/up   right mouse: look   Shift: faster", 12, 12, 20, RAYWHITE);
+    // 2D on top goes here (DrawText, DrawRectangle ...). The scene's UI (the help text, menus:
+    // the editor's UI workspace, engine/gui.h) is drawn over this by the engine afterwards.
 }
 
 static void stop(void *state, GameHost *host) {

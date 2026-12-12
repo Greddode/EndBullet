@@ -62,5 +62,19 @@ void NkScript_FindPrev(void);
 void NkScript_GotoLine(void);
 void NkScript_NextTab(void);
 void NkScript_PrevTab(void);
+// nk_ui.c: the UI editor (engine/gui.h), drawn in the Viewport panel's place in the UI workspace
+struct nk_rect;
+void NkUi_Render(int w, int h);                 // the preview, into the view's texture (Viewport_Render)
+void NkUi_Panel(struct nk_context *ctx, struct nk_rect area, bool mouse_free);
+bool NkUi_Hovered(void);                        // the mouse is over its preview
+void NkUi_Add(int kind);                        // a GuiKind (-1: a Canvas) under the selection; one undo step
+void NkUi_NudgeLeft(void);
+void NkUi_NudgeRight(void);
+void NkUi_NudgeUp(void);
+void NkUi_NudgeDown(void);
+void NkUi_NudgeLeftFar(void);
+void NkUi_NudgeRightFar(void);
+void NkUi_NudgeUpFar(void);
+void NkUi_NudgeDownFar(void);
 float NkShell_Scale(void);          // pixels per UI unit: the screen's scale times ui_scale
 #endif

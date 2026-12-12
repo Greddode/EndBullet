@@ -13,6 +13,7 @@
 //   --export <folder>        export that project into <folder>/export, then quit without
 //                            opening a window (exit code 1 if it failed)
 #include "editor.h"
+#include "engine/gui.h"
 #include "engine/crash.h"
 #include "engine/version.h"
 #include "prefs.h"
@@ -48,7 +49,8 @@ static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
 static bool        crash_test;            // --crash-test
 static bool        play_on_open;          // --play
-static const char *select_name;           // --select
+static const char *select_name;           // --select (a name, or a path "UI/Help")
+static const char *workspace_name;        // --workspace 3d | ui | script
 static Config settings;
 static char   settings_path[PROJECT_PATH_MAX + 16];
 
@@ -408,10 +410,10 @@ static void on_init(World *w) {
     bool opened = start_folder && (new_template ? Editor_CreateProject(start_folder, GetFileName(start_folder), new_template, false)
                                                 : Editor_OpenProject(start_folder));
     if (opened && play_on_open) Play_Toggle();
-    if (select_name && ed.world)
-        for (Entity e = Scene_FirstRoot(ed.world); e; e = Scene_NextSibling(ed.world, e))
-            if (strcmp(Scene_Name(ed.world, e), select_name) == 0) { Selection_Set(e); break; }
+    if (select_name && ed.world && Gui_Find(ed.world, select_name)) Selection_Set(Gui_Find(ed.world, select_name));
     NkShell_Init(&settings);
+    if (workspace_name && ed.has_project)
+        NkShell_SetWorkspace(strcmp(workspace_name, "ui") == 0 ? NK_WORKSPACE_UI : strcmp(workspace_name, "script") == 0 ? NK_WORKSPACE_SCRIPT : NK_WORKSPACE_3D);
     Log_Info("%s ready", EDITOR_TITLE);
 }
 
@@ -513,6 +515,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--new-page") == 0) NkStart_ShowNew();
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
+        else if (strcmp(argv[i], "--workspace") == 0 && i + 1 < argc) workspace_name = argv[++i];
         else start_folder = argv[i];
     }
     char dir[PROJECT_PATH_MAX];

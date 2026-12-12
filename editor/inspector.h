@@ -7,8 +7,10 @@
 // ask for one without linking the editor. A component drawer adds UI under a component's
 // fields (by type name), shown when one entity is selected.
 //
-// Built in: field drawers "slider" (F32/I32 between min and max) and "layers" (U32 bits);
-// component drawers for Animator (clip buttons), Prefab (Apply, Revert) and Script
+// Built in: field drawers "slider" (F32/I32 between min and max), "layers" (U32 bits) and
+// "multiline" (STRING with line breaks, typed as \n);
+// component drawers for Animator (clip buttons), Prefab (Apply, Revert), Control (anchor
+// presets, size to content) and Script
 // (script_edit.c: pick, New, Edit, its error).
 #include "engine/ecs.h"
 #include "engine/reflect.h"

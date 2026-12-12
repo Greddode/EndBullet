@@ -1,6 +1,7 @@
 #include "inspector.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
+#include "engine/gui.h"
 #include "editor.h"
 #include "nk_config.h"
 #include "nk_panels.h"
@@ -146,6 +147,63 @@ static bool animator(struct nk_context *ctx, Entity e, void *data) {
     return false;
 }
 
+// ---------- multiline: text with line breaks, typed as \n ----------
+
+static bool multiline(struct nk_context *ctx, const FieldInfo *f, void *value, float w) {
+    char *text = value;
+    char shown[1200];
+    size_t n = 0;
+    for (const char *c = text; *c && n < sizeof shown - 3; c++) {
+        if (*c == '\n') { shown[n++] = '\\'; shown[n++] = 'n'; }
+        else shown[n++] = *c;
+    }
+    shown[n] = 0;
+    nk_layout_row_push(ctx, w);
+    nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, shown, (int)sizeof shown, nk_filter_default);
+    char back[1200];
+    size_t k = 0;
+    for (const char *c = shown; *c && k < sizeof back - 1; c++) {
+        if (c[0] == '\\' && c[1] == 'n') { back[k++] = '\n'; c++; }
+        else back[k++] = *c;
+    }
+    back[k] = 0;
+    if (k >= f->size) {                    // cut to fit, never inside a UTF-8 character
+        k = f->size - 1;
+        while (k > 0 && ((unsigned char)back[k] & 0xC0) == 0x80) k--;
+        back[k] = 0;
+    }
+    if (strcmp(back, text) == 0) return false;
+    memcpy(text, back, k + 1);
+    return true;
+}
+
+// ---------- Control (UI elements, engine/gui.h): anchor presets ----------
+
+static bool control(struct nk_context *ctx, Entity e, void *data) {
+    CControl *c = data;
+    if (Gui_InContainer(ed.world, e)) {
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        nk_label_colored(ctx, "Placed by its parent's Container: anchors and offsets are not used", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        return false;
+    }
+    nk_layout_row_dynamic(ctx, ROW, 2);
+    if (nk_combo_begin_label(ctx, "Anchor preset", NkDropSize(ctx, 240, 420))) {
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        for (int p = 0; p < GUI_PRESET_COUNT; p++)
+            if (nk_combo_item_label(ctx, Gui_PresetName((GuiPreset)p), NK_TEXT_LEFT))
+                Gui_SetPreset(c, (GuiPreset)p, Gui_ParentRect(ed.world, e), 0);
+        nk_combo_end(ctx);
+    }
+    if (nk_button_label(ctx, "Size to content")) {
+        Vector2 m = Gui_MinSize(ed.world, e);
+        Rectangle parent = Gui_ParentRect(ed.world, e), r = Gui_AnchoredRect(c, parent);
+        if (m.x > 0) r.width = m.x;
+        if (m.y > 0) r.height = m.y;
+        Gui_SetRect(c, r, parent);
+    }
+    return false;
+}
+
 // ---------- Prefab: Apply (this instance becomes the prefab, others follow) and Revert ----------
 
 static bool prefab(struct nk_context *ctx, Entity e, void *data) {
@@ -163,6 +221,9 @@ static void add_builtins(void) {
     static const InspectorFieldDrawer layers_d = { "layers", 1u << FIELD_U32, 1, layers };
     Inspector_AddFieldDrawer(&slider_d);
     Inspector_AddFieldDrawer(&layers_d);
+    static const InspectorFieldDrawer multiline_d = { "multiline", 1u << FIELD_STRING, 1, multiline };
+    Inspector_AddFieldDrawer(&multiline_d);
+    Inspector_AddComponentDrawer("Control", control);
     Inspector_AddComponentDrawer("Animator", animator);
     Inspector_AddComponentDrawer("Prefab", prefab);
     Inspector_AddComponentDrawer("Script", ScriptEdit_Drawer);

@@ -18,8 +18,9 @@ static bool playing(void) { return ed.has_project && Play_IsPlaying(); }
 static bool editing(void) { return ed.has_project && !Play_IsPlaying(); }
 // Delete and duplicate act on the selection when the mouse is over the scene
 static bool scene_keys(void) {
-    return editing() && ed.tool == TOOL_SELECT && (Viewport_Hovered() || NkScene_Hovered());
+    return editing() && ((ed.tool == TOOL_SELECT && Viewport_Hovered()) || NkScene_Hovered() || NkUi_Hovered());
 }
+static bool ui_keys(void) { return editing() && NkUi_Hovered() && Selection_Primary(); }
 
 // Terrain brush keys work wherever the mouse is, but not while flying the camera
 static bool brush_keys(void) { return editing() && !Viewport_Flying(); }
@@ -51,6 +52,7 @@ static void larger(void)  { TerrainTool_ScaleRadius(1.2f); }
 
 static void show_3d(void) { NkShell_SetWorkspace(NK_WORKSPACE_3D); }
 static void show_script(void) { NkShell_SetWorkspace(NK_WORKSPACE_SCRIPT); }
+static void show_ui(void) { NkShell_SetWorkspace(NK_WORKSPACE_UI); }
 static bool script_keys(void) { return NkScript_Focused(); }
 
 #define NOKEY { 0, 0 }
@@ -80,6 +82,7 @@ static const Action actions[] = {
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
     { "view.3d",             "3D view",        show_3d,                     project,    { { KEY_F2, CTRL }, NOKEY }, NULL },
     { "view.script",         "Script editor",  show_script,                 project,    { { KEY_F3, CTRL }, NOKEY }, NULL },
+    { "view.ui",             "UI editor",      show_ui,                     project,    { { KEY_F4, CTRL }, NOKEY }, NULL },
     { "tool.select",         "Select tool (leave terrain)", select_tool, in_terrain, { { KEY_ESCAPE, 0 }, NOKEY }, NULL },
     { "tool.terrain",        "Terrain tool",   terrain_tool,                not_terrain, { NOKEY, NOKEY }, NULL },
     { "terrain.raise",       "Brush: raise",   raise,                       brush_keys, { { KEY_ONE, 0 }, NOKEY }, NULL },
@@ -95,6 +98,14 @@ static const Action actions[] = {
     { "gizmo.move",          "Move tool",      move,                        gizmo_keys,      { { KEY_W, 0 }, NOKEY }, "viewport" },
     { "gizmo.rotate",        "Rotate tool",    rotate,                      gizmo_keys,      { { KEY_E, 0 }, NOKEY }, "viewport" },
     { "gizmo.scale",         "Scale tool",     scale,                       gizmo_keys,      { { KEY_R, 0 }, NOKEY }, "viewport" },
+    { "ui.nudge_left",       "Nudge left",     NkUi_NudgeLeft,              ui_keys,         { { KEY_LEFT, 0 }, NOKEY }, "ui" },
+    { "ui.nudge_right",      "Nudge right",    NkUi_NudgeRight,             ui_keys,         { { KEY_RIGHT, 0 }, NOKEY }, "ui" },
+    { "ui.nudge_up",         "Nudge up",       NkUi_NudgeUp,                ui_keys,         { { KEY_UP, 0 }, NOKEY }, "ui" },
+    { "ui.nudge_down",       "Nudge down",     NkUi_NudgeDown,              ui_keys,         { { KEY_DOWN, 0 }, NOKEY }, "ui" },
+    { "ui.nudge_left_far",   "Nudge left 10",  NkUi_NudgeLeftFar,           ui_keys,         { { KEY_LEFT, SHIFT }, NOKEY }, "ui" },
+    { "ui.nudge_right_far",  "Nudge right 10", NkUi_NudgeRightFar,          ui_keys,         { { KEY_RIGHT, SHIFT }, NOKEY }, "ui" },
+    { "ui.nudge_up_far",     "Nudge up 10",    NkUi_NudgeUpFar,             ui_keys,         { { KEY_UP, SHIFT }, NOKEY }, "ui" },
+    { "ui.nudge_down_far",   "Nudge down 10",  NkUi_NudgeDownFar,           ui_keys,         { { KEY_DOWN, SHIFT }, NOKEY }, "ui" },
     { "files.rename",        "Rename file",    NkFiles_Rename,              file_selected,   { { KEY_F2, 0 }, NOKEY }, "files" },
     { "files.delete",        "Delete file",    NkFiles_Delete,              file_selected,   { { KEY_DELETE, 0 }, NOKEY }, "files" },
     // The script editor (nk_script.c), while its text has the keyboard. Keys without Ctrl or
@@ -150,6 +161,7 @@ static const char *focus(void) {
     if (NkFiles_Hovered()) return "files";
     if (NkScene_Hovered()) return "scene";
     if (Viewport_Hovered()) return "viewport";
+    if (NkUi_Hovered()) return "ui";
     return NULL;
 }
 
