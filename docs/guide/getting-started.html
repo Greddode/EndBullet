@@ -62,6 +62,7 @@ someone else. It takes about 20 minutes.</p>
   <li><a href="#terrain">Sculpt and paint terrain</a></li>
   <li><a href="#looks">Materials, lights and sky</a></li>
   <li><a href="#lua">Scripting with Lua</a></li>
+  <li><a href="#ui">Game UI: text, buttons, menus</a></li>
   <li><a href="#play">Play and debug</a></li>
   <li><a href="#save">Saving and autosave</a></li>
   <li><a href="#export">Export and share your game</a></li>
@@ -256,7 +257,47 @@ Start menu &gt; EndBullet &gt; right-click the editor &gt; <i>Open file location
   <tr><td><code>Log.Print("text")</code> or <code>print(...)</code></td><td>Write to the Log</td></tr>
 </table>
 
-<h2 id="play">8. Play and debug</h2>
+<h2 id="ui">8. Game UI: text, buttons, menus</h2>
+<p>Text on the screen, health bars, buttons and menus are made in the <b class="ui">UI</b>
+workspace (the button between 3D and Script at the top, or <kbd>Ctrl</kbd>+<kbd>F4</kbd>). It
+shows the game's screen; the elements are entities in the scene, so they are in the Scene
+panel, the Inspector edits them, and they are saved with the scene. The Third Person
+template's help line (<i>WASD: walk ...</i>) is one: select <b>UI &gt; Help</b> and change its
+text in the Inspector.</p>
+<ul>
+  <li><b>Add</b> makes a Label, Button, TextBox, Image, Panel, CheckBox, Slider, ProgressBar, or a
+      container that lines its children up (Column, Row, Grid, Center, Margin). It goes under the
+      selected element; the first one makes a <b>Canvas</b> named UI to hold them.</li>
+  <li>Click to select, drag to move, drag the white handles to resize. Arrow keys nudge it
+      (<kbd>Shift</kbd>: 10). <b class="ui">Snap</b> keeps it on the grid. Mouse wheel zooms,
+      middle drag pans, <b class="ui">Fit</b> shows the whole screen again.</li>
+  <li><b>Anchors</b> decide what an element sticks to when the window has another size or
+      shape: <i>Top left</i>, <i>Bottom right</i>, <i>Center</i>, <i>Top wide</i> (stretches across)
+      and so on. The green marks show them. Try another size in the screen size menu to check.</li>
+  <li>A Canvas is designed at 1280 x 720 and scales to the window, so text keeps its size
+      compared to the screen.</li>
+  <li>Label text: type <code>\n</code> in the Inspector for a new line. Fonts and pictures are
+      files in the project (drag one from Files onto the field).</li>
+</ul>
+<p>Scripts reach the UI by name. A button's own script gets <code>on_pressed</code>; any script can
+listen with <code>UI.connect</code>:</p>
+<pre>local Hud = {}
+
+function Hud.start(self)
+    self.score = 0
+    UI.connect(UI.find("UI/Start"), "pressed", function() UI.hide(UI.find("UI/Menu")) end)
+end
+
+function Hud.add_point(self)
+    self.score = self.score + 1
+    UI.set_text(UI.find("UI/Score"), "Score: " .. self.score)
+end
+
+return Hud</pre>
+<p>While a text box is being typed in, the game's keys (<code>Input.KeyDown</code>, walking) are
+ignored, and a click on a button does not reach the game.</p>
+
+<h2 id="play">9. Play and debug</h2>
 <table>
   <tr><th>Key</th><th>Does</th></tr>
   <tr><td><kbd>F5</kbd></td><td>Play / Stop (the scene goes back to how it was on Stop)</td></tr>
@@ -273,13 +314,13 @@ Start menu &gt; EndBullet &gt; right-click the editor &gt; <i>Open file location
       <kbd>Up</kbd>/<kbd>Down</kbd> recall earlier lines.</li>
 </ul>
 
-<h2 id="save">9. Saving and autosave</h2>
+<h2 id="save">10. Saving and autosave</h2>
 <p><kbd>Ctrl</kbd>+<kbd>S</kbd> saves. Two minutes after a change you haven't saved, the editor
 also keeps a copy in the project's <code>.editor\autosave</code> folder. If the editor closes
 unexpectedly, it offers <b class="ui">Recover</b> or <b class="ui">Discard</b> the next time you
 open the project. <b class="ui">File &gt; Autosave now</b> makes a copy at once.</p>
 
-<h2 id="export">10. Export and share your game</h2>
+<h2 id="export">11. Export and share your game</h2>
 <!--win-->
 <ol>
   <li>Choose <b class="ui">File &gt; Export game</b>. The editor saves, then writes your game into
@@ -304,7 +345,7 @@ open the project. <b class="ui">File &gt; Autosave now</b> makes a copy at once.
 </ol>
 <!--/linux-->
 
-<h2 id="settings">11. Settings and shortcuts</h2>
+<h2 id="settings">12. Settings and shortcuts</h2>
 <p><b>Settings</b> (<kbd>Ctrl</kbd>+<kbd>,</kbd>): interface scale, font size, theme, camera and file
 options. Settings and the list of recent projects are kept in
 <!--win-->
@@ -320,12 +361,12 @@ To change a shortcut, edit <code>shortcuts.cfg</code> there, then <b class="ui">
   <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td><td><kbd>F</kbd></td><td>Frame selection</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Redo</td><td><kbd>F5</kbd> <kbd>F6</kbd> <kbd>F7</kbd></td><td>Play/Stop, Pause, Step</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>Duplicate</td><td><kbd>1</kbd>-<kbd>6</kbd>, <kbd>[</kbd> <kbd>]</kbd></td><td>Terrain brushes, brush size</td></tr>
-  <tr><td><kbd>Del</kbd></td><td>Delete</td><td><kbd>Ctrl</kbd>+<kbd>F2</kbd> / <kbd>F3</kbd></td><td>3D view / Script editor</td></tr>
+  <tr><td><kbd>Del</kbd></td><td>Delete</td><td><kbd>Ctrl</kbd>+<kbd>F2</kbd> / <kbd>F4</kbd> / <kbd>F3</kbd></td><td>3D view / UI editor / Script editor</td></tr>
   <tr><td><kbd>F2</kbd></td><td>Rename</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>Show the Log</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Settings</td><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td>Quit</td></tr>
 </table>
 
-<h2 id="trouble">12. If something goes wrong</h2>
+<h2 id="trouble">13. If something goes wrong</h2>
 <ul>
 <!--win-->
   <li><b>Black window, wrong colours, or the editor closes right away:</b> use
