@@ -52,6 +52,8 @@ typedef struct {
     bool    collide;         // third person: comes closer instead of going through walls
     float   yaw, pitch;      // where it looks (not saved; starts behind the target)
     bool    started;         // (not saved)
+    bool    started_y;
+    float   eye_y;           // the smoothed height of the pivot, so steps do not make the picture jerk (not saved)
 } CFollowCamera;                                       // "FollowCamera"
 
 extern EB_DATA const TypeInfo CCharacterType, CFollowCameraType;

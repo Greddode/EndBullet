@@ -272,6 +272,55 @@ TEST(mesh_collider) {
     World_Destroy(w);
 }
 
+
+// A unit cube as 12 triangles (outward winding), for a stretched ramp
+static Vector3 CUBE[36];
+static bool cube_source(const char *path, const Vector3 **tris, int *count, void *user) {
+    (void)user;
+    if (strcmp(path, "cube.obj") != 0) return false;
+    static const int F[6][4] = { { 0, 1, 2, 3 }, { 5, 4, 7, 6 }, { 4, 0, 3, 7 }, { 1, 5, 6, 2 }, { 3, 2, 6, 7 }, { 4, 5, 1, 0 } };
+    Vector3 c[8];
+    for (int i = 0; i < 8; i++) c[i] = (Vector3){ (i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f };
+    static const int V[8] = { 0, 1, 3, 2, 4, 5, 7, 6 };
+    int n = 0;
+    for (int f = 0; f < 6; f++) {
+        Vector3 q[4] = { c[V[F[f][0]]], c[V[F[f][1]]], c[V[F[f][2]]], c[V[F[f][3]]] };
+        Vector3 nrm = Vector3CrossProduct(Vector3Subtract(q[1], q[0]), Vector3Subtract(q[2], q[0]));
+        if (Vector3DotProduct(nrm, q[0]) < 0) { Vector3 tmp = q[1]; q[1] = q[3]; q[3] = tmp; }   // face outwards
+        CUBE[n++] = q[0]; CUBE[n++] = q[1]; CUBE[n++] = q[2];
+        CUBE[n++] = q[0]; CUBE[n++] = q[2]; CUBE[n++] = q[3];
+    }
+    *tris = CUBE;
+    *count = 12;
+    return true;
+}
+
+// Walking up a stretched, tilted Mesh collider never goes faster than the walk speed
+TEST(mesh_ramp_speed) {
+    World *w = World_Create();
+    PhysicsWorld *p = Physics_Create(w);
+    PhysicsIds ids = Physics_Register(w);
+    Physics_SetMeshSource(p, cube_source, NULL);
+    CCollider mc = { .shape = PHYS_SHAPE_MESH, .layer = 1, .mask = PHYS_LAYER_ALL };
+    strcpy(mc.mesh, "cube.obj");
+    Entity ramp = add(w, ids, (Vector3){ 0, 0, 0 }, mc);
+    CTransform *t = World_Get(w, ramp, CTransform, World_FindComponent(w, "Transform"));
+    t->scale = (Vector3){ 12, 0.4f, 3 };
+    t->rotation = QuaternionFromAxisAngle((Vector3){ 0, 0, 1 }, 0.35f);
+    Scene_UpdateTransforms(w);
+    Physics_Sync(p);
+    PhysicsCharacter c = PhysicsCharacter_Default((Vector3){ -4, 3, 0 });
+    float top = 0;
+    for (int i = 0; i < 600; i++) {
+        PhysicsCharacter_Update(p, &c, (Vector3){ 5, 0, 0 }, 20, 1.0f / 60);
+        float v = sqrtf(c.velocity.x * c.velocity.x + c.velocity.z * c.velocity.z);
+        if (i > 120 && v > top) top = v;                     // after landing
+    }
+    CHECK(top < 8.0f);
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
 // A pile of bodies stepped with worker threads ends exactly where one thread puts it
 static void drop_pile(Vector3 *out, int n) {
     World *w = World_Create();
@@ -314,6 +363,7 @@ int main(void) {
     RUN(tilted_box_settles);
     RUN(character);
     RUN(mesh_collider);
+    RUN(mesh_ramp_speed);
     RUN(threads_match_one_thread);
     return TEST_RESULT();
 }

@@ -82,7 +82,36 @@ TEST(walk_jump_follow) {
     World_Destroy(w);
 }
 
+// A big sideways speed (a slide down a ramp, a push out of a wall) never becomes the walking speed
+TEST(speed_is_capped) {
+    World *w = World_Create();
+    Scene_Register(w);
+    PhysicsIds pids = Physics_Register(w);
+    CharacterIds ids = Character_Register(w);
+    PhysicsWorld *p = Physics_Create(w);
+    Entity ground = Scene_Create(w, "Ground", ENTITY_NULL);
+    CCollider *g = World_AddRaw(w, ground, pids.collider);
+    g->shape = PHYS_SHAPE_BOX;
+    g->half_extents = (Vector3){ 500, 0.5f, 500 };
+    g->offset = (Vector3){ 0, -0.5f, 0 };
+    Entity me = Scene_Create(w, "Player", ENTITY_NULL);
+    CCharacter *c = World_AddRaw(w, me, ids.character);
+    c->player_input = false;
+    Scene_UpdateTransforms(w);
+    float dt = 1.0f / 60;
+    for (int i = 0; i < 60; i++) { Physics_Simulate(p, dt); Character_Update(w, p, dt); }
+    c = World_GetRaw(w, me, ids.character);
+    c->velocity = (Vector3){ 60, 0, 0 };
+    c->move = (Vector3){ 1, 0, 0 };
+    Character_Update(w, p, dt);
+    c = World_GetRaw(w, me, ids.character);
+    CHECK(c->velocity.x < fmaxf(c->walk_speed, c->run_speed) + 0.5f);
+    Physics_Destroy(p);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(walk_jump_follow);
+    RUN(speed_is_capped);
     return TEST_RESULT();
 }

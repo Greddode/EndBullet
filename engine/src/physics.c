@@ -16,7 +16,8 @@
 static const char *const shape_names[] = { "Sphere", "Capsule", "Box", "Mesh" };
 
 static const FieldInfo collider_fields[] = {
-    REFLECT_FIELD(CCollider, shape, FIELD_ENUM, .enum_names = shape_names, .enum_count = PHYS_SHAPE_COUNT),
+    REFLECT_FIELD(CCollider, shape, FIELD_ENUM, .enum_names = shape_names, .enum_count = PHYS_SHAPE_COUNT,
+                  .tooltip = "Sphere, Capsule, Box: a simple shape (fast). Mesh: the exact triangles of a model, for ramps and level geometry; it follows the entity's position, rotation and scale, but only as scenery (a Rigid Body falls as its Box instead)"),
     REFLECT_FIELD(CCollider, radius, FIELD_F32, .min = 0, .max = 100, .step = 0.05f, .tooltip = "Sphere and capsule", .visible_if = "shape==Sphere|Capsule"),
     REFLECT_FIELD(CCollider, half_height, FIELD_F32, .min = 0, .max = 100, .step = 0.05f,
                   .tooltip = "Capsule: half the straight part, along local Y", .visible_if = "shape==Capsule"),

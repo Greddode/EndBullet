@@ -93,6 +93,8 @@ static void step_character(World *w, PhysicsWorld *p, ComponentId tid, Entity e,
     if (len > 1) move = Vector3Scale(move, 1 / len);
     Vector3 want = Vector3Scale(move, c->run ? c->run_speed : c->walk_speed);
     Vector3 have = { c->velocity.x, 0, c->velocity.z };
+    float top = fmaxf(c->walk_speed, c->run_speed), hl = Vector3Length(have);
+    if (hl > top && hl > 0) have = Vector3Scale(have, top / hl);   // a slide down a ramp or a push out of a wall must not become running speed
     Vector3 diff = Vector3Subtract(want, have);
     float most = c->acceleration * dt, d = Vector3Length(diff);
     Vector3 walk = (c->acceleration <= 0 || d <= most) ? want : Vector3Add(have, Vector3Scale(diff, most / d));
@@ -137,7 +139,6 @@ void Character_Update(World *w, PhysicsWorld *p, float dt) {
 // ---------- Cameras ----------
 
 void FollowCamera_Update(World *w, const PhysicsWorld *p, float dt) {
-    (void)dt;
     CharacterIds ids = Character_Register(w);
     ComponentId tid = World_FindComponent(w, "Transform");
     Vector2 md = GetMouseDelta();
@@ -159,6 +160,11 @@ void FollowCamera_Update(World *w, const PhysicsWorld *p, float dt) {
         }
         Quaternion r = yaw_pitch(f->yaw, f->pitch);
         Vector3 pivot = Vector3Add(Scene_WorldPosition(w, f->target), (Vector3){ 0, f->height, 0 });
+        // Stairs move the character up in jumps: follow its height smoothly (a teleport or a fall snaps)
+        if (!f->started_y || fabsf(pivot.y - f->eye_y) > 2.0f) f->eye_y = pivot.y;
+        else f->eye_y += (pivot.y - f->eye_y) * (1.0f - expf(-18.0f * dt));
+        f->started_y = true;
+        pivot.y = f->eye_y;
         Vector3 at = pivot;
         if (f->mode != FOLLOW_FIRST_PERSON) {
             Vector3 back = Vector3RotateByQuaternion((Vector3){ 0, 0, 1 }, r);
