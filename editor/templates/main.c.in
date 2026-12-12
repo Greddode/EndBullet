@@ -7,6 +7,7 @@
 #include "engine/crash.h"
 #include "engine/version.h"
 #include "engine/pack.h"
+#include "engine/vfs.h"
 #include "engine/scene.h"
 #include "engine/game_runtime.h"
 #include <raylib.h>
@@ -30,7 +31,7 @@ static void on_init(World *w) {
     api = Game_GetAPI();
     Game_ApplyTypes(api, w);             // the game's own components, before the scene uses them
     const char *scene = Project_Path(&project, Project_GetString(&project, "main_scene", "scenes/main.scene"));
-    if (project.root[0] && FileExists(scene)) Scene_Load(w, scene);
+    if (project.root[0] && Vfs_Exists(scene)) Scene_Load(w, scene);
     const char *terrain = Scene_TerrainPath(w, NULL);
     Terrain *t = terrain[0] ? Terrain_Load(Project_Path(&project, terrain)) : NULL;
     if (terrain[0] && !t) Log_Error("Could not load the terrain %s", terrain);

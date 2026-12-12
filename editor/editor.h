@@ -148,6 +148,7 @@ const char *Play_Status(void);                    // a line for the Game panel
 bool *Play_AutoRebuild(void);                     // rebuild when code is saved
 bool  Play_Building(void);
 void  Play_Build(void);
+bool  Play_BuildProgramForExport(void);       // Export: builds the game program when it is missing; true: it exports when done
 const char *Play_Setting(int which);              // 0 library, 1 build command, 2 code folder
 void Play_ApplyGameTypes(World *w);                  // the game's component types into w
 

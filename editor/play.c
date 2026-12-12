@@ -3,6 +3,7 @@
 #include "build_runner.h"
 #include "game_module.h"
 #include "project_template.h"
+#include "engine/export.h"
 #include "engine/log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,7 +36,7 @@ static bool       mod_loaded;
 static long       mod_time;               // modification time of the library we loaded
 static long       seen_time;              // last time seen on disk (a write must settle first)
 
-static bool       playing, quit_asked, start_after_build;
+static bool       playing, quit_asked, start_after_build, export_after_build, export_built;
 static bool       paused, step_once, cursor_was_locked;
 static GameHost   host;
 static void      *state;
@@ -266,6 +267,13 @@ void Play_Frame(float dt, int view_w, int view_h) {
             snprintf(status, sizeof status, "Build failed (see log)");
         }
         start_after_build = false;
+        if (export_after_build) {                  // Export asked for the game program first
+            export_after_build = false;
+            export_built = true;                   // (never builds twice in a row)
+            if (result == BUILD_OK) Editor_Export();
+            else Log_Error("Export: the game did not build (see the log above); nothing was exported");
+            export_built = false;
+        }
     }
 
     // Watch the code and the library
@@ -309,6 +317,34 @@ const char *Play_Status(void) { return status; }
 bool *Play_AutoRebuild(void) { return &auto_rebuild; }
 bool Play_Building(void) { return Build_Poll() == BUILD_RUNNING; }
 void Play_Build(void) { start_build(); }
+
+// Export needs the game program (not only the module Play loads): when it is missing, builds
+// it (project.json: game_program_build, else cmake --build <its build folder> --target <its
+// name>) and exports when that ends. false: nothing to wait for.
+bool Play_BuildProgramForExport(void) {
+    if (!ed.has_project || builtin() || export_built || Build_Poll() == BUILD_RUNNING) return false;
+    const char *prog = Export_GameProgram(&ed.project);
+    if (prog[0] && FileExists(prog) && !DirectoryExists(prog)) return false;
+    char cmd[1024];
+    const char *custom = setting("game_program_build", "");
+    const char *rel = setting("game_program", "");
+    if (custom[0]) snprintf(cmd, sizeof cmd, "%s", custom);
+    else if (rel[0]) {
+        const char *slash = strchr(rel, '/');                          // build/game/name: the first folder is the build folder
+        if (!slash) return false;
+        char dir[256], target[256];
+        snprintf(dir, sizeof dir, "%.*s", (int)(slash - rel), rel);
+        snprintf(target, sizeof target, "%s", GetFileNameWithoutExt(rel));
+        bool configured = FileExists(Project_Path(&ed.project, TextFormat("%s/CMakeCache.txt", dir)));
+        snprintf(cmd, sizeof cmd, "%s" "cmake --build %s --target %s",
+                 configured ? "" : TextFormat("cmake -S . -B %s -DCMAKE_BUILD_TYPE=Release && ", dir), dir, target);
+    } else return false;
+    Log_Info("Export: the game program is not built yet; building it first (%s)", cmd);
+    if (!Build_Start(cmd, ed.project.root)) return false;
+    snprintf(status, sizeof status, "Building the game program for Export...");
+    export_after_build = true;
+    return true;
+}
 const char *Play_Setting(int which) {
     return which == 0 ? setting("game_module", DEFAULT_MODULE) : which == 1 ? setting("game_build", DEFAULT_BUILD) : setting("game_source", DEFAULT_SOURCE);
 }

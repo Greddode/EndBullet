@@ -5,6 +5,7 @@
 #include "engine/log.h"
 #include "engine/crash.h"
 #include "engine/assets.h"
+#include "engine/vfs.h"
 #include "script_internal.h"
 #include "lualib.h"
 #include <raylib.h>
@@ -292,15 +293,15 @@ static void watch(ScriptVM *vm, const char *path, bool module) {
         snprintf(f->path, sizeof f->path, "%s", path);
     }
     f->module = f->module || module;
-    f->mtime = FileExists(full) ? GetFileModTime(full) : 0;
-    f->size = FileExists(full) ? GetFileLength(full) : -1;
+    f->mtime = Vfs_Exists(full) ? Vfs_ModTime(full) : 0;
+    f->size = Vfs_Exists(full) ? (int)Vfs_FileSize(full) : -1;
 }
 
 // Loads a file as a chunk on top of the stack. False (logged) if missing or bad.
 static bool load_file(ScriptVM *vm, const char *path) {
     char full[1024], name[256];
     full_path(vm, path, full, sizeof full);
-    char *text = FileExists(full) ? LoadFileText(full) : NULL;
+    char *text = Vfs_Exists(full) ? Vfs_ReadText(full) : NULL;       // from the .pak in an exported game
     if (!text) {
         snprintf(vm->last_error, sizeof vm->last_error, "%.200s: could not read the file", path);
         Log_Error("Script: could not read %s", full);
@@ -310,7 +311,7 @@ static bool load_file(ScriptVM *vm, const char *path) {
     const char *shown = Asset_IsRef(path) ? Assets_Resolve(vm->base, path) : NULL;
     snprintf(name, sizeof name, "@%s", shown ? shown : path);   // errors name the file, not its GUID
     int r = luaL_loadbufferx(vm->L, text, strlen(text), name, "t");
-    UnloadFileText(text);
+    Vfs_Free(text);
     if (r != LUA_OK) { report(vm); return false; }
     return true;
 }
@@ -634,9 +635,9 @@ int ScriptVM_ReloadChanged(ScriptVM *vm) {
     for (int i = 0; i < vm->file_count; i++) {
         char full[1024];
         full_path(vm, vm->files[i].path, full, sizeof full);
-        if (!FileExists(full)) continue;
-        long t = GetFileModTime(full);
-        int size = GetFileLength(full);
+        if (!Vfs_Exists(full)) continue;
+        long t = Vfs_ModTime(full);
+        int size = (int)Vfs_FileSize(full);
         if (t == vm->files[i].mtime && size == vm->files[i].size) continue;
         char path[128];
         snprintf(path, sizeof path, "%s", vm->files[i].path);     // the list may grow

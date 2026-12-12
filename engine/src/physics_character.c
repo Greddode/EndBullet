@@ -131,6 +131,7 @@ uint32_t PhysicsCharacter_Move(const PhysicsWorld *p, PhysicsCharacter *c, Vecto
     bool was_grounded = c->grounded;
     Vector3 start = c->position;
     Vector3 feet = depenetrate(&m, c->position);
+    start = feet;                  // being pushed out of something is not the character's own speed
     PSweepHit ground = { 0 };
     bool have_ground = false;
 

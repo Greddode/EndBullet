@@ -27,6 +27,7 @@ static char   open_dirs[256][PATH_MAX_ / 2];       // folders shown open
 static int    open_count;
 static char   selected[PATH_MAX_];
 static double next_scan;
+static bool   list_busy;       // the panel is walking items[]: a rescan would free what it points at
 static AssetDeps *deps;
 static bool   deps_stale;
 static double deps_built;
@@ -110,6 +111,7 @@ static void scan_dir(const char *rel, int depth) {
 }
 
 static void rescan(void) {
+    if (list_busy) { next_scan = 0; return; }   // after the panel is drawn (Files_Update)
     static char root[PROJECT_PATH_MAX];
     if (strcmp(root, ed.has_project ? ed.project.root : "") != 0) {   // another project
         snprintf(root, sizeof root, "%s", ed.has_project ? ed.project.root : "");
@@ -127,6 +129,7 @@ static void rescan(void) {
     next_scan = GetTime() + 1.5;
 }
 
+void Files_ListBusy(bool busy) { list_busy = busy; }
 void Files_Refresh(void) { next_scan = 0; deps_stale = true; }
 
 // ---------- File operations ----------

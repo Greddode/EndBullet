@@ -15,6 +15,7 @@ typedef struct {
 } FileItem;
 
 void            Files_Update(void);                 // each frame: lists the folder again when due
+void            Files_ListBusy(bool busy);          // true while the list is drawn: Files_At pointers stay valid
 void            Files_Refresh(void);                // files changed: list them at the next update
 int             Files_Count(void);
 const FileItem *Files_At(int i);
