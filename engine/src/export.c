@@ -438,7 +438,7 @@ bool Export_Project(const Project *p, const char *out_dir, const char *game_exe,
         if (!stem[0]) snprintf(stem, sizeof stem, "game");
     }
     if (opt->copy_program && (!program[0] || !FileExists(program) || DirectoryExists(program))) {
-        fail(j, "the game program \"%s\" was not found: build it first, or set \"game_program\" in project.json",
+        fail(j, "the game program \"%s\" was not found. \"Build now\" only builds the module Play loads; Export builds the program for you from the Export button (or build the target of that name, or set \"game_program\" in project.json)",
              program[0] ? program : "(none: no game_program or game_module in project.json)");
         return false;
     }

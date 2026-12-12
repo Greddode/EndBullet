@@ -365,6 +365,7 @@ static bool export_project(const Project *p) {
 void Editor_Export(void) {
     if (!ed.has_project || Play_IsPlaying()) return;
     if (ed.dirty && !Editor_Save()) return;
+    if (Play_BuildProgramForExport()) return;          // exports itself once the build ends
     export_project(&ed.project);
 }
 
