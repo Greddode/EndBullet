@@ -24,6 +24,7 @@ static bool   show_thumbs;
 static bool   renaming, rename_focus;
 static char   rename_buf[256];
 static double delete_armed;           // time "Delete" was pressed once
+static char   delete_rel[1024];       // ...on this file: another selection starts over
 static double last_click;
 static char   last_click_rel[1024];
 static char   pressed[1024], drag[1024];   // a file the mouse went down on; being dragged ("" none)
@@ -44,8 +45,8 @@ static void start_rename(void) {
 
 static void ask_delete(void) {
     if (!Files_Selected()[0]) return;
-    if (delete_armed > 0 && GetTime() - delete_armed < 3.0) { Files_Delete(); delete_armed = 0; }
-    else delete_armed = GetTime();
+    if (delete_armed > 0 && GetTime() - delete_armed < 3.0 && strcmp(delete_rel, Files_Selected()) == 0) { Files_Delete(); delete_armed = 0; }
+    else { delete_armed = GetTime(); snprintf(delete_rel, sizeof delete_rel, "%s", Files_Selected()); }
 }
 
 static unsigned hovered_frame;            // the last frame the mouse was over the panel
@@ -83,7 +84,7 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
         if (nk_contextual_item_label(ctx, "Show in file manager", NK_TEXT_LEFT)) Files_ShowInFolder(rel);
         if (nk_contextual_item_label(ctx, "Copy path", NK_TEXT_LEFT)) SetClipboardText(rel);
         if (nk_contextual_item_label(ctx, "Rename", NK_TEXT_LEFT)) start_rename();
-        bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0;
+        bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0 && strcmp(delete_rel, Files_Selected()) == 0;
         if (armed) { if (nk_contextual_item_label(ctx, "Really delete?", NK_TEXT_LEFT)) ask_delete(); }
         else {                                                          // stays open: asks again
             struct nk_style_button st = ctx->style.contextual_button;
@@ -230,7 +231,7 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     if (!ed.has_project) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); return; }
     Files_Update();
 
-    bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0;
+    bool armed = delete_armed > 0 && GetTime() - delete_armed < 3.0 && strcmp(delete_rel, Files_Selected()) == 0;
     // The buttons' names need about 380 px in one row; a narrower panel takes two
     bool narrow = ctx->current->layout->bounds.w < 380;
     nk_layout_row_template_begin(ctx, ROW + 4);
@@ -265,7 +266,9 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     float list_h = area.y + area.h - next.y - (details ? DETAILS_H + ctx->style.window.spacing.y : 0) - ctx->style.window.padding.y - 2;
     nk_layout_row_dynamic(ctx, list_h > ROW ? list_h : ROW, 1);
     if (nk_group_begin(ctx, "files_list", 0)) {
+        Files_ListBusy(true);                                        // a delete or rename in a row rescans afterwards
         for (int i = 0; i < n; i++) row(ctx, Files_At(i));
+        Files_ListBusy(false);
         if (!n) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130)); }
         // Below the rows: a menu for the project itself
         struct nk_rect rest = nk_widget_bounds(ctx), clip = ctx->current->layout->clip;
