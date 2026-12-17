@@ -45,11 +45,23 @@ void Input_MouseDelta(float *dx, float *dy) {
     *dx = d.x;
     *dy = d.y;
 }
-void Input_SetMouseLocked(bool locked) {
-    if (locked && !IsCursorHidden()) DisableCursor();
-    else if (!locked && IsCursorHidden()) EnableCursor();
+// The platform applies a lock at the end of the frame, so IsCursorHidden still shows the old state until
+// then. A request is remembered until the cursor catches up, so asking twice in a frame (lock, then unlock)
+// compares with what was asked last and the last call wins.
+static int lock_request = -1;                 // -1: none pending, else 0 or 1
+
+static bool mouse_locked_now(void) {
+    bool actual = IsCursorHidden();
+    if (lock_request >= 0 && actual == (lock_request == 1)) lock_request = -1;      // applied
+    return lock_request >= 0 ? lock_request == 1 : actual;
 }
-bool Input_MouseLocked(void) { return IsCursorHidden(); }
+
+void Input_SetMouseLocked(bool locked) {
+    if (mouse_locked_now() == locked && lock_request < 0) return;
+    lock_request = locked ? 1 : 0;
+    if (locked) DisableCursor(); else EnableCursor();
+}
+bool Input_MouseLocked(void) { return mouse_locked_now(); }
 bool Input_KeyDown(int key)        { return !Gui_WantsKeyboard() && IsKeyDown(key); }
 bool Input_KeyPressed(int key)     { return !Gui_WantsKeyboard() && IsKeyPressed(key); }
 bool Input_KeyReleased(int key)    { return IsKeyReleased(key); }

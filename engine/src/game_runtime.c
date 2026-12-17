@@ -280,7 +280,7 @@ static int l_inside(lua_State *L) {
 // is the path of the last Level.load ("" before any). The removed entities' scripts get stop(self) at the next ScriptVM_Update.
 
 #define LEVEL_KEEP 64
-static char   level_pending[512], level_current[512];
+static char   level_pending[512], level_current[512], level_pending_name[512];   // the name is the path as given to Level.load
 static Entity level_keep[LEVEL_KEEP];
 static int    level_keep_n;
 static GameHost *level_host;
@@ -293,8 +293,10 @@ static const char *level_path(lua_State *L, int idx) {
 }
 
 static int l_level_load(lua_State *L) {
+    const char *given = luaL_checkstring(L, 1);
     const char *path = level_path(L, 1);
-    if (strlen(path) >= sizeof level_pending) return luaL_error(L, "Level.load: the path is too long");
+    if (strlen(path) >= sizeof level_pending || strlen(given) >= sizeof level_current)
+        return luaL_error(L, "Level.load: the path is too long");
     if (!Vfs_Exists(path)) return luaL_error(L, "Level.load: there is no scene at %s", path);
     level_keep_n = 0;
     if (lua_istable(L, 2) && lua_getfield(L, 2, "keep") == LUA_TTABLE) {
@@ -306,6 +308,7 @@ static int l_level_load(lua_State *L) {
     }
     lua_settop(L, 2);
     snprintf(level_pending, sizeof level_pending, "%s", path);
+    snprintf(level_pending_name, sizeof level_pending_name, "%s", given);
     return 0;
 }
 
@@ -344,7 +347,7 @@ static void apply_level(GameHost *h) {
     char path[512];
     snprintf(path, sizeof path, "%s", level_pending);
     level_pending[0] = 0;
-    if (Scene_Load(w, path)) { snprintf(level_current, sizeof level_current, "%s", path); GameCore_EmitString("level.loaded", path); }
+    if (Scene_Load(w, path)) { snprintf(level_current, sizeof level_current, "%s", level_pending_name); GameCore_EmitString("level.loaded", level_pending_name); }
     else Log_Error("Level.load: could not load %s", path);
     memset(&touches, 0, sizeof touches);
     trig_old_n = 0;                                        // new level: everything entering counts as new

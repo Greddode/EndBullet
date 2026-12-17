@@ -171,6 +171,7 @@ TEST(levels_swap_scenes_and_keep_entities) {
     for (Entity r = Scene_FirstRoot(w); r; r = Scene_NextSibling(w, r)) roots++;
     CHECK(roots == 2);                                          // room_b1 + room_b2; the player went
     CHECK(!World_IsAlive(w, player));
+    CHECK_NEAR(run_num(&h, "function q() return Level.current() == 'b.scene' and 1 or 0 end"), 1, 0);   // the path as given
     CHECK_NEAR(run_num(&h, "function q() return #Level.add('a.scene') end"), 1, 0);
     CHECK(strstr(Scene_Name(w, Scene_FirstRoot(w)), "room_b") != NULL);
     GameRuntime_Stop(&h);
