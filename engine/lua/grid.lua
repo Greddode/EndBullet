@@ -185,7 +185,9 @@ end
 function Grid.load_map(source, legend, opts)
     opts = opts or {}
     local text = source
-    if not source:find("\n") then text = Content._text(source) or error("Grid.load_map: no file " .. source, 2) end
+    if not source:find("\n") and (Content._exists(source) or source:find("[/\\]") or source:find("%.%w+$")) then   -- a file
+        text = Content._text(source) or error("Grid.load_map: no file " .. source, 2)
+    end
     text = text:gsub("\n+$", "")
     local result = { w = 0, h = 0, marks = {}, spawned = {} }
     local y = 0

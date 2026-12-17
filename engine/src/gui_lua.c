@@ -71,12 +71,21 @@ static int l_rect(lua_State *L) {
 
 // UI.mouse(e) -> x, y: the mouse in the space e's offsets use (canvas units from its parent's top left), so
 // setting offset_left/top to it puts e under the mouse. nil if the mouse is outside the game view.
+// The mouse in game-view pixels; false when it is outside the view
+static bool view_mouse(Vector2 *out) {
+    Vector2 m = GetMousePosition();
+    Rectangle view = Gui_ViewArea();
+    if (view.width <= 0 || view.height <= 0) view = (Rectangle){ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() };
+    if (m.x < view.x || m.y < view.y || m.x >= view.x + view.width || m.y >= view.y + view.height) return false;
+    out->x = m.x - view.x; out->y = m.y - view.y;
+    return true;
+}
+
 static int l_mouse(lua_State *L) {
     World *w = Script_ContextWorld(L);
     Entity e = alive(L, 1);
-    Vector2 m = GetMousePosition();
-    Rectangle view = Gui_ViewArea();
-    m.x -= view.x; m.y -= view.y;
+    Vector2 m;
+    if (!view_mouse(&m)) return 0;
     Rectangle sr = Gui_ScreenRect(w, e), r = Gui_Rect(w, e), p = Gui_ParentRect(w, e);
     float scale = Gui_Scale(w, e);
     if (scale <= 0) return 0;
@@ -87,10 +96,8 @@ static int l_mouse(lua_State *L) {
 
 // UI.pick() -> the topmost visible element under the mouse (any mouse setting), or nil
 static int l_pick(lua_State *L) {
-    Vector2 m = GetMousePosition();
-    Rectangle view = Gui_ViewArea();
-    m.x -= view.x; m.y -= view.y;
-    Entity e = Gui_Pick(Script_ContextWorld(L), m);
+    Vector2 m;
+    Entity e = view_mouse(&m) ? Gui_Pick(Script_ContextWorld(L), m) : ENTITY_NULL;
     if (e) Script_PushEntity(L, e); else lua_pushnil(L);
     return 1;
 }

@@ -225,7 +225,11 @@ function Content._level_enter(name, build)
     local snapshot = levels[name]
     local game = pending
     pending = nil
-    if snapshot or game then
+    if game then                                         -- the save holds every content entity: none of these stay,
+        local gone = {}                                  -- not the scene's own nor kept ones (they would come twice)
+        for e in world:each("ContentRef") do gone[#gone + 1] = e end
+        for _, e in ipairs(gone) do if world:alive(e) then world:destroy(e) end end
+    elseif snapshot then
         for e, ref in world:each("ContentRef") do        -- the scene's own, not yet applied; kept ones are applied
             if not ref.applied then world:destroy(e) end
         end
@@ -288,19 +292,25 @@ function Save.info(slot)
     return { meta = d.meta, saved_at = d.saved_at, level = d.level }
 end
 
--- Save.load_game(slot): loads its level (next frame, like Level.load) and puts everything back. false if missing.
-function Save.load_game(slot)
+-- Save.load_game(slot [, { keep = { e, ... } }]): loads its level (next frame, like Level.load; keep as there) and puts
+-- everything back. false if missing.
+function Save.load_game(slot, opts)
     local d = Save.read(slot)
     if not d or d.version ~= 1 then return false end
     levels = d.levels or {}
     if d.rng then Rng.set_state(d.rng) end
     if d.clock then Clock.restore(d.clock) end
     pending = d
+    local keep = opts and opts.keep
     if d.level and d.level ~= "" then
-        if Content._exists(d.level) then Level.load(d.level)
-        else Level.load(d.level, { build = function() end }) end       -- a level made by code: its entities are in the save
-    else                                          -- saved in the starting scene: it is already loaded; do it now
+        if Content._exists(d.level) then Level.load(d.level, { keep = keep })
+        else Level.load(d.level, { keep = keep, build = function() end }) end   -- a level made by code: its entities are in the save
+    elseif Level.current() == "" then             -- saved in the starting scene, which is still loaded: do it now
         Content._level_enter("")
+    else                                          -- saved in the starting scene, now elsewhere: the project's main scene
+        local start = Content._start_scene()
+        if start ~= "" and Content._exists(start) then Level.load(start, { keep = keep })
+        else Content._level_enter("") end
     end
     return true
 end

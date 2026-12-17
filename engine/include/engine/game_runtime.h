@@ -109,14 +109,16 @@
 //   Grid.generate{ w, h, rooms, room_min, room_max, seed | rng } -> layout   rooms joined by corridors, always connected, the same
 //                              seed the same dungeon; layout.floor[y][x], .rooms, .start, .exit
 //   Grid.build(layout, { floor = "floor", wall = "wall" }) -> count   makes the tile entities (walls only beside floor)
-// LEVELS MADE BY CODE: Level.load(name, { build = function(name) ... end }) needs no scene file: the level starts empty and
+// LEVELS MADE BY CODE: Level.load(name, { build = function(name) ... end }) needs no scene file: the level starts empty (no ground) and
 // build fills it the first time (Grid.generate / Grid.build, Content.spawn); on later visits, and after Save.load_game, the
 // remembered entities come back instead. Level.load("level.scene") is the same for hand-made levels; "level.loaded" follows
 // either.
 // and on Save, for whole games:
 //   Save.game(slot [, meta]) -> true | false, why    level, content entities, remembered levels, Rng, Clock and every
 //                              registered section; meta is a table kept for the load screen (a title, a level number)
-//   Save.load_game(slot) -> bool     loads its level (next frame) and puts everything back; "game.loaded"(slot, meta)
+//   Save.load_game(slot [, { keep = { e, ... } }]) -> bool   loads its level (next frame; keep as for Level.load) and puts
+//                              everything back; "game.loaded"(slot, meta). Every content entity comes from the save (kept ones
+//                              too). A game saved before any Level.load goes back to the project's main_scene.
 //   Save.info(slot) -> { meta, saved_at, level } or nil     Save.register(name, { save = fn, load = fn })  your own parts
 //                              (inventory, quest log): save() returns a table, load(table) takes it back
 //

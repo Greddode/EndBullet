@@ -204,10 +204,17 @@ static uint32_t add_handler(lua_State *L, const char *name, int fn_idx, Entity o
 
 // Calls every handler for name with the nargs values at stack indices first..first+nargs-1. Returns how many ran.
 static int emit(lua_State *L, const char *name, int first, int nargs) {
-    uint32_t ids[256];
+    uint32_t local_ids[256], *ids = local_ids;            // every matching handler, however many
     int n = 0;
-    for (int i = 0; i < handler_count && n < 256; i++)
-        if (!handlers[i].dead && name_matches(handlers[i].name, name)) ids[n++] = handlers[i].id;
+    for (int i = 0; i < handler_count; i++) {
+        if (handlers[i].dead || !name_matches(handlers[i].name, name)) continue;
+        if (n == 256 && ids == local_ids) {
+            ids = malloc(sizeof *ids * (size_t)handler_count);
+            if (!ids) { ids = local_ids; break; }
+            memcpy(ids, local_ids, sizeof local_ids);
+        }
+        ids[n++] = handlers[i].id;
+    }
     int called = 0;
     emit_depth++;
     for (int k = 0; k < n; k++) {
@@ -223,6 +230,7 @@ static int emit(lua_State *L, const char *name, int first, int nargs) {
         safe_call(L, nargs, 0);
     }
     if (--emit_depth == 0) compact_handlers();
+    if (ids != local_ids) free(ids);
     return called;
 }
 

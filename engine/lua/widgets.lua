@@ -163,7 +163,7 @@ function Widgets.item_grid(parent, inv, opts)
     local root = UI.create("Control", "ItemGrid", parent)
     local rows = math.ceil(inv.size / cols)
     place(root, opts.x or 0, opts.y or 0, cols * (size + gap), rows * (size + gap))
-    local grid = { root = root, inv = inv, buttons = {}, icons = {}, tooltip = opts.tooltip, no_drag = opts.no_drag }
+    local grid = { root = root, inv = inv, buttons = {}, icons = {}, counts = {}, tooltip = opts.tooltip, no_drag = opts.no_drag }
 
     local function refresh()
         for i, b in ipairs(grid.buttons) do
@@ -172,12 +172,14 @@ function Widgets.item_grid(parent, inv, opts)
             local d = s and Content.get("item", s.item)
             local icon = d and d.icon
             local img = world:get(grid.icons[i], "Image")
-            if icon and icon ~= "" then
+            if icon and icon ~= "" then                -- the count goes on a label over the icon (the icon covers the button's text)
                 img.path = icon
                 UI.show(grid.icons[i])
-                UI.set_text(b, mark .. (s.n > 1 and ("x" .. s.n) or ""))
+                UI.set_text(b, "")
+                UI.set_text(grid.counts[i], mark .. (s.n > 1 and ("x" .. s.n) or ""))
             else
                 UI.hide(grid.icons[i])
+                UI.set_text(grid.counts[i], "")
                 UI.set_text(b, s and (mark .. item_name(s.item) .. (s.n > 1 and (" x" .. s.n) or "")) or mark)
             end
         end
@@ -195,6 +197,12 @@ function Widgets.item_grid(parent, inv, opts)
         set_mouse(icon, 2)
         UI.hide(icon)
         grid.icons[i] = icon
+        local count = UI.create("Label", "Count", b)     -- after the icon, so drawn over it
+        fill_parent(count)
+        set_mouse(count, 2)
+        local cl = world:get(count, "Label")
+        cl.align, cl.valign, cl.shadow = "Right", "Bottom", true
+        grid.counts[i] = count
         UI.connect(b, "pressed", function()
             if suppress_click then suppress_click = false; return end
             Events.emit("slot.clicked", grid, i)
@@ -248,8 +256,9 @@ function Widgets.scroll_list(parent, x, y, w, h, row_h)
         local b = UI.create("Button", "Row" .. (#self.rows + 1), content)
         place(b, 0, #self.rows * row_h, w - 2, row_h - 2)
         UI.set_text(b, text)
-        if on_press then UI.connect(b, "pressed", function() on_press(b, #self.rows) end) end
-        self.rows[#self.rows + 1] = b
+        local row = #self.rows + 1
+        if on_press then UI.connect(b, "pressed", function() on_press(b, row) end) end
+        self.rows[row] = b
         apply()
         return b
     end
@@ -291,18 +300,19 @@ function Widgets.dialogue_box(parent, opts)
     local text = UI.create("Button", "Text", root)     -- a button so a click can advance
     place(text, 16, 36, 700, 70)
     local choices = {}
+    local box                                          -- this box (below); its choice buttons answer its own runner
     for i = 1, max_choices do
         local b = UI.create("Button", "Choice" .. i, root)
         place(b, 16, 110 + (i - 1) * 30, 700, 26)
         UI.hide(b)
         choices[i] = b
         UI.connect(b, "pressed", function()
-            if Widgets.box and Widgets.box.runner then Widgets.box.runner:choose(i) end
+            if box and box.runner then box.runner:choose(i) end
         end)
     end
     UI.hide(root)
 
-    local box = { root = root, speaker = speaker, text = text, choices = choices, speed = opts.speed or 40, typed = 0 }
+    box = { root = root, speaker = speaker, text = text, choices = choices, speed = opts.speed or 40, typed = 0 }
     Widgets.box = box
 
     local function show_choices(r)

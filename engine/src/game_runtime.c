@@ -390,7 +390,7 @@ static void apply_level(GameHost *h) {
     bool loaded = built || Scene_Load(w, path);
     if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
     else Log_Error("Level.load: could not load %s", path);
-    if (loaded && !built) swap_terrain(h);
+    if (loaded) swap_terrain(h);                         // a level made by code starts with no ground, like an empty scene
     if (h->scripts) {
         lua_State *L = ScriptVM_Lua(h->scripts);
         if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
@@ -440,6 +440,8 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         open_prefab(h->scripts, h->world, root);
         level_host = h;
         level_pending[0] = 0;
+        level_keep_n = 0;
+        level_build_ref = LUA_NOREF;                       // a reference of the last session's Lua state, now gone
         open_level(h->scripts);
         Save_OpenLua(h->scripts, h->in_editor ? root : NULL);
         GameCore_Open(h);

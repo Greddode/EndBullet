@@ -160,7 +160,9 @@ static bool save_terrain(Terrain *t, const char *rel) {
 }
 
 void Editor_SyncTerrain(void) {
-    if (legacy_terrain || !ed.world || !ed.has_project || Editor_TextEditing()) return;
+    // While playing, ed.world is the game's: a level it loads with its own ground is the game's business (it has
+    // its own copy), not a reason to put the edited terrain aside, clear the undo history or save it
+    if (legacy_terrain || !ed.world || !ed.has_project || Editor_TextEditing() || Play_IsPlaying()) return;
     char want[PROJECT_PATH_MAX];
     snprintf(want, sizeof want, "%s", Scene_TerrainPath(ed.world, NULL));
     if (strcmp(want, terrain_rel) == 0) return;

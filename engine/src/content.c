@@ -115,12 +115,19 @@ static int l_exists(lua_State *L) {
     return 1;
 }
 
+static char g_start_scene[512];
+
+// Content._start_scene() -> the project's main scene ("" if none): where a game saved before any Level.load goes back to
+static int l_start_scene(lua_State *L) { lua_pushstring(L, g_start_scene); return 1; }
+
 // ---------- Running the Lua part ----------
 
 void Content_Open(GameHost *h) {
     lua_State *L = ScriptVM_Lua(h->scripts);
     g_root = h->project ? h->project->root : "";
-    static const luaL_Reg fns[] = { { "_file", l_file }, { "_text", l_text }, { "_exists", l_exists }, { NULL, NULL } };
+    snprintf(g_start_scene, sizeof g_start_scene, "%s", h->project ? Project_GetString(h->project, "main_scene", "") : "");
+    static const luaL_Reg fns[] = { { "_file", l_file }, { "_text", l_text }, { "_exists", l_exists }, { "_start_scene", l_start_scene },
+                                    { NULL, NULL } };
     Script_OpenModule(L, "Content", fns);
     if (luaL_loadbuffer(L, (const char *)content_lua, content_lua_size, "=content.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         Log_Error("Content: %s", lua_tostring(L, -1));
