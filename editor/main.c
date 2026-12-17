@@ -12,6 +12,10 @@
 //                            quit without opening a window (exit code 1 if any failed)
 //   --export <folder>        export that project into <folder>/export, then quit without
 //                            opening a window (exit code 1 if it failed)
+#include <sys/stat.h>
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & 0170000) == 0040000)
+#endif
 #include "editor.h"
 #include "engine/gui.h"
 #include "engine/crash.h"
@@ -86,6 +90,27 @@ static void recent_add(const char *folder) {
         const char *v = Config_Get(&settings, key, "");
         if (v[0] && strcmp(v, folder) != 0) snprintf(list[n++], CONFIG_VALUE_MAX, "%s", v);
     }
+    for (int i = 0; i < MAX_RECENT; i++) {
+        snprintf(key, sizeof key, "recent%d", i);
+        Config_Set(&settings, key, i < n ? list[i] : "");
+    }
+    Config_Save(&settings, settings_path, "EndBullet Editor settings");
+}
+
+// Forgets recent projects whose folder is gone (deleted or moved), and saves the shorter list.
+void Editor_PruneRecent(void) {
+    char list[MAX_RECENT][CONFIG_VALUE_MAX];
+    int n = 0, total = 0;
+    char key[16];
+    for (int i = 0; i < MAX_RECENT; i++) {
+        snprintf(key, sizeof key, "recent%d", i);
+        const char *v = Config_Get(&settings, key, "");
+        if (!v[0]) continue;
+        total++;
+        struct stat st;
+        if (stat(v, &st) == 0 && S_ISDIR(st.st_mode)) snprintf(list[n++], CONFIG_VALUE_MAX, "%s", v);
+    }
+    if (n == total) return;
     for (int i = 0; i < MAX_RECENT; i++) {
         snprintf(key, sizeof key, "recent%d", i);
         Config_Set(&settings, key, i < n ? list[i] : "");
@@ -269,6 +294,7 @@ bool Editor_CreateProject(const char *folder, const char *name, const char *temp
 }
 
 void Editor_CloseProject(void) {
+    Editor_PruneRecent();                               // the start page shows the list next
     Thumbs_Clear();
     NkScript_CloseAll();
     NkShell_SetWorkspace(NK_WORKSPACE_3D);    // a project opens on its 3D view
@@ -402,6 +428,7 @@ static void on_init(World *w) {
     History_Init();
     settings_locate();
     Config_Load(&settings, settings_path);
+    Editor_PruneRecent();
     Prefs_Read(Prefs(), &settings);
     Prefs_Write(Prefs(), &settings);                     // every setting shows in the file
     AutosaveEdit_SetInterval(Prefs()->autosave_seconds);   // 0: off

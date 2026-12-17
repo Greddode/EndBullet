@@ -63,6 +63,7 @@ bool Editor_Save(void);
 void Editor_SaveSettings(void);                 // prefs.h into editor.cfg, now
 void Editor_Quit(void);                         // asks about unsaved changes first
 void Editor_Close(void);                        // the project (asks first, too)
+void Editor_PruneRecent(void);                  // drops recent entries whose folder no longer exists
 const char *Editor_Recent(int i);               // recently opened project folders ("" past the end)
 void Editor_NewProjectFolder(const char *location, const char *name, char *out, size_t size);   // location/name, made safe
 void Editor_Undo(void);
