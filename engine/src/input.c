@@ -45,6 +45,11 @@ void Input_MouseDelta(float *dx, float *dy) {
     *dx = d.x;
     *dy = d.y;
 }
+void Input_SetMouseLocked(bool locked) {
+    if (locked && !IsCursorHidden()) DisableCursor();
+    else if (!locked && IsCursorHidden()) EnableCursor();
+}
+bool Input_MouseLocked(void) { return IsCursorHidden(); }
 bool Input_KeyDown(int key)        { return !Gui_WantsKeyboard() && IsKeyDown(key); }
 bool Input_KeyPressed(int key)     { return !Gui_WantsKeyboard() && IsKeyPressed(key); }
 bool Input_KeyReleased(int key)    { return IsKeyReleased(key); }

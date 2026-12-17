@@ -1194,7 +1194,7 @@
 					]
 				},
 				"Label": {
-					"text": "WASD: walk    Shift: run    Space: jump    right mouse: look",
+					"text": "WASD: walk    Shift: run    Space: jump    mouse: look    Tab: free the mouse",
 					"font": "",
 					"size": 22,
 					"color": [

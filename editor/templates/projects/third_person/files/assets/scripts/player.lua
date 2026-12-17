@@ -1,7 +1,8 @@
 -- The player of @NAME@, moved from Lua. The engine's CharacterController does the walking
 -- (slopes, steps, gravity); this script reads the keys and tells it where to go:
 --   WASD move (relative to where the camera looks), Shift runs, Space jumps,
---   the right mouse button turns the camera (that is the FollowCamera's job).
+--   the mouse turns the camera (that is the FollowCamera's job): it is locked and hidden while
+--   playing; Tab lets it go (to use the UI), a click takes it again.
 -- Edit it while playing and the change is picked up at once.
 
 local Player = {}
@@ -17,11 +18,22 @@ end
 function Player.start(self)
     self.spawn = vec3(self.world:position(self.entity))
     self.fall_limit = -20          -- below this, back to the start
+    Input.SetMouseLocked(true)
+end
+
+function Player.stop(self)
+    Input.SetMouseLocked(false)
 end
 
 function Player.update(self, dt)
     local w = self.world
     local cc = w:get(self.entity, "CharacterController")
+
+    if Input.KeyPressed(Key.TAB) then
+        Input.SetMouseLocked(not Input.MouseLocked())
+    elseif not Input.MouseLocked() and Input.MousePressed(Mouse.LEFT) then
+        Input.SetMouseLocked(true)          -- a click on the game (not on a button) takes it back
+    end
 
     local right = (Input.KeyDown(Key.D) and 1 or 0) - (Input.KeyDown(Key.A) and 1 or 0)
     local forward = (Input.KeyDown(Key.W) and 1 or 0) - (Input.KeyDown(Key.S) and 1 or 0)

@@ -198,6 +198,8 @@ struct lua_State *ScriptVM_Lua(ScriptVM *vm);
 // element whose Control.mouse is Stop), Input.Mouse* see no clicks.
 //
 // ENGINE FUNCTIONS marked EB_SCRIPT (engine/script_bind.h) are in tables by module:
+// Input.SetMouseLocked(true) hides and locks the cursor (Input.MouseDelta then moves a camera);
+// Input.MouseLocked() asks.
 // Log.Print, Noise.Fbm3, Scene.Parent, Terrain.HeightAt, Input.KeyDown ... Key.W, Key.SPACE
 // and Mouse.LEFT/RIGHT/MIDDLE hold the key and button codes Input.* takes.
 
