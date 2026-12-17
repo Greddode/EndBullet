@@ -44,6 +44,36 @@
 //   Save.read(slot)            the table, or nil     Save.exists(slot)   Save.delete(slot)
 //   Save.list()                the slots, sorted     Save.folder()       where they live
 //                              (a game: the game's data folder; Play in the editor: <project>/.saves)
+// a Rng table (seeded, repeatable random numbers: PCG32; the same seed gives the same numbers everywhere):
+//   Rng.seed([n])              seeds the main stream (no n: from the time); returns the seed used
+//   Rng.int(lo, hi)  Rng.int(n) (1..n)   Rng.float([lo,] hi)   Rng.chance(p)   Rng.roll(n, sides [, bonus])  (2d6+1)
+//   Rng.pick(array)  Rng.shuffle(array) (in place)   Rng.state() / Rng.set_state(s)   to save and resume a sequence
+//   Rng.new([seed])            another stream with the same functions as methods: local r = Rng.new(5); r:int(1, 6)
+// a Clock table (game time in ticks; a job scheduler; see gameclock.h):
+//   Clock.set_mode("realtime" | "turn")   realtime: ticks run by themselves (Clock.rate() a second, default 60, times
+//                              Clock.scale(), unless Clock.pause()d); turn: time moves only by Clock.advance(ticks)
+//   Clock.advance(ticks)       runs every job due in that span, each at its own tick, in order; a move costing 10 does Clock.advance(10)
+//   Clock.now()  Clock.time() (seconds)  Clock.ticks(seconds)  Clock.pending()  Clock.set_rate(n)  Clock.set_scale(s)  Clock.pause([on])
+//   Clock.schedule(delay, fn | "event" [, data]) -> id    fn(tick) may return a delay to run again; or emit the event with (data, tick)
+//   Clock.every(period, fn | "event" [, data]) -> id      repeats; fn returning false stops it, a number changes the period
+//   Clock.cancel(id)           (a job may cancel itself)
+//   Clock.state() / Clock.restore(t)   for save files: tick, mode, rate, scale and every job that emits an event
+//                              (jobs that run a Lua function cannot be saved: counted in state.skipped)
+// an Events table (a bus for game events; names like "door.open", handlers get the emit's arguments):
+//   Events.on(name, fn [, owner]) -> handle   name "door.*" or "*" matches many; with an owner entity the handler goes when it dies
+//   Events.once(name, fn [, owner])   Events.off(handle)   Events.clear([name])   Events.count([name])
+//   Events.emit(name, ...)     calls the handlers now, returns how many ran (a failing handler is logged; the rest still run)
+//   Events.post(name, ...)     the same at the start of the next frame
+//   The engine emits: "collision"(a, b), "trigger.enter"(trigger, other), "trigger.exit"(trigger, other),
+//   "level.loaded"(path), "stat.changed"(entity, stat, new, old).
+// a Stats table (named numbers with modifiers on an entity; see stats.h):
+//   value = (base + flat) * (1 + percent) * mult, "set" overrides, then kept within min / max / the max_stat's value
+//   Stats.define(e, name [, base | { base, min, max, max_stat }]) -> value   (16 stats an entity; makes the Stats component)
+//   Stats.get(e, name [, default])   Stats.base(e, name)   Stats.has(e, name)   Stats.list(e)
+//   Stats.set_base(e, name, v)   Stats.change(e, name, delta)   (both return the new value)
+//   Stats.add_modifier(e, name, "flat"|"percent"|"mult"|"set", value [, { source = "ring", duration = ticks }]) -> id
+//   Stats.remove_modifier(e, id)   Stats.remove_source(e, source) -> count   Stats.modifiers(e [, name])
+//   Stats.dump(e) / Stats.restore(e, t)   for save files (modifier times are clock ticks)
 // and a UI table (gui.h). A script's callbacks:
 //   on_collision(self, other)          its body starts touching something (other nil: the terrain)
 //   on_trigger_enter(self, other)      a Collider with is_trigger on the entity: something entered it; also called on

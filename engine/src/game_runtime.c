@@ -9,6 +9,7 @@
 #include "engine/app.h"
 #include "script_internal.h"
 #include "save_lua.h"
+#include "game_core.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include <raylib.h>
@@ -243,6 +244,7 @@ static void update_triggers(GameHost *h) {
         for (int k = 0; k < before_n; k++) if (before[k].trigger == now->trigger) { was = &before[k]; break; }
         for (int k = 0; k < now->n; k++) {
             if (was && trigger_has(was, now->in[k])) continue;
+            GameCore_EmitEntities("trigger.enter", now->trigger, now->in[k]);
             ScriptVM_CallMethod(h->scripts, now->trigger, "on_trigger_enter", now->in[k]);
             ScriptVM_CallMethod(h->scripts, now->in[k], "on_trigger_enter", now->trigger);
         }
@@ -254,6 +256,7 @@ static void update_triggers(GameHost *h) {
         for (int k = 0; k < was->n; k++) {
             if (now && trigger_has(now, was->in[k])) continue;
             if (!World_IsAlive(w, was->in[k])) continue;
+            GameCore_EmitEntities("trigger.exit", was->trigger, was->in[k]);
             ScriptVM_CallMethod(h->scripts, was->trigger, "on_trigger_exit", was->in[k]);
             ScriptVM_CallMethod(h->scripts, was->in[k], "on_trigger_exit", was->trigger);
         }
@@ -341,7 +344,7 @@ static void apply_level(GameHost *h) {
     char path[512];
     snprintf(path, sizeof path, "%s", level_pending);
     level_pending[0] = 0;
-    if (Scene_Load(w, path)) snprintf(level_current, sizeof level_current, "%s", path);
+    if (Scene_Load(w, path)) { snprintf(level_current, sizeof level_current, "%s", path); GameCore_EmitString("level.loaded", path); }
     else Log_Error("Level.load: could not load %s", path);
     memset(&touches, 0, sizeof touches);
     trig_old_n = 0;                                        // new level: everything entering counts as new
@@ -385,6 +388,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         level_pending[0] = 0;
         open_level(h->scripts);
         Save_OpenLua(h->scripts, h->in_editor ? root : NULL);
+        GameCore_Open(h);
         Gui_OpenLua(h->scripts);
     }
     Gui_SetRoot(root);
@@ -400,6 +404,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
         next_reload = GetTime() + 0.5;
         ScriptVM_ReloadChanged(h->scripts);
     }
+    GameCore_Update(dt);                                   // posted events, then the realtime clock
     Gui_DispatchLua(h->scripts);                           // on_pressed(self) ... and UI.connect's
     ScriptVM_Update(h->scripts, dt);
 }
@@ -428,6 +433,7 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
     for (int i = 0; i < touches.n_now; i++) {
         PhysicsTouch t = touches.now[i];
         if (touched_before(t)) continue;
+        GameCore_EmitEntities("collision", t.a, t.b);
         ScriptVM_CallMethod(h->scripts, t.a, "on_collision", t.b);
         if (t.b) ScriptVM_CallMethod(h->scripts, t.b, "on_collision", t.a);
     }
@@ -436,6 +442,7 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
 void GameRuntime_Stop(GameHost *h) {
     if (!h->in_editor) App_SetOverlay(NULL, NULL);
     if (h->world) Gui_Focus(h->world, ENTITY_NULL);
+    GameCore_Close();
     ScriptVM_Destroy(h->scripts);
     Physics_Destroy(h->physics);
     ModelCache_Destroy(h->models);

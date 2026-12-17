@@ -209,10 +209,186 @@ TEST(save_roundtrip_in_lua) {
     remove_tree(DIR);
 }
 
+static GameHost *core_start(World **out_w, Project *pr) {
+    static GameHost h;
+    World *w = World_Create();
+    Scene_Register(w);
+    Physics_Register(w);
+    h = (GameHost){ .api_version = GAME_API_VERSION, .project = pr, .world = w };
+    GameRuntime_Start(&h, NULL);
+    *out_w = w;
+    return &h;
+}
+
+TEST(lua_rng_is_seeded_and_streams_are_independent) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Rng.seed(77); local a = {}; for i = 1, 5 do a[i] = Rng.int(1, 1000) end\n"
+        "  local st = Rng.state(); local nxt = Rng.int(1, 1000)\n"
+        "  Rng.seed(77); for i = 1, 5 do if Rng.int(1, 1000) ~= a[i] then return 0 end end\n"
+        "  Rng.set_state(st); if Rng.int(1, 1000) ~= nxt then return -1 end\n"
+        "  local r1, r2 = Rng.new(5), Rng.new(5)\n"
+        "  if r1:int(1, 100) ~= r2:int(1, 100) then return -2 end\n"
+        "  Rng.int(1, 10)\n"                       /* the main stream does not move r1 */
+        "  if r1:int(1, 100) ~= r2:int(1, 100) then return -3 end\n"
+        "  local t = {1, 2, 3, 4, 5, 6}; Rng.shuffle(t); table.sort(t)\n"
+        "  for i = 1, 6 do if t[i] ~= i then return -4 end end\n"
+        "  if Rng.pick({}) ~= nil or Rng.pick({9}) ~= 9 then return -5 end\n"
+        "  local d = Rng.roll(3, 6, 2); if d < 5 or d > 20 then return -6 end\n"
+        "  local f = Rng.float(2, 3); if f < 2 or f >= 3 then return -7 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(lua_clock_turn_mode_and_realtime) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('turn')\n"
+        "  order = {}\n"
+        "  Clock.schedule(5, function(t) order[#order + 1] = 'a' .. t end)\n"
+        "  Clock.schedule(3, function(t) order[#order + 1] = 'b' .. t; if t == 3 then return 4 end end)\n"      /* runs at 3 and 7 */
+        "  local n = 0\n"
+        "  local id = Clock.every(2, function(t) n = n + 1; if n == 3 then return false end end)\n"
+        "  Clock.advance(10)\n"
+        "  if table.concat(order, ',') ~= 'b3,a5,b7' then return 0 end\n"
+        "  if n ~= 3 or Clock.now() ~= 10 then return -1 end\n"
+        "  if Clock.pending() ~= 0 then return -2 end\n"
+        "  local c = Clock.schedule(1, function() error('x') end); Clock.cancel(c)\n"
+        "  Clock.advance(5); if Clock.now() ~= 15 then return -3 end\n"
+        "  local k = 0; local me; me = Clock.every(1, function() k = k + 1; if k == 2 then Clock.cancel(me) end end)\n"
+        "  Clock.advance(10); if k ~= 2 then return -4 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    CHECK_NEAR(run_num(h, "function q() Clock.restore({ mode = 'realtime' }); ticks = 0; Clock.every(1, function() ticks = ticks + 1 end); return Clock.now() end"), 0, 0);
+    frames(h, 30);                                              // half a second at 60 ticks a second
+    CHECK_NEAR(run_num(h, "function q() return ticks end"), 30, 1);
+    CHECK_NEAR(run_num(h, "function q() Clock.pause(true); local a = ticks; return a end"), 30, 1);
+    frames(h, 30);
+    CHECK_NEAR(run_num(h, "function q() return ticks end"), 30, 1);                 // paused: no more
+    CHECK_NEAR(run_num(h, "function q() Clock.pause(false); Clock.set_scale(2); return Clock.ticks(1.5) end"), 90, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(lua_events_bus) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  log = {}\n"
+        "  local function add(s) log[#log + 1] = s end\n"
+        "  local h1 = Events.on('door.open', function(a, b) add('open' .. a .. b) end)\n"
+        "  Events.on('door.*', function(a) add('any' .. a) end)\n"
+        "  Events.once('door.open', function() add('once') end)\n"
+        "  if Events.emit('door.open', 1, 2) ~= 3 then return 0 end\n"
+        "  if Events.emit('door.open', 3, 4) ~= 2 then return -1 end\n"        /* the once handler is gone */
+        "  Events.off(h1)\n"
+        "  Events.emit('door.close', 5)\n"
+        "  if table.concat(log, ',') ~= 'open12,any1,once,open34,any3,any5' then return -2, table.concat(log, ',') end\n"
+        "  local e = world:create()\n"
+        "  local n = 0\n"
+        "  Events.on('ping', function() n = n + 1 end, e)\n"
+        "  Events.emit('ping'); world:destroy(e); Events.emit('ping')\n"
+        "  if n ~= 1 or Events.count('ping') ~= 0 then return -3 end\n"            /* an owner's handlers go with it */
+        "  Events.on('later', function(x, y) got = x .. y end); got = nil\n"
+        "  Events.post('later', 'a', 'b'); if got then return -4 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return got == 'ab' and 1 or 0 end"), 1, 0);          // posted events arrive next frame
+    CHECK_NEAR(run_num(h, "function q() Events.on('bad', function() error('boom') end); Events.on('bad', function() fine = true end); Events.emit('bad'); return fine and 1 or 0 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(lua_stats_modifiers_events_and_clock_expiry) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('turn')\n"
+        "  local e = world:create()\n"
+        "  Stats.define(e, 'max_hp', 20)\n"
+        "  Stats.define(e, 'hp', { base = 20, min = 0, max_stat = 'max_hp' })\n"
+        "  Stats.define(e, 'str', 10)\n"
+        "  changes = {}\n"
+        "  Events.on('stat.changed', function(ent, name, new, old) changes[#changes + 1] = name .. ':' .. old .. '>' .. new end)\n"
+        "  if Stats.change(e, 'hp', -7) ~= 13 then return 0 end\n"
+        "  if Stats.change(e, 'hp', 100) ~= 20 then return -1 end\n"              /* healing stops at max_hp */
+        "  local ring = Stats.add_modifier(e, 'str', 'flat', 5, { source = 'ring' })\n"
+        "  Stats.add_modifier(e, 'str', 'percent', 0.5, { source = 'potion', duration = 10 })\n"
+        "  if Stats.get(e, 'str') ~= 22.5 then return -2 end\n"                   /* (10 + 5) * 1.5 */
+        "  Clock.advance(9); if Stats.get(e, 'str') ~= 22.5 then return -3 end\n"
+        "  Clock.advance(1); if Stats.get(e, 'str') ~= 15 then return -4 end\n"   /* the potion ran out at tick 10 */
+        "  if Stats.remove_source(e, 'ring') ~= 1 or Stats.get(e, 'str') ~= 10 then return -5 end\n"
+        "  Stats.add_modifier(e, 'max_hp', 'flat', 10, { source = 'amulet' })\n"
+        "  if Stats.change(e, 'hp', 50) ~= 30 then return -6 end\n"
+        "  Stats.remove_source(e, 'amulet')\n"
+        "  if Stats.get(e, 'hp') ~= 20 then return -7 end\n"                      /* the cap fell and so did hp's value */
+        "  if Stats.get(e, 'nope') ~= nil or Stats.get(e, 'nope', 3) ~= 3 or Stats.has(e, 'hp') ~= true then return -8 end\n"
+        "  if pcall(Stats.add_modifier, e, 'str', 'bogus', 1) then return -9 end\n"
+        "  local d = Stats.dump(e)\n"
+        "  Stats.add_modifier(e, 'str', 'mult', 2, { source = 'x', duration = 100 })\n"
+        "  local d2 = Stats.dump(e); local f = world:create(); Stats.restore(f, d2)\n"
+        "  if Stats.get(f, 'str') ~= 20 or Stats.get(f, 'hp') ~= 20 or #d.mods ~= 0 then return -10 end\n"
+        "  local saw = false; for _, c in ipairs(changes) do if c == 'hp:20.0>13.0' then saw = true end end\n"
+        "  if not saw then return -11, table.concat(changes, ' ') end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(lua_clock_event_jobs_survive_save_state) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('turn')\n"
+        "  fired = {}\n"
+        "  Events.on('poison', function(data, tick) fired[#fired + 1] = data.dmg .. '@' .. tick end)\n"
+        "  Clock.schedule(5, 'poison', { dmg = 3 })\n"
+        "  Clock.every(4, 'poison', { dmg = 1 })\n"
+        "  Clock.schedule(2, function() end)\n"
+        "  Clock.advance(1)\n"
+        "  local s = Clock.state()\n"
+        "  if #s.jobs ~= 2 or s.skipped ~= 1 or s.tick ~= 1 then return 0 end\n"
+        "  Clock.restore({ tick = 100, mode = 'turn', jobs = s.jobs })\n"            /* an old state, replayed later: jobs keep their due ticks */
+        "  if Clock.pending() ~= 2 then return -1 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.restore({ tick = 0, mode = 'turn', jobs = { { id = 1, due = 5, period = 0, event = 'poison', data = { dmg = 3 } },\n"
+        "                                                  { id = 2, due = 4, period = 4, event = 'poison', data = { dmg = 1 } } } })\n"
+        "  fired = {}\n"
+        "  Clock.advance(9)\n"
+        "  return table.concat(fired, ',') == '1@4,3@5,1@8' and 1 or 0\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
     RUN(levels_swap_scenes_and_keep_entities);
     RUN(save_roundtrip_in_lua);
+    RUN(lua_rng_is_seeded_and_streams_are_independent);
+    RUN(lua_clock_turn_mode_and_realtime);
+    RUN(lua_events_bus);
+    RUN(lua_stats_modifiers_events_and_clock_expiry);
+    RUN(lua_clock_event_jobs_survive_save_state);
     return TEST_RESULT();
 }

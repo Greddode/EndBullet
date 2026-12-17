@@ -184,7 +184,12 @@ static int l_list(lua_State *L) {
     FilePathList files = LoadDirectoryFilesEx(saves_dir, ".sav", false);
     char **names = files.count ? calloc(files.count, sizeof *names) : NULL;
     int n = 0;
-    for (unsigned i = 0; names && i < files.count; i++) names[n++] = strdup(GetFileNameWithoutExt(files.paths[i]));
+    for (unsigned i = 0; names && i < files.count; i++) {
+        const char *nm = GetFileNameWithoutExt(files.paths[i]);
+        size_t len = strlen(nm) + 1;
+        names[n] = malloc(len);
+        if (names[n]) memcpy(names[n], nm, len), n++;
+    }
     if (names) qsort(names, (size_t)n, sizeof *names, cmp_names);
     for (int i = 0; i < n; i++) { lua_pushstring(L, names[i]); lua_rawseti(L, -2, i + 1); free(names[i]); }
     free(names);
