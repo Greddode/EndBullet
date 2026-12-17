@@ -44,6 +44,8 @@ TEST(gathering) {
     Scene_UpdateTransforms(w);
     Lighting_Collect(w, (Vector3){ 0 });
     CHECK_EQ_INT(Lighting_Count(), LIGHT_MAX);              // the nearest ones
+    CHECK_EQ_INT(Lighting_Total(), LIGHT_MAX + 4);
+    CHECK(LIGHT_MAX >= 64);                                  // dark dungeons: dozens of torches
     Vector3 dir;
     Entity got;
     CHECK(Lighting_Sun(&dir, NULL, &got));

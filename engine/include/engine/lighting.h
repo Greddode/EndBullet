@@ -10,7 +10,8 @@
 //   Area         a glowing rectangle (area_size metres) facing the entity's forward:
 //                softer light than a point, for windows, panels and screens.
 //
-// The nearest LIGHT_MAX point, spot and area lights to the camera are used each frame.
+// The nearest LIGHT_MAX (64) point, spot and area lights to the camera are used each frame; a light beyond its
+// range costs nothing per pixel. Dark dungeons: a few dozen torches around the player all count.
 // Without a Directional light the scene keeps the default sun (Terrain_SetLighting).
 // Shadows (shadows.h) come from the Directional light.
 #include "engine/ecs.h"
@@ -18,7 +19,7 @@
 #include <raylib.h>
 #include <stdbool.h>
 
-#define LIGHT_MAX 16
+#define LIGHT_MAX 64
 
 typedef enum { LIGHT_DIRECTIONAL, LIGHT_POINT, LIGHT_SPOT, LIGHT_AREA } LightType;
 typedef enum { SHADOWS_OFF, SHADOWS_HARD, SHADOWS_SOFT } LightShadows;
@@ -51,5 +52,6 @@ float Light_DefaultIntensity(LightType type);
 void Lighting_Collect(const World *w, Vector3 eye);
 // The directional light in use (false: the default sun). dir is the way the light travels.
 bool Lighting_Sun(Vector3 *dir, const CLight **light, Entity *e);
-int  Lighting_Count(void);       // point, spot and area lights in use
+int  Lighting_Count(void);       // point, spot and area lights in use (at most LIGHT_MAX)
+int  Lighting_Total(void);       // those in the scene: more than Lighting_Count when some are too far to matter
 #endif

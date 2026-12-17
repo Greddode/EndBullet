@@ -60,7 +60,13 @@ float Light_DefaultIntensity(LightType type) {
 
 typedef struct { float pos[4], color[4], dir[4], right[4], up[4]; float dist; } GpuLight;
 
+#define LIGHT_STR_(x) #x
+#define LIGHT_XSTR(x) LIGHT_STR_(x)
+#define LIGHT_STR LIGHT_XSTR(LIGHT_MAX)
+#define GATHER_MAX 2048                 // lights looked at each frame; the nearest LIGHT_MAX of them are used
+
 static GpuLight lights[LIGHT_MAX];
+static int      light_total;
 static int      light_count;
 static bool     has_sun;
 static Vector3  sun_dir_now;
@@ -80,8 +86,9 @@ void Lighting_Collect(const World *w, Vector3 eye) {
     ComponentId lid = w ? World_FindComponent(w, "Light") : COMPONENT_NONE;
     ComponentId wid = w ? World_FindComponent(w, "WorldTransform") : COMPONENT_NONE;
     if (lid == COMPONENT_NONE || wid == COMPONENT_NONE) return;
-    GpuLight all[256];
+    static GpuLight all[GATHER_MAX];
     int n = 0;
+    light_total = 0;
     ComponentId ids[] = { lid, wid };
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CLight *l = q.data[0];
@@ -92,7 +99,9 @@ void Lighting_Collect(const World *w, Vector3 eye) {
             if (!has_sun) { has_sun = true; sun_dir_now = fwd; sun_light = *l; sun_entity = q.entity; }
             continue;
         }
-        if (n == 256 || l->intensity <= 0) continue;
+        if (l->intensity <= 0) continue;
+        light_total++;
+        if (n == GATHER_MAX) continue;
         GpuLight *g = &all[n++];
         Vector3 c = col3(l->color, l->intensity);
         Vector3 right = Vector3Normalize((Vector3){ m.m0, m.m1, m.m2 }), up = Vector3Normalize((Vector3){ m.m4, m.m5, m.m6 });
@@ -120,6 +129,7 @@ bool Lighting_Sun(Vector3 *dir, const CLight **light, Entity *e) {
 }
 
 int Lighting_Count(void) { return light_count; }
+int Lighting_Total(void) { return light_total; }
 
 // ---------- Shaders ----------
 
@@ -127,7 +137,7 @@ int Lighting_Count(void) { return light_count; }
 const char *const LIGHTING_FS =
     "cbuffer eb_lights : register(b1) {\n"
     "    float4 ebSunDir; float4 ebSunColor; float4 ebAmbient; float4 ebFog; float4 ebView; float4 ebCount;\n"
-    "    float4 ebLightPos[16]; float4 ebLightColor[16]; float4 ebLightDir[16]; float4 ebLightRight[16]; float4 ebLightUp[16];\n"
+    "    float4 ebLightPos[" LIGHT_STR "]; float4 ebLightColor[" LIGHT_STR "]; float4 ebLightDir[" LIGHT_STR "]; float4 ebLightRight[" LIGHT_STR "]; float4 ebLightUp[" LIGHT_STR "];\n"
     "    float4x4 ebShadowVP; float4 ebShadow;\n"
     "};\n"
     "Texture2D shadowMap : register(t7); SamplerState shadowMap_smp : register(s7);\n"
@@ -157,7 +167,7 @@ const char *const LIGHTING_FS =
     "    float3 V = normalize(ebView.xyz - P);\n"
     "    float3 c = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + lerp(float3(0.04, 0.04, 0.04), albedo, metallic) * ebAmbient.rgb * (1.2 - rough);\n"
     "    c += eb_brdf(albedo, metallic, rough, N, V, -normalize(ebSunDir.xyz), ebSunColor.rgb) * eb_shadow(P, N);\n"
-    "    for (int i = 0; i < 16; i++) {\n"
+    "    for (int i = 0; i < " LIGHT_STR "; i++) {\n"
     "        if (i >= (int)ebCount.x) break;\n"
     "        float3 Lp = ebLightPos[i].xyz; float type = ebLightColor[i].w; float f = 1.0;\n"
     "        if (type > 2.5) {\n"
@@ -167,7 +177,7 @@ const char *const LIGHTING_FS =
     "            Lp += rx * clamp(dot(q, rx) / hx, -1.0, 1.0) + ry * clamp(dot(q, ry) / hy, -1.0, 1.0);\n"
     "            f = saturate(side / max(length(P - Lp), 1e-3));\n"
     "        }\n"
-    "        float3 L = Lp - P; float d = length(L); L /= max(d, 1e-4);\n"
+    "        float3 L = Lp - P; float d = length(L); if (d >= ebLightPos[i].w) continue; L /= max(d, 1e-4);\n"
     "        float x = d / ebLightPos[i].w; float w = saturate(1.0 - x * x * x * x); float att = w * w / (d * d + 1.0);\n"
     "        if (type > 1.5 && type < 2.5) f = smoothstep(ebLightDir[i].w, max(ebLightRight[i].w, ebLightDir[i].w + 1e-3), dot(-L, ebLightDir[i].xyz));\n"
     "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f);\n"
@@ -183,11 +193,11 @@ const char *const LIGHTING_FS =
     "uniform vec4 ebFog;\n"
     "uniform vec4 ebView;\n"
     "uniform vec4 ebCount;\n"
-    "uniform vec4 ebLightPos[16];\n"
-    "uniform vec4 ebLightColor[16];\n"
-    "uniform vec4 ebLightDir[16];\n"
-    "uniform vec4 ebLightRight[16];\n"
-    "uniform vec4 ebLightUp[16];\n"
+    "uniform vec4 ebLightPos[" LIGHT_STR "];\n"
+    "uniform vec4 ebLightColor[" LIGHT_STR "];\n"
+    "uniform vec4 ebLightDir[" LIGHT_STR "];\n"
+    "uniform vec4 ebLightRight[" LIGHT_STR "];\n"
+    "uniform vec4 ebLightUp[" LIGHT_STR "];\n"
     "uniform mat4 ebShadowVP;\n"
     "uniform vec4 ebShadow;\n"
     "uniform sampler2D shadowMap;\n"
@@ -217,7 +227,7 @@ const char *const LIGHTING_FS =
     "    vec3 V = normalize(ebView.xyz - P);\n"
     "    vec3 c = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + mix(vec3(0.04), albedo, metallic) * ebAmbient.rgb * (1.2 - rough);\n"
     "    c += eb_brdf(albedo, metallic, rough, N, V, -normalize(ebSunDir.xyz), ebSunColor.rgb) * eb_shadow(P, N);\n"
-    "    for (int i = 0; i < 16; i++) {\n"
+    "    for (int i = 0; i < " LIGHT_STR "; i++) {\n"
     "        if (i >= int(ebCount.x)) break;\n"
     "        vec3 Lp = ebLightPos[i].xyz; float type = ebLightColor[i].w; float f = 1.0;\n"
     "        if (type > 2.5) {\n"
@@ -227,7 +237,7 @@ const char *const LIGHTING_FS =
     "            Lp += rx * clamp(dot(q, rx) / hx, -1.0, 1.0) + ry * clamp(dot(q, ry) / hy, -1.0, 1.0);\n"
     "            f = clamp(side / max(length(P - Lp), 1e-3), 0.0, 1.0);\n"
     "        }\n"
-    "        vec3 L = Lp - P; float d = length(L); L /= max(d, 1e-4);\n"
+    "        vec3 L = Lp - P; float d = length(L); if (d >= ebLightPos[i].w) continue; L /= max(d, 1e-4);\n"
     "        float x = d / ebLightPos[i].w; float w = clamp(1.0 - x * x * x * x, 0.0, 1.0); float att = w * w / (d * d + 1.0);\n"
     "        if (type > 1.5 && type < 2.5) f = smoothstep(ebLightDir[i].w, max(ebLightRight[i].w, ebLightDir[i].w + 1e-3), dot(-L, ebLightDir[i].xyz));\n"
     "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f);\n"
