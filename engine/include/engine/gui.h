@@ -204,6 +204,7 @@ bool      Gui_InContainer(const World *w, Entity e);    // placed by its parent'
 Vector2   Gui_MinSize(const World *w, Entity e);        // what its content needs, canvas units
 // The topmost visible element under a point (pixels), whatever its mouse setting; NULL if none
 Entity    Gui_Pick(const World *w, Vector2 point);
+Entity    Gui_PickMouse(const World *w, Vector2 point);   // the same, leaving out elements whose mouse is Ignore
 
 // ---------- Running ----------
 
@@ -258,7 +259,7 @@ bool        Gui_SetText(World *w, Entity e, const char *text);
 // does every other field. The UI table adds:
 //   UI.find(path)               an element by name, or "HUD/Score" (a path from a root); nil
 //   UI.text(e) / UI.set_text(e, s)   a Label's, Button's, TextBox's or CheckBox's text
-//   UI.mouse(e) -> x, y   the mouse in e's offset space (nil outside the view)     UI.pick() -> element under the mouse
+//   UI.mouse(e) -> x, y   the mouse in e's offset space (nil outside the view)     UI.pick() -> element under the mouse (not one set to ignore it)
 //   UI.mouse_down([button]) -> bool   raw, even over the UI (Input.MouseDown ignores the UI's)
 //   UI.wheel() -> wheel turns this frame (0 when the mouse is not over the UI)
 //   UI.show(e [, on]) / UI.hide(e) / UI.visible(e)

@@ -659,6 +659,17 @@ Entity Gui_Pick(const World *w, Vector2 point) {
     return ENTITY_NULL;
 }
 
+Entity Gui_PickMouse(const World *w, Vector2 point) {
+    if (w != items_world) return ENTITY_NULL;
+    ComponentId control = World_FindComponent(w, "Control");
+    for (int i = item_n - 1; i >= 0; i--) {
+        const CControl *c = control != COMPONENT_NONE ? World_GetRaw(w, items[i].e, control) : NULL;
+        if (c && c->mouse == GUI_MOUSE_IGNORE) continue;
+        if (inside(items[i].screen, point) && inside(items[i].clip, point)) return items[i].e;
+    }
+    return ENTITY_NULL;
+}
+
 // ---------- The canvas sizes the last layout used ----------
 
 Rectangle GuiLayout_CanvasRect(const World *w, Entity canvas) {

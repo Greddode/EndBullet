@@ -94,10 +94,10 @@ static int l_mouse(lua_State *L) {
     return 2;
 }
 
-// UI.pick() -> the topmost visible element under the mouse (any mouse setting), or nil
+// UI.pick() -> the topmost visible element under the mouse that does not ignore it, or nil
 static int l_pick(lua_State *L) {
     Vector2 m;
-    Entity e = view_mouse(&m) ? Gui_Pick(Script_ContextWorld(L), m) : ENTITY_NULL;
+    Entity e = view_mouse(&m) ? Gui_PickMouse(Script_ContextWorld(L), m) : ENTITY_NULL;
     if (e) Script_PushEntity(L, e); else lua_pushnil(L);
     return 1;
 }

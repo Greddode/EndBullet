@@ -94,7 +94,7 @@ end
 
 local slot_of = {}                                 -- slot button entity -> { grid, index }
 local drag = nil                                   -- { grid, slot, ghost, x, y } while a stack is being dragged
-local suppress_click = false
+local suppress_click = false                       -- a drag ended this frame: its release is not a click
 local was_down = false
 
 local function ghost_for(grid)
@@ -117,6 +117,7 @@ local function drop_target()                       -- the slot button under the 
 end
 
 Events.on("frame", function()
+    suppress_click = false                         -- lives for one frame: this frame's release (UI events come after)
     local down = UI.mouse_down()
     if down and not was_down then                  -- a press: maybe the start of a drag
         local t = drop_target()
