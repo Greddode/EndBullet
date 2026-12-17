@@ -392,4 +392,154 @@ AI.define("hunter", {
     },
 })
 
+-- The "patrol" behaviour: walks cfg.route (an array of { x, y } cells) in a loop (cfg.pingpong: back and forth), waits
+-- cfg.pause thinks at each stop (0), and chases then returns to the route when it sees cfg.target. Attacks like hunter.
+local function patrol_next(b)
+    local r = b.cfg.route
+    if not r or #r == 0 then return nil end
+    b.mem.i = b.mem.i or 0
+    b.mem.dir = b.mem.dir or 1
+    local n = b.mem.i + b.mem.dir
+    if n > #r then
+        if b.cfg.pingpong then b.mem.dir = -1; n = #r - 1 else n = 1 end
+    elseif n < 1 then b.mem.dir = 1; n = 2 end
+    b.mem.i = math.max(1, math.min(n, #r))
+    return r[b.mem.i]
+end
+
+AI.define("patrol", {
+    start = "walk",
+    states = {
+        walk = {
+            think = function(b)
+                local t = target_of(b)
+                if t and b:sees(t) then return b:set_state("chase") end
+                if b:walking() then return end
+                local x, y = b:cell()
+                local goal = b.mem.goal
+                if not goal or (goal.x == x and goal.y == y) then
+                    if goal and (b.mem.wait or 0) < (b.cfg.pause or 0) then b.mem.wait = (b.mem.wait or 0) + 1; return end
+                    b.mem.wait = 0
+                    goal = patrol_next(b)
+                    b.mem.goal = goal
+                    if not goal then return end
+                end
+                local path = b:path_to(goal.x, goal.y)
+                if path then b:move(path) end
+            end,
+        },
+        chase = {
+            think = function(b)
+                local t = target_of(b)
+                if not t or not world:alive(t) or b:distance_to(t) > (b.cfg.give_up or 14) then return b:set_state("walk") end
+                if b:distance_to(t) <= (b.cfg.reach or 1) then
+                    b.route = nil
+                    Events.emit("ai.attack", b.entity, t)
+                    return
+                end
+                local tx, ty = Grid.to_cell(world:position(t))
+                local path = b:path_to(tx, ty, { adjacent = true })
+                if path then b:move(path) end
+            end,
+        },
+    },
+})
+
+-- Moves to the reachable cell (within cfg.flee_steps = 6 cost) that scores best: score(x, y) -> number, higher is better.
+local function best_cell(b, score)
+    local x, y, f = b:cell()
+    local block = others_block(b)
+    local cells = Path.reachable(x, y, b.cfg.flee_steps or 6, { floor = f, blocked = block, diagonals = b.cfg.diagonals })
+    local best, best_s
+    for _, c in ipairs(cells) do
+        local s = score(c.x, c.y, c.cost)
+        if s and (not best_s or s > best_s) then best, best_s = c, s end
+    end
+    return best
+end
+
+local function dist_cells(ax, ay, bx, by) return math.max(math.abs(ax - bx), math.abs(ay - by)) end
+
+-- The "flee" behaviour: while it sees cfg.target within cfg.fear (6 cells) it runs to the reachable cell farthest from it
+-- (out of its sight if it can); when it is safe it stays put, or wanders if cfg.wander. Emits "ai.fled"(entity).
+AI.define("flee", {
+    start = "idle",
+    states = {
+        idle = {
+            think = function(b)
+                local t = target_of(b)
+                if t and b:distance_to(t) <= (b.cfg.fear or 6) and b:sees(t, b.cfg.fear or 6) then return b:set_state("run") end
+                if b.cfg.wander and not b:walking() then b:wander(b.cfg.wander) end
+            end,
+        },
+        run = {
+            think = function(b)
+                local t = target_of(b)
+                if not t or not world:alive(t) or b:distance_to(t) > (b.cfg.fear or 6) + 3 then return b:set_state("idle") end
+                if b:walking() then return end
+                local tx, ty = Grid.to_cell(world:position(t))
+                local f = select(3, b:cell())
+                local cell = best_cell(b, function(x, y, cost)
+                    local d = dist_cells(x, y, tx, ty)
+                    return d * 2 + (Grid.los(x, y, tx, ty, f) and 0 or 3) - cost * 0.1     -- far, and hidden
+                end)
+                local x, y = b:cell()
+                if cell and not (cell.x == x and cell.y == y) then
+                    local path = b:path_to(cell.x, cell.y)
+                    if path then Events.emit("ai.fled", b.entity); b:move(path) end
+                end
+            end,
+        },
+    },
+})
+
+-- The "ranged" behaviour: keeps between cfg.min_range (3) and cfg.range (7) cells of cfg.target with a clear line, moving
+-- closer when too far or out of sight and backing off when too close, and emits "ai.shoot"(entity, target) every
+-- cfg.cooldown (1) think when it has a shot.
+AI.define("ranged", {
+    start = "idle",
+    states = {
+        idle = {
+            think = function(b)
+                local t = target_of(b)
+                if t and b:sees(t, b.cfg.sight or 10) then return b:set_state("fight") end
+                if b.cfg.wander and not b:walking() then b:wander(b.cfg.wander) end
+            end,
+        },
+        fight = {
+            think = function(b)
+                local t = target_of(b)
+                if not t or not world:alive(t) or b:distance_to(t) > (b.cfg.give_up or 14) then return b:set_state("idle") end
+                b.mem.cool = math.max(0, (b.mem.cool or 0) - 1)
+                local range, min = b.cfg.range or 7, b.cfg.min_range or 3
+                local d = b:distance_to(t)
+                local sees = b:sees(t, range)
+                if sees and d >= min then
+                    if not b:walking() and b.mem.cool == 0 then
+                        Events.emit("ai.shoot", b.entity, t)
+                        b.mem.cool = b.cfg.cooldown or 1
+                    end
+                    return
+                end
+                if b:walking() then return end
+                local tx, ty = Grid.to_cell(world:position(t))
+                local f = select(3, b:cell())
+                local cell = best_cell(b, function(x, y, cost)
+                    local dd = dist_cells(x, y, tx, ty)
+                    if dd < min or dd > range or not Grid.los(x, y, tx, ty, f) then return nil end
+                    return -cost                             -- the nearest good spot
+                end)
+                if cell then
+                    local path = b:path_to(cell.x, cell.y)
+                    if path then return b:move(path) end
+                end
+                if d > range then                            -- no good spot near: close in
+                    local path = b:path_to(tx, ty, { adjacent = true })
+                    if path then b:move(path) end
+                end
+            end,
+        },
+    },
+})
+
 return true

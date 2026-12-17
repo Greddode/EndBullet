@@ -881,6 +881,46 @@ TEST(ai_hunter_chases_and_attacks_in_turns_and_real_time) {
     World_Destroy(w);
 }
 
+TEST(ai_patrol_flee_and_ranged_behaviours) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 1 }\n"
+        "  Grid.fill(0, 0, 12, 4, 'floor')\n"
+        "  Clock.set_mode('turn')\n"
+        "  local hero = Content.spawn('monster', 'rat', Grid.to_world(12, 4))\n"
+        "  -- patrol: two stops, waits one think at each\n"
+        "  local g = Content.spawn('monster', 'rat', Grid.to_world(0, 0))\n"
+        "  local pb = AI.attach(g, 'patrol', { route = { {x = 0, y = 0}, {x = 3, y = 0} }, pause = 1 })\n"
+        "  local seen = {}\n"
+        "  for i = 1, 12 do AI.take_turns(); local x = Grid.to_cell(world:position(g)); seen[#seen + 1] = x end\n"
+        "  local top = 0; for _, x in ipairs(seen) do top = math.max(top, x) end\n"
+        "  if top ~= 3 then return -top - 1 end\n"                              /* it reached the far stop */
+        "  if seen[#seen] == nil then return -50 end\n"
+        "  AI.detach(g); world:destroy(g)\n"
+        "  -- flee: from the hero at (12,4) a rat at (9,2) ends up farther away\n"
+        "  local r = Content.spawn('monster', 'rat', Grid.to_world(10, 3))\n"
+        "  local fb = AI.attach(r, 'flee', { target = hero, fear = 8 })\n"
+        "  local x0, y0 = fb:cell(); local d0 = math.max(math.abs(x0 - 12), math.abs(y0 - 4))\n"
+        "  for i = 1, 4 do AI.take_turns() end\n"
+        "  local x1, y1 = fb:cell(); local d1 = math.max(math.abs(x1 - 12), math.abs(y1 - 4))\n"
+        "  if fb.state ~= 'run' or d1 <= d0 then return -60 end\n"
+        "  AI.detach(r); world:destroy(r)\n"
+        "  -- ranged: an archer far away comes into range and shoots\n"
+        "  local a = Content.spawn('monster', 'rat', Grid.to_world(0, 4))\n"
+        "  local ab = AI.attach(a, 'ranged', { target = hero, range = 6, min_range = 2, sight = 14, flee_steps = 8 })\n"
+        "  local shots = 0; Events.on('ai.shoot', function(who) if who == a then shots = shots + 1 end end)\n"
+        "  for i = 1, 8 do AI.take_turns() end\n"
+        "  local ax, ay = ab:cell(); local dist = math.max(math.abs(ax - 12), math.abs(ay - 4))\n"
+        "  if shots < 1 or dist > 6 or dist < 2 then return -70 - shots end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -903,5 +943,6 @@ int main(void) {
     RUN(widgets_typewriter_scroll_and_tooltip);
     RUN(path_finding_and_reachable_cells);
     RUN(ai_hunter_chases_and_attacks_in_turns_and_real_time);
+    RUN(ai_patrol_flee_and_ranged_behaviours);
     return TEST_RESULT();
 }

@@ -154,7 +154,10 @@
 //   / :walking() / :wander(radius)    AI.detach(e) / AI.brain(e) / AI.occupied(x, y)
 //   Real time (Clock mode "realtime"): brains think every cfg.interval (0.25 s) and walk their route. Turn mode: nothing moves
 //   until AI.take_turns() - every brain thinks once and a move is one step. Built-in behaviour "hunter": wanders near home,
-//   chases a target it sees, emits "ai.attack"(entity, target) next to it, goes home when it loses it. Also "ai.state"
+//   chases a target it sees, emits "ai.attack"(entity, target) next to it, goes home when it loses it. Also "patrol"
+//   (cfg.route = { {x, y} ... }, pingpong, pause; chases when it sees the target), "flee" (runs from a target within cfg.fear,
+//   to a far and hidden cell; "ai.fled") and "ranged" (holds cfg.min_range..cfg.range with a clear line and emits
+//   "ai.shoot"(entity, target) every cfg.cooldown thinks). Also "ai.state"
 //   (entity, state, from), "ai.moved"(entity, x, y), "ai.turn_done".
 // and a UI table (gui.h). A script's callbacks:
 //   on_collision(self, other)          its body starts touching something (other nil: the terrain)
