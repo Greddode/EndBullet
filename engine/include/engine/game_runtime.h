@@ -142,6 +142,20 @@
 //   Widgets.tooltip(canvas).show(text [, rect])   follows the mouse unless given a rect
 //   Events "frame"(dt) every frame, for anything of your own that animates
 //   Widgets.shop_screen(parent, shop, inv [, tooltip]) -> screen   click stock to buy, a slot of your grid to sell
+//
+// Path and AI, on the Grid's cells (or your own rules through callbacks).
+//   Path.find(sx, sy, gx, gy [, opts]) -> { {x, y} ... }, cost | nil   A*: the cells to walk, start left out, goal last
+//     opts: floor, diagonals (no corner cutting), walkable(x, y), cost(x, y), blocked(x, y), adjacent (stop next to the
+//     goal), max_cost, max_nodes (4096)
+//   Path.reachable(sx, sy, budget [, opts]) -> { {x, y, cost} ... } cheapest first, start included   Path.distance(...)
+//   AI.define(name, { start, states = { name = { enter, think, exit } } })   states get the brain
+//   AI.attach(entity, name | def [, cfg]) -> brain   cfg: target (entity or fn), sight, speed (cells/s), interval, wander, ...
+//   brain.state / :set_state(s) / :cell() / :sees(e [, range]) / :distance_to(e) / :path_to(x, y [, opts]) / :move(path)
+//   / :walking() / :wander(radius)    AI.detach(e) / AI.brain(e) / AI.occupied(x, y)
+//   Real time (Clock mode "realtime"): brains think every cfg.interval (0.25 s) and walk their route. Turn mode: nothing moves
+//   until AI.take_turns() - every brain thinks once and a move is one step. Built-in behaviour "hunter": wanders near home,
+//   chases a target it sees, emits "ai.attack"(entity, target) next to it, goes home when it loses it. Also "ai.state"
+//   (entity, state, from), "ai.moved"(entity, x, y), "ai.turn_done".
 // and a UI table (gui.h). A script's callbacks:
 //   on_collision(self, other)          its body starts touching something (other nil: the terrain)
 //   on_trigger_enter(self, other)      a Collider with is_trigger on the entity: something entered it; also called on

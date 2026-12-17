@@ -818,6 +818,69 @@ TEST(widgets_typewriter_scroll_and_tooltip) {
     World_Destroy(w);
 }
 
+TEST(path_finding_and_reachable_cells) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 1 }\n"
+        "  Grid.fill(0, 0, 5, 4, 'floor')\n"
+        "  for y = 0, 3 do Grid.set(3, y, 'wall') end\n"                       /* a wall with a gap at y = 4 */
+        "  local p, cost = Path.find(0, 0, 5, 0)\n"
+        "  if not p or #p ~= 13 or cost ~= 13 or p[#p].x ~= 5 or p[#p].y ~= 0 then return 0 end\n"   /* round the wall: 4 down, 5 across, 4 up */
+        "  local p2 = Path.find(0, 0, 5, 0, { diagonals = true })\n"
+        "  if not p2 or #p2 >= #p then return -1 end\n"
+        "  if Path.find(0, 0, 3, 1) ~= nil then return -2 end\n"               /* the goal is a wall */
+        "  local pa = Path.find(0, 0, 3, 1, { adjacent = true }); if not pa or pa[#pa].x ~= 2 then return -3 end\n"
+        "  Grid.set(3, 4, 'wall'); if Path.find(0, 0, 5, 0) ~= nil then return -4 end\n"   /* sealed off */
+        "  Grid.set(3, 4, 'floor')\n"
+        "  Grid.set(1, 0, 'rubble'); Grid.set(1, 1, 'rubble')\n"               /* cost 3: the path avoids them */
+        "  local p3, c3 = Path.find(0, 0, 2, 0); if c3 ~= 4 or p3[1].y ~= 0 and p3[1].x ~= 0 then return -5 end\n"
+        "  local blocked = Path.find(0, 0, 0, 2, { blocked = function(x, y) return x == 0 and y == 1 end })\n"
+        "  if not blocked or #blocked ~= 4 then return -6 end\n"               /* round the blocked cell */
+        "  local cells = Path.reachable(0, 0, 2); if #cells ~= 3 or cells[1].cost ~= 0 or cells[3].cost ~= 2 then return -7 end\n"   /* (0,0) (1,0 costs 3: out) (0,1) (0,2) (1,2?) ... */
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(ai_hunter_chases_and_attacks_in_turns_and_real_time) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 1 }\n"
+        "  Grid.fill(0, 0, 10, 2, 'floor')\n"
+        "  Clock.set_mode('turn')\n"
+        "  local hero = Content.spawn('monster', 'rat', Grid.to_world(9, 1))\n"
+        "  local rat = Content.spawn('monster', 'rat', Grid.to_world(1, 1))\n"
+        "  local brain = AI.attach(rat, 'hunter', { target = hero, sight = 12, wander = false })\n"
+        "  local attacks = 0; Events.on('ai.attack', function(who, target) if who == rat and target == hero then attacks = attacks + 1 end end)\n"
+        "  AI.take_turns(); if brain.state ~= 'chase' then return 0 end\n"
+        "  for i = 1, 7 do AI.take_turns() end\n"                               /* 8 cells apart: seven steps to be next to it */
+        "  local x = Grid.to_cell(world:position(rat)); if x ~= 8 then return -x end\n"
+        "  AI.take_turns(); if brain.state ~= 'attack' then return -20 end\n"
+        "  AI.take_turns(); if attacks ~= 1 then return -21 end\n"
+        "  Content.forget(); return 1 end"), 1, 0);
+    // real time: the brain thinks every 0.25 s and walks 2 cells a second
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('realtime')\n"
+        "  for _, e in ipairs(AI.order) do AI.detach(e) end\n"
+        "  local hero = Content.spawn('monster', 'rat', Grid.to_world(7, 1))\n"
+        "  local rat = Content.spawn('monster', 'rat', Grid.to_world(1, 1))\n"
+        "  rt = AI.attach(rat, 'hunter', { target = hero, sight = 12, wander = false, speed = 4 })\n"
+        "  rat_e = rat; return 1 end"), 1, 0);
+    frames(h, 130);                                    /* ~2.2 s: 4 cells a second covers the 5 steps needed */
+    CHECK_NEAR(run_num(h, "function q() local x = Grid.to_cell(world:position(rat_e)); if x ~= 6 then return -x end if rt.state ~= 'attack' then return -30 end return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -838,5 +901,7 @@ int main(void) {
     RUN(dialogue_runner_and_shop_rules);
     RUN(widgets_inventory_dialogue_and_shop_screens);
     RUN(widgets_typewriter_scroll_and_tooltip);
+    RUN(path_finding_and_reachable_cells);
+    RUN(ai_hunter_chases_and_attacks_in_turns_and_real_time);
     return TEST_RESULT();
 }

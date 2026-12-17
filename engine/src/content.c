@@ -12,6 +12,7 @@
 #include "grid_lua.h"
 #include "gameplay_lua.h"
 #include "widgets_lua.h"
+#include "ai_lua.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -133,6 +134,7 @@ void Content_Open(GameHost *h) {
     static const struct { const unsigned char *bytes; size_t size; const char *name; } more[] = {
         { gameplay_lua, gameplay_lua_size, "=gameplay.lua" },
         { widgets_lua, widgets_lua_size, "=widgets.lua" },
+        { ai_lua, ai_lua_size, "=ai.lua" },
     };
     for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
         if (luaL_loadbuffer(L, (const char *)more[i].bytes, more[i].size, more[i].name) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
