@@ -750,7 +750,7 @@ TEST(widgets_inventory_dialogue_and_shop_screens) {
     frames(h, 2);
     CHECK_NEAR(run_num(h,
         "function q()\n"
-        "  if UI.text(grid.buttons[1]) ~= 'x2' or world:get(grid.icons[1], 'Image').path ~= 'potion.png' or not UI.visible(grid.icons[1]) or UI.visible(grid.icons[3]) or UI.text(grid.buttons[3]) ~= '' then return 0 end\n"
+        "  if UI.text(grid.counts[1]) ~= 'x2' or UI.text(grid.buttons[1]) ~= '' or world:get(grid.icons[1], 'Image').path ~= 'potion.png' or not UI.visible(grid.icons[1]) or UI.visible(grid.icons[3]) or UI.text(grid.buttons[3]) ~= '' then return 0 end\n"
         "  return 1 end"), 1, 0);
     // click slot 1 then slot 4: the stack moves, and the labels follow
     Entity b1 = 0, b4 = 0;
@@ -762,7 +762,7 @@ TEST(widgets_inventory_dialogue_and_shop_screens) {
     CHECK_NEAR(run_num(h,
         "function q()\n"
         "  if inv:get(1) or inv:get(4).item ~= 'potion' then return 0 end\n"
-        "  if UI.text(b4) ~= 'x2' or UI.text(b1) ~= '' then return -1 end\n"
+        "  if UI.text(grid.counts[4]) ~= 'x2' or UI.text(grid.counts[1]) ~= '' or UI.text(b1) ~= '' then return -1 end\n"
         "  return 1 end"), 1, 0);
     // dialogue box: shows the node, its choice button ends it
     CHECK(ScriptVM_RunString(h->scripts, "box:show(Dialogue.start('t')); cb = box.choices[1]", "d"));
@@ -959,8 +959,68 @@ TEST(levels_can_have_their_own_terrain) {
     CHECK(h.terrain != NULL);
     CHECK_NEAR(Terrain_HeightAt(h.terrain, 4, 4), 5, 1e-3);
     CHECK(Physics_Terrain(h.physics) == h.terrain);                              // collisions follow it
+    run_num(&h, "function q() Level.load('dungeon', { build = function() end }) return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain == NULL);                                                    // a level made by code has no ground
+    CHECK(Physics_Terrain(h.physics) == NULL);
+    run_num(&h, "function q() Level.load('b.scene') return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain != NULL);
     GameRuntime_Stop(&h);
     Terrain_Free(h.terrain);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+// Bugs found by the feature test (bug pass, 2026-12-17)
+TEST(bug_pass_regressions) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    World *w;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,                                                        /* more than 256 handlers of one event */
+        "function q()\n"
+        "  local n = 0\n"
+        "  for i = 1, 300 do Events.on('many', function() n = n + 1 end) end\n"
+        "  if Events.emit('many') ~= 300 then return 0 end\n"
+        "  return n end"), 300, 0);
+    CHECK_NEAR(run_num(h,                                                        /* a game saved and loaded in the start scene */
+        "function q()\n"
+        "  Content.load('monsters.lua')\n"
+        "  local g = Content.spawn('monster', 'goblin'); Stats.change(g, 'hp', -5)\n"
+        "  if not Save.game('bp_start') then return 0 end\n"
+        "  world:destroy(g); Content.spawn('monster', 'player')\n"
+        "  if not Save.load_game('bp_start') then return -1 end\n"
+        "  if #Content.entities('monster') ~= 1 then return -2 end\n"            /* no duplicates, the later player gone */
+        "  local g2 = Content.find('monster', 'goblin'); if not g2 or Stats.get(g2, 'hp') ~= 25 then return -3 end\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,                                                        /* kept content entities do not come twice */
+        "function q()\n"
+        "  hero = Content.spawn('monster', 'player')\n"
+        "  Level.load('cellar.scene', { keep = { hero } }) return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if not Save.game('bp_cellar') then return 0 end\n"
+        "  Save.load_game('bp_cellar', { keep = { hero } }) return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if #Content.entities('monster', 'player') ~= 1 then return -1 end\n"
+        "  if #Content.entities('monster', 'goblin') ~= 1 then return -2 end\n"
+        "  Save.delete('bp_start'); Save.delete('bp_cellar')\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,                                                        /* one-line map text is text, not a file */
+        "function q()\n"
+        "  Content.define('tile', 'floor', { name = 'Floor' })\n"
+        "  local ok, r = pcall(Grid.load_map, '..', { ['.'] = 'floor' })\n"
+        "  if not ok or r.w ~= 2 or Grid.get(1, 0) ~= 'floor' then return 0 end\n"
+        "  Grid.clear_all() return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
     World_Destroy(w);
     remove_tree(DIR);
 }
@@ -989,5 +1049,6 @@ int main(void) {
     RUN(path_finding_and_reachable_cells);
     RUN(ai_hunter_chases_and_attacks_in_turns_and_real_time);
     RUN(ai_patrol_flee_and_ranged_behaviours);
+    RUN(bug_pass_regressions);
     return TEST_RESULT();
 }
