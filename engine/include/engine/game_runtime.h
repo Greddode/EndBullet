@@ -117,6 +117,26 @@
 //   Save.load_game(slot) -> bool     loads its level (next frame) and puts everything back; "game.loaded"(slot, meta)
 //   Save.info(slot) -> { meta, saved_at, level } or nil     Save.register(name, { save = fn, load = fn })  your own parts
 //                              (inventory, quest log): save() returns a table, load(table) takes it back
+//
+// Inventory, Dialogue, Shop (rules, no UI) and Widgets (ready-made UI for them). Items are Content of kind "item"
+// (name, description, icon, stack = most per slot (default 1), value, sellable = false); dialogues kind "dialogue".
+//   Inventory.new(size [, { accept = fn(inv, slot, item) -> bool }]) -> inv     inv.money
+//   inv:add(item, n) -> how many did not fit     inv:remove(item, n) -> removed     inv:count / has / free / room_for(item, n)
+//   inv:get(slot) -> { item, n }     inv:set(slot, item, n)     inv:to_table() / inv:load_table(t)   (for Save.register)
+//   Inventory.transfer(src, i, dst, j [, n]) -> bool   onto an empty slot, the same item, or swapping; "inventory.changed"(inv)
+//   Dialogue.define(id, { start, nodes = { id = { speaker, text, choices = { { text, goto, if, do, once } }, next, do } } })
+//   Dialogue.condition(name, fn(ctx)) / Dialogue.action(name, fn(ctx))   'if' and 'do' take a function or such a name
+//   Dialogue.start(id | tree [, ctx]) -> runner: .speaker .text .choices ({ text, index }) .done; :choose(i) :advance()
+//   Dialogue.set_flag(name, v) / flag(name)   text holds {flag} and {ctx.field}; flags are saved by Save.game
+//   events "dialogue.started" / "dialogue.node" / "dialogue.ended"(runner)
+//   Shop.new{ stock = { { item, price, qty } }, buy_rate, sell_rate } -> shop   price defaults to the item's value, qty to unlimited
+//   shop:buy(inv, item [, n]) / shop:sell(inv, slot [, n]) -> true | false, "unknown" | "out_of_stock" | "no_money" |
+//   "no_room" | "empty" | "not_wanted"     shop:price(item) / sell_price(item)     shop:to_table() / load_table(t)
+//   events "shop.bought" / "shop.sold"(shop, item, n, gold)
+//   Widgets.window(parent, title, x, y, w, h) -> { root, body, close }     Widgets.tooltip(canvas) -> { show(text, rect), hide() }
+//   Widgets.item_grid(parent, inv, { x, y, columns, size, gap, tooltip }) -> grid   click a slot, then another, to move a stack;
+//   grid.on_click(grid, slot) replaces that     Widgets.dialogue_box(parent) -> box:show(runner)
+//   Widgets.shop_screen(parent, shop, inv [, tooltip]) -> screen   click stock to buy, a slot of your grid to sell
 // and a UI table (gui.h). A script's callbacks:
 //   on_collision(self, other)          its body starts touching something (other nil: the terrain)
 //   on_trigger_enter(self, other)      a Collider with is_trigger on the entity: something entered it; also called on

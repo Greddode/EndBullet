@@ -43,6 +43,8 @@ embed_file(${CMAKE_CURRENT_SOURCE_DIR}/fonts/Inter-Medium.ttf ${CMAKE_CURRENT_BI
 # The content registry's Lua part (content.c), embedded as bytes
 embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/content.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/content_lua.h content_lua)
 embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/grid.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/grid_lua.h grid_lua)
+embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/gameplay.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/gameplay_lua.h gameplay_lua)
+embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/widgets.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/widgets_lua.h widgets_lua)
 
 # engine/version.h, with the version from the top CMakeLists.txt (EB_VERSION_STRING...)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/include/engine/version.h @ONLY)

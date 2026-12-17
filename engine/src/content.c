@@ -10,6 +10,8 @@
 #include "cJSON.h"
 #include "content_lua.h"          // generated: the Lua parts' bytes (content_lua, grid_lua)
 #include "grid_lua.h"
+#include "gameplay_lua.h"
+#include "widgets_lua.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -127,6 +129,16 @@ void Content_Open(GameHost *h) {
     if (luaL_loadbuffer(L, (const char *)grid_lua, grid_lua_size, "=grid.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         Log_Error("Grid: %s", lua_tostring(L, -1));
         lua_pop(L, 1);
+    }
+    static const struct { const unsigned char *bytes; size_t size; const char *name; } more[] = {
+        { gameplay_lua, gameplay_lua_size, "=gameplay.lua" },
+        { widgets_lua, widgets_lua_size, "=widgets.lua" },
+    };
+    for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
+        if (luaL_loadbuffer(L, (const char *)more[i].bytes, more[i].size, more[i].name) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+            Log_Error("%s: %s", more[i].name + 1, lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
     }
     // The project's grid settings (the editor's Tile Tools write them): Grid.setup{ cell, floor_height }
     const char *cell = h->project ? Project_GetString(h->project, "grid_cell", "") : "";

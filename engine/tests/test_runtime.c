@@ -7,6 +7,7 @@
 #include "engine/physics.h"
 #include "engine/scene.h"
 #include "engine/vfs.h"
+#include "engine/gui.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <string.h>
@@ -644,6 +645,142 @@ TEST(generated_levels_are_remembered_and_saved) {
     World_Destroy(w);
 }
 
+static void click(GameHost *h, Entity e) {          // a press on a UI element, handled once
+    Gui_Update(h->world, h->width, h->height, 0);   // starts a fresh event list
+    Gui_Emit(GUI_EVENT_PRESSED, e, 0);
+    Gui_DispatchLua(h->scripts);
+}
+
+static void define_items(GameHost *h) {
+    CHECK(ScriptVM_RunString(h->scripts,
+        "Content.define('item', 'potion', { name = 'Potion', stack = 5, value = 20, description = 'Heals' })\n"
+        "Content.define('item', 'sword', { name = 'Sword', value = 100 })\n"
+        "Content.define('item', 'relic', { name = 'Relic', sellable = false, value = 9 })\n", "items"));
+}
+
+TEST(inventory_stacks_transfers_and_saves) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_items(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local inv = Inventory.new(3)\n"
+        "  if inv:add('potion', 7) ~= 0 or inv:count('potion') ~= 7 or inv:get(1).n ~= 5 or inv:get(2).n ~= 2 then return 0 end\n"
+        "  if inv:add('sword', 1) ~= 0 or inv:free() ~= 0 then return -1 end\n"
+        "  if inv:add('sword', 1) ~= 1 then return -2 end\n"                          /* full: one did not fit */
+        "  if inv:room_for('potion', 3) ~= true or inv:room_for('potion', 4) then return -3 end\n"
+        "  if inv:remove('potion', 6) ~= 6 or inv:count('potion') ~= 1 then return -4 end\n"
+        "  local other = Inventory.new(2)\n"
+        "  if not Inventory.transfer(inv, 3, other, 2) or inv:get(3) or other:get(2).item ~= 'sword' then return -5 end\n"
+        "  other:add('potion', 1)\n"                                                   /* other: potion, sword */
+        "  if not Inventory.transfer(other, 1, other, 2) then return -6 end\n"         /* swap */
+        "  if other:get(1).item ~= 'sword' or other:get(2).item ~= 'potion' then return -7 end\n"
+        "  local t = other:to_table(); other.money = 5; local copy = Inventory.new(1); copy:load_table(t)\n"
+        "  if copy.size ~= 2 or copy:count('sword') ~= 1 then return -8 end\n"
+        "  local n = 0; Events.on('inventory.changed', function() n = n + 1 end); inv:add('potion', 1)\n"
+        "  if n ~= 1 then return -9 end\n"
+        "  local locked = Inventory.new(2, { accept = function(i, slot, item) return item ~= 'sword' end })\n"
+        "  if locked:add('sword', 1) ~= 1 or locked:add('potion', 1) ~= 0 then return -10 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(dialogue_runner_and_shop_rules) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_items(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local log = {}\n"
+        "  Dialogue.condition('rich', function(ctx) return ctx.gold >= 10 end)\n"
+        "  Dialogue.action('give', function(ctx) ctx.gold = ctx.gold - 10; Dialogue.set_flag('paid', true) end)\n"
+        "  Dialogue.define('inn', { start = 'a', nodes = {\n"
+        "    a = { speaker = 'Host', text = 'Hello {ctx.name}, a room is 10g.', choices = {\n"
+        "      { text = 'Pay', ['if'] = 'rich', ['do'] = 'give', ['goto'] = 'b' },\n"
+        "      { text = 'Haggle', once = true, ['goto'] = 'a' },\n"
+        "      { text = 'Leave' } } },\n"
+        "    b = { text = 'Sleep well. Paid: {paid}', next = 'c' },\n"
+        "    c = { text = 'Morning.' } } })\n"
+        "  Events.on('dialogue.ended', function() log[#log + 1] = 'end' end)\n"
+        "  local r = Dialogue.start('inn', { name = 'Ada', gold = 5 })\n"
+        "  if r.text ~= 'Hello Ada, a room is 10g.' or #r.choices ~= 2 then return 0 end\n"   /* Pay hidden: too poor */
+        "  r:choose(1)\n"                                                                      /* Haggle (once) -> back to a */
+        "  if #r.choices ~= 1 or r.choices[1].text ~= 'Leave' then return -1 end\n"
+        "  r:choose(1); if not r.done or log[1] ~= 'end' then return -2 end\n"
+        "  local r2 = Dialogue.start('inn', { name = 'Bo', gold = 50 })\n"
+        "  r2:choose(1)\n"                                                                      /* Pay */
+        "  if r2.text ~= 'Sleep well. Paid: true' or r2.ctx.gold ~= 40 then return -3 end\n"
+        "  r2:advance(); if r2.text ~= 'Morning.' or r2.done then return -4 end\n"
+        "  r2:advance(); if not r2.done then return -5 end\n"
+        "  local shop = Shop.new{ stock = { { item = 'potion', qty = 2 }, { item = 'sword', price = 80 } }, buy_rate = 1, sell_rate = 0.5 }\n"
+        "  local inv = Inventory.new(2); inv.money = 45\n"
+        "  if shop:price('potion') ~= 20 or shop:price('sword') ~= 80 or shop:price('nope') ~= nil then return -6 end\n"
+        "  local ok, why = shop:buy(inv, 'sword'); if ok or why ~= 'no_money' then return -7 end\n"
+        "  if not shop:buy(inv, 'potion', 2) or inv.money ~= 5 or inv:count('potion') ~= 2 then return -8 end\n"
+        "  ok, why = shop:buy(inv, 'potion'); if ok or why ~= 'out_of_stock' then return -9 end\n"
+        "  if shop:sell_price('potion') ~= 10 or shop:sell_price('relic') ~= nil then return -10 end\n"
+        "  if not shop:sell(inv, 1, 1) or inv.money ~= 15 or inv:count('potion') ~= 1 or shop:entry('potion').qty ~= 1 then return -11 end\n"
+        "  inv:add('relic', 1); ok, why = shop:sell(inv, 2); if ok or why ~= 'not_wanted' then return -12 end\n"
+        "  local sv = Shop.new{ stock = { { item = 'potion', qty = 9 } } }; sv:load_table(shop:to_table())\n"
+        "  if sv:entry('potion').qty ~= 1 then return -13 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(widgets_inventory_dialogue_and_shop_screens) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_items(h);
+    h->width = 1280; h->height = 720;
+    CHECK(ScriptVM_RunString(h->scripts,
+        "canvas = UI.create('Canvas', 'HUD')\n"
+        "inv = Inventory.new(4); inv:add('potion', 2); inv:add('sword', 1); inv.money = 50\n"
+        "tip = Widgets.tooltip(canvas)\n"
+        "grid = Widgets.item_grid(canvas, inv, { columns = 2, tooltip = tip })\n"
+        "box = Widgets.dialogue_box(canvas)\n"
+        "Dialogue.define('t', { start = 'a', nodes = { a = { speaker = 'Sam', text = 'Hi', choices = { { text = 'Bye' } } } } })\n"
+        "shop = Shop.new{ stock = { { item = 'potion', qty = 3 } } }\n"
+        "screen = Widgets.shop_screen(canvas, shop, inv, tip)\n", "setup"));
+    frames(h, 2);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if UI.text(grid.buttons[1]) ~= 'Potion x2' or UI.text(grid.buttons[3]) ~= '' then return 0 end\n"
+        "  return 1 end"), 1, 0);
+    // click slot 1 then slot 4: the stack moves, and the labels follow
+    Entity b1 = 0, b4 = 0;
+    CHECK(ScriptVM_RunString(h->scripts, "b1, b4 = grid.buttons[1], grid.buttons[4]", "b"));
+    b1 = (Entity)run_num(h, "function q() return b1 end");
+    b4 = (Entity)run_num(h, "function q() return b4 end");
+    click(h, b1);
+    click(h, b4);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if inv:get(1) or inv:get(4).item ~= 'potion' then return 0 end\n"
+        "  if UI.text(b4) ~= 'Potion x2' or UI.text(b1) ~= '' then return -1 end\n"
+        "  return 1 end"), 1, 0);
+    // dialogue box: shows the node, its choice button ends it
+    CHECK(ScriptVM_RunString(h->scripts, "box:show(Dialogue.start('t')); cb = box.choices[1]", "d"));
+    CHECK_NEAR(run_num(h, "function q() if not UI.visible(box.root) or UI.text(box.speaker) ~= 'Sam' or not UI.visible(cb) then return 0 end return 1 end"), 1, 0);
+    Entity cb = (Entity)run_num(h, "function q() return cb end");
+    click(h, cb);
+    CHECK_NEAR(run_num(h, "function q() if UI.visible(box.root) then return 0 end return 1 end"), 1, 0);
+    // shop screen: buying a potion costs its value, selling a stack slot pays half
+    CHECK(ScriptVM_RunString(h->scripts, "sb, sg = screen.buttons[1], screen.grid.buttons[4]", "s"));
+    Entity sb = (Entity)run_num(h, "function q() return sb end");
+    Entity sg = (Entity)run_num(h, "function q() return sg end");
+    click(h, sb);
+    CHECK_NEAR(run_num(h, "function q() return inv.money end"), 30, 1e-9);
+    click(h, sg);
+    CHECK_NEAR(run_num(h, "function q() return inv.money end"), 40, 1e-9);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -660,5 +797,8 @@ int main(void) {
     RUN(grid_tiles_cells_and_queries);
     RUN(grid_text_maps_and_generated_dungeons);
     RUN(generated_levels_are_remembered_and_saved);
+    RUN(inventory_stacks_transfers_and_saves);
+    RUN(dialogue_runner_and_shop_rules);
+    RUN(widgets_inventory_dialogue_and_shop_screens);
     return TEST_RESULT();
 }
