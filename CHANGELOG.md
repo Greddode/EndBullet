@@ -3,6 +3,16 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Engine
+
+- **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
+  cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
+  is stretched or changes layer is rebuilt as before.
+- New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
+  steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
+
 ## 0.2.0 (2026-12-17)
 
 Everything since 0.1.2.

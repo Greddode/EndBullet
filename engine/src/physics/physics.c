@@ -86,6 +86,8 @@ void Physics_Destroy(PhysicsWorld *p) {
     bodies_free(p);
     free(p->cols);
     free(p->prev_entities);
+    free(p->mesh_prev);
+    free(p->mesh_cur);
     free(p->bvh.nodes);
     free(p->bvh.items);
     free(p);
@@ -396,6 +398,22 @@ static void add_mesh(PhysicsWorld *p, int *n, bool *moved, Entity e, const CColl
     const Vector3 *v = NULL;
     int count = 0;
     if (!p->mesh_fn || !path[0] || !p->mesh_fn(path, &v, &count, p->mesh_user) || !v) return;
+
+    MeshSlot s = { .e = e, .m = m, .tris = v, .count = count, .first = *n,
+                   .layer = cc->layer, .mask = cc->mask, .trigger = cc->is_trigger };
+    if (count > 0) { s.probe[0] = v[0]; s.probe[1] = v[3 * count - 1]; }
+    int k = p->mesh_cur_n;
+    if (grow((void **)&p->mesh_cur, &p->mesh_cur_cap, k + 1, sizeof(MeshSlot))) p->mesh_cur[p->mesh_cur_n++] = s;
+    if (k < p->mesh_prev_n) {
+        const MeshSlot *o = &p->mesh_prev[k];
+        if (o->e == s.e && o->tris == s.tris && o->count == s.count && o->first == s.first &&
+            o->layer == s.layer && o->mask == s.mask && o->trigger == s.trigger &&
+            !memcmp(&o->m, &s.m, sizeof(Matrix)) && !memcmp(o->probe, s.probe, sizeof s.probe) &&
+            s.first + count <= p->prev_count) {
+            *n += count;                 // the same triangles are still in cols, in place
+            return;
+        }
+    }
     for (int i = 0; i < count; i++) {        // already in the model's own space: no offset
         Vector3 a = Vector3Transform(v[3 * i], m), b = Vector3Transform(v[3 * i + 1], m),
                 c = Vector3Transform(v[3 * i + 2], m);
@@ -407,6 +425,7 @@ void Physics_Sync(PhysicsWorld *p) {
     World *w = p->world;
     int n = 0;
     bool moved = false;
+    p->mesh_cur_n = 0;
     ComponentId ids[1] = { p->collider_id };
     for (Query q = World_Query(w, ids, 1); Query_Next(&q);) {
         const CCollider *cc = q.data[0];
@@ -424,6 +443,11 @@ void Physics_Sync(PhysicsWorld *p) {
         if (!next_col(p, &n, &moved, q.entity, cc, world_shape(cc, m))) break;
     }
     p->col_count = n;
+    {
+        MeshSlot *t = p->mesh_prev; p->mesh_prev = p->mesh_cur; p->mesh_cur = t;
+        int tc = p->mesh_prev_cap; p->mesh_prev_cap = p->mesh_cur_cap; p->mesh_cur_cap = tc;
+        p->mesh_prev_n = p->mesh_cur_n;
+    }
     bodies_gather(p);
 
     // Same colliders in the same order: refit. Otherwise (or after a lot of moving) rebuild.

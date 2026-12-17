@@ -73,6 +73,19 @@ typedef struct {
 
 typedef struct PBody PBody;     // physics_body.c
 
+// What one Mesh collider put into cols last time. A mesh that is unchanged (same entity,
+// same world matrix, same triangles, same place in cols) keeps its slots and is not
+// transformed again: a 200 000 triangle level costs nothing while it stands still.
+typedef struct {
+    Entity          e;
+    Matrix          m;
+    const Vector3  *tris;
+    int             count, first;
+    Vector3         probe[2];       // the first and last vertex (catches a reloaded model)
+    uint32_t        layer, mask;
+    bool            trigger;
+} MeshSlot;
+
 struct PhysicsWorld {
     World        *world;
     ComponentId   collider_id, body_id, transform_id, world_id, hierarchy_id, model_id;
@@ -86,6 +99,8 @@ struct PhysicsWorld {
     Entity       *prev_entities;      // the order last built, to tell a rebuild from a refit
     int           prev_count, prev_cap;
     Bvh           bvh;
+    MeshSlot     *mesh_prev, *mesh_cur;     // swapped on every sync
+    int           mesh_prev_n, mesh_cur_n, mesh_prev_cap, mesh_cur_cap;
     int           moves_since_build;
     int           rebuilds, refits;
 
