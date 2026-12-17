@@ -36,7 +36,6 @@ static float     snap_step = 8;           // canvas units
 static Rectangle frame;                   // the preview screen, target pixels
 static float     zoom = 1;                // target pixels per game pixel
 static int       target_w, target_h;
-static unsigned  drawn_frame;
 
 static void game_size(int tw, int th, float *gw, float *gh) {
     if (sizes[size_choice].w) { *gw = (float)sizes[size_choice].w; *gh = (float)sizes[size_choice].h; return; }
@@ -409,7 +408,6 @@ static void toolbar(struct nk_context *ctx, struct nk_rect area) {
 }
 
 void NkUi_Panel(struct nk_context *ctx, struct nk_rect area, bool free) {
-    drawn_frame = NkShell_FrameNumber();
     if (!size_names[0]) for (int i = 0; i < SIZE_COUNT; i++) size_names[i] = sizes[i].name;
     float dpi = NkShell_Scale();
     Rectangle area_px = { area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi };
