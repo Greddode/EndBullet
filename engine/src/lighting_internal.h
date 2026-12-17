@@ -11,7 +11,13 @@
 
 extern const char *const LIGHTING_FS;
 
+// A point or spot light as the shadow renderer needs it (the Lighting_Count lights in use, nearest first)
+typedef struct { Vector3 pos, dir; float range, spot_angle; bool point, wanted; } LocalLight;
+bool Lighting_Local(int i, LocalLight *out);
+void Lighting_SetShadowTile(int i, int first_tile);   // -1: no shadow
+
 typedef struct {
+    int light_shadow, local_vp, local_map;
     int sun_dir, sun_color, ambient, fog, view, count, pos, color, dir, right, up, shadow_vp, shadow, shadow_map;
 } LightingLocs;
 

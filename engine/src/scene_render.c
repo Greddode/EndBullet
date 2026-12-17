@@ -13,6 +13,7 @@
 #include "material_cache.h"
 #include "lighting_internal.h"
 #include "shadows_internal.h"
+#include "local_shadows.h"
 #include "engine/lighting.h"
 #include <float.h>
 #include <math.h>
@@ -678,8 +679,8 @@ void Scene_Lighting(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
         const char *tex = Terrain_LayerTexture(t, i);
         if (tex[0]) Terrain_SetLayer(t, i, MatCache_Texture(c->root, tex), Terrain_LayerTint(t, i), Terrain_LayerTiling(t, i));
     }
-    if (c && c->gpu) Shadows_Render(w, c, t, eye);
-    else Shadows_Off();
+    if (c && c->gpu) { Shadows_Render(w, c, t, eye); LocalShadows_Render(w, c, t, eye); }
+    else { Shadows_Off(); LocalShadows_Off(); }
     Sky_Draw(w, c ? c->root : NULL, eye);                             // the background, first
     lighting_ready = true;
 }
@@ -760,7 +761,7 @@ static int farthest_first(const void *a, const void *b) {
 void Scene_Draw(const World *w, ModelCache *c) {
     if (!c || !c->gpu) return;
     Vector3 eye = view_eye();
-    if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); }
+    if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); }
     lighting_ready = false;
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;

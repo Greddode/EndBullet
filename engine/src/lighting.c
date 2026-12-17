@@ -5,6 +5,7 @@
 #include "engine/terrain.h"
 #include "lighting_internal.h"
 #include "shadows_internal.h"
+#include "local_shadows.h"
 #include <raymath.h>
 #include <math.h>
 #include <stdlib.h>
@@ -33,7 +34,9 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(CLight, shadow_mode, FIELD_ENUM, .enum_names = mode_names, .enum_count = 2, .visible_if = "type==Directional",
                   .tooltip = "Realtime: follows moving things, near the camera. Baked: worked out once for the whole scene"),
     REFLECT_FIELD(CLight, shadow_strength, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider",
-                  .visible_if = "type==Directional"),
+                  .tooltip = "How dark the shadows are"),
+    REFLECT_FIELD(CLight, cast_shadows, FIELD_BOOL, .visible_if = "type!=Directional",
+                  .tooltip = "Point and spot lights: things block the light. Costs frame time: only the nearest few lights that ask get shadows"),
     REFLECT_FIELD(CLight, shadow_distance, FIELD_F32, .min = 10, .max = 2000, .step = 1, .visible_if = "type==Directional",
                   .tooltip = "Realtime shadows reach this far from the camera"),
 };
@@ -42,6 +45,7 @@ static const CLight defaults = {
     .type = LIGHT_POINT, .color = { 255, 244, 228, 255 }, .intensity = 3, .range = 10, .spot_angle = 50,
     .spot_softness = 0.3f, .area_size = { 2, 1 }, .ambient = { 90, 102, 122, 255 }, .ambient_intensity = 1,
     .shadows = SHADOWS_SOFT, .shadow_mode = SHADOWS_REALTIME, .shadow_strength = 0.85f, .shadow_distance = 120,
+    .cast_shadows = false,
 };
 
 const TypeInfo CLightType = REFLECT_NAMED_TYPE(CLight, "Light", fields, &defaults,
@@ -58,11 +62,12 @@ float Light_DefaultIntensity(LightType type) {
 
 // ---------- Gathering ----------
 
-typedef struct { float pos[4], color[4], dir[4], right[4], up[4]; float dist; } GpuLight;
+typedef struct { float pos[4], color[4], dir[4], right[4], up[4]; float shadow[4]; float dist; } GpuLight;   // shadow: first tile or -1, strength, wanted, full spot angle
 
 #define LIGHT_STR_(x) #x
 #define LIGHT_XSTR(x) LIGHT_STR_(x)
 #define LIGHT_STR LIGHT_XSTR(LIGHT_MAX)
+#define LOCAL_TILES_STR LIGHT_XSTR(LOCAL_SHADOW_TILES)
 #define GATHER_MAX 2048                 // lights looked at each frame; the nearest LIGHT_MAX of them are used
 
 static GpuLight lights[LIGHT_MAX];
@@ -113,6 +118,8 @@ void Lighting_Collect(const World *w, Vector3 eye) {
         memcpy(g->dir, (float[4]){ fwd.x, fwd.y, fwd.z, outer }, 16);
         memcpy(g->right, (float[4]){ right.x * hw, right.y * hw, right.z * hw, inner }, 16);
         memcpy(g->up, (float[4]){ up.x * hh, up.y * hh, up.z * hh, 0 }, 16);
+        memcpy(g->shadow, (float[4]){ -1, l->shadow_strength, (l->cast_shadows && l->type != LIGHT_AREA) ? 1.0f : 0.0f,
+                                      fminf(l->spot_angle, 170.0f) }, 16);
         g->dist = Vector3Distance(pos, eye) - l->range;          // reaching the camera counts
     }
     if (n > LIGHT_MAX) qsort(all, (size_t)n, sizeof all[0], by_distance);
@@ -129,6 +136,16 @@ bool Lighting_Sun(Vector3 *dir, const CLight **light, Entity *e) {
 }
 
 int Lighting_Count(void) { return light_count; }
+
+bool Lighting_Local(int i, LocalLight *out) {
+    if (i < 0 || i >= light_count) return false;
+    const GpuLight *g = &lights[i];
+    *out = (LocalLight){ .pos = { g->pos[0], g->pos[1], g->pos[2] }, .dir = { g->dir[0], g->dir[1], g->dir[2] },
+                         .range = g->pos[3], .spot_angle = g->shadow[3], .point = g->color[3] < 1.5f,
+                         .wanted = g->shadow[2] > 0.5f && g->shadow[1] > 0 };
+    return true;
+}
+void Lighting_SetShadowTile(int i, int first_tile) { if (i >= 0 && i < light_count) lights[i].shadow[0] = (float)first_tile; }
 int Lighting_Total(void) { return light_total; }
 
 // ---------- Shaders ----------
@@ -139,8 +156,10 @@ const char *const LIGHTING_FS =
     "    float4 ebSunDir; float4 ebSunColor; float4 ebAmbient; float4 ebFog; float4 ebView; float4 ebCount;\n"
     "    float4 ebLightPos[" LIGHT_STR "]; float4 ebLightColor[" LIGHT_STR "]; float4 ebLightDir[" LIGHT_STR "]; float4 ebLightRight[" LIGHT_STR "]; float4 ebLightUp[" LIGHT_STR "];\n"
     "    float4x4 ebShadowVP; float4 ebShadow;\n"
+    "    float4 ebLightShadow[" LIGHT_STR "]; float4x4 ebLocalVP[" LOCAL_TILES_STR "];\n"
     "};\n"
     "Texture2D shadowMap : register(t7); SamplerState shadowMap_smp : register(s7);\n"
+    "Texture2D localShadowMap : register(t8); SamplerState localShadowMap_smp : register(s8);\n"
     "float3 eb_brdf(float3 albedo, float metallic, float rough, float3 N, float3 V, float3 L, float3 radiance) {\n"
     "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return float3(0.0, 0.0, 0.0);\n"
     "    float3 H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n"
@@ -163,6 +182,25 @@ const char *const LIGHTING_FS =
     "    }\n"
     "    return lerp(1.0, lit / n, ebShadow.x);\n"
     "}\n"
+    "float eb_local_shadow(int i, float3 P, float3 N) {\n"
+    "    float4 sh = ebLightShadow[i]; int tile = (int)(sh.x + 0.5);\n"
+    "    float3 toP = P - ebLightPos[i].xyz;\n"
+    "    if (ebLightColor[i].w < 1.5) {\n"
+    "        float3 a = abs(toP); int face;\n"
+    "        if (a.x >= a.y && a.x >= a.z) face = toP.x > 0.0 ? 0 : 1; else if (a.y >= a.z) face = toP.y > 0.0 ? 2 : 3; else face = toP.z > 0.0 ? 4 : 5;\n"
+    "        tile += face;\n"
+    "    }\n"
+    "    float4 s = mul(ebLocalVP[tile], float4(P + N * 0.04, 1.0)); if (s.w <= 0.05) return 1.0;\n"
+    "    float2 ndc = s.xy / s.w; if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return 1.0;\n"
+    "    float2 an = ndc * 0.25 + float2(-0.75 + 0.5 * (float)(tile % 4), -0.75 + 0.5 * (float)(tile / 4));\n"
+    "    float2 uv = float2(an.x * 0.5 + 0.5, 0.5 - an.y * 0.5); float z = s.w * 0.01;\n"
+    "    float lit = 0.0;\n"
+    "    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n"
+    "        float d = localShadowMap.SampleLevel(localShadowMap_smp, uv + float2(x, y) / 2048.0, 0).r;\n"
+    "        lit += z - 0.0006 - z * 0.012 <= d ? 1.0 : 0.0;\n"
+    "    }\n"
+    "    return lerp(1.0, lit / 9.0, sh.y);\n"
+    "}\n"
     "float3 eb_lit(float3 albedo, float metallic, float rough, float3 N, float3 P) {\n"
     "    float3 V = normalize(ebView.xyz - P);\n"
     "    float3 c = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + lerp(float3(0.04, 0.04, 0.04), albedo, metallic) * ebAmbient.rgb * (1.2 - rough);\n"
@@ -180,7 +218,8 @@ const char *const LIGHTING_FS =
     "        float3 L = Lp - P; float d = length(L); if (d >= ebLightPos[i].w) continue; L /= max(d, 1e-4);\n"
     "        float x = d / ebLightPos[i].w; float w = saturate(1.0 - x * x * x * x); float att = w * w / (d * d + 1.0);\n"
     "        if (type > 1.5 && type < 2.5) f = smoothstep(ebLightDir[i].w, max(ebLightRight[i].w, ebLightDir[i].w + 1e-3), dot(-L, ebLightDir[i].xyz));\n"
-    "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f);\n"
+    "        float sh = (type < 2.5 && ebLightShadow[i].x > -0.5) ? eb_local_shadow(i, P, N) : 1.0;\n"
+    "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f * sh);\n"
     "    }\n"
     "    return c;\n"
     "}\n"
@@ -201,6 +240,9 @@ const char *const LIGHTING_FS =
     "uniform mat4 ebShadowVP;\n"
     "uniform vec4 ebShadow;\n"
     "uniform sampler2D shadowMap;\n"
+    "uniform vec4 ebLightShadow[" LIGHT_STR "];\n"
+    "uniform mat4 ebLocalVP[" LOCAL_TILES_STR "];\n"
+    "uniform sampler2D localShadowMap;\n"
     "vec3 eb_brdf(vec3 albedo, float metallic, float rough, vec3 N, vec3 V, vec3 L, vec3 radiance) {\n"
     "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return vec3(0.0);\n"
     "    vec3 H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n"
@@ -223,6 +265,25 @@ const char *const LIGHTING_FS =
     "    }\n"
     "    return mix(1.0, lit / n, ebShadow.x);\n"
     "}\n"
+    "float eb_local_shadow(int i, vec3 P, vec3 N) {\n"
+    "    vec4 sh = ebLightShadow[i]; int tile = int(sh.x + 0.5);\n"
+    "    vec3 toP = P - ebLightPos[i].xyz;\n"
+    "    if (ebLightColor[i].w < 1.5) {\n"
+    "        vec3 a = abs(toP); int face;\n"
+    "        if (a.x >= a.y && a.x >= a.z) face = toP.x > 0.0 ? 0 : 1; else if (a.y >= a.z) face = toP.y > 0.0 ? 2 : 3; else face = toP.z > 0.0 ? 4 : 5;\n"
+    "        tile += face;\n"
+    "    }\n"
+    "    vec4 s = ebLocalVP[tile] * vec4(P + N * 0.04, 1.0); if (s.w <= 0.05) return 1.0;\n"
+    "    vec2 ndc = s.xy / s.w; if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return 1.0;\n"
+    "    vec2 an = ndc * 0.25 + vec2(-0.75 + 0.5 * float(tile % 4), -0.75 + 0.5 * float(tile / 4));\n"
+    "    vec2 uv = an * 0.5 + 0.5; float z = s.w * 0.01;\n"
+    "    float lit = 0.0;\n"
+    "    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n"
+    "        float d = textureLod(localShadowMap, uv + vec2(x, y) / 2048.0, 0.0).r;\n"
+    "        lit += z - 0.0006 - z * 0.012 <= d ? 1.0 : 0.0;\n"
+    "    }\n"
+    "    return mix(1.0, lit / 9.0, sh.y);\n"
+    "}\n"
     "vec3 eb_lit(vec3 albedo, float metallic, float rough, vec3 N, vec3 P) {\n"
     "    vec3 V = normalize(ebView.xyz - P);\n"
     "    vec3 c = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + mix(vec3(0.04), albedo, metallic) * ebAmbient.rgb * (1.2 - rough);\n"
@@ -240,7 +301,8 @@ const char *const LIGHTING_FS =
     "        vec3 L = Lp - P; float d = length(L); if (d >= ebLightPos[i].w) continue; L /= max(d, 1e-4);\n"
     "        float x = d / ebLightPos[i].w; float w = clamp(1.0 - x * x * x * x, 0.0, 1.0); float att = w * w / (d * d + 1.0);\n"
     "        if (type > 1.5 && type < 2.5) f = smoothstep(ebLightDir[i].w, max(ebLightRight[i].w, ebLightDir[i].w + 1e-3), dot(-L, ebLightDir[i].xyz));\n"
-    "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f);\n"
+    "        float sh = (type < 2.5 && ebLightShadow[i].x > -0.5) ? eb_local_shadow(i, P, N) : 1.0;\n"
+    "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f * sh);\n"
     "    }\n"
     "    return c;\n"
     "}\n"
@@ -262,6 +324,9 @@ void Lighting_Locate(RenderShader s, LightingLocs *l) {
     l->shadow_vp = Render_ShaderLocation(s, "ebShadowVP");
     l->shadow = Render_ShaderLocation(s, "ebShadow");
     l->shadow_map = Render_ShaderLocation(s, "shadowMap");
+    l->light_shadow = Render_ShaderLocation(s, "ebLightShadow");
+    l->local_vp = Render_ShaderLocation(s, "ebLocalVP");
+    l->local_map = Render_ShaderLocation(s, "localShadowMap");
 }
 
 void Lighting_Apply(RenderShader s, const LightingLocs *l, Vector3 eye) {
@@ -294,4 +359,10 @@ void Lighting_Apply(RenderShader s, const LightingLocs *l, Vector3 eye) {
     Render_SetUniform(s, l->right, right, (int)sizeof right);
     Render_SetUniform(s, l->up, up, (int)sizeof up);
     Shadows_Apply(s, l->shadow_vp, l->shadow, l->shadow_map);
+    float sh[LIGHT_MAX * 4];
+    memset(sh, 0, sizeof sh);
+    for (int i = 0; i < light_count; i++) memcpy(sh + i * 4, lights[i].shadow, 16);
+    for (int i = light_count; i < LIGHT_MAX; i++) sh[i * 4] = -1;
+    Render_SetUniform(s, l->light_shadow, sh, (int)sizeof sh);
+    LocalShadows_Apply(s, l->local_vp, l->local_map);
 }
