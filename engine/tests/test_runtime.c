@@ -920,6 +920,7 @@ TEST(ai_patrol_flee_and_ranged_behaviours) {
         "  return 1 end"), 1, 0);
     GameRuntime_Stop(h);
     World_Destroy(w);
+}
 
 TEST(levels_can_have_their_own_terrain) {
     remove_tree(DIR);
