@@ -8,7 +8,8 @@
 #include "engine/log.h"
 #include "engine/reflect.h"
 #include "cJSON.h"
-#include "content_lua.h"          // generated: the prelude's bytes (content_lua, content_lua_size)
+#include "content_lua.h"          // generated: the Lua parts' bytes (content_lua, grid_lua)
+#include "grid_lua.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,6 +22,16 @@ static const CContentRef defaults = { 0 };
 
 const TypeInfo CContentRefType = REFLECT_NAMED_TYPE(CContentRef, "ContentRef", fields, &defaults,
     .tooltip = "Makes this entity an item, monster or other piece of game content from the content files");
+
+static const FieldInfo cell_fields[] = {
+    REFLECT_FIELD(CGridCell, x, FIELD_I32, .tooltip = "Column in the grid"),
+    REFLECT_FIELD(CGridCell, y, FIELD_I32, .tooltip = "Row in the grid"),
+    REFLECT_FIELD(CGridCell, floor, FIELD_I32, .tooltip = "Which floor (height level) of the grid"),
+};
+static const CGridCell cell_defaults = { 0 };
+
+const TypeInfo CGridCellType = REFLECT_NAMED_TYPE(CGridCell, "GridCell", cell_fields, &cell_defaults,
+    .tooltip = "This entity is the tile at a cell of the game's grid (the Grid table in Lua)");
 
 // ---------- Reading content files ----------
 
@@ -79,17 +90,43 @@ static int l_file(lua_State *L) {
     return 1;
 }
 
+// Content._text(path) -> a project file's text, or nil
+static int l_text(lua_State *L) {
+    const char *rel = luaL_checkstring(L, 1);
+    char path[1024];
+    if (g_root[0] && rel[0] != '/' && !strchr(rel, ':')) snprintf(path, sizeof path, "%s/%s", g_root, rel);
+    else snprintf(path, sizeof path, "%s", rel);
+    char *text = Vfs_Exists(path) ? Vfs_ReadText(path) : NULL;
+    if (!text) { lua_pushnil(L); return 1; }
+    lua_pushstring(L, text);
+    Vfs_Free(text);
+    return 1;
+}
+
+static int l_exists(lua_State *L) {
+    const char *rel = luaL_checkstring(L, 1);
+    char path[1024];
+    if (g_root[0] && rel[0] != '/' && !strchr(rel, ':')) snprintf(path, sizeof path, "%s/%s", g_root, rel);
+    else snprintf(path, sizeof path, "%s", rel);
+    lua_pushboolean(L, Vfs_Exists(path));
+    return 1;
+}
+
 // ---------- Running the Lua part ----------
 
 void Content_Open(GameHost *h) {
     lua_State *L = ScriptVM_Lua(h->scripts);
     g_root = h->project ? h->project->root : "";
-    static const luaL_Reg fns[] = { { "_file", l_file }, { NULL, NULL } };
+    static const luaL_Reg fns[] = { { "_file", l_file }, { "_text", l_text }, { "_exists", l_exists }, { NULL, NULL } };
     Script_OpenModule(L, "Content", fns);
     if (luaL_loadbuffer(L, (const char *)content_lua, content_lua_size, "=content.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         Log_Error("Content: %s", lua_tostring(L, -1));
         lua_pop(L, 1);
         return;
+    }
+    if (luaL_loadbuffer(L, (const char *)grid_lua, grid_lua_size, "=grid.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+        Log_Error("Grid: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
     }
     // The project's "content" setting: files to load at start, separated by commas
     const char *list = h->project ? Project_GetString(h->project, "content", "") : "";
@@ -132,7 +169,9 @@ void Content_LevelLeave(lua_State *L, const char *name, const Entity *keep, int 
     call_content(L, "_level_leave", 2);
 }
 
+// The build function (or nil) is on the stack's top; it is taken off.
 void Content_LevelEnter(lua_State *L, const char *name) {
     lua_pushstring(L, name);
-    call_content(L, "_level_enter", 1);
+    lua_insert(L, -2);                             // name, build
+    call_content(L, "_level_enter", 2);
 }

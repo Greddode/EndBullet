@@ -293,12 +293,24 @@ static const char *level_path(lua_State *L, int idx) {
     return Project_Path(pr, rel);
 }
 
+static int level_build_ref = LUA_NOREF;     // Level.load's build function, run when the level has nothing remembered
+
+// Level.load(path [, { keep = {...}, build = fn }]). With build, 'path' is only the level's name (no scene file): the level
+// starts empty and fn(name) fills it the first time; later visits get what was remembered.
 static int l_level_load(lua_State *L) {
     const char *given = luaL_checkstring(L, 1);
-    const char *path = level_path(L, 1);
-    if (strlen(path) >= sizeof level_pending || strlen(given) >= sizeof level_current)
+    bool has_build = lua_istable(L, 2) && lua_getfield(L, 2, "build") == LUA_TFUNCTION;
+    int build_ref = LUA_NOREF;
+    if (has_build) { lua_pushvalue(L, -1); build_ref = luaL_ref(L, LUA_REGISTRYINDEX); }
+    if (lua_istable(L, 2)) lua_pop(L, 1);
+    const char *path = has_build ? given : level_path(L, 1);
+    if (strlen(path) >= sizeof level_pending || strlen(given) >= sizeof level_current) {
+        luaL_unref(L, LUA_REGISTRYINDEX, build_ref);
         return luaL_error(L, "Level.load: the path is too long");
-    if (!Vfs_Exists(path)) return luaL_error(L, "Level.load: there is no scene at %s", path);
+    }
+    if (!has_build && !Vfs_Exists(path)) return luaL_error(L, "Level.load: there is no scene at %s", path);
+    luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
+    level_build_ref = build_ref;
     level_keep_n = 0;
     if (lua_istable(L, 2) && lua_getfield(L, 2, "keep") == LUA_TTABLE) {
         for (int i = 1; i <= LEVEL_KEEP; i++) {
@@ -350,9 +362,18 @@ static void apply_level(GameHost *h) {
     char path[512];
     snprintf(path, sizeof path, "%s", level_pending);
     level_pending[0] = 0;
-    if (Scene_Load(w, path)) { snprintf(level_current, sizeof level_current, "%s", level_pending_name); GameCore_EmitString("level.loaded", level_pending_name); }
+    bool built = level_build_ref != LUA_NOREF;
+    bool loaded = built || Scene_Load(w, path);
+    if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
     else Log_Error("Level.load: could not load %s", path);
-    if (h->scripts) Content_LevelEnter(ScriptVM_Lua(h->scripts), level_pending_name);
+    if (h->scripts) {
+        lua_State *L = ScriptVM_Lua(h->scripts);
+        if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
+        Content_LevelEnter(L, level_pending_name);       // remembered state, or the build function (pops it)
+        luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
+        level_build_ref = LUA_NOREF;
+        if (loaded) GameCore_EmitString("level.loaded", level_pending_name);
+    }
     memset(&touches, 0, sizeof touches);
     trig_old_n = 0;                                        // new level: everything entering counts as new
     Gui_Focus(w, ENTITY_NULL);

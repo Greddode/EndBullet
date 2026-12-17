@@ -93,6 +93,7 @@ SceneIds Scene_Register(World *w) {
     World_RegisterComponent(w, &CParticlesType);
     World_RegisterComponent(w, &CStatsType);
     World_RegisterComponent(w, &CContentRefType);
+    World_RegisterComponent(w, &CGridCellType);
     World_RegisterComponent(w, &CSkyType);
     Gui_Register(w);                                // UI elements (gui.h)
     return ids;

@@ -33,7 +33,7 @@
 // a Prefab table:
 //   Prefab.spawn(path [, position [, parent]])   places a prefab (path or "guid:..."), returns its root
 // a Level table (scenes as levels):
-//   Level.load(path [, { keep = { e, ... } }])   next frame: every root entity goes, except those that are or
+//   Level.load(path [, { keep = { e, ... }, build = fn }])   next frame: every root entity goes, except those that are or
 //                              hold a kept one (the player, a HUD), and the scene is added
 //   Level.add(path)            adds a scene now; returns its new roots
 //   Level.current()            the path given to the last Level.load
@@ -91,6 +91,26 @@
 // recorded (position, rotation, stats, data); when it loads again those replace the scene file's, so a monster killed
 // there stays dead. Content.forget() clears it all for a new game (the next level change records nothing);
 // Content.forget(path) clears one level.
+// a Grid table (tile levels, dungeons: engine/lua/grid.lua). Tiles are entities: content of kind "tile" (set with
+// Grid.setup{ kind = }) with a GridCell component (x, y, floor), so they show in the editor, have prefabs and colliders,
+// and levels remember them (Content). A tile's definition says what it is: solid = true (blocks walking), opaque (blocks
+// sight, default = solid), cost (default 1), plus prefab / name as for any content.
+//   Grid.setup{ cell = 2, floor_height = 3, origin = vec3(), kind = "tile" }   cell size (metres) and where cell 0,0 is
+//   Grid.to_world(x, y [, floor]) -> vec3 (the cell's centre)   Grid.to_cell(pos) -> x, y, floor
+//   Grid.set(x, y, tile [, { floor, rot }]) -> entity (replaces; rot = quarter turns)   Grid.get(x, y [, floor]) -> tile id
+//   Grid.entity   Grid.def   Grid.clear(x, y)   Grid.clear_all()   Grid.cells() -> array   Grid.bounds()
+//   Grid.fill(x1, y1, x2, y2, tile)   Grid.box(x1, y1, x2, y2, tile)  (outline)
+//   Grid.walkable(x, y)   Grid.opaque(x, y)   Grid.cost(x, y) (nil: not walkable)   Grid.neighbors(x, y [, diagonals [, only_walkable]])
+//   Grid.los(x0, y0, x1, y1)   a line of sight along cells, blocked by opaque tiles
+//   Grid.load_map(file | text, legend [, { floor }]) -> { w, h, marks, spawned }   a map drawn in text; legend maps a character
+//                              to a tile id or { tile, rot, spawn = {"monster", "rat"}, mark = "start" }
+//   Grid.generate{ w, h, rooms, room_min, room_max, seed | rng } -> layout   rooms joined by corridors, always connected, the same
+//                              seed the same dungeon; layout.floor[y][x], .rooms, .start, .exit
+//   Grid.build(layout, { floor = "floor", wall = "wall" }) -> count   makes the tile entities (walls only beside floor)
+// LEVELS MADE BY CODE: Level.load(name, { build = function(name) ... end }) needs no scene file: the level starts empty and
+// build fills it the first time (Grid.generate / Grid.build, Content.spawn); on later visits, and after Save.load_game, the
+// remembered entities come back instead. Level.load("level.scene") is the same for hand-made levels; "level.loaded" follows
+// either.
 // and on Save, for whole games:
 //   Save.game(slot [, meta]) -> true | false, why    level, content entities, remembered levels, Rng, Clock and every
 //                              registered section; meta is a table kept for the load screen (a title, a level number)

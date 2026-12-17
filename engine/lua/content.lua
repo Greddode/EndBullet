@@ -123,6 +123,7 @@ end
 
 -- Gives every ContentRef entity that has not got its definition yet its definition (new scenes, Level.add)
 function Content.apply_pending()
+    if Grid then Grid._dirty() end                 -- scenes and levels bring tiles
     local n = 0
     for e, ref in world:each("ContentRef") do
         if not ref.applied then apply(e, ref); n = n + 1 end
@@ -179,6 +180,8 @@ local function record(e, ref)
     local rec = { kind = ref.kind, id = ref.id, name = world:name(e), pos = pos3(e), data = deepcopy(edata[e]) }
     if t then rec.rot = { x = t.rotation.x, y = t.rotation.y, z = t.rotation.z, w = t.rotation.w } end
     if world:has(e, "Stats") then rec.stats = Stats.dump(e) end
+    local cell = world:get(e, "GridCell")
+    if cell then rec.cell = { x = cell.x, y = cell.y, floor = cell.floor } end
     return rec
 end
 
@@ -196,6 +199,7 @@ local function respawn(rec)
     if rec.name and rec.name ~= "" then world:set_name(e, rec.name) end
     if rec.rot then world:get(e, "Transform").rotation = quat(rec.rot.x, rec.rot.y, rec.rot.z, rec.rot.w) end
     if rec.stats then Stats.restore(e, rec.stats) end
+    if rec.cell then world:add(e, "GridCell", rec.cell) end
     if rec.data then edata[e] = deepcopy(rec.data) end
     return e
 end
@@ -216,7 +220,7 @@ function Content._level_leave(name, keep)
     for e in pairs(edata) do if not world:alive(e) then edata[e] = nil end end
 end
 
-function Content._level_enter(name)
+function Content._level_enter(name, build)
     name = name ~= "" and name or START
     local snapshot = levels[name]
     local game = pending
@@ -237,6 +241,8 @@ function Content._level_enter(name)
     elseif snapshot then
         levels[name] = nil
         for _, rec in ipairs(snapshot) do respawn(rec) end
+    elseif build then
+        build(name)                                  -- a level made by code, the first time it is entered
     end
     Content.apply_pending()
 end
@@ -291,7 +297,8 @@ function Save.load_game(slot)
     if d.clock then Clock.restore(d.clock) end
     pending = d
     if d.level and d.level ~= "" then
-        Level.load(d.level)
+        if Content._exists(d.level) then Level.load(d.level)
+        else Level.load(d.level, { build = function() end }) end       -- a level made by code: its entities are in the save
     else                                          -- saved in the starting scene: it is already loaded; do it now
         Content._level_enter("")
     end

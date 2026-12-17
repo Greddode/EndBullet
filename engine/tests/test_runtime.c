@@ -527,6 +527,123 @@ TEST(game_save_and_load_restores_everything) {
     remove_tree(DIR);
 }
 
+static void define_tiles(GameHost *h) {
+    CHECK(ScriptVM_RunString(h->scripts,
+        "Content.define('tile', 'floor', { name = 'Floor' })\n"
+        "Content.define('tile', 'wall', { name = 'Wall', solid = true })\n"
+        "Content.define('tile', 'rubble', { name = 'Rubble', cost = 3 })\n"
+        "Content.define('tile', 'window', { name = 'Window', solid = true, opaque = false })\n"
+        "Content.define('monster', 'rat', { name = 'Rat', stats = { hp = 4 } })\n", "tiles"));
+}
+
+TEST(grid_tiles_cells_and_queries) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 4 }\n"
+        "  Grid.fill(0, 0, 4, 3, 'floor'); Grid.box(-1, -1, 5, 4, 'wall')\n"
+        "  if Grid.get(2, 2) ~= 'floor' or Grid.get(-1, -1) ~= 'wall' or Grid.get(9, 9) ~= nil then return 0 end\n"
+        "  local p = world:position(Grid.entity(3, 2))\n"
+        "  if p.x ~= 12 or p.z ~= 8 then return -1 end\n"                                   /* cell size 4 */
+        "  local cx, cy = Grid.to_cell(vec3(11.5, 0, 8.4)); if cx ~= 3 or cy ~= 2 then return -2 end\n"
+        "  if not Grid.walkable(1, 1) or Grid.walkable(-1, 0) or Grid.walkable(50, 50) then return -3 end\n"
+        "  Grid.set(2, 2, 'rubble'); if Grid.get(2, 2) ~= 'rubble' or Grid.cost(2, 2) ~= 3 or Grid.cost(1, 1) ~= 1 then return -4 end\n"
+        "  if Grid.cost(-1, -1) ~= nil then return -5 end\n"
+        "  if #Grid.neighbors(1, 1) ~= 4 or #Grid.neighbors(0, 0, true, true) ~= 3 then return -6 end\n"   /* corner: 2 ortho + 1 diagonal floor */
+        "  if not Grid.los(0, 0, 4, 3) then return -7 end\n"
+        "  Grid.set(2, 1, 'wall'); if Grid.los(0, 1, 4, 1) then return -8 end\n"              /* a wall blocks sight */
+        "  Grid.set(2, 1, 'window'); if not Grid.los(0, 1, 4, 1) then return -9 end\n"        /* a window does not */
+        "  Grid.set(1, 0, 'floor', { rot = 1 })\n"
+        "  local r = world:get(Grid.entity(1, 0), 'Transform').rotation; if math.abs(r.y - math.sin(math.pi / 4)) > 1e-4 then return -10 end\n"
+        "  local x1, y1, x2, y2 = Grid.bounds(); if x1 ~= -1 or y2 ~= 4 or x2 ~= 5 then return -11 end\n"
+        "  local n = #Grid.cells(); Grid.clear(1, 1); if #Grid.cells() ~= n - 1 or Grid.get(1, 1) ~= nil then return -12 end\n"
+        "  world:destroy(Grid.entity(0, 0)); if Grid.get(0, 0) ~= nil then return -13 end\n"  /* destroyed from outside */
+        "  Grid.clear_all(); if #Grid.cells() ~= 0 then return -14 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(grid_text_maps_and_generated_dungeons) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/cellar.map", "\n#####\n#@.r#\n#####\n");
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local m = Grid.load_map('cellar.map', { ['#'] = 'wall', ['.'] = 'floor', ['@'] = { tile = 'floor', mark = 'start' },\n"
+        "                                          r = { tile = 'floor', spawn = { 'monster', 'rat' } } })\n"
+        "  if m.w ~= 5 or m.h ~= 3 or m.marks.start[1].x ~= 1 or m.marks.start[1].y ~= 1 then return 0 end\n"
+        "  if #m.spawned ~= 1 or Stats.get(m.spawned[1], 'hp') ~= 4 then return -1 end\n"
+        "  local p = world:position(m.spawned[1]); if p.x ~= 6 or p.z ~= 2 then return -2 end\n"      /* cell 3,1 at 2 m */
+        "  if Grid.get(3, 1) ~= 'floor' or Grid.get(0, 0) ~= 'wall' then return -3 end\n"
+        "  Grid.clear_all()\n"
+        "  local a = Grid.generate{ seed = 9, rooms = 6 }; local b = Grid.generate{ seed = 9, rooms = 6 }\n"
+        "  for y = 0, a.h - 1 do for x = 0, a.w - 1 do if a.floor[y][x] ~= b.floor[y][x] then return -4 end end end\n"   /* same seed, same dungeon */
+        "  if #a.rooms < 3 or not a.start or not a.exit then return -5 end\n"
+        "  Grid.build(a, { floor = 'floor', wall = 'wall' })\n"
+        "  local seen, stack, count = {}, { { a.start.x, a.start.y } }, 0\n"                       /* flood fill from the start */
+        "  while #stack > 0 do\n"
+        "    local c = table.remove(stack); local k = c[1] * 1000 + c[2]\n"
+        "    if not seen[k] and Grid.walkable(c[1], c[2]) then\n"
+        "      seen[k] = true; count = count + 1\n"
+        "      for _, n in ipairs(Grid.neighbors(c[1], c[2], false, true)) do stack[#stack + 1] = { n.x, n.y } end\n"
+        "    end\n"
+        "  end\n"
+        "  local floors = 0; for y = 0, a.h - 1 do for x = 0, a.w - 1 do if a.floor[y][x] then floors = floors + 1 end end end\n"
+        "  if count ~= floors then return -6 end\n"                                               /* every floor cell reachable */
+        "  if not seen[a.exit.x * 1000 + a.exit.y] then return -7 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(generated_levels_are_remembered_and_saved) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  builds = 0\n"
+        "  function build(name) builds = builds + 1; Grid.fill(0, 0, 2, 2, 'floor'); Content.spawn('monster', 'rat', Grid.to_world(1, 1)) end\n"
+        "  Level.load('floor_1', { build = build }); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if builds ~= 1 or Level.current() ~= 'floor_1' or #Grid.cells() ~= 9 then return -1 end\n"
+        "  local rat = Content.find('monster', 'rat'); Stats.change(rat, 'hp', -3)\n"
+        "  Level.load('floor_2', { build = function() Grid.fill(0, 0, 0, 0, 'wall') end }); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Grid.cells() == 1 and Grid.get(0, 0) == 'wall' and 1 or 0 end"), 1, 0);
+    CHECK_NEAR(run_num(h, "function q() Level.load('floor_1', { build = build }); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                            /* back: not built again, tiles and rat as left */
+        "function q()\n"
+        "  if builds ~= 1 or #Grid.cells() ~= 9 or Grid.get(2, 2) ~= 'floor' then return -1 end\n"
+        "  if Stats.get(Content.find('monster', 'rat'), 'hp') ~= 1 then return -2 end\n"
+        "  Save.game('g'); Grid.clear(2, 2); Level.load('floor_2', { build = build }); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return Save.load_game('g') and 1 or 0 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                            /* a saved generated level comes back whole */
+        "function q()\n"
+        "  if Level.current() ~= 'floor_1' or #Grid.cells() ~= 9 or Grid.get(2, 2) ~= 'floor' then return -1 end\n"
+        "  if Stats.get(Content.find('monster', 'rat'), 'hp') ~= 1 then return -2 end\n"
+        "  if not Grid.walkable(1, 1) then return -3 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -540,5 +657,8 @@ int main(void) {
     RUN(content_registry_definitions_and_spawn);
     RUN(content_levels_remember_their_monsters);
     RUN(game_save_and_load_restores_everything);
+    RUN(grid_tiles_cells_and_queries);
+    RUN(grid_text_maps_and_generated_dungeons);
+    RUN(generated_levels_are_remembered_and_saved);
     return TEST_RESULT();
 }

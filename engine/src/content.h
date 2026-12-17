@@ -16,6 +16,9 @@ typedef struct {
 
 extern EB_DATA const TypeInfo CContentRefType;
 
+typedef struct { int32_t x, y, floor; } CGridCell;       // "GridCell": a tile's place in the Grid (engine/lua/grid.lua)
+extern EB_DATA const TypeInfo CGridCellType;
+
 void Content_Open(GameHost *h);                          // after Rng, Clock, Events, Stats, Level, Save, Prefab
 void Content_ApplyPending(lua_State *L);                 // entities with a ContentRef not yet given their definition
 void Content_LevelLeave(lua_State *L, const char *name, const Entity *keep, int keep_count);
