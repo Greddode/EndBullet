@@ -232,6 +232,8 @@ static void new_project_page(struct nk_context *ctx) {
 void NkStart_ShowNew(void) { creating = true; }
 
 void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
+    static int frames;
+    if (frames++ % 30 == 0) Editor_PruneRecent();      // a folder deleted while this page is open
     if (!filled) {                                     // the last project, ready to open again
         snprintf(open_path, sizeof open_path, "%s", Editor_Recent(0));
         const char *home = getenv("USERPROFILE");          // new projects go in Documents
