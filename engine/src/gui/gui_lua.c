@@ -1,6 +1,6 @@
-#include "gui_internal.h"
+#include "gui/gui_internal.h"
 #include "engine/script.h"
-#include "script_internal.h"
+#include "scripting/script_internal.h"
 #include <stdio.h>
 #include <string.h>
 

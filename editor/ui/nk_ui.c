@@ -2,14 +2,14 @@
 // of the screen, in the Viewport panel's place. Elements are scene entities: the Scene panel
 // lists them and the Inspector edits them; here they are added, picked, moved and resized
 // with the mouse, and anchored with Godot's presets. Each change is one undo step.
-#include "nk_panels.h"
-#include "nk_shell.h"
-#include "editor.h"
-#include "actions.h"
-#include "scene_cmd.h"
+#include "ui/nk_panels.h"
+#include "ui/nk_shell.h"
+#include "app/editor.h"
+#include "app/actions.h"
+#include "undo/scene_cmd.h"
 #include "engine/gui.h"
 #include "engine/log.h"
-#include "nk_config.h"
+#include "ui/nk_config.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

@@ -1,4 +1,4 @@
-#include "lua_lex.h"
+#include "script/lua_lex.h"
 #include <stdbool.h>
 #include <string.h>
 

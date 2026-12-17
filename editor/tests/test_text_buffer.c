@@ -1,7 +1,7 @@
 // Tests for the script editor's text buffer (editor/text_buffer.c): lines, moving, editing,
 // undo steps, indenting, comments, find and replace, and the saved state.
 #include "test.h"
-#include "text_buffer.h"
+#include "script/text_buffer.h"
 #include <stdlib.h>
 #include <string.h>
 

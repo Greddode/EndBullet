@@ -1,10 +1,10 @@
 // The start screen on Nuklear, shown while no project is open: open a project folder,
 // a recent one, or create one; and the folder picker (folder_picker.c) for Browse.
-#include "nk_panels.h"
-#include "editor.h"
-#include "folder_picker.h"
-#include "project_template.h"
-#include "nk_config.h"
+#include "ui/nk_panels.h"
+#include "app/editor.h"
+#include "app/folder_picker.h"
+#include "app/project_template.h"
+#include "ui/nk_config.h"
 #include "engine/render.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"

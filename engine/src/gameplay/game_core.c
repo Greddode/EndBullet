@@ -1,6 +1,6 @@
 // Rng, Clock, Events and Stats for Lua: thin bindings over rng.h, gameclock.h and stats.h.
-#include "game_core.h"
-#include "script_internal.h"
+#include "gameplay/game_core.h"
+#include "scripting/script_internal.h"
 #include "engine/rng.h"
 #include "engine/gameclock.h"
 #include "engine/stats.h"

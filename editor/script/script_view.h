@@ -4,7 +4,7 @@
 // Lua colours, the selection and the cursor, and edits it with the mouse and the typing keys
 // (arrows, Home/End, Page Up/Down, Backspace/Delete, Enter, Tab, characters). Commands with
 // shortcuts (copy, undo, find, ...) are actions, in nk_script.c.
-#include "script_docs.h"
+#include "script/script_docs.h"
 #include <stdbool.h>
 struct nk_context;
 struct nk_rect;

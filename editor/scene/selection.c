@@ -1,4 +1,4 @@
-#include "editor.h"
+#include "app/editor.h"
 
 // The selected entities, shared by every panel. The first one is the "primary": the one
 // the Inspector shows and the gizmo sits on.

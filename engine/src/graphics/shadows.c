@@ -1,6 +1,6 @@
 // The sun's shadow map (shadows_internal.h)
-#include "shadows_internal.h"
-#include "local_shadows.h"
+#include "graphics/shadows_internal.h"
+#include "graphics/local_shadows.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
 #include "engine/scene.h"

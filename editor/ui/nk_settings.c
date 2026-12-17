@@ -1,10 +1,10 @@
 // The Settings window (Edit > Settings): the editor's own preferences (prefs.h). Changes
 // show at once; editor.cfg is written when the window closes.
-#include "nk_panels.h"
-#include "prefs.h"
-#include "editor.h"
-#include "external_editor.h"
-#include "nk_config.h"
+#include "ui/nk_panels.h"
+#include "app/prefs.h"
+#include "app/editor.h"
+#include "app/external_editor.h"
+#include "ui/nk_config.h"
 #include <stdio.h>
 #include <string.h>
 

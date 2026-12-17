@@ -1,10 +1,10 @@
 #include "engine/vfs.h"
-#include "fbx_model.h"
-#include "obj_model.h"
+#include "assets/fbx_model.h"
+#include "assets/obj_model.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
 #include "engine/log.h"
-#include "path_util.h"
+#include "core/path_util.h"
 #include "cJSON.h"
 #include <limits.h>
 #include <stdio.h>

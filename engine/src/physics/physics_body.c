@@ -6,7 +6,7 @@
 // other side's corners when that is a box too; so a box resting on a face, an edge or a
 // corner is right, and a box sliding edge-on across another box's edge is the one case it
 // can miss. Bodies are kept simple: no joints, no persistent contacts.
-#include "physics_internal.h"
+#include "physics/physics_internal.h"
 #include "engine/scene.h"
 #include "engine/jobs.h"
 #include <float.h>

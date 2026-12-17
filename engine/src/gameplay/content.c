@@ -1,7 +1,7 @@
 // Content registry glue (engine/lua/content.lua does the work): the ContentRef component, reading content
 // files for Lua, and running the Lua part when a game starts.
-#include "content.h"
-#include "script_internal.h"
+#include "gameplay/content.h"
+#include "scripting/script_internal.h"
 #include "engine/script.h"
 #include "engine/vfs.h"
 #include "engine/project.h"

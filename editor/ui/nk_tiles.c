@@ -1,7 +1,7 @@
 // The Tile Tools panel on Nuklear (the tool itself is tile_tool.c).
-#include "nk_panels.h"
-#include "editor.h"
-#include "nk_config.h"
+#include "ui/nk_panels.h"
+#include "app/editor.h"
+#include "ui/nk_config.h"
 #include <stdio.h>
 #include <string.h>
 

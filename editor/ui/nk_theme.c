@@ -1,8 +1,8 @@
 // Editor colour themes as Nuklear colour tables. Ticked checkboxes and the chosen radio
 // button use the accent colour, so "on" is never mistaken for "off".
-#include "nk_panels.h"
-#include "prefs.h"
-#include "nk_config.h"
+#include "ui/nk_panels.h"
+#include "app/prefs.h"
+#include "ui/nk_config.h"
 
 typedef struct { unsigned char r, g, b; } RGB;
 

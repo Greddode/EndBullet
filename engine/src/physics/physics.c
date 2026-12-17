@@ -1,6 +1,6 @@
 // The physics world: component descriptions, reading colliders out of the ECS, and the
 // bounding volume tree over them.
-#include "physics_internal.h"
+#include "physics/physics_internal.h"
 #include "engine/scene.h"
 #include <float.h>
 #include <math.h>

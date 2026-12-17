@@ -1,7 +1,7 @@
 // Thumbnails for the Files panel (thumbs.h).
-#include "thumbs.h"
-#include "editor.h"
-#include "files.h"
+#include "assets/thumbs.h"
+#include "app/editor.h"
+#include "assets/files.h"
 #include "engine/asset_deps.h"
 #include "engine/render.h"
 #include "sokol_app.h"

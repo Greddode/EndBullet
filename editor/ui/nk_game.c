@@ -1,7 +1,7 @@
 // The Game panel on Nuklear (playing and building are play.c).
-#include "nk_panels.h"
-#include "editor.h"
-#include "nk_config.h"
+#include "ui/nk_panels.h"
+#include "app/editor.h"
+#include "ui/nk_config.h"
 
 #define ROW 24
 

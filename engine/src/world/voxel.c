@@ -1,7 +1,7 @@
 #include "engine/voxel.h"
 #include "engine/log.h"
-#include "mc_table.h"
-#include "model_draw.h"
+#include "world/mc_table.h"
+#include "graphics/model_draw.h"
 #include <raymath.h>
 #include <math.h>
 #include <string.h>

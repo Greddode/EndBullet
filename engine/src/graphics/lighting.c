@@ -3,9 +3,9 @@
 #include "engine/lighting.h"
 #include "engine/scene.h"
 #include "engine/terrain.h"
-#include "lighting_internal.h"
-#include "shadows_internal.h"
-#include "local_shadows.h"
+#include "graphics/lighting_internal.h"
+#include "graphics/shadows_internal.h"
+#include "graphics/local_shadows.h"
 #include <raymath.h>
 #include <math.h>
 #include <stdlib.h>

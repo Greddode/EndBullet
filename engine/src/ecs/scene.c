@@ -1,6 +1,6 @@
 #include "engine/scene.h"
 #include "engine/stats.h"
-#include "content.h"
+#include "gameplay/content.h"
 #include "engine/lighting.h"
 #include "engine/particles.h"
 #include "engine/sky.h"

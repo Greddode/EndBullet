@@ -1,10 +1,10 @@
 // The Viewport panel. The camera, picking, handles and brushes are viewport.c's; this file shows what Viewport_Render drew and puts the tool buttons over it.
-#include "nk_panels.h"
-#include "nk_shell.h"
-#include "editor.h"
-#include "actions.h"
+#include "ui/nk_panels.h"
+#include "ui/nk_shell.h"
+#include "app/editor.h"
+#include "app/actions.h"
 #include <stdio.h>
-#include "nk_config.h"
+#include "ui/nk_config.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include "sokol_nuklear.h"

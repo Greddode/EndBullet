@@ -9,8 +9,8 @@
 #include "engine/scene.h"
 #include "engine/scene_render.h"
 #include "engine/assets.h"
-#include "files.h"
-#include "tile_tool.h"
+#include "assets/files.h"
+#include "viewport/tile_tool.h"
 
 // EndBullet Editor: shared state and the pieces each file provides.
 //

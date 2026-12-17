@@ -1,8 +1,8 @@
-#include "script_view.h"
-#include "lua_lex.h"
-#include "prefs.h"
+#include "script/script_view.h"
+#include "script/lua_lex.h"
+#include "app/prefs.h"
 #include <raylib.h>
-#include "nk_config.h"
+#include "ui/nk_config.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

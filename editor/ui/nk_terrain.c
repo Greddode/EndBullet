@@ -1,10 +1,10 @@
 // The Terrain Tools and Terrain panels on Nuklear (the tool itself is terrain_tool.c).
-#include "nk_panels.h"
-#include "editor.h"
-#include "actions.h"
-#include "nk_config.h"
-#include "thumbs.h"
-#include "inspector.h"
+#include "ui/nk_panels.h"
+#include "app/editor.h"
+#include "app/actions.h"
+#include "ui/nk_config.h"
+#include "assets/thumbs.h"
+#include "scene/inspector.h"
 #include "engine/assets.h"
 #include "engine/reflect.h"
 #include <stdio.h>

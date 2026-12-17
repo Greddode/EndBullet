@@ -1,5 +1,5 @@
-#include "nk_dock.h"
-#include "nk_config.h"
+#include "ui/nk_dock.h"
+#include "ui/nk_config.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>

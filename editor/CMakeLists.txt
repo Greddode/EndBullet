@@ -1,7 +1,13 @@
 # EndBullet Editor: the engine's own editing application. It uses only the engine's public
 # headers, plus Nuklear (third_party/nuklear.h, MIT or public domain) for its interface, drawn
 # with sokol_gfx through sokol_nuklear (third_party/sokol_nuklear.h, zlib).
-file(GLOB EDITOR_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.c)
+# Sources live in one folder per part: app, undo, scene, assets, viewport, script, ui
+set(EDITOR_FOLDERS app undo scene assets viewport script ui)
+set(EDITOR_SOURCES "")
+foreach(dir ${EDITOR_FOLDERS})
+    file(GLOB dir_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/*.c)
+    list(APPEND EDITOR_SOURCES ${dir_sources})
+endforeach()
 add_executable(ebeditor ${EDITOR_SOURCES})
 # New projects get starter code from editor/templates and build against this engine.
 target_compile_definitions(ebeditor PRIVATE EB_SOURCE_DIR="${EndBullet_SOURCE_DIR}")
@@ -15,10 +21,10 @@ target_include_directories(ebeditor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_
 target_link_libraries(ebeditor PRIVATE engine_shared ${CMAKE_DL_LIBS})
 
 if (MSVC)
-    set_source_files_properties(nuklear_impl.c PROPERTIES COMPILE_OPTIONS "/w")
+    set_source_files_properties(ui/nuklear_impl.c PROPERTIES COMPILE_OPTIONS "/w")
     target_compile_options(ebeditor PRIVATE /W4 /wd5287)   # C5287: Nuklear's API ORs flags of different enum types
 else()
-    set_source_files_properties(nuklear_impl.c PROPERTIES COMPILE_OPTIONS "-w")
+    set_source_files_properties(ui/nuklear_impl.c PROPERTIES COMPILE_OPTIONS "-w")
     target_compile_options(ebeditor PRIVATE -Wall -Wextra)
 endif()
 
@@ -28,9 +34,18 @@ endif()
 
 # Tests for editor modules that stand on their own (editor/tests/test_*.c, each with the
 # module it tests: test_<module>.c builds with <module>.c, and with the modules listed in
-# EDITOR_TEST_USES_<module>).
+# EDITOR_TEST_USES_<module>, found in whichever folder holds them).
 set(EDITOR_TEST_USES_entity_delta entity_record.c)
 set(EDITOR_TEST_USES_scene_cmd command.c entity_record.c)
+function(editor_source out file)
+    foreach(dir ${EDITOR_FOLDERS})
+        if (EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/${file})
+            set(${out} ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/${file} PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    message(FATAL_ERROR "editor: no ${file} in ${EDITOR_FOLDERS}")
+endfunction()
 if (EB_BUILD_TESTS)
     file(GLOB EDITOR_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.c)
     foreach(src ${EDITOR_TESTS})
@@ -38,9 +53,11 @@ if (EB_BUILD_TESTS)
         string(REPLACE "test_" "" module ${name})
         set(uses "")
         foreach(dep ${EDITOR_TEST_USES_${module}})
-            list(APPEND uses ${CMAKE_CURRENT_SOURCE_DIR}/${dep})
+            editor_source(dep_path ${dep})
+            list(APPEND uses ${dep_path})
         endforeach()
-        add_executable(editor_${name} ${src} ${CMAKE_CURRENT_SOURCE_DIR}/${module}.c ${uses})
+        editor_source(module_path ${module}.c)
+        add_executable(editor_${name} ${src} ${module_path} ${uses})
         target_include_directories(editor_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
                                    ${CMAKE_CURRENT_SOURCE_DIR}/../engine/tests)
         target_link_libraries(editor_${name} PRIVATE engine)

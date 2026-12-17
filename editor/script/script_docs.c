@@ -1,5 +1,5 @@
-#include "script_docs.h"
-#include "editor.h"
+#include "script/script_docs.h"
+#include "app/editor.h"
 #include "engine/asset_deps.h"
 #include "engine/log.h"
 #include <stdio.h>

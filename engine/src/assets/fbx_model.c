@@ -1,7 +1,7 @@
-#include "fbx_model.h"
+#include "assets/fbx_model.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
-#include "path_util.h"
+#include "core/path_util.h"
 #include "ufbx.h"
 #include <raymath.h>
 #include <float.h>

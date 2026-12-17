@@ -1,5 +1,5 @@
 #include "engine/chunkmap.h"
-#include "chunkmap_internal.h"
+#include "world/chunkmap_internal.h"
 #include "engine/log.h"
 #include <math.h>
 #include <stdlib.h>

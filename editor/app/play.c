@@ -1,9 +1,9 @@
-#include "editor.h"
+#include "app/editor.h"
 #include "engine/game_runtime.h"
 #include "engine/gui.h"
-#include "build_runner.h"
-#include "game_module.h"
-#include "project_template.h"
+#include "app/build_runner.h"
+#include "app/game_module.h"
+#include "app/project_template.h"
 #include "engine/export.h"
 #include "engine/log.h"
 #include <stdio.h>

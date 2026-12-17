@@ -1,4 +1,4 @@
-#include "prefs.h"
+#include "app/prefs.h"
 #include <stdio.h>
 #include <string.h>
 

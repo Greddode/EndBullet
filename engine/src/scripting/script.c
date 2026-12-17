@@ -6,7 +6,7 @@
 #include "engine/crash.h"
 #include "engine/assets.h"
 #include "engine/vfs.h"
-#include "script_internal.h"
+#include "scripting/script_internal.h"
 #include "lualib.h"
 #include <raylib.h>
 #include <stdarg.h>

@@ -1,7 +1,7 @@
 // Tests for the Log panel's model (editor/log_store.c): repeats, the ring, totals, filters,
 // listening to Log, and logging from many threads.
 #include "test.h"
-#include "log_store.h"
+#include "app/log_store.h"
 #include "engine/thread.h"
 #include <string.h>
 

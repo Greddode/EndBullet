@@ -1,5 +1,5 @@
-#include "asset_import.h"
-#include "path_util.h"
+#include "assets/asset_import.h"
+#include "core/path_util.h"
 #include "eb_cgltf.h"
 #include "eb_stb_image.h"
 #include "ufbx.h"

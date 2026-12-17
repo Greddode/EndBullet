@@ -1,6 +1,6 @@
 #include "engine/gui.h"
 #include "engine/scene.h"
-#include "gui_internal.h"
+#include "gui/gui_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

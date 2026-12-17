@@ -1,6 +1,6 @@
-#include "scene_cmd.h"
-#include "command.h"
-#include "entity_record.h"
+#include "undo/scene_cmd.h"
+#include "undo/command.h"
+#include "undo/entity_record.h"
 #include "engine/scene.h"
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,4 +1,4 @@
-#include "project_template.h"
+#include "app/project_template.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
 #include "engine/config.h"

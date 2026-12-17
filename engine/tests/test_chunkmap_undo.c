@@ -1,4 +1,4 @@
-// Tests for voxel undo (engine/src/chunkmap_undo.c): a stroke's changes kept as per-voxel
+// Tests for voxel undo (engine/src/world/chunkmap_undo.c): a stroke's changes kept as per-voxel
 // deltas, undone and redone, with the edit map left exactly as it was.
 #include "test.h"
 #include "engine/chunkmap.h"

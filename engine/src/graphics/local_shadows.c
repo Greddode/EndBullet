@@ -1,7 +1,7 @@
 // Shadows of point and spot lights (local_shadows.h)
-#include "local_shadows.h"
-#include "lighting_internal.h"
-#include "shadows_internal.h"
+#include "graphics/local_shadows.h"
+#include "graphics/lighting_internal.h"
+#include "graphics/shadows_internal.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <math.h>

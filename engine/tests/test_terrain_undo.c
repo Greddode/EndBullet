@@ -1,4 +1,4 @@
-// Tests for terrain undo (engine/src/terrain.c): a stroke kept as a delta of the 16 x 16
+// Tests for terrain undo (engine/src/world/terrain.c): a stroke kept as a delta of the 16 x 16
 // sample blocks it changed, undone and redone exactly.
 #include "test.h"
 #include "engine/terrain.h"

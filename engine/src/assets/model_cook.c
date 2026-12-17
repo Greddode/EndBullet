@@ -1,4 +1,4 @@
-#include "model_cook.h"
+#include "assets/model_cook.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include "engine/savefile.h"

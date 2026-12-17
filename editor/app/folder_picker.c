@@ -1,5 +1,5 @@
-#include "folder_picker.h"
-#include "editor.h"
+#include "app/folder_picker.h"
+#include "app/editor.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

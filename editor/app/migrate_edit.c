@@ -1,4 +1,4 @@
-#include "editor.h"
+#include "app/editor.h"
 #include "engine/migrate.h"
 #include "engine/log.h"
 #include <stdio.h>

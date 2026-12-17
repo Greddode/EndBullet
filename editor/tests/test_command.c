@@ -1,6 +1,6 @@
 // Tests for the editor's command history (editor/command.c), on a few ints.
 #include "test.h"
-#include "command.h"
+#include "undo/command.h"
 #include <stdlib.h>
 #include <string.h>
 

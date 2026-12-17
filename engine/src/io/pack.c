@@ -1,7 +1,7 @@
 #include "engine/pack.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
-#include "path_util.h"
+#include "core/path_util.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>

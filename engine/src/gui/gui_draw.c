@@ -1,4 +1,4 @@
-#include "gui_internal.h"
+#include "gui/gui_internal.h"
 #include "engine/assets.h"
 #include "engine/vfs.h"
 #include "engine/log.h"

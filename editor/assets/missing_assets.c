@@ -1,6 +1,6 @@
 // Missing assets in the edited scene (editor.h): logged when a scene opens, and kept as a
 // list of entities, checked again every few seconds, for the Scene panel to mark.
-#include "editor.h"
+#include "app/editor.h"
 #include "engine/log.h"
 #include <string.h>
 

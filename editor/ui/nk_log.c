@@ -1,9 +1,9 @@
-#include "nk_panels.h"
-#include "nk_dock.h"
-#include "log_store.h"
-#include "editor.h"
-#include "nk_config.h"
-#include "console.h"
+#include "ui/nk_panels.h"
+#include "ui/nk_dock.h"
+#include "app/log_store.h"
+#include "app/editor.h"
+#include "ui/nk_config.h"
+#include "app/console.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>

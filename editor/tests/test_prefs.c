@@ -1,6 +1,6 @@
 // Tests for prefs.c: editor.cfg keys round-trip, and bad values fall back or clamp.
 #include "test.h"
-#include "prefs.h"
+#include "app/prefs.h"
 #include <string.h>
 
 TEST(round_trip) {

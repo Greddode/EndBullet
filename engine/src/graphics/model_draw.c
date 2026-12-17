@@ -1,5 +1,5 @@
 // Models through eb_render (model_draw.h)
-#include "model_draw.h"
+#include "graphics/model_draw.h"
 #include <raymath.h>
 #include <stddef.h>
 

@@ -1,5 +1,5 @@
-#include "editor.h"
-#include "scene_cmd.h"
+#include "app/editor.h"
+#include "undo/scene_cmd.h"
 #include "engine/prefab.h"
 #include "engine/savefile.h"
 #include "engine/log.h"

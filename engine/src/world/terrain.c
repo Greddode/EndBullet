@@ -1,6 +1,6 @@
 #include "engine/terrain.h"
-#include "lighting_internal.h"
-#include "shadows_internal.h"
+#include "graphics/lighting_internal.h"
+#include "graphics/shadows_internal.h"
 #include "engine/bytes.h"
 #include "engine/log.h"
 #include "engine/vfs.h"

@@ -1,6 +1,6 @@
 // Lua access to a World: the 'world' object, component views through reflection, and the
 // conversions between Lua values and engine values. See script.h for the Lua API.
-#include "script_internal.h"
+#include "scripting/script_internal.h"
 #include "engine/scene.h"
 #include <stdint.h>
 #include <stdio.h>

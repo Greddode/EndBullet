@@ -1,5 +1,5 @@
-#include "entity_delta.h"
-#include "entity_record.h"
+#include "undo/entity_delta.h"
+#include "undo/entity_record.h"
 #include <stdlib.h>
 #include <string.h>
 

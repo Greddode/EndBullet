@@ -1,7 +1,7 @@
 #include "engine/sky.h"
 #include "engine/terrain.h"
 #include "engine/render.h"
-#include "material_cache.h"
+#include "assets/material_cache.h"
 #include <raymath.h>
 #include <rlgl.h>
 #include <math.h>

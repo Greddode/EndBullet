@@ -3,7 +3,7 @@
 #include "third_party/cjson/cJSON.h"
 #include <math.h>
 #include <raymath.h>
-#include "model_draw.h"
+#include "graphics/model_draw.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

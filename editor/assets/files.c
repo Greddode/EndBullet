@@ -1,7 +1,7 @@
 // The Files panel's model (files.h).
-#include "files.h"
-#include "editor.h"
-#include "script_docs.h"
+#include "assets/files.h"
+#include "app/editor.h"
+#include "script/script_docs.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
 #include <stdio.h>

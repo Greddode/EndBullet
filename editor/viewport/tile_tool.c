@@ -1,8 +1,8 @@
 // The tile tool (tile_tool.h).
-#include "tile_tool.h"
-#include "editor.h"
-#include "scene_cmd.h"
-#include "nk_dock.h"
+#include "viewport/tile_tool.h"
+#include "app/editor.h"
+#include "undo/scene_cmd.h"
+#include "ui/nk_dock.h"
 #include "engine/content_types.h"
 #include "engine/prefab.h"
 #include "engine/draw3d.h"

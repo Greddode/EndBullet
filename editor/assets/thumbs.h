@@ -4,7 +4,7 @@
 // Asked for while drawing the UI; made in the draw callback, one per frame, and kept in
 // memory (the least recently shown ones go first). A file that changes is made again.
 #include <stdbool.h>
-#include "nk_config.h"
+#include "ui/nk_config.h"
 
 #define THUMB_SIZE 96
 

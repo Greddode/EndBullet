@@ -1,12 +1,12 @@
 #include "engine/export.h"
-#include "model_cook.h"
+#include "assets/model_cook.h"
 #include "engine/version.h"
 #include "engine/assets.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
 #include "engine/savefile.h"
 #include "engine/log.h"
-#include "path_util.h"
+#include "core/path_util.h"
 #include "cJSON.h"
 #include <raylib.h>
 #include <stdarg.h>

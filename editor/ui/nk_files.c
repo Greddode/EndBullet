@@ -4,12 +4,12 @@
 //   drag a model or prefab into the view: placed where it lands
 //   Thumbs: rows show thumbnails; below the list, the selection's preview, what it uses and
 //   what uses it (click one to go to it)
-#include "nk_panels.h"
-#include "nk_shell.h"
-#include "editor.h"
-#include "nk_config.h"
-#include "thumbs.h"
-#include "inspector.h"
+#include "ui/nk_panels.h"
+#include "ui/nk_shell.h"
+#include "app/editor.h"
+#include "ui/nk_config.h"
+#include "assets/thumbs.h"
+#include "scene/inspector.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>

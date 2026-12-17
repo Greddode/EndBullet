@@ -1,8 +1,8 @@
-#include "editor.h"
+#include "app/editor.h"
 #include "engine/lighting.h"
 #include "engine/sky.h"
 #include "engine/particles.h"
-#include "scene_cmd.h"
+#include "undo/scene_cmd.h"
 #include "engine/physics.h"
 #include <raymath.h>
 #include <math.h>

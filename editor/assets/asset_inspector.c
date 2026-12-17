@@ -3,13 +3,13 @@
 //   .mat     its settings (material.h), saved as they change (once the mouse is let go)
 //   models   their material slots, from the import settings in the .meta file
 //            (scene_render.h): a material or a texture for each slot, saved at once
-#include "inspector.h"
-#include "editor.h"
-#include "files.h"
+#include "scene/inspector.h"
+#include "app/editor.h"
+#include "assets/files.h"
 #include "engine/material.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
-#include "nk_config.h"
+#include "ui/nk_config.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>

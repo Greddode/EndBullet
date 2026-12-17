@@ -2,7 +2,7 @@
 #include "engine/particles.h"
 #include "engine/scene.h"
 #include "engine/lighting.h"
-#include "material_cache.h"
+#include "assets/material_cache.h"
 #include <raymath.h>
 #include <rlgl.h>
 #include <math.h>

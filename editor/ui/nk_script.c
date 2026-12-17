@@ -2,16 +2,16 @@
 // (nk_shell.h, NK_WORKSPACE_SCRIPT). Tabs of open scripts (script_docs.c), the find, replace
 // and go-to-line bar, the text (script_view.c), a status line with the script's error, and
 // the commands the "script" actions run (editor_actions.c).
-#include "nk_panels.h"
-#include "nk_shell.h"
-#include "editor.h"
-#include "actions.h"
-#include "script_docs.h"
-#include "script_view.h"
-#include "external_editor.h"
+#include "ui/nk_panels.h"
+#include "ui/nk_shell.h"
+#include "app/editor.h"
+#include "app/actions.h"
+#include "script/script_docs.h"
+#include "script/script_view.h"
+#include "app/external_editor.h"
 #include "engine/script.h"
 #include "engine/log.h"
-#include "nk_config.h"
+#include "ui/nk_config.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

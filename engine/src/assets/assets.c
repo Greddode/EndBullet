@@ -2,9 +2,9 @@
 #include "engine/vfs.h"
 #include "engine/savefile.h"
 #include "engine/log.h"
-#include "asset_import.h"
+#include "assets/asset_import.h"
 #include "engine/jobs.h"
-#include "path_util.h"
+#include "core/path_util.h"
 #include "cJSON.h"
 #include <raylib.h>
 #include <stdio.h>

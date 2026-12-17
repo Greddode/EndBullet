@@ -1,7 +1,7 @@
-#include "obj_model.h"
+#include "assets/obj_model.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
-#include "path_util.h"
+#include "core/path_util.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <stdlib.h>

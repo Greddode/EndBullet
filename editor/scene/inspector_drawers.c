@@ -1,10 +1,10 @@
-#include "inspector.h"
+#include "scene/inspector.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
 #include "engine/gui.h"
-#include "editor.h"
-#include "nk_config.h"
-#include "nk_panels.h"
+#include "app/editor.h"
+#include "ui/nk_config.h"
+#include "ui/nk_panels.h"
 #include <stdio.h>
 #include <string.h>
 

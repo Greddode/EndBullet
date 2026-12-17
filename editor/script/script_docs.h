@@ -3,7 +3,7 @@
 // The scripts open in the script editor: each one's text (text_buffer.h), its file in the
 // project, and how that file looked when it was last read or written, to notice changes made
 // outside. nk_script.c draws them.
-#include "text_buffer.h"
+#include "script/text_buffer.h"
 #include <stdbool.h>
 
 #define SCRIPT_DOCS_MAX 32

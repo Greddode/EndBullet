@@ -1,7 +1,7 @@
 // Tests for external_editor.c: command templates become arguments, and Lua error messages
 // give their file and line.
 #include "test.h"
-#include "external_editor.h"
+#include "app/external_editor.h"
 #include <string.h>
 
 TEST(args) {

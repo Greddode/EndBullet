@@ -1,7 +1,7 @@
 // Tests for Lua highlighting (editor/lua_lex.c): kinds of words, strings, numbers, comments,
 // and long brackets carried over lines.
 #include "test.h"
-#include "lua_lex.h"
+#include "script/lua_lex.h"
 #include <stdbool.h>
 #include <string.h>
 

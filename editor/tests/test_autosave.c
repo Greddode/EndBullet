@@ -2,7 +2,7 @@
 // the two slots (a half-written copy leaves the last whole one), and discarding.
 #include "test.h"
 #include "test_files.h"
-#include "autosave.h"
+#include "app/autosave.h"
 #include <string.h>
 
 #define DIR "test_autosave_tmp"

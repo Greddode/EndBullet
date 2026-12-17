@@ -1,8 +1,8 @@
-#include "editor.h"
-#include "actions.h"
-#include "nk_panels.h"
-#include "files.h"
-#include "nk_shell.h"
+#include "app/editor.h"
+#include "app/actions.h"
+#include "ui/nk_panels.h"
+#include "assets/files.h"
+#include "ui/nk_shell.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>

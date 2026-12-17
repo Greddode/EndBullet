@@ -1,7 +1,7 @@
 // Tests for editor actions (editor/actions.c): running by name, shortcuts, macros and the
 // shortcuts file.
 #include "test.h"
-#include "actions.h"
+#include "app/actions.h"
 #include <raylib.h>
 #include <string.h>
 

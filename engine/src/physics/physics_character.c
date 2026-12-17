@@ -1,5 +1,5 @@
 // The kinematic character controller: collide and slide, steps, slopes and ground snapping.
-#include "physics_internal.h"
+#include "physics/physics_internal.h"
 #include <math.h>
 
 #define SLIDES       4        // collisions handled per move

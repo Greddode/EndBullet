@@ -1,5 +1,5 @@
-#include "editor.h"
-#include "autosave.h"
+#include "app/editor.h"
+#include "app/autosave.h"
 #include "engine/log.h"
 #include <stdio.h>
 #include <string.h>

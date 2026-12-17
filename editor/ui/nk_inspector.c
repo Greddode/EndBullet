@@ -9,10 +9,10 @@
 // Fields follow their reflection data: a tooltip on the label, visible_if (hidden while
 // another field says so), a named drawer (inspector.h). Right-click a label to reset that
 // field to its default, or a component's header to reset all of it.
-#include "nk_panels.h"
-#include "editor.h"
-#include "nk_config.h"
-#include "inspector.h"
+#include "ui/nk_panels.h"
+#include "app/editor.h"
+#include "ui/nk_config.h"
+#include "scene/inspector.h"
 #include <raymath.h>
 #include <float.h>
 #include <limits.h>

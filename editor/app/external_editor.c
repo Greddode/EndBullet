@@ -1,4 +1,4 @@
-#include "external_editor.h"
+#include "app/external_editor.h"
 #include "engine/log.h"
 #include <ctype.h>
 #include <stdio.h>

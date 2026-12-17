@@ -1,4 +1,4 @@
-#include "chunkmap_internal.h"
+#include "world/chunkmap_internal.h"
 #include <stdlib.h>
 #include <string.h>
 

@@ -1,7 +1,7 @@
 // Tests for entity deltas (editor/entity_delta.c): structure changes on a scene, undone
 // and redone from only the entities they touched.
 #include "test.h"
-#include "entity_delta.h"
+#include "undo/entity_delta.h"
 #include "engine/scene.h"
 #include <string.h>
 

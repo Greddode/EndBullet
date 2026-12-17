@@ -1,12 +1,12 @@
-#include "editor.h"
-#include "nk_shell.h"
-#include "nk_panels.h"
-#include "actions.h"
+#include "app/editor.h"
+#include "ui/nk_shell.h"
+#include "ui/nk_panels.h"
+#include "app/actions.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include <rlgl.h>
 #include <raymath.h>
-#include "prefs.h"
+#include "app/prefs.h"
 #include "engine/lighting.h"
 #include "engine/particles.h"
 #include <math.h>

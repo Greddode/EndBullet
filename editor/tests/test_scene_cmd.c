@@ -1,9 +1,9 @@
 // Tests for scene commands (editor/scene_cmd.c): each structure change undone and redone
 // on its own, giving back the same World (same handles, same order, same bytes).
 #include "test.h"
-#include "scene_cmd.h"
-#include "command.h"
-#include "entity_record.h"
+#include "undo/scene_cmd.h"
+#include "undo/command.h"
+#include "undo/entity_record.h"
 #include "engine/scene.h"
 #include <string.h>
 

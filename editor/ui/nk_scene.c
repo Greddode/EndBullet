@@ -3,11 +3,11 @@
 //   drag onto an entity: make it a child   onto the top part of one: put it before
 //   drag below the list: make it a root      right-click: menu   (Delete, Ctrl+D: main.c)
 //   the arrow left of a name folds its children away
-#include "nk_panels.h"
-#include "editor.h"
-#include "actions.h"
-#include "nk_config.h"
-#include "nk_shell.h"
+#include "ui/nk_panels.h"
+#include "app/editor.h"
+#include "app/actions.h"
+#include "ui/nk_config.h"
+#include "ui/nk_shell.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <string.h>

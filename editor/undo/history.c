@@ -1,6 +1,6 @@
-#include "editor.h"
-#include "command.h"
-#include "entity_delta.h"
+#include "app/editor.h"
+#include "undo/command.h"
+#include "undo/entity_delta.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -2,7 +2,7 @@
 // gets a Lua script and no code; one with C code gets the game folder and its build.
 #include "test.h"
 #include "test_files.h"
-#include "project_template.h"
+#include "app/project_template.h"
 
 #define DIR "test_project_template_tmp"
 

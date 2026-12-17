@@ -1,7 +1,7 @@
 // Tests for the console line (editor/console.c): expressions print their values,
 // statements run, errors fail, odd brackets survive, and the history walks.
 #include "test.h"
-#include "console.h"
+#include "app/console.h"
 #include "engine/ecs.h"
 #include "engine/log.h"
 #include <stdio.h>

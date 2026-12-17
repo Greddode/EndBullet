@@ -1,5 +1,5 @@
 // Materials and textures for drawing (material_cache.h)
-#include "material_cache.h"
+#include "assets/material_cache.h"
 #include "engine/assets.h"
 #include "engine/vfs.h"
 #include "engine/log.h"

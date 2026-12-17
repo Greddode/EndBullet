@@ -2,7 +2,7 @@
 #define ENGINE_SAVE_LUA_H
 #include <stdbool.h>
 #include <stdint.h>
-#include "script_internal.h"
+#include "scripting/script_internal.h"
 
 // The Lua Save table (see game_runtime.h). Slots are files "<folder>/<slot>.sav" made with savefile.h, each
 // holding one Lua value tree. folder_parent is where a "saves" folder is made; NULL = beside the game's log

@@ -1,6 +1,6 @@
 // Shape math: closest points, contacts, overlap tests, raycasts and sweeps for spheres,
 // capsules, oriented boxes and (terrain) triangles. No world, no allocation.
-#include "physics_internal.h"
+#include "physics/physics_internal.h"
 #include <float.h>
 #include <math.h>
 
