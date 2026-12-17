@@ -7,6 +7,7 @@
 #include "engine/physics.h"
 #include "engine/scene.h"
 #include "engine/vfs.h"
+#include "engine/terrain.h"
 #include "engine/gui.h"
 #include <raylib.h>
 #include <stdio.h>
@@ -881,10 +882,54 @@ TEST(ai_hunter_chases_and_attacks_in_turns_and_real_time) {
     World_Destroy(w);
 }
 
+TEST(levels_can_have_their_own_terrain) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    Terrain *ta = Terrain_Create(8, 1.0f);
+    Terrain *tb = Terrain_Create(8, 1.0f);
+    for (int z = 0; z <= 8; z++)
+        for (int x = 0; x <= 8; x++) Terrain_SetSample(tb, x, z, 5.0f);          // level b: a plateau
+    CHECK(Terrain_Save(ta, DIR "/a.terrain"));
+    CHECK(Terrain_Save(tb, DIR "/b.terrain"));
+    Terrain_Free(ta); Terrain_Free(tb);
+    const char *names[2] = { "a", "b" };
+    for (int i = 0; i < 2; i++) {
+        World *s = World_Create(); Scene_Register(s);
+        Entity e = Scene_Create(s, "ground", ENTITY_NULL);
+        CTerrain *t = World_AddRaw(s, e, World_FindComponent(s, "Terrain"));
+        snprintf(t->path, sizeof t->path, "%s.terrain", names[i]);
+        char path[128]; snprintf(path, sizeof path, DIR "/%s.scene", names[i]);
+        CHECK(Scene_Save(s, path));
+        World_Destroy(s);
+    }
+    World *w = World_Create();
+    Scene_Register(w);
+    Physics_Register(w);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = w };
+    GameRuntime_Start(&h, NULL);
+    CHECK(h.terrain == NULL);
+    run_num(&h, "function q() Level.load('a.scene') return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain != NULL);
+    CHECK_NEAR(Terrain_HeightAt(h.terrain, 4, 4), 0, 1e-4);
+    run_num(&h, "function q() Level.load('b.scene') return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain != NULL);
+    CHECK_NEAR(Terrain_HeightAt(h.terrain, 4, 4), 5, 1e-3);
+    CHECK(Physics_Terrain(h.physics) == h.terrain);                              // collisions follow it
+    GameRuntime_Stop(&h);
+    Terrain_Free(h.terrain);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
     RUN(levels_swap_scenes_and_keep_entities);
+    RUN(levels_can_have_their_own_terrain);
     RUN(save_roundtrip_in_lua);
     RUN(lua_rng_is_seeded_and_streams_are_independent);
     RUN(lua_clock_turn_mode_and_realtime);
