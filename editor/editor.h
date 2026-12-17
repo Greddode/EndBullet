@@ -10,6 +10,7 @@
 #include "engine/scene_render.h"
 #include "engine/assets.h"
 #include "files.h"
+#include "tile_tool.h"
 
 // EndBullet Editor: shared state and the pieces each file provides.
 //
@@ -38,7 +39,7 @@
 #define EDITOR_TITLE         EDITOR_NAME " " EB_VERSION_STRING
 #define DEFAULT_SCENE_PATH   "scenes/main.scene"
 
-typedef enum { TOOL_SELECT, TOOL_TERRAIN } EditorTool;
+typedef enum { TOOL_SELECT, TOOL_TERRAIN, TOOL_TILES } EditorTool;
 
 typedef struct {
     bool     has_project;
@@ -131,6 +132,8 @@ int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
 void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)
 void TerrainTool_ImportHeights(void);            // from import_path; one undo step
 void TerrainTool_ResetStroke(void);
+
+// ---------- tile_tool.c (tile_tool.h): painting the game's Grid ----------
 
 // ---------- play.c ----------
 void Play_ProjectOpened(void);

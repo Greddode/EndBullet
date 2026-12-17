@@ -128,6 +128,18 @@ void Content_Open(GameHost *h) {
         Log_Error("Grid: %s", lua_tostring(L, -1));
         lua_pop(L, 1);
     }
+    // The project's grid settings (the editor's Tile Tools write them): Grid.setup{ cell, floor_height }
+    const char *cell = h->project ? Project_GetString(h->project, "grid_cell", "") : "";
+    const char *fh = h->project ? Project_GetString(h->project, "grid_floor_height", "") : "";
+    if (cell[0] || fh[0]) {
+        lua_getglobal(L, "Grid");
+        lua_getfield(L, -1, "setup");
+        lua_newtable(L);
+        if (cell[0]) { lua_pushnumber(L, atof(cell)); lua_setfield(L, -2, "cell"); }
+        if (fh[0]) { lua_pushnumber(L, atof(fh)); lua_setfield(L, -2, "floor_height"); }
+        if (lua_pcall(L, 1, 1, 0) != LUA_OK) Log_Error("Grid: %s", lua_tostring(L, -1));
+        lua_pop(L, 2);
+    }
     // The project's "content" setting: files to load at start, separated by commas
     const char *list = h->project ? Project_GetString(h->project, "content", "") : "";
     char buf[1024];

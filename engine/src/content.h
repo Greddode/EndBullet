@@ -6,18 +6,8 @@
 #include "engine/ecs.h"
 #include "engine/game_api.h"
 #include "engine/reflect.h"
+#include "engine/content_types.h"
 #include "lua.h"
-
-typedef struct {
-    char kind[24];
-    char id[48];
-    bool applied;               // its definition's stats and name have been given (not saved)
-} CContentRef;                  // "ContentRef"
-
-extern EB_DATA const TypeInfo CContentRefType;
-
-typedef struct { int32_t x, y, floor; } CGridCell;       // "GridCell": a tile's place in the Grid (engine/lua/grid.lua)
-extern EB_DATA const TypeInfo CGridCellType;
 
 void Content_Open(GameHost *h);                          // after Rng, Clock, Events, Stats, Level, Save, Prefab
 void Content_ApplyPending(lua_State *L);                 // entities with a ContentRef not yet given their definition

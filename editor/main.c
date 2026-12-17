@@ -453,6 +453,7 @@ static void project_frame(float dt) {
     SceneEdit_Frame();
     Editor_SyncTerrain();                                // the Terrain entity may have changed
     if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
+    if (ed.tool == TOOL_TILES) TileTool_Frame(dt);
     static float reload_timer;
     if ((reload_timer += dt) > 1.0f && ed.models) {     // files changed outside: reimport, reload
         reload_timer = 0;

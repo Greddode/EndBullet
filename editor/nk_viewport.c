@@ -134,6 +134,7 @@ void NkViewport_Menu(struct nk_context *ctx) {
         if (item(ctx, "Create sky")) SceneEdit_CreateSky();
         if (!sel && item(ctx, keyed("Frame terrain", "view.frame_terrain"))) Editor_FrameTerrain();
         if (!sel && item(ctx, "Terrain tool")) Viewport_SetTool(TOOL_TERRAIN);
+        if (!sel && item(ctx, "Tile tool")) Viewport_SetTool(TOOL_TILES);
         const struct nk_input *in = &ctx->input;
         struct nk_rect b = nk_window_get_bounds(ctx);
         bool outside = !nk_input_is_mouse_hovering_rect(in, b);
@@ -171,7 +172,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     // While playing, the buttons sit at the bottom right: games put their own text at the top
     float play_y = playing ? area.h - BAR_H - 6 : 6;
     struct nk_rect tools = playing ? nk_rect(area.w - 110 - 204, play_y, 200, BAR_H)   // Pause and Step
-                                   : nk_rect(6, 6, ed.tool == TOOL_SELECT ? 470.0f : 156.0f, BAR_H);
+                                   : nk_rect(6, 6, ed.tool == TOOL_SELECT ? 544.0f : 230.0f, BAR_H);
     // Play sits at the right end, or under the tools when the view is too narrow for both
     bool below = !playing && tools.x + tools.w + 10 + 104 > area.w;
     struct nk_rect play = nk_rect(below ? 6 : area.w - 110, below ? 6.0f + BAR_H + 4 : play_y, 104, BAR_H);
@@ -194,13 +195,14 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     } else {
         if (toggle(ctx, nk_rect(6, 6, 72, BAR_H), "Select", ed.tool == TOOL_SELECT)) Viewport_SetTool(TOOL_SELECT);
         if (toggle(ctx, nk_rect(82, 6, 72, BAR_H), "Terrain", ed.tool == TOOL_TERRAIN)) Viewport_SetTool(TOOL_TERRAIN);
+        if (toggle(ctx, nk_rect(158, 6, 72, BAR_H), "Tiles", ed.tool == TOOL_TILES)) Viewport_SetTool(TOOL_TILES);
         if (ed.tool == TOOL_SELECT) {
             static const char *names[] = { "Move", "Rotate", "Scale" };
             static const char *ids[] = { "gizmo.move", "gizmo.rotate", "gizmo.scale" };
             for (int i = 0; i < 3; i++) {
                 key = Actions_KeyText(ids[i]);
                 snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", names[i], key);
-                if (toggle(ctx, nk_rect(170 + i * 100.0f, 6, 96, BAR_H), label, Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
+                if (toggle(ctx, nk_rect(244 + i * 100.0f, 6, 96, BAR_H), label, Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
             }
         }
     }

@@ -94,13 +94,15 @@ const char *Viewport_Hint(void) {
     static char hint[160];
     const char *key = Actions_KeyText("view.frame");
     snprintf(hint, sizeof hint, "%s   Right mouse + WASD: fly%s%s%s",
-             ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy" : "Left: brush   Middle: pan",
+             ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy"
+             : ed.tool == TOOL_TILES ? TileTool_Hint() : "Left: brush   Middle: pan",
              key[0] ? "   " : "", key, key[0] ? ": frame" : "");
     return hint;
 }
 
 void Viewport_SetTool(EditorTool tool) {
-    if (ed.tool != tool) { ed.tool = tool; TerrainTool_ResetStroke(); }
+    if (ed.tool != tool) { ed.tool = tool; TerrainTool_ResetStroke(); TileTool_ResetStroke(); }
+    if (tool == TOOL_TILES) TileTool_Activate();
 }
 
 // A model or prefab dropped at the mouse: placed where it lands in the view. False if the
@@ -370,6 +372,7 @@ void Viewport_Render(Terrain *t) {
     if (ed.world) { draw_scene(); ColliderView_Draw(); }
     if (ed.world) { Particles_Update(ed.world, GetFrameTime()); Particles_Draw(ed.world, cam, ed.project.root); }   // a preview
     if (t && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(t);
+    if (ed.tool == TOOL_TILES) TileTool_Draw3D();
     if (ed.tool == TOOL_SELECT) Gizmo_Draw3D(cam);
     Render_SetState(flat);
     Render_SetTarget((RenderImage){ 0 });

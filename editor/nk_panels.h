@@ -19,6 +19,7 @@ void NkFiles_Delete(void);          // asks first: a second press within 3 s del
 void NkInspector_Panel(struct nk_context *ctx, void *user);  // nk_inspector.c
 void NkTerrainTools_Panel(struct nk_context *ctx, void *user); // nk_terrain.c
 void NkTerrain_Panel(struct nk_context *ctx, void *user);    // nk_terrain.c
+void NkTileTools_Panel(struct nk_context *ctx, void *user);   // nk_tiles.c
 void NkGame_Panel(struct nk_context *ctx, void *user);       // nk_game.c
 void NkStart_ShowNew(void);                                   // the start screen on its New project page
 void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h);   // nk_start.c: no project open
