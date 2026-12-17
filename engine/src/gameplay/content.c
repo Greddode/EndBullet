@@ -138,7 +138,7 @@ void Content_Open(GameHost *h) {
         Log_Error("Grid: %s", lua_tostring(L, -1));
         lua_pop(L, 1);
     }
-    static const struct { const unsigned char *bytes; size_t size; const char *name; } more[] = {
+    const struct { const unsigned char *bytes; size_t size; const char *name; } more[] = {   // not static: the sizes are not constant expressions
         { gameplay_lua, gameplay_lua_size, "=gameplay.lua" },
         { widgets_lua, widgets_lua_size, "=widgets.lua" },
         { ai_lua, ai_lua_size, "=ai.lua" },

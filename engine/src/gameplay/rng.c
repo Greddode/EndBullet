@@ -28,7 +28,7 @@ int Rng_Int(Rng *r, int lo, int hi) {
     if (lo > hi) { int t = lo; lo = hi; hi = t; }
     uint32_t span = (uint32_t)((int64_t)hi - (int64_t)lo + 1);
     if (span == 0) return (int)Rng_U32(r);                 // the whole int range
-    uint32_t limit = (uint32_t)(-span) % span;             // reject the biased low values
+    uint32_t limit = (0u - span) % span;                    // reject the biased low values
     uint32_t x;
     do x = Rng_U32(r); while (x < limit);
     return (int)((int64_t)lo + (int64_t)(x % span));
