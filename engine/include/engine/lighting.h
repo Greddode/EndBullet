@@ -39,6 +39,8 @@ typedef struct {
     int32_t shadow_mode;     // LightShadowMode (directional)
     float   shadow_strength; // 0..1
     float   shadow_distance; // metres from the camera that realtime shadows cover
+    bool    cast_shadows;    // point and spot lights: things block their light (costs a depth pass per cube face; the
+                             // nearest few lights that ask get them; see LOCAL_SHADOW_TILES)
 } CLight;
 
 extern EB_DATA const TypeInfo CLightType;
@@ -52,6 +54,9 @@ float Light_DefaultIntensity(LightType type);
 void Lighting_Collect(const World *w, Vector3 eye);
 // The directional light in use (false: the default sun). dir is the way the light travels.
 bool Lighting_Sun(Vector3 *dir, const CLight **light, Entity *e);
+// Point and spot lights with cast_shadows share an atlas of LOCAL_SHADOW_TILES square maps: a spot light takes one tile, a
+// point light six (a cube), the nearest lights first; the rest stay unshadowed.
+#define LOCAL_SHADOW_TILES 16
 int  Lighting_Count(void);       // point, spot and area lights in use (at most LIGHT_MAX)
 int  Lighting_Total(void);       // those in the scene: more than Lighting_Count when some are too far to matter
 #endif

@@ -1,5 +1,6 @@
 // The sun's shadow map (shadows_internal.h)
 #include "shadows_internal.h"
+#include "local_shadows.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
 #include "engine/scene.h"
@@ -155,6 +156,7 @@ void Shadows_Apply(RenderShader s, int loc_vp, int loc_params, int loc_map) {
 }
 
 void Shadows_Unload(void) {
+    LocalShadows_Unload();
     Render_FreeImage(realtime_map);
     Render_FreeImage(baked_map);
     realtime_map = baked_map = (RenderImage){ 0 };
