@@ -3,9 +3,9 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
-## Unreleased (since v0.1.2)
+## 0.2.0 (2026-12-17)
 
-The next release. These changes are on `main` and not yet tagged.
+Everything since 0.1.2.
 
 ### Game UI
 
