@@ -1,3 +1,5 @@
+Notice I used Claude to make a test on my machine. No code published here was made by Claude.
+
 # EndBullet Engine
 
 A game engine and its editor, written in plain C11 on [sokol](https://github.com/floooh/sokol).
