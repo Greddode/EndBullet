@@ -680,6 +680,7 @@ static int       caret;                  // bytes into the focused TextBox's tex
 static float     blink;
 
 void Gui_SetViewArea(Rectangle r) { view_area = r; view_area_set = r.width > 0 && r.height > 0; }
+Rectangle Gui_ViewArea(void) { return view_area_set ? view_area : (Rectangle){ 0, 0, 0, 0 }; }
 
 static void emit(GuiEventType t, Entity e, float v) {
     if (event_n < (int)(sizeof events / sizeof events[0])) events[event_n++] = (GuiEvent){ t, e, v };

@@ -839,5 +839,9 @@ void GameCore_Close(void) {
 void GameCore_Update(float dt) {
     if (!core_L) return;
     flush_posted(core_L);
+    int top = lua_gettop(core_L);                       // "frame"(dt): every frame, for scripts that animate things
+    lua_pushnumber(core_L, dt);
+    emit(core_L, "frame", top + 1, 1);
+    lua_settop(core_L, top);
     if (Clock_Update(&clk, dt, job_run, job_drop, core_L) > 0) expire_modifiers(core_L);
 }

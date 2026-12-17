@@ -210,6 +210,7 @@ Entity    Gui_Pick(const World *w, Vector2 point);
 // The part of the window the game is shown in, in window pixels (the mouse is measured from
 // its corner). By default the whole window. The editor sets its viewport.
 void Gui_SetViewArea(Rectangle window_pixels);
+Rectangle Gui_ViewArea(void);       // that, or all zero when it is the whole window
 // The folder Image and font paths are relative to (a project's root)
 void Gui_SetRoot(const char *folder);
 
@@ -257,6 +258,9 @@ bool        Gui_SetText(World *w, Entity e, const char *text);
 // does every other field. The UI table adds:
 //   UI.find(path)               an element by name, or "HUD/Score" (a path from a root); nil
 //   UI.text(e) / UI.set_text(e, s)   a Label's, Button's, TextBox's or CheckBox's text
+//   UI.mouse(e) -> x, y   the mouse in e's offset space (nil outside the view)     UI.pick() -> element under the mouse
+//   UI.mouse_down([button]) -> bool   raw, even over the UI (Input.MouseDown ignores the UI's)
+//   UI.wheel() -> wheel turns this frame (0 when the mouse is not over the UI)
 //   UI.show(e [, on]) / UI.hide(e) / UI.visible(e)
 //   UI.rect(e)                  {x, y, w, h} in canvas units
 //   UI.focus(e) / UI.focused()  the TextBox that has the keyboard

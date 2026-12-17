@@ -134,8 +134,13 @@
 //   "no_room" | "empty" | "not_wanted"     shop:price(item) / sell_price(item)     shop:to_table() / load_table(t)
 //   events "shop.bought" / "shop.sold"(shop, item, n, gold)
 //   Widgets.window(parent, title, x, y, w, h) -> { root, body, close }     Widgets.tooltip(canvas) -> { show(text, rect), hide() }
-//   Widgets.item_grid(parent, inv, { x, y, columns, size, gap, tooltip }) -> grid   click a slot, then another, to move a stack;
-//   grid.on_click(grid, slot) replaces that     Widgets.dialogue_box(parent) -> box:show(runner)
+//   Widgets.item_grid(parent, inv, { x, y, columns, size, gap, tooltip, no_drag }) -> grid   shows each item's icon (its
+//   "icon" path) and count; drag a stack to another slot, or click a slot and then another; "slot.clicked"(grid, slot),
+//   "slot.dropped"(grid, slot, to_grid, to_slot); grid.on_click(grid, slot) replaces the click
+//   Widgets.scroll_list(parent, x, y, w, h [, row_h]) -> list   list:add(text, fn) / clear() / scroll_to(row); the wheel scrolls it
+//   Widgets.dialogue_box(parent [, { speed = 40 }]) -> box:show(runner)   types the text out (speed 0: at once; a click completes it)
+//   Widgets.tooltip(canvas).show(text [, rect])   follows the mouse unless given a rect
+//   Events "frame"(dt) every frame, for anything of your own that animates
 //   Widgets.shop_screen(parent, shop, inv [, tooltip]) -> screen   click stock to buy, a slot of your grid to sell
 // and a UI table (gui.h). A script's callbacks:
 //   on_collision(self, other)          its body starts touching something (other nil: the terrain)

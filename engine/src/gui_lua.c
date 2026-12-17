@@ -69,6 +69,36 @@ static int l_rect(lua_State *L) {
     return 1;
 }
 
+// UI.mouse(e) -> x, y: the mouse in the space e's offsets use (canvas units from its parent's top left), so
+// setting offset_left/top to it puts e under the mouse. nil if the mouse is outside the game view.
+static int l_mouse(lua_State *L) {
+    World *w = Script_ContextWorld(L);
+    Entity e = alive(L, 1);
+    Vector2 m = GetMousePosition();
+    Rectangle view = Gui_ViewArea();
+    m.x -= view.x; m.y -= view.y;
+    Rectangle sr = Gui_ScreenRect(w, e), r = Gui_Rect(w, e), p = Gui_ParentRect(w, e);
+    float scale = Gui_Scale(w, e);
+    if (scale <= 0) return 0;
+    lua_pushnumber(L, (m.x - sr.x) / scale + r.x - p.x);
+    lua_pushnumber(L, (m.y - sr.y) / scale + r.y - p.y);
+    return 2;
+}
+
+// UI.pick() -> the topmost visible element under the mouse (any mouse setting), or nil
+static int l_pick(lua_State *L) {
+    Vector2 m = GetMousePosition();
+    Rectangle view = Gui_ViewArea();
+    m.x -= view.x; m.y -= view.y;
+    Entity e = Gui_Pick(Script_ContextWorld(L), m);
+    if (e) Script_PushEntity(L, e); else lua_pushnil(L);
+    return 1;
+}
+
+static int l_mouse_down(lua_State *L) { lua_pushboolean(L, IsMouseButtonDown((int)luaL_optinteger(L, 1, MOUSE_BUTTON_LEFT))); return 1; }
+
+static int l_wheel(lua_State *L) { lua_pushnumber(L, Gui_WantsMouse() ? GetMouseWheelMove() : 0.0f); return 1; }
+
 static int l_focus(lua_State *L) {
     Entity e = lua_isnoneornil(L, 1) ? ENTITY_NULL : alive(L, 1);
     Gui_Focus(Script_ContextWorld(L), e);
@@ -120,7 +150,7 @@ void Gui_OpenLua(ScriptVM *vm) {
         { "find", l_find }, { "text", l_text }, { "set_text", l_set_text },
         { "show", l_show }, { "hide", l_hide }, { "visible", l_visible }, { "rect", l_rect },
         { "focus", l_focus }, { "focused", l_focused }, { "wants_mouse", l_wants_mouse },
-        { "wants_keyboard", l_wants_keyboard }, { "pressed", l_pressed }, { "create", l_create },
+        { "wants_keyboard", l_wants_keyboard }, { "pressed", l_pressed }, { "create", l_create }, { "mouse", l_mouse }, { "pick", l_pick }, { "wheel", l_wheel }, { "mouse_down", l_mouse_down },
         { "connect", l_connect }, { NULL, NULL },
     };
     lua_State *L = ScriptVM_Lua(vm);

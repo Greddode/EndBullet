@@ -653,7 +653,7 @@ static void click(GameHost *h, Entity e) {          // a press on a UI element, 
 
 static void define_items(GameHost *h) {
     CHECK(ScriptVM_RunString(h->scripts,
-        "Content.define('item', 'potion', { name = 'Potion', stack = 5, value = 20, description = 'Heals' })\n"
+        "Content.define('item', 'potion', { name = 'Potion', stack = 5, value = 20, description = 'Heals', icon = 'potion.png' })\n"
         "Content.define('item', 'sword', { name = 'Sword', value = 100 })\n"
         "Content.define('item', 'relic', { name = 'Relic', sellable = false, value = 9 })\n", "items"));
 }
@@ -742,14 +742,14 @@ TEST(widgets_inventory_dialogue_and_shop_screens) {
         "inv = Inventory.new(4); inv:add('potion', 2); inv:add('sword', 1); inv.money = 50\n"
         "tip = Widgets.tooltip(canvas)\n"
         "grid = Widgets.item_grid(canvas, inv, { columns = 2, tooltip = tip })\n"
-        "box = Widgets.dialogue_box(canvas)\n"
+        "box = Widgets.dialogue_box(canvas, { speed = 0 })\n"
         "Dialogue.define('t', { start = 'a', nodes = { a = { speaker = 'Sam', text = 'Hi', choices = { { text = 'Bye' } } } } })\n"
         "shop = Shop.new{ stock = { { item = 'potion', qty = 3 } } }\n"
         "screen = Widgets.shop_screen(canvas, shop, inv, tip)\n", "setup"));
     frames(h, 2);
     CHECK_NEAR(run_num(h,
         "function q()\n"
-        "  if UI.text(grid.buttons[1]) ~= 'Potion x2' or UI.text(grid.buttons[3]) ~= '' then return 0 end\n"
+        "  if UI.text(grid.buttons[1]) ~= 'x2' or world:get(grid.icons[1], 'Image').path ~= 'potion.png' or not UI.visible(grid.icons[1]) or UI.visible(grid.icons[3]) or UI.text(grid.buttons[3]) ~= '' then return 0 end\n"
         "  return 1 end"), 1, 0);
     // click slot 1 then slot 4: the stack moves, and the labels follow
     Entity b1 = 0, b4 = 0;
@@ -761,7 +761,7 @@ TEST(widgets_inventory_dialogue_and_shop_screens) {
     CHECK_NEAR(run_num(h,
         "function q()\n"
         "  if inv:get(1) or inv:get(4).item ~= 'potion' then return 0 end\n"
-        "  if UI.text(b4) ~= 'Potion x2' or UI.text(b1) ~= '' then return -1 end\n"
+        "  if UI.text(b4) ~= 'x2' or UI.text(b1) ~= '' then return -1 end\n"
         "  return 1 end"), 1, 0);
     // dialogue box: shows the node, its choice button ends it
     CHECK(ScriptVM_RunString(h->scripts, "box:show(Dialogue.start('t')); cb = box.choices[1]", "d"));
@@ -777,6 +777,43 @@ TEST(widgets_inventory_dialogue_and_shop_screens) {
     CHECK_NEAR(run_num(h, "function q() return inv.money end"), 30, 1e-9);
     click(h, sg);
     CHECK_NEAR(run_num(h, "function q() return inv.money end"), 40, 1e-9);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
+TEST(widgets_typewriter_scroll_and_tooltip) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_items(h);
+    h->width = 1280; h->height = 720;
+    CHECK(ScriptVM_RunString(h->scripts,
+        "canvas = UI.create('Canvas', 'HUD')\n"
+        "box = Widgets.dialogue_box(canvas, { speed = 60 })\n"
+        "Dialogue.define('t', { start = 'a', nodes = { a = { speaker = 'Sam', text = 'Hello there', choices = { { text = 'Bye' } } } } })\n"
+        "box:show(Dialogue.start('t'))\n"
+        "list = Widgets.scroll_list(canvas, 10, 10, 200, 90, 30)\n"
+        "for i = 1, 6 do list:add('Row ' .. i, function() picked = i end) end\n"
+        "tip = Widgets.tooltip(canvas); tip.show('Hi')\n"
+        "inv = Inventory.new(2); inv:add('sword', 1)\n"
+        "grid = Widgets.item_grid(canvas, inv, { tooltip = tip })\n", "setup"));
+    CHECK_NEAR(run_num(h, "function q() if UI.text(box.text) ~= '' or UI.visible(box.choices[1]) then return 0 end return 1 end"), 1, 0);
+    frames(h, 3);                                          // 60 chars a second: 3 frames = 3 characters
+    CHECK_NEAR(run_num(h, "function q() local t = UI.text(box.text); if #t < 2 or #t > 4 or UI.visible(box.choices[1]) then return -#t end return 1 end"), 1, 0);
+    Entity text = (Entity)run_num(h, "function q() return box.text end");
+    click(h, text);                                        // a click completes the line, and the choices appear
+    CHECK_NEAR(run_num(h, "function q() if UI.text(box.text) ~= 'Hello there' or not UI.visible(box.choices[1]) then return 0 end return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if #list.rows ~= 6 then return 0 end\n"
+        "  list:scroll_to(5); frames_done = true\n"
+        "  local c = world:get(list.content, 'Control')\n"
+        "  if c.offset_top ~= -90 then return -1 end\n"               /* 6 rows of 30 in 90: the most it can scroll is 90 */
+        "  list:scroll_to(2); if world:get(list.content, 'Control').offset_top ~= -30 then return -2 end\n"
+        "  list:clear(); if #list.rows ~= 0 or world:get(list.content, 'Control').offset_top ~= 0 then return -3 end\n"
+        "  return 1 end"), 1, 0);
+    frames(h, 2);                                          // the frame event runs without a mouse
+    CHECK_NEAR(run_num(h, "function q() tip.hide(); if UI.visible(tip.panel) then return 0 end return 1 end"), 1, 0);
     GameRuntime_Stop(h);
     World_Destroy(w);
 }
@@ -800,5 +837,6 @@ int main(void) {
     RUN(inventory_stacks_transfers_and_saves);
     RUN(dialogue_runner_and_shop_rules);
     RUN(widgets_inventory_dialogue_and_shop_screens);
+    RUN(widgets_typewriter_scroll_and_tooltip);
     return TEST_RESULT();
 }
