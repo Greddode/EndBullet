@@ -229,8 +229,13 @@ end
 -- Rooms placed apart from each other, each joined to the one before by a corridor, so every floor cell
 -- can be reached from every other. layout = { w, h, floor[y][x] = true, rooms = { {x, y, w, h} }, start = {x, y}, exit = {x, y} }.
 -- Nothing is built yet: Grid.build(layout, tiles) makes the entities. The same seed always gives the same layout.
+-- With pieces = { "crypt", "vault", "#room" } (ids, or "#tag" for every piece with a tag) the level is put together from hand-made
+-- pieces (pieces.lua) instead: count = how many (default 10), start = the first piece (id or "#tag"), required = { ids } that must
+-- appear, corridor_max = longest corridor between two pieces (default 3, 0 = pieces touch). The layout also has cells[y][x] = the
+-- piece's tile, pieces = { {x, y, w, h, piece, rot} }, marks = { name = { {x, y} } } and open = doors that lead nowhere.
 function Grid.generate(opts)
     opts = opts or {}
+    if opts.pieces then return Pieces.generate(opts) end       -- hand-made rooms (pieces.lua)
     local w, h = opts.w or 40, opts.h or 30
     local want, rmin, rmax = opts.rooms or 8, opts.room_min or 4, opts.room_max or 9
     local rng = opts.rng or Rng.new(opts.seed or 1)
@@ -271,9 +276,19 @@ end
 function Grid.build(layout, tiles, opts)
     opts = opts or {}
     local n = 0
+    layout.spawned = layout.spawned or {}
     for y = 0, layout.h - 1 do
         for x = 0, layout.w - 1 do
-            if layout.floor[y][x] then
+            local cell = layout.cells and layout.cells[y][x]
+            if cell then                                  -- a piece's own tile
+                if cell.tile then Grid.set(x, y, cell.tile, { floor = opts.floor, rot = cell.rot }); n = n + 1 end
+                if cell.spawn then
+                    local sp = cell.spawn
+                    local kind, id = sp[1], sp[2]
+                    if type(sp) == "string" then kind, id = sp:match("([^:]+):(.+)") end
+                    layout.spawned[#layout.spawned + 1] = Content.spawn(kind, id, Grid.to_world(x, y, opts.floor))
+                end
+            elseif layout.floor[y][x] then
                 Grid.set(x, y, tiles.floor, opts); n = n + 1
             elseif tiles.wall then
                 local near = false
