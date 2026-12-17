@@ -75,7 +75,25 @@ Everything since 0.1.2.
 - **Export** builds the game program when it is missing, and exported games load their scene and
   scripts from the `.pak`.
 
+### Source layout
+
+- `engine/src` and `editor/` are split into one folder per part (engine: core, ecs, assets, io,
+  graphics, physics, scripting, gui, gameplay, runtime, world; editor: app, undo, scene, assets,
+  viewport, script, ui). Each has a README listing its folders. Public headers stay in
+  `engine/include/engine/`, so games include them as before.
+
 ### Fixed
+
+- Events stopped calling handlers after the first 256 of one event.
+- Loading a saved game in the start scene made duplicate content entities.
+- A level built by code kept the previous level's terrain.
+- `UI.pick` picked elements that ignore the mouse, so drag and drop never dropped; a drag ate the
+  next click. `UI.mouse` returns nil outside the game view.
+- `Grid.load_map` treated a one-line map as a file name.
+- Scroll lists passed the wrong row index, dialogue choices went to the newest dialogue box, and
+  item counts were hidden under their icons.
+- The editor could swap out, lose the undo of, or save the edited terrain during Play.
+- MSVC builds of `content.c` and `rng.c`.
 
 - Deleting in the Files panel no longer crashes the list, and Delete must be confirmed on the same
   selection.

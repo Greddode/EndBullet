@@ -192,6 +192,9 @@ Add this repository as a submodule and call `add_subdirectory(<path to it>)`. Li
 editor loads and hot reloads. A game implements `GameAPI` (`engine/include/engine/game_api.h`).
 The project template in `editor/templates` shows the layout.
 
+The engine's sources are in `engine/src/<part>/` and the editor's in `editor/<part>/`; the
+READMEs in those two folders say what each part holds.
+
 ## License
 
 Mozilla Public License 2.0 (see [LICENSE](LICENSE)).
