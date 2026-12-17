@@ -381,6 +381,152 @@ TEST(lua_clock_event_jobs_survive_save_state) {
     World_Destroy(w);
 }
 
+typedef struct { char kind[24]; char id[48]; bool applied; } RefMirror;      // content.h's CContentRef
+
+static void put_content_files(void) {
+    put_text(DIR "/items.json",
+        "{ \"_kinds\": { \"item\": { \"defaults\": { \"weight\": 1 }, \"required\": [\"name\"] } },\n"
+        "  \"item\": { \"sword\": { \"name\": \"Sword\", \"damage\": 7, \"tags\": [\"melee\", \"iron\"] }, \"bad\": { \"damage\": 1 } } }");
+    put_text(DIR "/monsters.lua",
+        "return { monster = {\n"
+        "  goblin = { name = 'Goblin', stats = { hp = 30, max_hp = 30, speed = { base = 4, min = 0 } } },\n"
+        "  player = { name = 'Hero', stats = { hp = 50, max_hp = 50 } },\n"
+        "} }\n");
+}
+
+static void put_level(const char *file, const char *name, bool with_goblin) {
+    World *a = World_Create();
+    Scene_Register(a);
+    Scene_Create(a, name, ENTITY_NULL);
+    if (with_goblin) {
+        Entity g = Scene_Create(a, "goblin1", ENTITY_NULL);
+        RefMirror *r = World_AddRaw(a, g, World_FindComponent(a, "ContentRef"));
+        strcpy(r->kind, "monster"); strcpy(r->id, "goblin");
+    }
+    Scene_Save(a, file);
+    World_Destroy(a);
+}
+
+TEST(content_registry_definitions_and_spawn) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    World *w;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Content.load('items.json') ~= 1 then return 0 end\n"                         /* 'bad' lacks a name: refused */
+        "  if Content.load('monsters.lua') ~= 2 then return -1 end\n"
+        "  if Content.load('nope.json') ~= 0 then return -2 end\n"
+        "  local s = Content.get('item', 'sword')\n"
+        "  if s.damage ~= 7 or s.weight ~= 1 or s.tags[2] ~= 'iron' or s.id ~= 'sword' then return -3 end\n"   /* defaults filled in */
+        "  if #Content.ids('monster') ~= 2 or Content.ids('monster')[1] ~= 'goblin' then return -4 end\n"
+        "  if table.concat(Content.kinds(), ',') ~= 'item,monster' then return -5 end\n"
+        "  local c = Content.copy('item', 'sword'); c.damage = 99\n"
+        "  if Content.get('item', 'sword').damage ~= 7 then return -6 end\n"
+        "  local g = Content.spawn('monster', 'goblin', vec3(1, 2, 3))\n"
+        "  if world:name(g) ~= 'Goblin' or Stats.get(g, 'hp') ~= 30 or Stats.get(g, 'speed') ~= 4 then return -7 end\n"
+        "  local p = world:position(g); if p.x ~= 1 or p.y ~= 2 or p.z ~= 3 then return -8 end\n"
+        "  local k, id, def = Content.of(g); if k ~= 'monster' or id ~= 'goblin' or def.name ~= 'Goblin' then return -9 end\n"
+        "  if Content.find('monster', 'goblin') ~= g or #Content.entities('monster') ~= 1 then return -10 end\n"
+        "  if pcall(Content.spawn, 'monster', 'dragon') then return -11 end\n"
+        "  Content.data(g).looted = true; if Content.data(g).looted ~= true then return -12 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(content_levels_remember_their_monsters) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    put_level(DIR "/hall.scene", "hall", false);
+    World *w;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h, "function q() Content.load('monsters.lua'); Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                                  /* a scene's content gets its stats */
+        "function q() g = Content.find('monster', 'goblin'); if not g or Stats.get(g, 'hp') ~= 30 then return 0 end\n"
+        "  Stats.change(g, 'hp', -25); Content.data(g).mood = 'angry'; Level.load('hall.scene'); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 0, 0);       // the cellar is gone
+    CHECK_NEAR(run_num(h, "function q() Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                                  /* the goblin is as it was left */
+        "function q() local e = Content.entities('monster'); if #e ~= 1 then return -#e end\n"
+        "  if Stats.get(e[1], 'hp') ~= 5 or Content.data(e[1]).mood ~= 'angry' then return -9 end\n"
+        "  world:destroy(e[1]); Level.load('hall.scene'); return 1 end"), 1, 0);                /* killed */
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 0, 0);       // and it stays dead
+    CHECK_NEAR(run_num(h, "function q() Content.forget(); Level.load('hall.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 1, 0);       // a new game: it is back
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(game_save_and_load_restores_everything) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    put_level(DIR "/hall.scene", "hall", false);
+    World *w;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Content.load('monsters.lua'); Clock.set_mode('turn')\n"
+        "  Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local p = Content.spawn('monster', 'player', vec3(4, 0, 5))\n"
+        "  Stats.change(p, 'hp', -20); Stats.add_modifier(p, 'hp', 'flat', 0, { source = 'ring' })\n"
+        "  Content.data(p).gold = 12\n"
+        "  Save.register('quests', { save = function() return { done = { 'rats' } } end, load = function(t) quests = t end })\n"
+        "  Clock.advance(40); Rng.seed(5); Rng.int(1, 100); next_roll = Rng.state()\n"
+        "  local ok = Save.game('slot1', { title = 'Cellar' })\n"
+        "  local g = Content.find('monster', 'goblin'); Stats.change(g, 'hp', -30)\n"           /* everything changes after the save */
+        "  Stats.change(p, 'hp', -10); Content.data(p).gold = 0; world:set_position(p, vec3(0, 0, 0))\n"
+        "  Clock.advance(100); Rng.int(1, 100); Rng.int(1, 100)\n"
+        "  local info = Save.info('slot1')\n"
+        "  if not ok or info.meta.title ~= 'Cellar' or info.level ~= 'cellar.scene' then return -1 end\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h, "function q() return Save.load_game('slot1') and 1 or 0 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local p = Content.find('monster', 'player'); local g = Content.find('monster', 'goblin')\n"
+        "  if not p or not g then return -1 end\n"
+        "  if Stats.get(p, 'hp') ~= 30 or Content.data(p).gold ~= 12 then return -2 end\n"
+        "  if world:position(p).x ~= 4 or world:position(p).z ~= 5 then return -3 end\n"
+        "  if Stats.get(g, 'hp') ~= 30 then return -4 end\n"
+        "  if #Stats.modifiers(p, 'hp') ~= 1 then return -5 end\n"
+        "  if Clock.now() ~= 40 then return -6 end\n"
+        "  local s = Rng.state(); if s[1] ~= next_roll[1] then return -7 end\n"
+        "  if not quests or quests.done[1] ~= 'rats' then return -8 end\n"
+        "  if #Content.entities('monster') ~= 2 then return -9 end\n"
+        "  if Save.info('nope') ~= nil or Save.load_game('nope') ~= false then return -10 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -391,5 +537,8 @@ int main(void) {
     RUN(lua_events_bus);
     RUN(lua_stats_modifiers_events_and_clock_expiry);
     RUN(lua_clock_event_jobs_survive_save_state);
+    RUN(content_registry_definitions_and_spawn);
+    RUN(content_levels_remember_their_monsters);
+    RUN(game_save_and_load_restores_everything);
     return TEST_RESULT();
 }

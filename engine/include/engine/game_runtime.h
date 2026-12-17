@@ -65,7 +65,7 @@
 //   Events.emit(name, ...)     calls the handlers now, returns how many ran (a failing handler is logged; the rest still run)
 //   Events.post(name, ...)     the same at the start of the next frame
 //   The engine emits: "collision"(a, b), "trigger.enter"(trigger, other), "trigger.exit"(trigger, other),
-//   "level.loaded"(path), "stat.changed"(entity, stat, new, old).
+//   "level.loaded"(path), "stat.changed"(entity, stat, new, old), "game.saved"(slot), "game.loaded"(slot, meta).
 // a Stats table (named numbers with modifiers on an entity; see stats.h):
 //   value = (base + flat) * (1 + percent) * mult, "set" overrides, then kept within min / max / the max_stat's value
 //   Stats.define(e, name [, base | { base, min, max, max_stat }]) -> value   (16 stats an entity; makes the Stats component)
@@ -74,6 +74,29 @@
 //   Stats.add_modifier(e, name, "flat"|"percent"|"mult"|"set", value [, { source = "ring", duration = ticks }]) -> id
 //   Stats.remove_modifier(e, id)   Stats.remove_source(e, source) -> count   Stats.modifiers(e [, name])
 //   Stats.dump(e) / Stats.restore(e, t)   for save files (modifier times are clock ticks)
+// a Content table (the content registry: items, monsters, anything a game defines by data; see content.c and
+// engine/lua/content.lua). Definitions live in .json or .lua files shaped { kind = { id = { fields } } } (a .lua file
+// returns that table), loaded with Content.load(path) or listed in project.json as "content": "data/items.json,data/monsters.lua".
+// An optional "_kinds": { kind = { defaults = {...}, required = {"name"} } } says what every definition of a kind
+// starts from and must have (a definition that lacks a required field is refused and logged). Each definition gets
+// .id and .kind. The engine reads: prefab (what Content.spawn makes), name, stats = { hp = 30, speed = { base = 4, min = 0 } }.
+//   Content.load(path) -> count   Content.reload()   Content.kind(kind, spec)   Content.define(kind, id, table)
+//   Content.get(kind, id) (shared: do not change)   Content.copy(kind, id)   Content.has   Content.ids(kind)   Content.kinds()
+//   Content.spawn(kind, id [, position [, parent]]) -> entity   (prefab or a bare entity, with a ContentRef, name and stats)
+//   Content.of(e) -> kind, id, definition   Content.entities([kind [, id]])   Content.find(kind, id)
+//   Content.data(e)            a table that belongs to the entity and is saved with it
+// A ContentRef component (kind, id: set in the editor's inspector) turns a scene's entity into content, getting its
+// definition's name and stats when the scene loads.
+// LEVELS REMEMBER THEIR CONTENT: when Level.load leaves a level, its ContentRef entities (not the kept ones) are
+// recorded (position, rotation, stats, data); when it loads again those replace the scene file's, so a monster killed
+// there stays dead. Content.forget() clears it all for a new game (the next level change records nothing);
+// Content.forget(path) clears one level.
+// and on Save, for whole games:
+//   Save.game(slot [, meta]) -> true | false, why    level, content entities, remembered levels, Rng, Clock and every
+//                              registered section; meta is a table kept for the load screen (a title, a level number)
+//   Save.load_game(slot) -> bool     loads its level (next frame) and puts everything back; "game.loaded"(slot, meta)
+//   Save.info(slot) -> { meta, saved_at, level } or nil     Save.register(name, { save = fn, load = fn })  your own parts
+//                              (inventory, quest log): save() returns a table, load(table) takes it back
 // and a UI table (gui.h). A script's callbacks:
 //   on_collision(self, other)          its body starts touching something (other nil: the terrain)
 //   on_trigger_enter(self, other)      a Collider with is_trigger on the entity: something entered it; also called on

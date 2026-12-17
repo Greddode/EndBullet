@@ -10,6 +10,7 @@
 #include "script_internal.h"
 #include "save_lua.h"
 #include "game_core.h"
+#include "content.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include <raylib.h>
@@ -318,6 +319,7 @@ static int l_level_add(lua_State *L) {
     int before = 0;
     for (Entity r = Scene_FirstRoot(w); r; r = Scene_NextSibling(w, r)) before++;
     if (!Scene_Load(w, path)) return luaL_error(L, "Level.add: could not load %s", path);
+    Content_ApplyPending(L);
     lua_newtable(L);
     int n = 0;
     int i = 0;
@@ -339,6 +341,7 @@ static bool level_kept(World *w, Entity root) {
 
 static void apply_level(GameHost *h) {
     World *w = h->world;
+    if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);
     Entity roots[4096];
     int n = 0;
     for (Entity r = Scene_FirstRoot(w); r && n < 4096; r = Scene_NextSibling(w, r)) roots[n++] = r;
@@ -349,6 +352,7 @@ static void apply_level(GameHost *h) {
     level_pending[0] = 0;
     if (Scene_Load(w, path)) { snprintf(level_current, sizeof level_current, "%s", level_pending_name); GameCore_EmitString("level.loaded", level_pending_name); }
     else Log_Error("Level.load: could not load %s", path);
+    if (h->scripts) Content_LevelEnter(ScriptVM_Lua(h->scripts), level_pending_name);
     memset(&touches, 0, sizeof touches);
     trig_old_n = 0;                                        // new level: everything entering counts as new
     Gui_Focus(w, ENTITY_NULL);
@@ -392,6 +396,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         open_level(h->scripts);
         Save_OpenLua(h->scripts, h->in_editor ? root : NULL);
         GameCore_Open(h);
+        Content_Open(h);
         Gui_OpenLua(h->scripts);
     }
     Gui_SetRoot(root);

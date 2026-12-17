@@ -1,0 +1,138 @@
+// Content registry glue (engine/lua/content.lua does the work): the ContentRef component, reading content
+// files for Lua, and running the Lua part when a game starts.
+#include "content.h"
+#include "script_internal.h"
+#include "engine/script.h"
+#include "engine/vfs.h"
+#include "engine/project.h"
+#include "engine/log.h"
+#include "engine/reflect.h"
+#include "cJSON.h"
+#include "content_lua.h"          // generated: the prelude's bytes (content_lua, content_lua_size)
+#include <stdlib.h>
+#include <string.h>
+
+static const FieldInfo fields[] = {
+    REFLECT_FIELD(CContentRef, kind, FIELD_STRING, .tooltip = "What kind of content: item, monster ... (defined in the game's content files)"),
+    REFLECT_FIELD(CContentRef, id, FIELD_STRING, .tooltip = "Which one of that kind"),
+    REFLECT_FIELD(CContentRef, applied, FIELD_BOOL, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+};
+static const CContentRef defaults = { 0 };
+
+const TypeInfo CContentRefType = REFLECT_NAMED_TYPE(CContentRef, "ContentRef", fields, &defaults,
+    .tooltip = "Makes this entity an item, monster or other piece of game content from the content files");
+
+// ---------- Reading content files ----------
+
+static const char *g_root = "";
+
+static void push_json(lua_State *L, const cJSON *j, int depth) {
+    if (depth > 64 || !lua_checkstack(L, 4)) { lua_pushnil(L); return; }
+    if (cJSON_IsBool(j)) lua_pushboolean(L, cJSON_IsTrue(j));
+    else if (cJSON_IsNumber(j)) {
+        double d = j->valuedouble;
+        if (d == (double)(long long)d && d > -9e15 && d < 9e15) lua_pushinteger(L, (lua_Integer)d); else lua_pushnumber(L, d);
+    }
+    else if (cJSON_IsString(j)) lua_pushstring(L, j->valuestring);
+    else if (cJSON_IsArray(j)) {
+        lua_newtable(L);
+        int i = 1;
+        for (const cJSON *c = j->child; c; c = c->next) { push_json(L, c, depth + 1); lua_rawseti(L, -2, i++); }
+    } else if (cJSON_IsObject(j)) {
+        lua_newtable(L);
+        for (const cJSON *c = j->child; c; c = c->next) { push_json(L, c, depth + 1); lua_setfield(L, -2, c->string); }
+    } else lua_pushnil(L);
+}
+
+static bool ends_with(const char *s, const char *suffix) {
+    size_t a = strlen(s), b = strlen(suffix);
+    if (a < b) return false;
+    for (size_t i = 0; i < b; i++) {
+        char x = s[a - b + i], y = suffix[i];
+        if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+        if (x != y) return false;
+    }
+    return true;
+}
+
+// Content._file(path) -> the table a .json file holds or a .lua file returns; nil and a message on failure
+static int l_file(lua_State *L) {
+    const char *rel = luaL_checkstring(L, 1);
+    char path[1024];
+    if (g_root[0] && rel[0] != '/' && !strchr(rel, ':')) snprintf(path, sizeof path, "%s/%s", g_root, rel);
+    else snprintf(path, sizeof path, "%s", rel);
+    if (!Vfs_Exists(path)) { lua_pushnil(L); lua_pushstring(L, "no such file"); return 2; }
+    if (ends_with(rel, ".lua")) {
+        char *text = Vfs_ReadText(path);
+        if (!text) { lua_pushnil(L); lua_pushstring(L, "could not read it"); return 2; }
+        int rc = luaL_loadbuffer(L, text, strlen(text), rel);
+        Vfs_Free(text);
+        if (rc == LUA_OK) rc = lua_pcall(L, 0, 1, 0);
+        if (rc != LUA_OK) { lua_pushnil(L); lua_insert(L, -2); return 2; }
+        if (!lua_istable(L, -1)) { lua_pushnil(L); lua_pushstring(L, "a content .lua file returns a table"); return 2; }
+        return 1;
+    }
+    cJSON *j = Vfs_LoadJSON(path);
+    if (!j || !cJSON_IsObject(j)) { cJSON_Delete(j); lua_pushnil(L); lua_pushstring(L, "not a JSON object"); return 2; }
+    push_json(L, j, 0);
+    cJSON_Delete(j);
+    return 1;
+}
+
+// ---------- Running the Lua part ----------
+
+void Content_Open(GameHost *h) {
+    lua_State *L = ScriptVM_Lua(h->scripts);
+    g_root = h->project ? h->project->root : "";
+    static const luaL_Reg fns[] = { { "_file", l_file }, { NULL, NULL } };
+    Script_OpenModule(L, "Content", fns);
+    if (luaL_loadbuffer(L, (const char *)content_lua, content_lua_size, "=content.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+        Log_Error("Content: %s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+        return;
+    }
+    // The project's "content" setting: files to load at start, separated by commas
+    const char *list = h->project ? Project_GetString(h->project, "content", "") : "";
+    char buf[1024];
+    snprintf(buf, sizeof buf, "%s", list);
+    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+        while (*tok == ' ') tok++;
+        if (!*tok) continue;
+        lua_getglobal(L, "Content");
+        lua_getfield(L, -1, "load");
+        lua_pushstring(L, tok);
+        if (lua_pcall(L, 1, 1, 0) != LUA_OK) { Log_Error("Content: %s", lua_tostring(L, -1)); lua_pop(L, 1); }
+        else lua_pop(L, 1);
+        lua_pop(L, 1);
+    }
+    Content_ApplyPending(L);
+}
+
+// Calls Content[fn] with the nargs values on the top of the stack; a missing function or an error is logged.
+static bool call_content(lua_State *L, const char *fn, int nargs) {
+    int base = lua_gettop(L) - nargs;
+    lua_getglobal(L, "Content");
+    if (!lua_istable(L, -1)) { lua_settop(L, base); return false; }
+    lua_getfield(L, -1, fn);
+    if (!lua_isfunction(L, -1)) { lua_settop(L, base); return false; }
+    lua_remove(L, -2);                             // the table
+    lua_insert(L, base + 1);                       // the function goes under its arguments
+    bool ok = lua_pcall(L, nargs, 0, 0) == LUA_OK;
+    if (!ok) Log_Error("Content.%s: %s", fn, lua_tostring(L, -1));
+    lua_settop(L, base);
+    return ok;
+}
+
+void Content_ApplyPending(lua_State *L) { call_content(L, "apply_pending", 0); }
+
+void Content_LevelLeave(lua_State *L, const char *name, const Entity *keep, int keep_count) {
+    lua_pushstring(L, name);
+    lua_createtable(L, keep_count, 0);
+    for (int i = 0; i < keep_count; i++) { Script_PushEntity(L, keep[i]); lua_rawseti(L, -2, i + 1); }
+    call_content(L, "_level_leave", 2);
+}
+
+void Content_LevelEnter(lua_State *L, const char *name) {
+    lua_pushstring(L, name);
+    call_content(L, "_level_enter", 1);
+}
