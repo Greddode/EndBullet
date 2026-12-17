@@ -12,6 +12,7 @@
 #include "game_core.h"
 #include "content.h"
 #include "engine/vfs.h"
+#include "engine/terrain.h"
 #include "engine/log.h"
 #include <raylib.h>
 #include <raymath.h>
@@ -351,6 +352,29 @@ static bool level_kept(World *w, Entity root) {
     return false;
 }
 
+// The terrain file the host's terrain was loaded from (the scene's Terrain entity names it); a level whose scene names
+// another one swaps it, so every level can have its own ground.
+static char terrain_path[256];
+
+static void swap_terrain(GameHost *h) {
+    const char *want = Scene_TerrainPath(h->world, NULL);
+    if (strcmp(want, terrain_path) == 0) return;
+    Terrain *t = NULL;
+    if (want[0]) {
+        t = Terrain_Load(h->project ? Project_Path(h->project, want) : want);
+        if (!t) {
+            Log_Error("Level: could not load the terrain %s", want);
+            return;                                        // keep the old ground rather than none
+        }
+    }
+    Terrain *old = h->terrain;
+    h->terrain = t;
+    snprintf(terrain_path, sizeof terrain_path, "%s", want);
+    if (h->physics) Physics_SetTerrain(h->physics, t, PHYS_LAYER_DEFAULT);
+    if (h->scripts) ScriptVM_SetTerrain(h->scripts, t);
+    Terrain_Free(old);
+}
+
 static void apply_level(GameHost *h) {
     World *w = h->world;
     if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);
@@ -366,6 +390,7 @@ static void apply_level(GameHost *h) {
     bool loaded = built || Scene_Load(w, path);
     if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
     else Log_Error("Level.load: could not load %s", path);
+    if (loaded && !built) swap_terrain(h);
     if (h->scripts) {
         lua_State *L = ScriptVM_Lua(h->scripts);
         if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
@@ -399,6 +424,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     trig_old_n = trig_new_n = 0;
     level_current[0] = 0;
     next_reload = 0;
+    snprintf(terrain_path, sizeof terrain_path, "%s", Scene_TerrainPath(h->world, NULL));
     const char *root = h->project ? h->project->root : "";
     h->models = ModelCache_Create(root, true);
     h->physics = Physics_Create(h->world);

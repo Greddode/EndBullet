@@ -37,6 +37,8 @@
 //                              hold a kept one (the player, a HUD), and the scene is added
 //   Level.add(path)            adds a scene now; returns its new roots
 //   Level.current()            the path given to the last Level.load
+//                              a scene with a Terrain entity naming another .terrain file swaps the ground (host->terrain,
+//                              collisions and Lua follow); a scene with none leaves the level without ground
 // a Save table (save files of Lua values: tables of numbers, strings, booleans and tables; vectors come
 // back as plain tables, which vec3(t) accepts):
 //   Save.write(slot, table)    true, or false and why (slot: letters, digits, _ and - up to 64; the old file
