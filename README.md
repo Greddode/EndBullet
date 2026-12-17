@@ -15,9 +15,16 @@ submodule.
 - **Game UI**: Godot-style UI elements as scene entities (`engine/include/engine/gui.h`):
   Label, Button, TextBox, Image, Panel, CheckBox, Slider, ProgressBar and layout containers,
   placed by anchors and offsets on a canvas that scales with the window, scriptable from Lua
-  (`UI.find`, `UI.connect`, `on_pressed`) and C.
+  (`UI.find`, `UI.connect`, `on_pressed`) and C. Drag and drop, scrolling lists, typewriter text
+  and tooltips are included.
+- **Lighting**: sun, up to 64 point, spot and area lights (the nearest are used), baked sun
+  shadows, and opt-in shadows for point and spot lights (`cast_shadows`).
 - **Code**: Lua 5.4 scripting, with bindings generated from `EB_SCRIPT` headers
   (`engine/tools/bindgen`), reflection, a work-stealing job system, and networking.
+- **Gameplay API**: a Lua toolkit for games, described in `engine/include/engine/game_runtime.h`
+  and the [wiki](https://github.com/Greddode/EndBullet/wiki/Gameplay-Systems): physics casts and
+  triggers, levels and saves, `Rng`, `Clock`, `Events` and `Stats`, a `Content` registry, a tile
+  `Grid` with generated dungeons, `Inventory`, `Dialogue`, `Shop` and `Widgets`, and `Path` and `AI`.
 - **Assets**: an asset database with stable GUIDs, model cooking, and export to a game
   program plus a `.pak` archive.
 - **Undo**: terrain strokes are kept as the area they changed, and voxel strokes
@@ -28,7 +35,8 @@ submodule.
 `ebeditor` opens any project folder (one with a `project.json`) or makes a new one from
 a template: each folder in `editor/templates/projects` (a `template.cfg`, an optional
 `thumbnail.png` and the `files/` it copies into the project) is one choice on the New project
-page, so a new template is a new folder. There are Blank and Third Person.
+page, so a new template is a new folder. There are Blank and Third Person, both with a HUD
+built from UI entities.
 The editor's interface is Nuklear, drawn through sokol_nuklear, with dockable
 panels.
 
@@ -42,6 +50,8 @@ That needs no compiler, so it is what the installed editor makes. `project.json`
   asset browser.
 - **UI workspace**: next to 3D and Script (Ctrl+F4), the game's screen at a chosen size,
   where UI elements are added, picked, dragged, resized and anchored with Godot's presets.
+- **Tile tool**: paints a game's Grid in the viewport from a palette of the project's tile
+  definitions, with rectangle fill, rotation and floors; each stroke is one undo step.
 - **Play mode**: runs the game inside the editor and puts the scene back as it was on Stop.
   The game's code reloads while you edit.
 - **Log**: every message from the engine, the editor, the game and its build, with Info,
@@ -69,6 +79,9 @@ That needs no compiler, so it is what the installed editor makes. `project.json`
       macro.two_copies = scene.duplicate, scene.duplicate | Ctrl+Alt+D
 
   Edit › Reload shortcuts reads the file again.
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md), and the
+[wiki](https://github.com/Greddode/EndBullet/wiki) has the guides and the Lua reference.
 
 ## Building
 
