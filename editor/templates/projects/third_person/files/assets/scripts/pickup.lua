@@ -2,7 +2,6 @@
 -- Put this script on any entity with a Model (Add component > Script).
 
 local Pickup = {}
-local collected = 0              -- shared by every coin
 
 function Pickup.start(self)
     self.angle = 0
@@ -24,8 +23,7 @@ function Pickup.update(self, dt)
         local p = w:position(player)
         local dx, dy, dz = p.x - self.base.x, p.y + 0.9 - self.base.y, p.z - self.base.z
         if dx * dx + dy * dy + dz * dz < self.radius * self.radius then
-            collected = collected + 1
-            print("Coins: " .. collected)
+            Game.coin_collected()      -- hud.lua counts it on screen
             w:destroy(self.entity)
             return
         end

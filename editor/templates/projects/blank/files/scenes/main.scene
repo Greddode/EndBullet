@@ -118,12 +118,71 @@
 				"Control": {
 					"anchor_left": 0,
 					"anchor_top": 0,
-					"anchor_right": 1,
+					"anchor_right": 0,
 					"anchor_bottom": 0,
 					"offset_left": 16,
-					"offset_top": 12,
-					"offset_right": -16,
-					"offset_bottom": 44,
+					"offset_top": 16,
+					"offset_right": 616,
+					"offset_bottom": 128,
+					"min_size": [
+						0,
+						0
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Stop",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Panel": {
+					"color": [
+						20,
+						24,
+						32,
+						180
+					],
+					"border_color": [
+						255,
+						255,
+						255,
+						60
+					],
+					"border": 1,
+					"radius": 8
+				},
+				"Container": {
+					"layout": "Margin",
+					"separation": 8,
+					"columns": 2,
+					"align": "Begin",
+					"padding_left": 12,
+					"padding_top": 12,
+					"padding_right": 12,
+					"padding_bottom": 12
+				}
+			},
+			"parent": 4
+		},
+		{
+			"id": 6,
+			"components": {
+				"Name": {
+					"text": "Rows"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
 					"min_size": [
 						0,
 						0
@@ -139,10 +198,53 @@
 						255
 					]
 				},
+				"Container": {
+					"layout": "Column",
+					"separation": 6,
+					"columns": 2,
+					"align": "Begin",
+					"padding_left": 0,
+					"padding_top": 0,
+					"padding_right": 0,
+					"padding_bottom": 0
+				}
+			},
+			"parent": 5
+		},
+		{
+			"id": 7,
+			"components": {
+				"Name": {
+					"text": "Title"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [
+						0,
+						30
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
 				"Label": {
-					"text": "WASD: move    Q/E: down/up    right mouse: look    Shift: faster",
+					"text": "Blank project",
 					"font": "",
-					"size": 22,
+					"size": 26,
 					"color": [
 						255,
 						255,
@@ -155,7 +257,125 @@
 					"shadow": true
 				}
 			},
-			"parent": 4
+			"parent": 6
+		},
+		{
+			"id": 8,
+			"components": {
+				"Name": {
+					"text": "Text"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [
+						0,
+						26
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Label": {
+					"text": "WASD: move    Q/E: down/up    right mouse: look    Shift: faster",
+					"font": "",
+					"size": 18,
+					"color": [
+						255,
+						255,
+						255,
+						255
+					],
+					"align": "Left",
+					"valign": "Top",
+					"wrap": false,
+					"shadow": true
+				}
+			},
+			"parent": 6
+		},
+		{
+			"id": 9,
+			"components": {
+				"Name": {
+					"text": "Hide"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [
+						0,
+						32
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Stop",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Button": {
+					"text": "Hide help",
+					"font": "",
+					"size": 18,
+					"text_color": [
+						255,
+						255,
+						255,
+						255
+					],
+					"color": [
+						60,
+						70,
+						90,
+						220
+					],
+					"hover_color": [
+						80,
+						95,
+						125,
+						240
+					],
+					"pressed_color": [
+						40,
+						48,
+						66,
+						240
+					],
+					"radius": 6,
+					"disabled": false,
+					"toggle": false,
+					"on": false
+				},
+				"Script": {
+					"path": "assets/scripts/help.lua",
+					"enabled": true
+				}
+			},
+			"parent": 6
 		}
 	]
 }

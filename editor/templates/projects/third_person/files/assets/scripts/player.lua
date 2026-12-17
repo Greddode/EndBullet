@@ -39,7 +39,7 @@ function Player.update(self, dt)
     if w:position(self.entity).y < self.fall_limit then
         w:set_position(self.entity, self.spawn)
         cc.vertical_speed = 0
-        print("Fell off the world: back to the start")
+        Game.say("Fell off the world: back to the start")
     end
 end
 

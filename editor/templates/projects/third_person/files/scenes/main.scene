@@ -1210,6 +1210,266 @@
 				}
 			},
 			"parent": 29
+		},
+		{
+			"id": 31,
+			"components": {
+				"Name": {
+					"text": "HUD"
+				},
+				"Control": {
+					"anchor_left": 1,
+					"anchor_top": 0,
+					"anchor_right": 1,
+					"anchor_bottom": 0,
+					"offset_left": -236,
+					"offset_top": 16,
+					"offset_right": -16,
+					"offset_bottom": 96,
+					"min_size": [
+						0,
+						0
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Panel": {
+					"color": [
+						20,
+						24,
+						32,
+						180
+					],
+					"border_color": [
+						255,
+						255,
+						255,
+						60
+					],
+					"border": 1,
+					"radius": 8
+				},
+				"Container": {
+					"layout": "Margin",
+					"separation": 8,
+					"columns": 2,
+					"align": "Begin",
+					"padding_left": 12,
+					"padding_top": 12,
+					"padding_right": 12,
+					"padding_bottom": 12
+				},
+				"Script": {
+					"path": "assets/scripts/hud.lua",
+					"enabled": true
+				}
+			},
+			"parent": 29
+		},
+		{
+			"id": 32,
+			"components": {
+				"Name": {
+					"text": "Rows"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [
+						0,
+						0
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Container": {
+					"layout": "Column",
+					"separation": 6,
+					"columns": 2,
+					"align": "Begin",
+					"padding_left": 0,
+					"padding_top": 0,
+					"padding_right": 0,
+					"padding_bottom": 0
+				}
+			},
+			"parent": 31
+		},
+		{
+			"id": 33,
+			"components": {
+				"Name": {
+					"text": "Coins"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [
+						0,
+						28
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Label": {
+					"text": "Coins: 0 / 0",
+					"font": "",
+					"size": 24,
+					"color": [
+						255,
+						255,
+						255,
+						255
+					],
+					"align": "Right",
+					"valign": "Top",
+					"wrap": false,
+					"shadow": true
+				}
+			},
+			"parent": 32
+		},
+		{
+			"id": 34,
+			"components": {
+				"Name": {
+					"text": "Progress"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [
+						0,
+						16
+					],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"ProgressBar": {
+					"value": 0,
+					"min": 0,
+					"max": 1,
+					"back_color": [
+						10,
+						12,
+						16,
+						200
+					],
+					"fill_color": [
+						255,
+						200,
+						60,
+						255
+					],
+					"text_color": [
+						255,
+						255,
+						255,
+						255
+					],
+					"size": 14,
+					"show_percent": false
+				}
+			},
+			"parent": 32
+		},
+		{
+			"id": 35,
+			"components": {
+				"Name": {
+					"text": "Message"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0.15,
+					"anchor_right": 1,
+					"anchor_bottom": 0.15,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 48,
+					"min_size": [
+						0,
+						0
+					],
+					"visible": false,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [
+						255,
+						255,
+						255,
+						255
+					]
+				},
+				"Label": {
+					"text": "",
+					"font": "",
+					"size": 34,
+					"color": [
+						255,
+						255,
+						255,
+						255
+					],
+					"align": "Center",
+					"valign": "Top",
+					"wrap": false,
+					"shadow": true
+				}
+			},
+			"parent": 29
 		}
 	]
 }
