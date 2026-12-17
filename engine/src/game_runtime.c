@@ -8,7 +8,11 @@
 #include "engine/gui.h"
 #include "engine/app.h"
 #include "script_internal.h"
+#include "save_lua.h"
+#include "engine/vfs.h"
+#include "engine/log.h"
 #include <raylib.h>
+#include <raymath.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,18 +29,108 @@ static double  next_reload;
 
 static PhysicsWorld *phys(lua_State *L) { return lua_touserdata(L, lua_upvalueindex(1)); }
 
+// Query options: { mask = layers, ignore = entity, triggers = bool, terrain = bool }
+static PhysicsFilter read_filter(lua_State *L, int idx) {
+    PhysicsFilter f = PHYS_FILTER_DEFAULT;
+    if (lua_isnoneornil(L, idx)) return f;
+    luaL_checktype(L, idx, LUA_TTABLE);
+    if (lua_getfield(L, idx, "mask") != LUA_TNIL) f.mask = (uint32_t)luaL_checkinteger(L, -1);
+    lua_pop(L, 1);
+    if (lua_getfield(L, idx, "ignore") != LUA_TNIL) f.ignore = Script_CheckEntity(L, -1);
+    lua_pop(L, 1);
+    if (lua_getfield(L, idx, "triggers") != LUA_TNIL && lua_toboolean(L, -1)) f.flags |= PHYS_QUERY_TRIGGERS;
+    lua_pop(L, 1);
+    if (lua_getfield(L, idx, "terrain") != LUA_TNIL && !lua_toboolean(L, -1)) f.flags |= PHYS_QUERY_NO_TERRAIN;
+    lua_pop(L, 1);
+    return f;
+}
+
+static Vector3 field_vec3(lua_State *L, int idx, const char *name, Vector3 fallback) {
+    Vector3 v = fallback;
+    if (lua_getfield(L, idx, name) != LUA_TNIL) v = Script_CheckVector3(L, -1);
+    lua_pop(L, 1);
+    return v;
+}
+
+static float field_num(lua_State *L, int idx, const char *name, float fallback) {
+    float v = fallback;
+    if (lua_getfield(L, idx, name) != LUA_TNIL) v = (float)luaL_checknumber(L, -1);
+    lua_pop(L, 1);
+    return v;
+}
+
+// { type = "sphere", center, radius } | { type = "capsule", a, b, radius } | { type = "box", center, half [, rotation] }
+static PhysicsShape read_shape(lua_State *L, int idx) {
+    luaL_checktype(L, idx, LUA_TTABLE);
+    lua_getfield(L, idx, "type");
+    const char *type = luaL_optstring(L, -1, "sphere");
+    PhysicsShape s;
+    if (strcmp(type, "sphere") == 0) {
+        s = PhysicsShape_Sphere(field_vec3(L, idx, "center", (Vector3){ 0 }), field_num(L, idx, "radius", 0.5f));
+    } else if (strcmp(type, "capsule") == 0) {
+        s = PhysicsShape_Capsule(field_vec3(L, idx, "a", (Vector3){ 0 }), field_vec3(L, idx, "b", (Vector3){ 0, 1, 0 }),
+                                 field_num(L, idx, "radius", 0.5f));
+    } else if (strcmp(type, "box") == 0) {
+        Quaternion q = QuaternionIdentity();
+        if (lua_getfield(L, idx, "rotation") != LUA_TNIL) q = Script_CheckQuaternion(L, -1);
+        lua_pop(L, 1);
+        s = PhysicsShape_Box(field_vec3(L, idx, "center", (Vector3){ 0 }), q, field_vec3(L, idx, "half", (Vector3){ 0.5f, 0.5f, 0.5f }));
+    } else {
+        luaL_error(L, "shape type must be \"sphere\", \"capsule\" or \"box\" (got \"%s\")", type);
+        s = PhysicsShape_Sphere((Vector3){ 0 }, 0);
+    }
+    lua_pop(L, 1);
+    return s;
+}
+
+static void push_hit(lua_State *L, const PhysicsHit *h) {
+    lua_createtable(L, 0, 6);
+    Script_PushEntity(L, h->entity); lua_setfield(L, -2, "entity");
+    Script_PushVector3(L, h->point);  lua_setfield(L, -2, "point");
+    Script_PushVector3(L, h->normal); lua_setfield(L, -2, "normal");
+    lua_pushnumber(L, h->distance);   lua_setfield(L, -2, "distance");
+    lua_pushnumber(L, h->fraction);   lua_setfield(L, -2, "fraction");
+    lua_pushboolean(L, h->terrain);   lua_setfield(L, -2, "terrain");
+}
+
 static int l_raycast(lua_State *L) {
     Vector3 o = Script_CheckVector3(L, 1), d = Script_CheckVector3(L, 2);
     float max = (float)luaL_optnumber(L, 3, 1000.0);
+    PhysicsFilter f = read_filter(L, 4);
     PhysicsHit h;
-    if (!Physics_Raycast(phys(L), o, d, max, NULL, &h)) { lua_pushnil(L); return 1; }
-    lua_createtable(L, 0, 4);
-    Script_PushEntity(L, h.entity); lua_setfield(L, -2, "entity");
-    Script_PushVector3(L, h.point);  lua_setfield(L, -2, "point");
-    Script_PushVector3(L, h.normal); lua_setfield(L, -2, "normal");
-    lua_pushnumber(L, h.distance);   lua_setfield(L, -2, "distance");
+    if (!Physics_Raycast(phys(L), o, d, max, &f, &h)) { lua_pushnil(L); return 1; }
+    push_hit(L, &h);
     return 1;
 }
+
+// Physics.sweep(shape, motion [, opts]) -> nil, or the first hit (fraction 0..1 of the motion)
+static int l_sweep(lua_State *L) {
+    PhysicsShape s = read_shape(L, 1);
+    Vector3 m = Script_CheckVector3(L, 2);
+    PhysicsFilter f = read_filter(L, 3);
+    PhysicsHit h;
+    if (!Physics_Sweep(phys(L), &s, m, &f, &h)) { lua_pushnil(L); return 1; }
+    push_hit(L, &h);
+    return 1;
+}
+
+// Physics.overlap(shape [, opts]) -> array of the entities the shape touches (the terrain is not listed;
+// opts.terrain = true adds a second result: whether it touches the ground)
+#define OVERLAP_MAX 256
+static int l_overlap(lua_State *L) {
+    PhysicsShape s = read_shape(L, 1);
+    PhysicsFilter f = read_filter(L, 2);
+    Entity out[OVERLAP_MAX];
+    int n = Physics_Overlap(phys(L), &s, &f, out, OVERLAP_MAX);
+    if (n > OVERLAP_MAX) n = OVERLAP_MAX;
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) { Script_PushEntity(L, out[i]); lua_rawseti(L, -2, i + 1); }
+    lua_pushboolean(L, !(f.flags & PHYS_QUERY_NO_TERRAIN) && Physics_OverlapTerrain(phys(L), &s));
+    return 2;
+}
+
+// Physics.entities_in(trigger) -> array of the entities currently inside a trigger collider
+static int l_inside(lua_State *L);
 
 static CRigidBody *body_of(lua_State *L, Entity e) {
     ComponentId id = World_FindComponent(Physics_World(phys(L)), "RigidBody");
@@ -67,7 +161,8 @@ static int l_set_gravity(lua_State *L) { Physics_SetGravity(phys(L), Script_Chec
 
 static void open_physics(ScriptVM *vm, PhysicsWorld *p) {
     static const luaL_Reg fns[] = {
-        { "raycast", l_raycast }, { "impulse", l_impulse }, { "wake", l_wake },
+        { "raycast", l_raycast }, { "sweep", l_sweep }, { "overlap", l_overlap },
+        { "inside", l_inside }, { "impulse", l_impulse }, { "wake", l_wake },
         { "gravity", l_gravity }, { "set_gravity", l_set_gravity }, { NULL, NULL },
     };
     lua_State *L = ScriptVM_Lua(vm);
@@ -101,6 +196,165 @@ static void open_prefab(ScriptVM *vm, World *w, const char *root) {
     lua_setglobal(L, "Prefab");
 }
 
+// ---------- Triggers ----------
+// A Collider with is_trigger fires on_trigger_enter(self, other) / on_trigger_exit(self, other) on its own
+// script, and on the other entity's script too (the trigger is the argument there). "Other" is any
+// non-trigger collider that overlaps it and is on a layer the trigger's mask lists.
+
+#define MAX_TRIGGERS  128
+#define TRIGGER_IN    32
+typedef struct { Entity trigger; int n; Entity in[TRIGGER_IN]; } TriggerState;
+static TriggerState trig_old[MAX_TRIGGERS], trig_new[MAX_TRIGGERS];
+static int trig_old_n, trig_new_n;
+
+static bool trigger_has(const TriggerState *t, Entity e) {
+    for (int i = 0; i < t->n; i++) if (t->in[i] == e) return true;
+    return false;
+}
+
+static void update_triggers(GameHost *h) {
+    World *w = h->world;
+    ComponentId cid = World_FindComponent(w, "Collider");
+    trig_new_n = 0;
+    if (cid != COMPONENT_NONE) {
+        for (Query q = World_Query(w, &cid, 1); Query_Next(&q) && trig_new_n < MAX_TRIGGERS;) {
+            const CCollider *c = q.data[0];
+            if (!c->is_trigger || c->shape == PHYS_SHAPE_MESH) continue;
+            TriggerState *t = &trig_new[trig_new_n++];
+            t->trigger = q.entity;
+            PhysicsShape s = Physics_ColliderShape(c, Scene_WorldMatrix(w, q.entity));
+            PhysicsFilter f = { c->mask ? c->mask : PHYS_LAYER_ALL, q.entity, PHYS_QUERY_NO_TERRAIN };
+            Entity out[TRIGGER_IN];
+            int n = Physics_Overlap(h->physics, &s, &f, out, TRIGGER_IN);
+            t->n = n < TRIGGER_IN ? n : TRIGGER_IN;
+            memcpy(t->in, out, sizeof(Entity) * (size_t)t->n);
+        }
+    }
+    // Compare with last frame, then keep this frame's as the new "old" before calling scripts
+    // (a script may destroy things or load a level).
+    static TriggerState before[MAX_TRIGGERS];
+    int before_n = trig_old_n;
+    memcpy(before, trig_old, sizeof(TriggerState) * (size_t)before_n);
+    memcpy(trig_old, trig_new, sizeof(TriggerState) * (size_t)trig_new_n);
+    trig_old_n = trig_new_n;
+    if (!h->scripts) return;
+    for (int i = 0; i < trig_old_n; i++) {                   // entered
+        const TriggerState *now = &trig_old[i], *was = NULL;
+        for (int k = 0; k < before_n; k++) if (before[k].trigger == now->trigger) { was = &before[k]; break; }
+        for (int k = 0; k < now->n; k++) {
+            if (was && trigger_has(was, now->in[k])) continue;
+            ScriptVM_CallMethod(h->scripts, now->trigger, "on_trigger_enter", now->in[k]);
+            ScriptVM_CallMethod(h->scripts, now->in[k], "on_trigger_enter", now->trigger);
+        }
+    }
+    for (int i = 0; i < before_n; i++) {                     // left
+        const TriggerState *was = &before[i], *now = NULL;
+        for (int k = 0; k < trig_old_n; k++) if (trig_old[k].trigger == was->trigger) { now = &trig_old[k]; break; }
+        if (!World_IsAlive(w, was->trigger)) continue;
+        for (int k = 0; k < was->n; k++) {
+            if (now && trigger_has(now, was->in[k])) continue;
+            if (!World_IsAlive(w, was->in[k])) continue;
+            ScriptVM_CallMethod(h->scripts, was->trigger, "on_trigger_exit", was->in[k]);
+            ScriptVM_CallMethod(h->scripts, was->in[k], "on_trigger_exit", was->trigger);
+        }
+    }
+}
+
+static int l_inside(lua_State *L) {
+    Entity e = Script_CheckEntity(L, 1);
+    lua_newtable(L);
+    for (int i = 0; i < trig_old_n; i++) {
+        if (trig_old[i].trigger != e) continue;
+        for (int k = 0; k < trig_old[i].n; k++) { Script_PushEntity(L, trig_old[i].in[k]); lua_rawseti(L, -2, k + 1); }
+    }
+    return 1;
+}
+
+// ---------- Levels ----------
+// Level.load(path [, { keep = { entity, ... } }]) swaps the scene for another at the start of the next frame:
+// every root entity (and what is under it) goes, except the ones that are, or hold, a kept entity; then the
+// scene file is added. Level.add(path) adds a scene on top at once and returns its roots. Level.current()
+// is the path of the last Level.load ("" before any). The removed entities' scripts get stop(self) at the next ScriptVM_Update.
+
+#define LEVEL_KEEP 64
+static char   level_pending[512], level_current[512];
+static Entity level_keep[LEVEL_KEEP];
+static int    level_keep_n;
+static GameHost *level_host;
+
+static const char *level_path(lua_State *L, int idx) {
+    const char *rel = luaL_checkstring(L, idx);
+    Project *pr = level_host ? level_host->project : NULL;
+    if (!pr || !pr->root[0] || rel[0] == '/' || strchr(rel, ':')) return rel;
+    return Project_Path(pr, rel);
+}
+
+static int l_level_load(lua_State *L) {
+    const char *path = level_path(L, 1);
+    if (strlen(path) >= sizeof level_pending) return luaL_error(L, "Level.load: the path is too long");
+    if (!Vfs_Exists(path)) return luaL_error(L, "Level.load: there is no scene at %s", path);
+    level_keep_n = 0;
+    if (lua_istable(L, 2) && lua_getfield(L, 2, "keep") == LUA_TTABLE) {
+        for (int i = 1; i <= LEVEL_KEEP; i++) {
+            if (lua_rawgeti(L, -1, i) == LUA_TNIL) { lua_pop(L, 1); break; }
+            level_keep[level_keep_n++] = Script_CheckEntity(L, -1);
+            lua_pop(L, 1);
+        }
+    }
+    lua_settop(L, 2);
+    snprintf(level_pending, sizeof level_pending, "%s", path);
+    return 0;
+}
+
+static int l_level_add(lua_State *L) {
+    const char *path = level_path(L, 1);
+    World *w = level_host->world;
+    int before = 0;
+    for (Entity r = Scene_FirstRoot(w); r; r = Scene_NextSibling(w, r)) before++;
+    if (!Scene_Load(w, path)) return luaL_error(L, "Level.add: could not load %s", path);
+    lua_newtable(L);
+    int n = 0;
+    int i = 0;
+    for (Entity r = Scene_FirstRoot(w); r; r = Scene_NextSibling(w, r), i++) {     // new roots come last
+        if (i < before) continue;
+        Script_PushEntity(L, r);
+        lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
+static int l_level_current(lua_State *L) { lua_pushstring(L, level_current); return 1; }
+
+static bool level_kept(World *w, Entity root) {
+    for (int i = 0; i < level_keep_n; i++)
+        if (level_keep[i] == root || Scene_IsAncestor(w, root, level_keep[i])) return true;
+    return false;
+}
+
+static void apply_level(GameHost *h) {
+    World *w = h->world;
+    Entity roots[4096];
+    int n = 0;
+    for (Entity r = Scene_FirstRoot(w); r && n < 4096; r = Scene_NextSibling(w, r)) roots[n++] = r;
+    for (int i = 0; i < n; i++)
+        if (!level_kept(w, roots[i])) Scene_DestroyTree(w, roots[i]);
+    char path[512];
+    snprintf(path, sizeof path, "%s", level_pending);
+    level_pending[0] = 0;
+    if (Scene_Load(w, path)) snprintf(level_current, sizeof level_current, "%s", path);
+    else Log_Error("Level.load: could not load %s", path);
+    memset(&touches, 0, sizeof touches);
+    trig_old_n = 0;                                        // new level: everything entering counts as new
+    Gui_Focus(w, ENTITY_NULL);
+}
+
+static void open_level(ScriptVM *vm) {
+    static const luaL_Reg fns[] = {
+        { "load", l_level_load }, { "add", l_level_add }, { "current", l_level_current }, { NULL, NULL },
+    };
+    Script_OpenModule(ScriptVM_Lua(vm), "Level", fns);
+}
+
 // ---------- The host's frame ----------
 
 static void draw_overlay(void *host) { GameRuntime_DrawUI(host); }
@@ -111,6 +365,8 @@ void GameRuntime_DrawUI(GameHost *h) {
 
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     memset(&touches, 0, sizeof touches);
+    trig_old_n = trig_new_n = 0;
+    level_current[0] = 0;
     next_reload = 0;
     const char *root = h->project ? h->project->root : "";
     h->models = ModelCache_Create(root, true);
@@ -125,6 +381,10 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         ScriptVM_SetTerrain(h->scripts, h->terrain);
         if (h->physics) open_physics(h->scripts, h->physics);
         open_prefab(h->scripts, h->world, root);
+        level_host = h;
+        level_pending[0] = 0;
+        open_level(h->scripts);
+        Save_OpenLua(h->scripts, h->in_editor ? root : NULL);
         Gui_OpenLua(h->scripts);
     }
     Gui_SetRoot(root);
@@ -133,6 +393,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
 }
 
 void GameRuntime_PreUpdate(GameHost *h, float dt) {
+    if (level_pending[0]) apply_level(h);                  // Level.load from last frame
     Gui_Update(h->world, h->width, h->height, dt);         // layout, clicks, typing: this frame's events
     if (!h->scripts) return;
     if (h->in_editor && GetTime() >= next_reload) {        // hot reload of edited scripts
@@ -158,6 +419,7 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
     Character_Update(h->world, h->physics, dt);            // walkers, then the cameras on them
     FollowCamera_Update(h->world, h->physics, dt);
     Scene_UpdateTransforms(h->world);
+    update_triggers(h);
     if (steps == 0 || !h->scripts) return;
     memcpy(touches.before, touches.now, sizeof touches.now);
     touches.n_before = touches.n_now;

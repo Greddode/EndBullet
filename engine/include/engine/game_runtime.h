@@ -17,16 +17,38 @@
 // host->models. A body's Transform is written back after each step. Then every
 // CharacterController moves and every FollowCamera follows (character.h).
 //
-// LUA gets a Physics table:
-//   Physics.raycast(origin, dir [, max_dist])  nil, or { entity, point, normal, distance }
-//                                              (entity nil: the terrain)
+// LUA gets a Physics table. A SHAPE is { type = "sphere", center, radius } or
+// { type = "capsule", a, b, radius } or { type = "box", center, half [, rotation] }, in world space.
+// OPTS (every query takes them last, all optional): { mask = layers, ignore = entity,
+// triggers = true (also hit trigger colliders), terrain = false (leave the ground out) }.
+//   Physics.raycast(origin, dir [, max_dist [, opts]])
+//                              nil, or { entity, point, normal, distance, terrain } (entity nil: the terrain)
+//   Physics.sweep(shape, motion [, opts])   sphere or capsule moved by motion: nil, or the first hit
+//                              (as raycast, with fraction 0..1 of the motion)
+//   Physics.overlap(shape [, opts])   array of the entities touching the shape; second result: touches the ground
+//   Physics.inside(trigger)    array of the entities now inside a trigger collider
 //   Physics.impulse(e, v)      adds v / mass to e's RigidBody velocity and wakes it
 //   Physics.wake(e)            after setting a sleeping body's velocity yourself
 //   Physics.gravity() / Physics.set_gravity(v)
-// and a Prefab table:
+// a Prefab table:
 //   Prefab.spawn(path [, position [, parent]])   places a prefab (path or "guid:..."), returns its root
-// and a UI table (gui.h), and a script's on_collision(self, other) is called when its entity's body starts
-// touching something (other nil: the terrain).
+// a Level table (scenes as levels):
+//   Level.load(path [, { keep = { e, ... } }])   next frame: every root entity goes, except those that are or
+//                              hold a kept one (the player, a HUD), and the scene is added
+//   Level.add(path)            adds a scene now; returns its new roots
+//   Level.current()            the path given to the last Level.load
+// a Save table (save files of Lua values: tables of numbers, strings, booleans and tables; vectors come
+// back as plain tables, which vec3(t) accepts):
+//   Save.write(slot, table)    true, or false and why (slot: letters, digits, _ and - up to 64; the old file
+//                              is kept as .bak, a crash mid-save never loses it)
+//   Save.read(slot)            the table, or nil     Save.exists(slot)   Save.delete(slot)
+//   Save.list()                the slots, sorted     Save.folder()       where they live
+//                              (a game: the game's data folder; Play in the editor: <project>/.saves)
+// and a UI table (gui.h). A script's callbacks:
+//   on_collision(self, other)          its body starts touching something (other nil: the terrain)
+//   on_trigger_enter(self, other)      a Collider with is_trigger on the entity: something entered it; also called on
+//   on_trigger_exit(self, other)       the other entity's script, with the trigger as 'other'. Triggers see
+//                                      every non-trigger collider on a layer in their mask.
 
 // Makes host->scripts, host->physics and host->models for host->world, host->terrain and
 // host->project (which must be set). limits may be NULL. In the editor (host->in_editor)
