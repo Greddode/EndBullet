@@ -3,6 +3,25 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Editor
+
+- **Hole and Fill brushes** in the Terrain tool (shift swaps them). A hole is a whole cell with no ground, for
+  dungeon entrances and cave mouths. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
+- **Import heightmap** reads 16-bit PNGs and square `.r16`/`.raw` files (World Machine, Gaea and so on) at full
+  precision, so slopes no longer show 256-step terraces.
+
+### Game Lua API and engine
+
+- **Terrain holes**: nothing is drawn in a hole, rays and physics (bodies, characters, sweeps) pass through it.
+  `Terrain.IsHole(x, z)`, `Terrain.HoleCount()`; in C also `Terrain_SetHole`/`Terrain_GetHole`. Saved with the terrain
+  (a `.holes.raw` next to it, only when there are holes) and in game saves.
+- **Ground type under a point**: every layer has a surface name (grass, dirt, rock, sand by default, renamable).
+  `Terrain.SurfaceAt(x, z)` gives the name of the strongest layer, `Terrain.LayerAt` its number; both give "" / -1
+  over a hole or off the map.
+- `Terrain_ImportHeightFile` (C): the importer behind the editor button, no raylib `Image` needed.
+
 ## 0.2.0 (2026-12-17)
 
 Everything since 0.1.2.

@@ -176,8 +176,8 @@ static void terrain_sidecar(const char *path, const char *suffix, char *out, siz
 }
 
 static bool upgrade_terrain(const char *path, const char *backup_path) {
-    static const char *suffixes[] = { ".heights.raw", ".splat.raw" };
-    for (int i = 0; i < 2; i++) {                    // data files Terrain_Save will replace
+    static const char *suffixes[] = { ".heights.raw", ".splat.raw", ".holes.raw" };
+    for (int i = 0; i < 3; i++) {                    // data files Terrain_Save will replace
         char side[PROJECT_PATH_MAX * 2], side_backup[PROJECT_PATH_MAX * 2];
         terrain_sidecar(path, suffixes[i], side, sizeof side);
         terrain_sidecar(backup_path, suffixes[i], side_backup, sizeof side_backup);

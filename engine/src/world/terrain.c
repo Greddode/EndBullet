@@ -7,8 +7,10 @@
 #include "engine/bjson.h"
 #include "engine/noise.h"
 #include "cJSON.h"
+#include "eb_stb_image.h"
 #include <raymath.h>
 #include "engine/render.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +27,7 @@ typedef struct {
     int   x0, z0, w, d;
     float before_h[UNDO_BLOCK * UNDO_BLOCK], after_h[UNDO_BLOCK * UNDO_BLOCK];
     Color before_s[UNDO_BLOCK * UNDO_BLOCK], after_s[UNDO_BLOCK * UNDO_BLOCK];
+    uint8_t before_k[UNDO_BLOCK * UNDO_BLOCK], after_k[UNDO_BLOCK * UNDO_BLOCK];     // hole flags
 } UndoBlock;
 
 struct TerrainUndo {
@@ -43,6 +46,8 @@ struct Terrain {
     float    spacing;
     float   *h;               // n * n heights
     Color   *splat;           // n * n layer weights
+    uint8_t *hole;            // n * n: 1 = the cell whose corner this sample is has no ground (cells x, z < cells)
+    int      hole_cells;      // how many are set
     float    min_h, max_h;    // never shrinks while editing: a safe box for raycasts
 
     int      tiles;           // tiles per side
@@ -52,6 +57,7 @@ struct Terrain {
     char      layer_path[TERRAIN_LAYERS][TERRAIN_PATH_MAX];   // "" = plain white
     Color     layer_tint[TERRAIN_LAYERS];
     float     layer_tiling[TERRAIN_LAYERS];
+    char      layer_surface[TERRAIN_LAYERS][TERRAIN_SURFACE_MAX];   // what the layer is, for footsteps and the like
 
     // Editing: the samples are kept in blocks of UNDO_BLOCK x UNDO_BLOCK. The first write
     // to a block during an edit saves what the block held before it.
@@ -201,6 +207,8 @@ static const Color default_tint[TERRAIN_LAYERS] = {
     { 200, 186, 140, 255 },   // sand
 };
 
+static const char *const default_surface[TERRAIN_LAYERS] = { "grass", "dirt", "rock", "sand" };
+
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 Terrain *Terrain_Create(int cells, float spacing) {
@@ -217,12 +225,14 @@ Terrain *Terrain_Create(int cells, float spacing) {
     size_t count = (size_t)t->n * t->n;
     t->h     = calloc(count, sizeof *t->h);
     t->splat = malloc(count * sizeof *t->splat);
+    t->hole  = calloc(count, 1);
     t->tile  = calloc((size_t)t->tiles * t->tiles, sizeof *t->tile);
-    if (!t->h || !t->splat || !t->tile) { Terrain_Free(t); return NULL; }
+    if (!t->h || !t->splat || !t->hole || !t->tile) { Terrain_Free(t); return NULL; }
     for (size_t i = 0; i < count; i++) t->splat[i] = (Color){ 255, 0, 0, 0 };
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         t->layer_tint[i] = default_tint[i];
         t->layer_tiling[i] = 0.25f;
+        snprintf(t->layer_surface[i], sizeof t->layer_surface[i], "%s", default_surface[i]);
     }
     return t;
 }
@@ -241,6 +251,7 @@ void Terrain_Free(Terrain *t) {
     free(t->tile);
     free(t->h);
     free(t->splat);
+    free(t->hole);
     free(t->slot);
     free(t->saved);
     free(t);
@@ -252,10 +263,13 @@ Terrain *Terrain_Clone(const Terrain *t) {
     size_t count = (size_t)t->n * t->n;
     memcpy(c->h, t->h, count * sizeof *t->h);
     memcpy(c->splat, t->splat, count * sizeof *t->splat);
+    memcpy(c->hole, t->hole, count);
+    c->hole_cells = t->hole_cells;
     memcpy(c->layer_tex, t->layer_tex, sizeof c->layer_tex);
     memcpy(c->layer_path, t->layer_path, sizeof c->layer_path);
     memcpy(c->layer_tint, t->layer_tint, sizeof c->layer_tint);
     memcpy(c->layer_tiling, t->layer_tiling, sizeof c->layer_tiling);
+    memcpy(c->layer_surface, t->layer_surface, sizeof c->layer_surface);
     c->min_h = t->min_h;
     c->max_h = t->max_h;
     return c;
@@ -277,11 +291,12 @@ static inline float H(const Terrain *t, int ix, int iz) {
     return t->h[iz * t->n + ix];
 }
 
-static void block_read(const Terrain *t, UndoBlock *b, float *h, Color *s) {
+static void block_read(const Terrain *t, UndoBlock *b, float *h, Color *s, uint8_t *k) {
     for (int z = 0; z < b->d; z++) {
         size_t src = (size_t)(b->z0 + z) * t->n + b->x0;
         memcpy(h + z * UNDO_BLOCK, t->h + src, b->w * sizeof *h);
         memcpy(s + z * UNDO_BLOCK, t->splat + src, b->w * sizeof *s);
+        memcpy(k + z * UNDO_BLOCK, t->hole + src, b->w);
     }
 }
 
@@ -300,7 +315,7 @@ static void touch(Terrain *t, int ix, int iz) {
     b->x0 = ix / UNDO_BLOCK * UNDO_BLOCK; b->z0 = iz / UNDO_BLOCK * UNDO_BLOCK;
     b->w = t->n - b->x0 < UNDO_BLOCK ? t->n - b->x0 : UNDO_BLOCK;
     b->d = t->n - b->z0 < UNDO_BLOCK ? t->n - b->z0 : UNDO_BLOCK;
-    block_read(t, b, b->before_h, b->before_s);
+    block_read(t, b, b->before_h, b->before_s, b->before_k);
     t->slot[bi] = t->saved_count++;
 }
 
@@ -358,25 +373,77 @@ void Terrain_SetSplat(Terrain *t, int ix, int iz, Color c) {
     dirty_rect(t, ix, iz, ix, iz);
 }
 
+// Stretches a w x h picture (heights 0..1, row by row) over the whole terrain, interpolating
+static void import_grid(Terrain *t, const float *p, int w, int h, float min_h, float max_h) {
+    for (int iz = 0; iz <= t->cells; iz++) {
+        for (int ix = 0; ix <= t->cells; ix++) {
+            float u = (float)ix / t->cells * (w - 1), v = (float)iz / t->cells * (h - 1);
+            int x0 = (int)u, z0 = (int)v;
+            int x1 = x0 + 1 < w ? x0 + 1 : x0, z1 = z0 + 1 < h ? z0 + 1 : z0;
+            float fx = u - x0, fz = v - z0;
+            float a = p[z0 * w + x0], b = p[z0 * w + x1];
+            float c = p[z1 * w + x0], d = p[z1 * w + x1];
+            float k = (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
+            set_h(t, ix, iz, min_h + k * (max_h - min_h));
+        }
+    }
+    dirty_rect(t, 0, 0, t->cells, t->cells);
+}
+
 void Terrain_ImportHeights(Terrain *t, Image img, float min_h, float max_h) {
     if (!img.data || img.width < 2 || img.height < 2) return;
     Image g = ImageCopy(img);
     ImageFormat(&g, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE);
-    const unsigned char *p = g.data;
-    for (int iz = 0; iz <= t->cells; iz++) {
-        for (int ix = 0; ix <= t->cells; ix++) {
-            float u = (float)ix / t->cells * (g.width - 1), v = (float)iz / t->cells * (g.height - 1);
-            int x0 = (int)u, z0 = (int)v;
-            int x1 = x0 + 1 < g.width ? x0 + 1 : x0, z1 = z0 + 1 < g.height ? z0 + 1 : z0;
-            float fx = u - x0, fz = v - z0;
-            float a = p[z0 * g.width + x0], b = p[z0 * g.width + x1];
-            float c = p[z1 * g.width + x0], d = p[z1 * g.width + x1];
-            float k = ((a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz) / 255.0f;
-            set_h(t, ix, iz, min_h + k * (max_h - min_h));
-        }
+    float *p = malloc((size_t)g.width * g.height * sizeof *p);
+    if (p) {
+        const unsigned char *px = g.data;
+        for (int i = 0; i < g.width * g.height; i++) p[i] = px[i] / 255.0f;
+        import_grid(t, p, g.width, g.height, min_h, max_h);
+        free(p);
     }
     UnloadImage(g);
-    dirty_rect(t, 0, 0, t->cells, t->cells);
+}
+
+static bool ext_is(const char *ext, const char *want) {      // case-insensitive, ASCII
+    for (; *ext && *want; ext++, want++) if (tolower((unsigned char)*ext) != *want) return false;
+    return !*ext && !*want;
+}
+
+bool Terrain_ImportHeightFile(Terrain *t, const char *path, float min_h, float max_h) {
+    size_t size = 0;
+    unsigned char *data = path ? Vfs_ReadFile(path, &size) : NULL;
+    if (!data) { Log_Error("Terrain: cannot open the heightmap %s", path ? path : "(null)"); return false; }
+    int w = 0, h = 0;
+    float *p = NULL;
+    const char *dot = strrchr(path, '.');
+    bool raw = dot && (ext_is(dot, ".r16") || ext_is(dot, ".raw"));
+    if (raw) {                                           // square, 16-bit little-endian: what terrain tools export
+        int side = (int)(sqrt((double)(size / 2)) + 0.5);
+        if (side < 2 || (size_t)side * side * 2 != size) {
+            Log_Error("Terrain: %s is not a square 16-bit raw heightmap (%zu bytes)", path, size);
+            Vfs_Free(data);
+            return false;
+        }
+        w = h = side;
+        p = malloc((size_t)w * h * sizeof *p);
+        for (int i = 0; p && i < w * h; i++) p[i] = (data[i * 2] | data[i * 2 + 1] << 8) / 65535.0f;
+    } else {                                              // a picture: 16-bit PNGs keep all their steps
+        stbi_us *px = stbi_load_16_from_memory(data, (int)size, &w, &h, &(int){ 0 }, 1);
+        if (!px || w < 2 || h < 2) {
+            Log_Error("Terrain: %s is not a picture it can read", path);
+            if (px) stbi_image_free(px);
+            Vfs_Free(data);
+            return false;
+        }
+        p = malloc((size_t)w * h * sizeof *p);
+        for (int i = 0; p && i < w * h; i++) p[i] = px[i] / 65535.0f;
+        stbi_image_free(px);
+    }
+    Vfs_Free(data);
+    if (!p) return false;
+    import_grid(t, p, w, h, min_h, max_h);
+    free(p);
+    return true;
 }
 
 // ---------- Asking about the ground ----------
@@ -412,6 +479,71 @@ Vector3 Terrain_NormalAt(const Terrain *t, float x, float z) {
     return Vector3Normalize((Vector3){ dx, 2.0f * e, dz });
 }
 
+// ---------- Holes ----------
+
+bool Terrain_GetHole(const Terrain *t, int ix, int iz) {
+    return t->hole_cells && ix >= 0 && iz >= 0 && ix < t->cells && iz < t->cells && t->hole[iz * t->n + ix];
+}
+
+bool Terrain_IsHole(const Terrain *t, float x, float z) {
+    if (!t->hole_cells || x < 0 || z < 0) return false;
+    return Terrain_GetHole(t, (int)(x / t->spacing), (int)(z / t->spacing));
+}
+
+int Terrain_HoleCount(const Terrain *t) { return t->hole_cells; }
+
+void Terrain_SetHole(Terrain *t, int ix, int iz, bool hole) {
+    if (ix < 0 || iz < 0 || ix >= t->cells || iz >= t->cells) return;
+    uint8_t *k = &t->hole[iz * t->n + ix];
+    if ((*k != 0) == hole) return;
+    touch(t, ix, iz);
+    *k = hole ? 1 : 0;
+    t->hole_cells += hole ? 1 : -1;
+    dirty_rect(t, ix, iz, ix + 1, iz + 1);
+}
+
+// ---------- Surface under a point ----------
+
+void Terrain_SplatAt(const Terrain *t, float x, float z, float w[TERRAIN_LAYERS]) {
+    float gx = Clamp(x / t->spacing, 0.0f, (float)t->cells), gz = Clamp(z / t->spacing, 0.0f, (float)t->cells);
+    int ix = (int)gx, iz = (int)gz;
+    if (ix >= t->cells) ix = t->cells - 1;
+    if (iz >= t->cells) iz = t->cells - 1;
+    float fx = gx - ix, fz = gz - iz;
+    const Color c[4] = { t->splat[iz * t->n + ix], t->splat[iz * t->n + ix + 1],
+                         t->splat[(iz + 1) * t->n + ix], t->splat[(iz + 1) * t->n + ix + 1] };
+    const float k[4] = { (1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz };
+    for (int l = 0; l < TERRAIN_LAYERS; l++) w[l] = 0;
+    for (int i = 0; i < 4; i++) {
+        w[0] += k[i] * c[i].r / 255.0f; w[1] += k[i] * c[i].g / 255.0f;
+        w[2] += k[i] * c[i].b / 255.0f; w[3] += k[i] * c[i].a / 255.0f;
+    }
+}
+
+int Terrain_LayerAt(const Terrain *t, float x, float z) {
+    if (!Terrain_Contains(t, x, z) || Terrain_IsHole(t, x, z)) return -1;
+    float w[TERRAIN_LAYERS];
+    Terrain_SplatAt(t, x, z, w);
+    int best = 0;
+    for (int l = 1; l < TERRAIN_LAYERS; l++) if (w[l] > w[best]) best = l;     // a tie goes to the lower layer
+    return best;
+}
+
+const char *Terrain_SurfaceAt(const Terrain *t, float x, float z) {
+    int l = Terrain_LayerAt(t, x, z);
+    return l < 0 ? "" : t->layer_surface[l];
+}
+
+const char *Terrain_LayerSurface(const Terrain *t, int layer) { return t->layer_surface[clampi(layer, 0, TERRAIN_LAYERS - 1)]; }
+void Terrain_SetLayerSurface(Terrain *t, int layer, const char *name) {
+    if (layer >= 0 && layer < TERRAIN_LAYERS) snprintf(t->layer_surface[layer], sizeof t->layer_surface[layer], "%s", name ? name : "");
+}
+
+// Above the ground, or over a hole where there is none
+static bool over_ground(const Terrain *t, Vector3 p) {
+    return p.y - Terrain_HeightAt(t, p.x, p.z) > 0.0f || Terrain_IsHole(t, p.x, p.z);
+}
+
 bool Terrain_Raycast(const Terrain *t, Ray ray, float max_dist, Vector3 *hit) {
     float s = Terrain_Size(t);
     BoundingBox box = { { 0, t->min_h - 1.0f, 0 }, { s, t->max_h + 1.0f, s } };
@@ -428,13 +560,13 @@ bool Terrain_Raycast(const Terrain *t, Ray ray, float max_dist, Vector3 *hit) {
     for (float d = t0; d <= max_dist; d += step) {
         Vector3 p = Vector3Add(o, Vector3Scale(dir, d));
         if (d > t0 && !Terrain_Contains(t, p.x, p.z)) break;      // left the grid
-        if (p.y - Terrain_HeightAt(t, p.x, p.z) > 0.0f) { prev = d; continue; }
+        if (over_ground(t, p)) { prev = d; continue; }
         if (d == t0) { if (hit) *hit = p; return true; }         // started underground
         float lo = prev, hi = d;                                 // narrow it down between the last two steps
         for (int i = 0; i < 12; i++) {
             float m = (lo + hi) * 0.5f;
             Vector3 q = Vector3Add(o, Vector3Scale(dir, m));
-            if (q.y - Terrain_HeightAt(t, q.x, q.z) > 0.0f) lo = m; else hi = m;
+            if (over_ground(t, q)) lo = m; else hi = m;
         }
         if (hit) *hit = Vector3Add(o, Vector3Scale(dir, hi));
         return true;
@@ -452,8 +584,23 @@ float Terrain_BrushWeight(const TerrainBrush *b, float dist) {
     return k * k * (3.0f - 2.0f * k);              // smoothstep: no ridge at the edge
 }
 
+// Holes work on cells: every cell whose centre is inside the brush (a hard edge, no falloff)
+static void hole_brush(Terrain *t, const TerrainBrush *b) {
+    float s = t->spacing;
+    int x0 = clampi((int)floorf((b->center.x - b->radius) / s), 0, t->cells - 1);
+    int x1 = clampi((int)floorf((b->center.x + b->radius) / s), 0, t->cells - 1);
+    int z0 = clampi((int)floorf((b->center.y - b->radius) / s), 0, t->cells - 1);
+    int z1 = clampi((int)floorf((b->center.y + b->radius) / s), 0, t->cells - 1);
+    for (int iz = z0; iz <= z1; iz++)
+        for (int ix = x0; ix <= x1; ix++) {
+            float cx = (ix + 0.5f) * s - b->center.x, cz = (iz + 0.5f) * s - b->center.y;
+            if (cx * cx + cz * cz <= b->radius * b->radius) Terrain_SetHole(t, ix, iz, b->op == TERRAIN_BRUSH_HOLE);
+        }
+}
+
 void Terrain_ApplyBrush(Terrain *t, const TerrainBrush *b, float dt) {
     if (b->radius <= 0.0f || b->op >= TERRAIN_BRUSH_COUNT) return;
+    if (b->op == TERRAIN_BRUSH_HOLE || b->op == TERRAIN_BRUSH_FILL) { hole_brush(t, b); return; }
     int x0 = clampi((int)floorf((b->center.x - b->radius) / t->spacing), 0, t->cells);
     int x1 = clampi((int)ceilf((b->center.x + b->radius) / t->spacing), 0, t->cells);
     int z0 = clampi((int)floorf((b->center.y - b->radius) / t->spacing), 0, t->cells);
@@ -531,7 +678,8 @@ static bool block_same(const UndoBlock *b) {
     for (int z = 0; z < b->d; z++) {
         int i = z * UNDO_BLOCK;
         if (memcmp(b->before_h + i, b->after_h + i, b->w * sizeof(float)) ||
-            memcmp(b->before_s + i, b->after_s + i, b->w * sizeof(Color))) return false;
+            memcmp(b->before_s + i, b->after_s + i, b->w * sizeof(Color)) ||
+            memcmp(b->before_k + i, b->after_k + i, b->w)) return false;
     }
     return true;
 }
@@ -542,7 +690,7 @@ TerrainUndo *Terrain_EndEdit(Terrain *t) {
     int kept = 0;                                   // blocks that really changed move to the front
     for (int i = 0; i < t->saved_count; i++) {
         UndoBlock *b = &t->saved[i];
-        block_read(t, b, b->after_h, b->after_s);
+        block_read(t, b, b->after_h, b->after_s, b->after_k);
         if (block_same(b)) continue;
         if (kept != i) t->saved[kept] = *b;
         kept++;
@@ -566,8 +714,11 @@ static void put_back(Terrain *t, const TerrainUndo *u, bool after) {
         if (b->x0 + b->w > t->n || b->z0 + b->d > t->n) continue;     // from another terrain
         const float *h = after ? b->after_h : b->before_h;
         const Color *s = after ? b->after_s : b->before_s;
+        const uint8_t *k = after ? b->after_k : b->before_k;
         for (int z = 0; z < b->d; z++) {
             size_t dst = (size_t)(b->z0 + z) * t->n + b->x0;
+            for (int x = 0; x < b->w; x++) t->hole_cells += (k[z * UNDO_BLOCK + x] != 0) - (t->hole[dst + x] != 0);
+            memcpy(t->hole + dst, k + z * UNDO_BLOCK, b->w);
             for (int x = 0; x < b->w; x++) {
                 float v = h[z * UNDO_BLOCK + x];
                 if (v < t->min_h) t->min_h = v;
@@ -623,6 +774,14 @@ void  Terrain_SetLayerTint(Terrain *t, int layer, Color tint) {
 
 static int imin(int a, int b) { return a < b ? a : b; }
 
+static bool quad_has_hole(const Terrain *t, int ix, int iz, int step) {
+    if (!t->hole_cells) return false;
+    for (int z = 0; z < step; z++)
+        for (int x = 0; x < step; x++)
+            if (Terrain_GetHole(t, ix + x, iz + z)) return true;
+    return false;
+}
+
 // One tile at one level of detail: a grid every 'step' samples, plus a skirt around it
 static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     int q = TERRAIN_TILE / step, side = q + 1;
@@ -666,8 +825,11 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     #undef SKIRT
 
     int k = 0;
+    // A quad covers step x step cells: it is left out when any of them is a hole
+    #define QUAD_HOLE(qx_, qz_) quad_has_hole(t, bx + (qx_) * step, bz + (qz_) * step, step)
     for (int z = 0; z < q; z++)
         for (int x = 0; x < q; x++) {
+            if (QUAD_HOLE(x, z)) continue;
             unsigned short a = (unsigned short)(z * side + x), b = (unsigned short)(a + side);
             unsigned short c = (unsigned short)(a + 1), d = (unsigned short)(b + 1);
             m.indices[k++] = a; m.indices[k++] = b; m.indices[k++] = c;
@@ -677,11 +839,15 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
         for (int i = 0; i < q; i++) {
             int x = e < 2 ? i : (e == 2 ? 0 : q), z = e < 2 ? (e == 0 ? 0 : q) : i;
             int x2 = e < 2 ? i + 1 : x, z2 = e < 2 ? z : i + 1;
+            int qx = e < 2 ? i : (e == 2 ? 0 : q - 1), qz = e < 2 ? (e == 0 ? 0 : q - 1) : i;
+            if (QUAD_HOLE(qx, qz)) continue;                  // no skirt under a hole at the tile's edge
             unsigned short top0 = (unsigned short)(z * side + x), top1 = (unsigned short)(z2 * side + x2);
             unsigned short low0 = (unsigned short)(grid + e * side + i), low1 = (unsigned short)(low0 + 1);
             m.indices[k++] = top0; m.indices[k++] = low0; m.indices[k++] = top1;
             m.indices[k++] = top1; m.indices[k++] = low0; m.indices[k++] = low1;
         }
+    #undef QUAD_HOLE
+    m.triangleCount = k / 3;
     UploadMesh(&m, false);
     return m;
 }
@@ -778,6 +944,12 @@ bool Terrain_Write(const Terrain *t, SaveFile *sf) {
         Bytes_PutBytes(w, &t->layer_tint[i], 4);
         Bytes_PutF32(w, t->layer_tiling[i]);
     }
+    if (!SaveFile_EndSection(sf)) return false;
+    if (!t->hole_cells) return true;
+    w = SaveFile_BeginSection(sf, "THOL", (int)(8 + count));
+    if (!w) return false;
+    Bytes_PutU32(w, FILE_VERSION);
+    Bytes_PutBytes(w, t->hole, (int)count);
     return SaveFile_EndSection(sf);
 }
 
@@ -808,6 +980,17 @@ Terrain *Terrain_Read(const SaveFile *sf) {
     if (SaveFile_Find(sf, "TSPL", &r) && Bytes_U32(&r) == FILE_VERSION) {
         Bytes_Get(&r, t->splat, (int)(count * 4));
         if (!r.ok) for (size_t i = 0; i < count; i++) t->splat[i] = (Color){ 255, 0, 0, 0 };
+    }
+    if (SaveFile_Find(sf, "THOL", &r) && Bytes_U32(&r) == FILE_VERSION) {
+        Bytes_Get(&r, t->hole, (int)count);
+        if (r.ok) {
+            for (int z = 0; z < t->n; z++)
+                for (int x = 0; x < t->n; x++) {
+                    uint8_t *k = &t->hole[z * t->n + x];
+                    *k = (*k && x < t->cells && z < t->cells) ? 1 : 0;
+                    t->hole_cells += *k;
+                }
+        } else memset(t->hole, 0, count);
     }
     if (SaveFile_Find(sf, "TLAY", &r) && Bytes_U32(&r) == FILE_VERSION) {
         for (int i = 0; i < TERRAIN_LAYERS; i++) {
@@ -940,12 +1123,20 @@ static bool terrain_save_json(const Terrain *t, const char *path) {
         cJSON_AddItemToObject(l, "tint", color_json(t->layer_tint[i]));
         cJSON_AddNumberToObject(l, "tiling", t->layer_tiling[i]);
         if (t->layer_path[i][0]) cJSON_AddStringToObject(l, "texture", t->layer_path[i]);
+        if (strcmp(t->layer_surface[i], default_surface[i]) != 0) cJSON_AddStringToObject(l, "surface", t->layer_surface[i]);
         cJSON_AddItemToArray(layers, l);
     }
     cJSON_AddStringToObject(doc, "heights", hname);
     cJSON_AddStringToObject(doc, "heights_type", "f32le");
     cJSON_AddStringToObject(doc, "splat", sname);
     cJSON_AddStringToObject(doc, "splat_type", "rgba8");
+    if (t->hole_cells) {
+        char kname[300], kpath[PATH_MAX_LEN + 300];
+        snprintf(kname, sizeof kname, "%s.holes.raw", stem);
+        snprintf(kpath, sizeof kpath, "%s%s", dir, kname);
+        if (!write_file_replace(kpath, t->hole, count)) { cJSON_Delete(doc); return false; }
+        cJSON_AddStringToObject(doc, "holes", kname);
+    }
     char *text = cJSON_Print(doc);
     cJSON_Delete(doc);
     if (!text) return false;
@@ -998,6 +1189,12 @@ static bool json_layers(Terrain *t, const cJSON *layers, const char *path) {
             return false;
         }
         if (tex) snprintf(t->layer_path[i], sizeof t->layer_path[i], "%s", tex->valuestring);
+        const cJSON *surf = cJSON_GetObjectItemCaseSensitive(l, "surface");   // optional
+        if (surf && (!cJSON_IsString(surf) || strlen(surf->valuestring) >= TERRAIN_SURFACE_MAX)) {
+            Log_Error("Terrain: %s: layer %d \"surface\" must be a name shorter than %d", path, i, TERRAIN_SURFACE_MAX);
+            return false;
+        }
+        if (surf) snprintf(t->layer_surface[i], sizeof t->layer_surface[i], "%s", surf->valuestring);
         i++;
     }
     return true;
@@ -1076,6 +1273,20 @@ static Terrain *terrain_load_json(cJSON *doc, const char *path) {
 
     snprintf(side, sizeof side, "%s%s", dir, sname);
     if (!read_file_exact(side, t->splat, count * sizeof *t->splat)) goto fail;
+
+    if (cJSON_GetObjectItemCaseSensitive(doc, "holes")) {           // optional: only terrains with holes
+        const char *kname = json_sidecar(doc, "holes", "holes_type", "u8", path);
+        if (!kname) goto fail;
+        snprintf(side, sizeof side, "%s%s", dir, kname);
+        if (!read_file_exact(side, t->hole, count)) goto fail;
+        for (int z = 0; z < t->cells; z++)
+            for (int x = 0; x < t->cells; x++) {
+                uint8_t *k = &t->hole[z * t->n + x];
+                *k = *k ? 1 : 0;
+                t->hole_cells += *k;
+            }
+        for (int i = 0; i < t->n; i++) t->hole[i * t->n + t->cells] = t->hole[t->cells * t->n + i] = 0;   // the far edge has no cells
+    }
 
     free(buf);
     cJSON_Delete(doc);

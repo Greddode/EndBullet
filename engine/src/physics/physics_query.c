@@ -24,6 +24,7 @@ void terrain_triangles(const Terrain *t, Vector3 mn, Vector3 mx, TriVisit fn, vo
     int iz0 = (int)Clamp(floorf(mn.z / s), 0, (float)(cells - 1)), iz1 = (int)Clamp(floorf(mx.z / s), 0, (float)(cells - 1));
     for (int iz = iz0; iz <= iz1; iz++) {
         for (int ix = ix0; ix <= ix1; ix++) {
+            if (Terrain_GetHole(t, ix, iz)) continue;           // no ground here
             Vector3 v00 = vtx(t, ix, iz, s), v10 = vtx(t, ix + 1, iz, s);
             Vector3 v01 = vtx(t, ix, iz + 1, s), v11 = vtx(t, ix + 1, iz + 1, s);
             float top = fmaxf(fmaxf(v00.y, v10.y), fmaxf(v01.y, v11.y));
@@ -65,7 +66,7 @@ bool terrain_raycast(const Terrain *t, Vector3 o, Vector3 d, float max_dist, flo
         Vector3 v01 = vtx(t, ix, iz + 1, s), v11 = vtx(t, ix + 1, iz + 1, s);
         float top = fmaxf(fmaxf(v00.y, v10.y), fmaxf(v01.y, v11.y));
         float ya = o.y + d.y * tc, yb = o.y + d.y * te;
-        if (fminf(ya, yb) <= top) {                         // the ray dips below this cell's highest point
+        if (fminf(ya, yb) <= top && !Terrain_GetHole(t, ix, iz)) {                         // the ray dips below this cell's highest point
             PShape tri[2] = { pshape_triangle(v00, v10, v01), pshape_triangle(v11, v01, v10) };
             float best = FLT_MAX;
             Vector3 bn = { 0, 1, 0 };
@@ -174,7 +175,8 @@ bool Physics_OverlapTerrain(const PhysicsWorld *p, const PhysicsShape *s) {
     if (!p->terrain) return false;
     PShape ps = pshape_from_public(s);
     Vector3 ctr = ps.type == PS_BOX ? ps.c : Vector3Scale(Vector3Add(ps.a, ps.b), 0.5f);
-    if (Terrain_Contains(p->terrain, ctr.x, ctr.z) && ctr.y < Terrain_HeightAt(p->terrain, ctr.x, ctr.z)) return true;
+    if (Terrain_Contains(p->terrain, ctr.x, ctr.z) && !Terrain_IsHole(p->terrain, ctr.x, ctr.z) &&
+        ctr.y < Terrain_HeightAt(p->terrain, ctr.x, ctr.z)) return true;
     Vector3 mn, mx;
     pshape_bounds(&ps, &mn, &mx);
     TerrainOverlapCtx c = { &ps, false };
