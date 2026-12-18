@@ -7,6 +7,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor
 
+- **Level brush** (Terrain tool): a flat plateau at the height where you start the stroke, blending out by Falloff.
+  For village sites. Undoable like every brush.
+- **Road tool** (Terrain tool): click points along the road, Enter lays it. The ground is levelled along the line
+  (with a soft shoulder each side) and a layer is painted on the road. One undo step.
+- **Water**: add a `Water` component to an entity (its height is the water's surface).
+
 - **Hole and Fill brushes** in the Terrain tool (shift swaps them). A hole is a whole cell with no ground, for
   dungeon entrances and cave mouths. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
 - **Import heightmap** reads 16-bit PNGs and square `.r16`/`.raw` files (World Machine, Gaea and so on) at full
@@ -14,6 +20,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Game Lua API and engine
 
+- **Water** (`water.h`): a `Water` component draws a see-through, lit sheet (size, tint, opacity) at its entity's
+  height. `Water.LevelAt(x, z)`, `Water.Contains(pos)` and `Water.Depth(pos)` tell where the water is (swimming,
+  splashes and wading are the game's). Overlapping sheets: the highest wins.
+- **Roads and plateaus in C**: `Terrain_ApplyRoad` and the `TERRAIN_BRUSH_LEVEL` brush.
 - **Terrain holes**: nothing is drawn in a hole, rays and physics (bodies, characters, sweeps) pass through it.
   `Terrain.IsHole(x, z)`, `Terrain.HoleCount()`; in C also `Terrain_SetHole`/`Terrain_GetHole`. Saved with the terrain
   (a `.holes.raw` next to it, only when there are holes) and in game saves.

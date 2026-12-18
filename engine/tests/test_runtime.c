@@ -6,6 +6,7 @@
 #include "engine/game_runtime.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
+#include "engine/water.h"
 #include "engine/vfs.h"
 #include "engine/terrain.h"
 #include "engine/gui.h"
@@ -1025,6 +1026,29 @@ TEST(bug_pass_regressions) {
     remove_tree(DIR);
 }
 
+TEST(water_from_lua) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *w = World_Create();
+    Scene_Register(w);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity lake = Scene_Create(w, "lake", ENTITY_NULL);
+    CWater *wt = World_AddRaw(w, lake, World_FindComponent(w, "Water"));
+    Reflect_SetDefaults(&CWaterType, wt);
+    wt->size = (Vector2){ 50, 50 };
+    Scene_SetWorldPosition(w, lake, (Vector3){ 25, 4, 25 });
+    Scene_UpdateTransforms(w);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = w };
+    GameRuntime_Start(&h, NULL);
+    CHECK_NEAR(run_num(&h, "function q() return Water.LevelAt(10, 10) end"), 4, 1e-5);
+    CHECK_NEAR(run_num(&h, "function q() return Water.Depth(vec3(10, 1.5, 10)) end"), 2.5, 1e-5);
+    CHECK_NEAR(run_num(&h, "function q() return Water.Contains(vec3(10, 5, 10)) and 1 or 0 end"), 0, 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -1050,5 +1074,6 @@ int main(void) {
     RUN(ai_hunter_chases_and_attacks_in_turns_and_real_time);
     RUN(ai_patrol_flee_and_ranged_behaviours);
     RUN(bug_pass_regressions);
+    RUN(water_from_lua);
     return TEST_RESULT();
 }
