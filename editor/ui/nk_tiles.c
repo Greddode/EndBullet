@@ -58,7 +58,7 @@ void NkTileTools_Panel(struct nk_context *ctx, void *user) {
 
     // ---- Pieces: hand-made rooms ----
     nk_layout_row_dynamic(ctx, ROW, 1);
-    nk_label(ctx, "Pieces (rooms and vaults)", NK_TEXT_LEFT);
+    nk_label(ctx, "Pieces (hand-made rooms)", NK_TEXT_LEFT);
     nk_layout_row_dynamic(ctx, ROW, 2);
     {
         nk_bool on = s->mode == TILE_SELECT;

@@ -1,6 +1,6 @@
--- Pieces: hand-made rooms, vaults and corridors for Grid dungeons. Run once at game start (content.c), after grid.lua.
+-- Pieces: hand-made rooms and corridors for generated Grid levels. Run once at game start (content.c), after grid.lua.
 -- A piece is a small map (drawn in text) with doors; the generator joins pieces into a level and the editor's tile tool
--- saves them. Documented in game_runtime.h and the wiki page "Dungeon Grid".
+-- saves them. Documented in game_runtime.h and the wiki page "Tile Grid".
 --
 -- A .piece file is JSON (or a .lua file returning the same table):
 --   { "w": 9, "h": 7,                       -- optional: taken from rows
@@ -208,7 +208,7 @@ function Pieces.generate(opts)
     for _, id in ipairs(opts.pieces) do
         local p = registry[id]
         if p then pool[#pool + 1] = p
-        elseif id:sub(1, 1) == "#" then            -- "#vault": every piece with that tag
+        elseif id:sub(1, 1) == "#" then            -- "#special": every piece with that tag
             for _, pid in ipairs(Pieces.ids(id:sub(2))) do pool[#pool + 1] = registry[pid] end
         else err("generate: there is no piece '" .. id .. "'") end
     end
