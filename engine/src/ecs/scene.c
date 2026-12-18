@@ -67,8 +67,9 @@ static const FieldInfo socket_fields[] = {
 static const CSocket socket_defaults = { "" };
 static const FieldInfo viewmodel_fields[] = {
     REFLECT_FIELD(CViewModel, fov, FIELD_F32, .min = 20, .max = 120, .step = 1, .tooltip = "Its own vertical field of view, degrees"),
+    REFLECT_FIELD(CViewModel, shadows, FIELD_BOOL, .tooltip = "It casts a shadow into the world"),
 };
-static const CViewModel viewmodel_defaults = { 60.0f };
+static const CViewModel viewmodel_defaults = { 60.0f, true };
 static const CCamera camera_defaults = { 60.0f, true };
 static const CTerrain terrain_defaults = { "terrain/main.terrain" };
 

@@ -30,7 +30,7 @@ static const char *FS =
     "void main() { finalColor = vec4(depth, 0.0, 0.0, 1.0); }\n";
 #endif
 
-static RenderShader depth_shader;
+static RenderShader depth_shader, inst_shader;
 static bool         shader_failed;
 static RenderImage  atlas;
 static float16      vps[LOCAL_SHADOW_TILES];
@@ -39,6 +39,7 @@ static int          used, active_tiles;
 static bool ready(void) {
     if (!depth_shader.id && !shader_failed) {
         depth_shader = Render_LoadShader(VS, FS);
+        inst_shader = Scene_LoadDepthInstanced(true);         // (without it, scatter casts no shadow)
         shader_failed = !depth_shader.id;
         if (shader_failed) Log_Error("Shadows: the point-light depth shader did not build; no point-light shadows");
     }
@@ -74,7 +75,7 @@ static void draw_tile(int tile, Matrix view, Matrix proj, const World *w, ModelC
     st.sw = st.sh = TILE;
     Render_SetState(st);
     if (t) Terrain_DrawWith(t, eye, depth_shader);
-    if (w && c) Scene_DrawWith(w, c, depth_shader);
+    if (w && c) Scene_DrawWith(w, c, depth_shader, inst_shader, eye);
 }
 
 void LocalShadows_Render(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
@@ -145,7 +146,8 @@ void LocalShadows_Unload(void) {
     Render_FreeImage(atlas);
     atlas = (RenderImage){ 0 };
     if (depth_shader.id) Render_FreeShader(depth_shader);
-    depth_shader = (RenderShader){ 0 };
+    if (inst_shader.id) Render_FreeShader(inst_shader);
+    depth_shader = inst_shader = (RenderShader){ 0 };
     shader_failed = false;
     active_tiles = used = 0;
 }

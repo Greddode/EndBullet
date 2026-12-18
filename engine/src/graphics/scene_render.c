@@ -891,14 +891,64 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     if (s->tiling[2] > 0.5f) Render_SetState(saved);
 }
 
+// The shadow passes' depth shaders for scatter copies: the same depth the plain ones write
+// (shadows.c: the sun's, local_shadows.c: point and spot lights'), with each copy's matrix
+// picked by the instance number.
+#if defined(RLC_HLSL)
+#define DEPTH_VS(DEPTH) \
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n" \
+    "struct vs_in { float3 vertexPosition : POSITION; uint iid : SV_InstanceID; };\n" \
+    "struct vs_out { float depth : TEXCOORD0; float4 pos : SV_Position; };\n" \
+    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, mul(instModel[i.iid], float4(i.vertexPosition, 1.0))); o.depth = " DEPTH "; return o; }\n"
+static const char *DEPTH_FS =
+    "struct ps_in { float depth : TEXCOORD0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { return float4(i.depth, 0.0, 0.0, 1.0); }\n";
+static const char *DEPTH_VS_SUN = DEPTH_VS("o.pos.z / o.pos.w * 0.5 + 0.5");
+static const char *DEPTH_VS_LOCAL = DEPTH_VS("o.pos.w * 0.01");
+#else
+#define DEPTH_VS(DEPTH) \
+    "#version 330\n" \
+    "in vec3 vertexPosition; uniform mat4 mvp; uniform mat4 instModel[128]; out float depth;\n" \
+    "void main() { gl_Position = mvp * (instModel[gl_InstanceID] * vec4(vertexPosition, 1.0)); depth = " DEPTH "; }\n"
+static const char *DEPTH_FS =
+    "#version 330\n"
+    "in float depth; out vec4 finalColor;\n"
+    "void main() { finalColor = vec4(depth, 0.0, 0.0, 1.0); }\n";
+static const char *DEPTH_VS_SUN = DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 + 0.5");
+static const char *DEPTH_VS_LOCAL = DEPTH_VS("gl_Position.w * 0.01");
+#endif
+
+RenderShader Scene_LoadDepthInstanced(bool local) {
+    return Render_LoadShader(local ? DEPTH_VS_LOCAL : DEPTH_VS_SUN, DEPTH_FS);
+}
+
+static void draw_mesh_depth_instanced(const Model *model, int i, const Matrix *mats, int n, RenderShader sh, int loc_models) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
+    RenderDraw d = { .shader = sh, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    float packed[INSTANCES * 16];
+    for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
+    Render_SetUniform(sh, loc_models, packed, n * 64);
+    Render_Draw(&d);
+}
+
 static bool culling = true;
 static SceneCullStats stats, scatter_stats;
 
 // Every Scatter component: its copies, a chunk at a time, the chunks that are in view and in range
-static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vector3 eye) {
+// depth: a shadow pass, drawn with this shader (Scene_LoadDepthInstanced) and no materials
+static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vector3 eye, const RenderShader *depth) {
     ComponentId id = World_FindComponent(w, CScatterType.name);
-    if (id == COMPONENT_NONE || !inst_shader_ready()) return;
-    Lighting_Apply(inst_shader, &inst_locs, eye);
+    if (id == COMPONENT_NONE) return;
+    int depth_models = -1;
+    if (depth) depth_models = Render_ShaderLocation(*depth, "instModel");
+    else {
+        if (!inst_shader_ready()) return;
+        Lighting_Apply(inst_shader, &inst_locs, eye);
+    }
     for (Query q = World_Query((World *)w, &id, 1); Query_Next(&q);) {
         const CScatter *sc = q.data[0];
         if (!sc->model[0]) continue;
@@ -920,28 +970,32 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
         CacheEntry *e = entry_of(c, sc->model);
         Shade shades[64];
         int ms = model->meshCount < 64 ? model->meshCount : 64;
-        for (int m = 0; m < ms; m++) shade_of(c, e && e->loaded ? e : NULL, model, &cm, m, &shades[m]);
+        if (!depth) for (int m = 0; m < ms; m++) shade_of(c, e && e->loaded ? e : NULL, model, &cm, m, &shades[m]);
         for (int ci = 0; ci < nch; ci++) {
             const ScatterChunk *ch = &chunks[ci];
             BoundingBox box = { { ch->min_x - reach, ch->min_y - reach, ch->min_z - reach }, { ch->max_x + reach, ch->max_y + reach, ch->max_z + reach } };
-            if (sc->cull_distance > 0) {                 // the nearest point of the box, flat
+            if (sc->cull_distance > 0 && eye.x == eye.x) {                 // the nearest point of the box, flat
                 float dx = fmaxf(fmaxf(box.min.x - eye.x, eye.x - box.max.x), 0), dz = fmaxf(fmaxf(box.min.z - eye.z, eye.z - box.max.z), 0);
-                if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) { scatter_stats.culled += ch->count; continue; }
+                if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) { if (!depth) scatter_stats.culled += ch->count; continue; }
             }
-            if (culling && !Frustum_SeesBox(view, box)) { scatter_stats.culled += ch->count; continue; }
+            if (culling && !Frustum_SeesBox(view, box)) { if (!depth) scatter_stats.culled += ch->count; continue; }
             for (int first = 0; first < ch->count; first += INSTANCES) {
                 int n = ch->count - first < INSTANCES ? ch->count - first : INSTANCES;
                 Matrix mats[INSTANCES];
                 int kept = 0;
                 for (int k = 0; k < n; k++) {
                     const ScatterInstance *in = &items[ch->first + first + k];
-                    if (sc->cull_distance > 0) {
+                    if (sc->cull_distance > 0 && eye.x == eye.x) {
                         float dx = in->x - eye.x, dz = in->z - eye.z;
                         if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) continue;
                     }
                     Matrix world = MatrixMultiply(MatrixMultiply(MatrixScale(in->scale, in->scale, in->scale), MatrixRotateY(in->yaw)),
                                                   MatrixTranslate(in->x, in->y, in->z));
                     mats[kept++] = MatrixMultiply(model->transform, world);
+                }
+                if (depth) {
+                    for (int m = 0; m < ms; m++) draw_mesh_depth_instanced(model, m, mats, kept, *depth, depth_models);
+                    continue;
                 }
                 scatter_stats.drawn += kept;
                 scatter_stats.culled += n - kept;
@@ -1008,11 +1062,11 @@ static bool visible(const Frustum *f, ModelCache *c, const CModel *m, Matrix wor
 }
 
 // An entity with a ViewModel, or under one: drawn by Scene_DrawViewModels, not with the world
-static bool in_view_model(const World *w, Entity e, ComponentId vm_id, float *fov) {
+static bool in_view_model(const World *w, Entity e, ComponentId vm_id, float *fov, const CViewModel **found) {
     if (vm_id == COMPONENT_NONE) return false;
     for (int depth = 0; e && depth < 4096; depth++, e = Scene_Parent(w, e)) {
         const CViewModel *v = World_GetRaw(w, e, vm_id);
-        if (v) { if (fov) *fov = v->fov; return true; }
+        if (v) { if (fov) *fov = v->fov; if (found) *found = v; return true; }
     }
     return false;
 }
@@ -1038,7 +1092,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     int later_n = 0, later_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
-        if (vm_id != COMPONENT_NONE && in_view_model(w, q.entity, vm_id, NULL) != view_models) continue;
+        if (vm_id != COMPONENT_NONE && in_view_model(w, q.entity, vm_id, NULL, NULL) != view_models) continue;
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
         drawn++;
@@ -1064,7 +1118,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     }
     if (!view_models) {
         scatter_stats = (SceneCullStats){ 0, 0 };
-        if (lit) draw_scatter(w, c, &view, eye);
+        if (lit) draw_scatter(w, c, &view, eye, NULL);
         stats.drawn += scatter_stats.drawn;
         stats.culled += scatter_stats.culled;
     }
@@ -1095,7 +1149,7 @@ int Scene_DrawViewModels(const World *w, ModelCache *c) {
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return 0;
     bool any = false;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q) && !any;)
-        any = in_view_model(w, q.entity, vm_id, &fov);
+        any = in_view_model(w, q.entity, vm_id, &fov, NULL);
     if (!any) return 0;
     int tw, th;
     Render_TargetSize(&tw, &th);
@@ -1110,7 +1164,9 @@ int Scene_DrawViewModels(const World *w, ModelCache *c) {
 
 // Every model with shader s (the shadow map's depth pass): no materials, no animation pose
 // change (the pose last drawn is used)
-void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s) {
+// inst: the same for scatter copies (Scene_LoadDepthInstanced; id 0 skips them); eye is the
+// camera's, which the copies' cull_distance is measured from.
+void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader inst, Vector3 eye) {
     if (!c || !c->gpu) return;
     ComponentId vm_id = World_FindComponent(w, "ViewModel");
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
@@ -1119,13 +1175,15 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s) {
     Frustum view = Frustum_Current();              // the light's view in a shadow pass
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
-        if (in_view_model(w, q.entity, vm_id, NULL)) continue;        // first-person arms cast no shadow
+        const CViewModel *vm = NULL;
+        if (in_view_model(w, q.entity, vm_id, NULL, &vm) && vm && !vm->shadows) continue;
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
         Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
         if (culling && !visible(&view, c, m, world, anim_id != COMPONENT_NONE && World_GetRaw(w, q.entity, anim_id))) continue;
         ModelDraw(model, world, WHITE, s);
     }
+    if (inst.id) draw_scatter(w, c, &view, eye, &inst);
 }
 
 // ---------- Bounds and picking ----------

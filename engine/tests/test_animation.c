@@ -161,6 +161,7 @@ TEST(first_person_pass_needs_gpu) {
     CViewModel *v = World_AddRaw(w, arms, World_FindComponent(w, "ViewModel"));
     Reflect_SetDefaults(&CViewModelType, v);
     CHECK_NEAR(v->fov, 60, 0);
+    CHECK(v->shadows);                                              // casts shadows unless told not to
     ModelCache *c = ModelCache_Create(".", false);
     CHECK_EQ_INT(Scene_DrawViewModels(w, c), 0);                    // gpu = false: nothing
     CHECK_EQ_INT(Scene_DrawViewModels(w, NULL), 0);
