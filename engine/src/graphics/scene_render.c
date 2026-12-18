@@ -5,6 +5,7 @@
 #include "engine/scene.h"
 #include "engine/anim_pose.h"
 #include "engine/render.h"
+#include "engine/water.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
 #include "assets/fbx_model.h"
@@ -218,6 +219,8 @@ struct ModelCache {
     int          cap, count;   // cap is a power of two
     Model        placeholder;
     bool         has_placeholder;
+    Model        sheet;                 // a unit square lying flat: every Water is this, scaled
+    bool         has_sheet;
 };
 
 static uint32_t hash_str(const char *s) {
@@ -424,6 +427,7 @@ void ModelCache_Destroy(ModelCache *c) {
         free(e);
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
+    if (c->has_sheet) UnloadModel(c->sheet);
     if (c->gpu) MatCache_Clear();                      // loaded again as they are drawn
     free(c->slots);
     free(c->root);
@@ -954,6 +958,34 @@ static int farthest_first(const void *a, const void *b) {
     return (x < y) - (x > y);
 }
 
+// Water: every sheet drawn see-through after the solid things
+static void draw_water(const World *w, ModelCache *c, bool lit) {
+    if (!lit) return;
+    ComponentId ids[] = { World_FindComponent(w, "Water"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    if (!c->has_sheet) {
+        c->sheet = LoadModelFromMesh(GenMeshPlane(1, 1, 1, 1));
+        c->has_sheet = true;
+    }
+    Lighting_Apply(model_shader, &model_locs, view_eye());
+    RenderState saved = Render_GetState(), st = saved;
+    st.depth_write = false;
+    st.cull = RENDER_CULL_NONE;                 // seen from underneath too
+    Render_SetState(st);
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
+        const CWater *wt = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        Matrix at = MatrixMultiply(MatrixScale(wt->size.x, 1, wt->size.y), MatrixTranslate(m.m12, m.m13, m.m14));
+        Shade s = { 0 };
+        s.color[0] = wt->color.r / 255.0f; s.color[1] = wt->color.g / 255.0f; s.color[2] = wt->color.b / 255.0f;
+        s.color[3] = Clamp(wt->opacity, 0, 1) * wt->color.a / 255.0f;
+        s.params[0] = 0.0f; s.params[1] = 0.04f; s.params[2] = 0.0f;        // smooth, see-through
+        s.tiling[0] = s.tiling[1] = 1.0f; s.tiling[2] = 1.0f;               // (double sided)
+        draw_mesh(&c->sheet, 0, at, &s);
+    }
+    Render_SetState(saved);
+}
+
 // ---------- Culling ----------
 // A model whose world box is wholly outside the view is not drawn. An animated one gets a
 // generous box (its pose can reach beyond the rest pose's), and a model with no known bounds
@@ -1048,7 +1080,11 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     return drawn;
 }
 
-void Scene_Draw(const World *w, ModelCache *c) { draw_models(w, c, false); }
+void Scene_Draw(const World *w, ModelCache *c) {
+    if (!c || !c->gpu) return;
+    draw_models(w, c, false);
+    draw_water(w, c, model_shader_ready());
+}
 
 int Scene_DrawViewModels(const World *w, ModelCache *c) {
     if (!c || !c->gpu) return 0;

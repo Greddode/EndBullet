@@ -14,10 +14,15 @@
 
 static TerrainToolSettings set = {
     .op = TERRAIN_BRUSH_RAISE, .radius = 12.0f, .strength = 6.0f, .falloff = 0.6f, .layer = 1,
-    .size_choice = 2, .new_spacing = 1.0f, .import_path = "assets/heightmap.png", .import_max = 120.0f,
+    .size_choice = 2, .new_spacing = 1.0f, .road_width = 5.0f, .road_shoulder = 6.0f, .road_level = true,
+    .import_path = "assets/heightmap.png", .import_max = 120.0f,
     .scatter_density = 5.0f, .scatter_min = 0.8f, .scatter_max = 1.2f, .scatter_slope = 35.0f,
 };
 static bool    stroking, has_hit;
+static float   stroke_h;                         // Level: the ground height where the stroke began
+#define ROAD_MAX 64
+static Vector3 road[ROAD_MAX];
+static int     road_n;
 static Vector3 hit;
 static const int sizes[] = { 128, 256, 512, 1024, 2048 };
 
@@ -38,7 +43,8 @@ void TerrainTool_ResetStroke(void) {
 }
 
 static TerrainBrush brush(void) {
-    TerrainBrush b = { (TerrainBrushOp)set.op, { hit.x, hit.z }, set.radius, set.strength, set.falloff, set.flatten_h, set.layer };
+    TerrainBrush b = { (TerrainBrushOp)set.op, { hit.x, hit.z }, set.radius, set.strength, set.falloff,
+                       set.op == TERRAIN_BRUSH_LEVEL ? stroke_h : set.flatten_h, set.layer };
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     if (shift && b.op == TERRAIN_BRUSH_RAISE) b.op = TERRAIN_BRUSH_LOWER;
     else if (shift && b.op == TERRAIN_BRUSH_LOWER) b.op = TERRAIN_BRUSH_RAISE;
@@ -48,7 +54,7 @@ static TerrainBrush brush(void) {
 }
 
 void TerrainTool_SetOp(int op) {
-    if (op < 0 || op >= TERRAIN_BRUSH_COUNT) return;
+    if (op < 0 || op > TERRAIN_OP_ROAD) return;
     set.op = op;
     ed.tool = TOOL_TERRAIN;
 }
@@ -142,6 +148,20 @@ static void scatter_frame(Terrain *t) {
     if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) scatter_end();
 }
 
+int  TerrainTool_RoadPoints(void) { return road_n; }
+void TerrainTool_RoadClear(void) { road_n = 0; }
+void TerrainTool_RoadBack(void) { if (road_n > 0) road_n--; }
+
+void TerrainTool_RoadApply(void) {
+    if (!ed.terrain || road_n < 2) return;
+    TerrainRoad r = { set.road_width, set.road_shoulder, set.layer, set.road_level };
+    Terrain_BeginEdit(ed.terrain);
+    Terrain_ApplyRoad(ed.terrain, road, road_n, &r);
+    TerrainUndo *u = Terrain_EndEdit(ed.terrain);
+    if (u) { History_Push(u); Editor_MarkDirty(); }
+    road_n = 0;
+}
+
 void TerrainTool_Frame(Terrain *t, float dt) {
     has_hit = false;
     if (!t || Play_IsPlaying()) return;
@@ -150,12 +170,21 @@ void TerrainTool_Frame(Terrain *t, float dt) {
 
     if (set.scatter) { scatter_frame(t); return; }
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    if (set.op == TERRAIN_OP_ROAD) {
+        if (has_hit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && road_n < ROAD_MAX) road[road_n++] = hit;
+        if (IsKeyPressed(KEY_ENTER)) TerrainTool_RoadApply();
+        if (IsKeyPressed(KEY_BACKSPACE)) TerrainTool_RoadBack();
+        if (IsKeyPressed(KEY_ESCAPE)) TerrainTool_RoadClear();
+        Terrain_SetWireframe(set.wire);
+        return;
+    }
     if (has_hit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         if (ctrl) {
             set.flatten_h = hit.y;
         } else {
             Terrain_BeginEdit(t);
             stroking = true;
+            stroke_h = hit.y;
         }
     }
     if (stroking) {
@@ -185,6 +214,17 @@ static void ring(Terrain *t, float r, Color c) {
 }
 
 void TerrainTool_Draw3D(Terrain *t) {
+    if (set.op == TERRAIN_OP_ROAD) {
+        Color rc = { 255, 200, 60, 255 };
+        for (int i = 0; i < road_n; i++) {
+            Vector3 p = Vector3Add(road[i], (Vector3){ 0, 0.3f, 0 });
+            Draw3D_Sphere(p, 0.4f, rc);
+            if (i > 0) Draw3D_Line(Vector3Add(road[i - 1], (Vector3){ 0, 0.3f, 0 }), p, rc);
+        }
+        if (has_hit && road_n > 0) Draw3D_Line(Vector3Add(road[road_n - 1], (Vector3){ 0, 0.3f, 0 }), Vector3Add(hit, (Vector3){ 0, 0.3f, 0 }), Fade(rc, 0.5f));
+        if (has_hit) ring(t, set.road_width * 0.5f, Fade(rc, 0.8f));
+        return;
+    }
     if (!has_hit) return;
     Color c = set.scatter ? (Color){ 110, 220, 120, 255 } : set.op == TERRAIN_BRUSH_PAINT ? Terrain_LayerTint(t, set.layer) : (Color){ 255, 220, 80, 255 };
     c = ColorBrightness(c, 0.3f);

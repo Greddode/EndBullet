@@ -76,18 +76,38 @@ void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
     Terrain *t = ed.terrain;
     if (!t) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "The scene has no terrain.", NK_TEXT_LEFT, dim); return; }
     TerrainToolSettings *s = TerrainTool_Settings();
-    static const char *ops[] = { "Raise", "Lower", "Smooth", "Flatten", "Noise", "Paint", "Hole", "Fill" };
+    static const char *ops[] = { "Raise", "Lower", "Smooth", "Flatten", "Noise", "Paint", "Hole", "Fill", "Level", "Road" };
     heading(ctx, "Brush");
     for (int row = 0; row < 2; row++) {
-        nk_layout_row_dynamic(ctx, ROW, 4);
-        for (int i = row * 4; i < row * 4 + 4; i++) {
+        nk_layout_row_dynamic(ctx, ROW, 5);
+        for (int i = row * 5; i < row * 5 + 5; i++) {
             bool on = s->op == i;
             if (nk_selectable_label(ctx, ops[i], NK_TEXT_CENTERED, &on) && on) { s->op = i; ed.tool = TOOL_TERRAIN; }
         }
     }
+    if (s->op == TERRAIN_OP_ROAD) {
+        slider(ctx, "Width", &s->road_width, 1, 40, "%.1f m");
+        slider(ctx, "Shoulder", &s->road_shoulder, 0, 40, "%.1f m");
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        nk_checkbox_label(ctx, "Level the ground", &s->road_level);
+        heading(ctx, "Paint layer");
+        layer_picker(ctx, t, &s->layer);
+        char pts[64];
+        snprintf(pts, sizeof pts, "%d points", TerrainTool_RoadPoints());
+        hint(ctx, pts);
+        nk_layout_row_dynamic(ctx, ROW, 3);
+        if (nk_button_label(ctx, "Lay road (Enter)")) TerrainTool_RoadApply();
+        if (nk_button_label(ctx, "Back (Backspace)")) TerrainTool_RoadBack();
+        if (nk_button_label(ctx, "Clear (Esc)")) TerrainTool_RoadClear();
+        hint(ctx, "Click the terrain to add points along the road");
+        return;
+    }
     slider(ctx, "Radius", &s->radius, 1, 200, "%.1f m");
     bool holes = s->op == TERRAIN_BRUSH_HOLE || s->op == TERRAIN_BRUSH_FILL;
-    if (holes) hint(ctx, s->op == TERRAIN_BRUSH_HOLE ? "Cuts whole cells out of the ground" : "Closes holes again");
+    if (s->op == TERRAIN_BRUSH_LEVEL) {
+        hint(ctx, "Flat at the height where you click, edges blend by Falloff");
+        slider(ctx, "Falloff", &s->falloff, 0, 1, "%.2f");
+    } else if (holes) hint(ctx, s->op == TERRAIN_BRUSH_HOLE ? "Cuts whole cells out of the ground" : "Closes holes again");
     else {
         slider(ctx, "Strength", &s->strength, 0.1f, 30, "%.1f");
         slider(ctx, "Falloff", &s->falloff, 0, 1, "%.2f");

@@ -6,6 +6,7 @@
 #include "engine/sky.h"
 #include "engine/scatter.h"
 #include "engine/audio.h"
+#include "engine/water.h"
 #include "engine/gui.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
@@ -112,6 +113,7 @@ SceneIds Scene_Register(World *w) {
     World_RegisterComponent(w, &CScatterType);
     World_RegisterComponent(w, &CAudioSourceType);
     World_RegisterComponent(w, &CAudioListenerType);
+    World_RegisterComponent(w, &CWaterType);
     Gui_Register(w);                                // UI elements (gui.h)
     return ids;
 }

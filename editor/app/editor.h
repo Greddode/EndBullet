@@ -128,9 +128,16 @@ typedef struct {                                 // the tool's settings, shown b
     float import_min, import_max;
     bool  scatter;                               // the brush places Scatter copies instead of sculpting
     float scatter_density, scatter_min, scatter_max, scatter_slope, scatter_spacing;
+    float road_width, road_shoulder;             // the Road tool
+    bool  road_level;
 } TerrainToolSettings;
 // The Scatter component the brush works on: the selected entity's, else the scene's first ("" if none)
 Entity TerrainTool_ScatterTarget(void);
+#define TERRAIN_OP_ROAD  TERRAIN_BRUSH_COUNT     // not a brush: click points, Enter lays the road
+int   TerrainTool_RoadPoints(void);
+void  TerrainTool_RoadApply(void);               // lays the road along the points (one undo step), clears them
+void  TerrainTool_RoadClear(void);
+void  TerrainTool_RoadBack(void);                // drops the last point
 TerrainToolSettings *TerrainTool_Settings(void);
 int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
 void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)

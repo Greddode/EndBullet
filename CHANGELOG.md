@@ -32,9 +32,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor
 
-- **Scatter brush** (Terrain Tools > "Brush places Scatter copies"): paint trees, grass and rocks on the
-  terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
-  Works on the selected entity's Scatter component (or the first one) and saves with the scene.
+
 - **Hole and Fill brushes** in the Terrain tool (shift swaps them). A hole is a whole cell with no ground, for
   dungeon entrances and cave mouths. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
 - **Import heightmap** reads 16-bit PNGs and square `.r16`/`.raw` files (World Machine, Gaea and so on) at full
@@ -42,23 +40,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Game Lua API and engine
 
-- **Positional 3D audio and volume groups** (`audio.h`). Sounds play on a bus (master, music, sfx, voice,
-  ambient, ui) with volumes the player can set (`Audio.SetBusVolume("music", 0.5)`, mute too). A sound with a
-  position gets quieter with distance (linear or inverse rolloff between a near and a far distance) and is panned
-  by where it is from the listener (an `AudioListener` component, else the main camera).
-  `Audio.Play`, `Audio.PlayAt`, `Audio.PlayLoop`, `Audio.Stop`, `Audio.SetPosition`, `Audio.PlayMusic(path, fade)`
-  with crossfades, and an **AudioSource** component that plays from an entity and follows it.
-  Up to 48 voices at once; the quietest one-shot is reused. No audio device: everything runs, silently.
-- **Animation crossfades**: `Animator.Play(entity, clip, fade)` (`Animator_Play` in C) switches clip by blending
-  the old pose into the new over `fade` seconds, bone by bone (slerp for rotations), with eased progress. Playing
-  the clip that is already playing changes nothing; `Animator.Clip` and `Animator.Fading` tell where it is.
-- **Bone sockets**: a `Socket` component (a bone name) pins an entity to a bone of its parent's animated model,
-  so a sword or torch follows the hand, and its own children follow it. Works in `Scene_UpdateTransforms` and
-  `Scene_WorldMatrix`, including mid-crossfade.
-- **First-person view models**: a `ViewModel` component (own field of view) marks an entity and everything under it
-  as first person. `Scene_DrawViewModels` draws them after the world with the depth cleared (new
-  `Render_ClearDepth`), so arms and weapons never sink into walls. They cast no shadow. Parent them to the camera.
-- New `anim_pose.h`: sample, find and blend bones by hand.
+
 - **Terrain holes**: nothing is drawn in a hole, rays and physics (bodies, characters, sweeps) pass through it.
   `Terrain.IsHole(x, z)`, `Terrain.HoleCount()`; in C also `Terrain_SetHole`/`Terrain_GetHole`. Saved with the terrain
   (a `.holes.raw` next to it, only when there are holes) and in game saves.

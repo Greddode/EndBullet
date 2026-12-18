@@ -643,6 +643,9 @@ void Terrain_ApplyBrush(Terrain *t, const TerrainBrush *b, float dt) {
                 set_h(t, ix, iz, h + n * amt);
                 break;
             }
+            case TERRAIN_BRUSH_LEVEL:
+                set_h(t, ix, iz, h + (b->target_height - h) * k);   // k: 1 inside, easing out to the edge
+                break;
             case TERRAIN_BRUSH_PAINT: {
                 int L = clampi(b->layer, 0, TERRAIN_LAYERS - 1);
                 Color c = t->splat[iz * t->n + ix];
@@ -660,6 +663,55 @@ void Terrain_ApplyBrush(Terrain *t, const TerrainBrush *b, float dt) {
         }
     }
     free(copy);
+    dirty_rect(t, x0, z0, x1, z1);
+}
+
+// ---------- Roads ----------
+
+// Closest point of the polyline to (x, z): its distance, and the road's height there
+static float road_nearest(const Vector3 *p, int n, float x, float z, float *y) {
+    float best = 1e30f;
+    for (int i = 0; i + 1 < n; i++) {
+        float ax = p[i].x, az = p[i].z, bx = p[i + 1].x, bz = p[i + 1].z;
+        float dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+        float u = len2 > 1e-9f ? Clamp(((x - ax) * dx + (z - az) * dz) / len2, 0.0f, 1.0f) : 0.0f;
+        float px = ax + dx * u - x, pz = az + dz * u - z, d2 = px * px + pz * pz;
+        if (d2 < best) { best = d2; *y = p[i].y + (p[i + 1].y - p[i].y) * u; }
+    }
+    return sqrtf(best);
+}
+
+void Terrain_ApplyRoad(Terrain *t, const Vector3 *pts, int n, const TerrainRoad *road) {
+    if (!pts || n < 2 || !road || road->width <= 0.0f) return;
+    float half = road->width * 0.5f, shoulder = fmaxf(road->shoulder, 0.0f), reach = half + fmaxf(shoulder, t->spacing);
+    float lo_x = pts[0].x, hi_x = pts[0].x, lo_z = pts[0].z, hi_z = pts[0].z;
+    for (int i = 1; i < n; i++) {
+        lo_x = fminf(lo_x, pts[i].x); hi_x = fmaxf(hi_x, pts[i].x);
+        lo_z = fminf(lo_z, pts[i].z); hi_z = fmaxf(hi_z, pts[i].z);
+    }
+    int x0 = clampi((int)floorf((lo_x - reach) / t->spacing), 0, t->cells), x1 = clampi((int)ceilf((hi_x + reach) / t->spacing), 0, t->cells);
+    int z0 = clampi((int)floorf((lo_z - reach) / t->spacing), 0, t->cells), z1 = clampi((int)ceilf((hi_z + reach) / t->spacing), 0, t->cells);
+    int L = clampi(road->layer, 0, TERRAIN_LAYERS - 1);
+    for (int iz = z0; iz <= z1; iz++)
+        for (int ix = x0; ix <= x1; ix++) {
+            float y = pts[0].y, d = road_nearest(pts, n, ix * t->spacing, iz * t->spacing, &y);
+            if (d > reach) continue;
+            if (road->level) {
+                float k = d <= half ? 1.0f : (shoulder > 0.0f && d < half + shoulder) ? 1.0f - (d - half) / shoulder : 0.0f;
+                k = k * k * (3.0f - 2.0f * k);
+                if (k > 0.0f) set_h(t, ix, iz, t->h[iz * t->n + ix] + (y - t->h[iz * t->n + ix]) * k);
+            }
+            if (road->layer >= 0) {
+                float kp = d <= half ? 1.0f : d < half + t->spacing ? 1.0f - (d - half) / t->spacing : 0.0f;
+                if (kp <= 0.0f) continue;
+                Color c = t->splat[iz * t->n + ix];
+                float wt[4] = { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f };
+                float target = fmaxf(wt[L], kp), rest = 1.0f - wt[L];
+                for (int i = 0; i < 4; i++) wt[i] = i == L ? target : (rest > 0.0f ? wt[i] / rest * (1.0f - target) : 0.0f);
+                touch(t, ix, iz);
+                t->splat[iz * t->n + ix] = normalize_splat(wt);
+            }
+        }
     dirty_rect(t, x0, z0, x1, z1);
 }
 

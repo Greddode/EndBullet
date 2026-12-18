@@ -103,6 +103,7 @@ typedef enum {
     TERRAIN_BRUSH_PAINT,       // adds 'layer' to the splat map
     TERRAIN_BRUSH_HOLE,        // cuts holes: every cell whose centre is in the brush (hard edge)
     TERRAIN_BRUSH_FILL,        // closes holes again
+    TERRAIN_BRUSH_LEVEL,       // a plateau for a village: target_height inside the brush, blending out by falloff
     TERRAIN_BRUSH_COUNT
 } TerrainBrushOp;
 
@@ -120,6 +121,21 @@ typedef struct {
 void     Terrain_ApplyBrush(Terrain *t, const TerrainBrush *b, float dt);
 // How strongly a brush reaches a point 'dist' metres from its centre (0..1).
 float    Terrain_BrushWeight(const TerrainBrush *b, float dist);
+
+// ---------- Roads and paths ----------
+
+// A road along a polyline of world points (their y is the road's height where 'level' is on):
+// the ground under it is levelled to that line, blending back into the land over 'shoulder'
+// metres on each side, and the layer is painted on the road itself (width wide, with a soft edge
+// one cell wide). Corners are straight; use more points for curves. One call = one edit
+// (wrap it in Terrain_BeginEdit/EndEdit for undo).
+typedef struct {
+    float width;               // metres, the surface
+    float shoulder;            // metres each side that blend the ground into the road (0 = a cut edge)
+    int   layer;               // painted layer, or -1 to leave the paint alone
+    bool  level;               // also shape the ground (else only paint)
+} TerrainRoad;
+void     Terrain_ApplyRoad(Terrain *t, const Vector3 *points, int count, const TerrainRoad *road);
 
 // ---------- Undo ----------
 
