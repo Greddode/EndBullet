@@ -78,6 +78,11 @@ typedef struct { int drawn, culled; } SceneCullStats;    // models, in the last 
 void           Scene_SetCulling(bool on);
 bool           Scene_Culling(void);
 SceneCullStats Scene_CullStats(void);
+// Draws what is in first person (a ViewModel, scene.h, and what is under it), which Scene_Draw
+// leaves out: clears the depth and uses the ViewModel's own field of view, so it is in front of
+// the whole world. Call after everything else in the 3D pass, with the camera's view still set.
+// Returns how many models it drew (0: nothing was in first person, nothing was cleared).
+int         Scene_DrawViewModels(const World *w, ModelCache *c);
 // World-space AABB of an entity: the 8 corners of its model's local bounds put through
 // its world matrix. Entities without a Model: a 0.5 m box centred on their world position.
 BoundingBox Scene_EntityBounds(const World *w, ModelCache *c, Entity e);

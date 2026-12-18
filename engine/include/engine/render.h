@@ -41,6 +41,8 @@ void        Render_SetTarget(RenderImage target);   // {0}: the screen
 RenderImage Render_Target(void);
 void        Render_TargetSize(int *width, int *height);
 void        Render_Clear(Color color);
+void        Render_ClearDepth(void);                // clears only the depth: what is drawn next goes in front
+                                                    // of everything so far (a first-person weapon)
 void        Render_Flush(void);                     // draws what the batch holds
 void        Render_BeginNative(void);               // flushes and leaves the pass open for
                                                     // sokol_gfx calls of one's own (the editor's UI)

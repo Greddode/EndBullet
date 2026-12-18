@@ -59,7 +59,15 @@ static const FieldInfo animator_fields[] = {
     REFLECT_FIELD(CAnimator, playing, FIELD_BOOL),
     REFLECT_FIELD(CAnimator, time, FIELD_F32, .flags = FIELD_READONLY | FIELD_TRANSIENT, .tooltip = "Seconds into the clip"),
 };
-static const CAnimator animator_defaults = { "", 1.0f, true, true, 0.0f };
+static const CAnimator animator_defaults = { "", 1.0f, true, true, 0.0f, "", 0.0f, 0.0f, 0.0f };
+static const FieldInfo socket_fields[] = {
+    REFLECT_FIELD(CSocket, bone, FIELD_STRING, .tooltip = "The bone, by name, of the parent's animated Model"),
+};
+static const CSocket socket_defaults = { "" };
+static const FieldInfo viewmodel_fields[] = {
+    REFLECT_FIELD(CViewModel, fov, FIELD_F32, .min = 20, .max = 120, .step = 1, .tooltip = "Its own vertical field of view, degrees"),
+};
+static const CViewModel viewmodel_defaults = { 60.0f };
 static const CCamera camera_defaults = { 60.0f, true };
 static const CTerrain terrain_defaults = { "terrain/main.terrain" };
 
@@ -74,6 +82,8 @@ const TypeInfo CHierarchyType      = REFLECT_NAMED_TYPE(CHierarchy, "Hierarchy",
 const TypeInfo CModelType          = REFLECT_NAMED_TYPE(CModel, "Model", model_fields, &model_defaults, .tooltip = "Draws a model file");
 const TypeInfo CCameraType         = REFLECT_NAMED_TYPE(CCamera, "Camera", camera_fields, &camera_defaults, .tooltip = "A view into the scene; the main one is what the game shows");
 const TypeInfo CTerrainType        = REFLECT_NAMED_TYPE(CTerrain, "Terrain", terrain_fields, &terrain_defaults);
+const TypeInfo CSocketType         = REFLECT_NAMED_TYPE(CSocket, "Socket", socket_fields, &socket_defaults, .tooltip = "Pins this entity to a bone of its parent's animated model");
+const TypeInfo CViewModelType      = REFLECT_NAMED_TYPE(CViewModel, "ViewModel", viewmodel_fields, &viewmodel_defaults, .tooltip = "Drawn in first person: over the world, with its own field of view");
 const TypeInfo CAnimatorType       = REFLECT_NAMED_TYPE(CAnimator, "Animator", animator_fields, &animator_defaults, .tooltip = "Plays the Model's animation clips");
 
 SceneIds Scene_Register(World *w) {
@@ -86,6 +96,8 @@ SceneIds Scene_Register(World *w) {
     ids.camera          = World_RegisterComponent(w, &CCameraType);
     ids.terrain         = World_RegisterComponent(w, &CTerrainType);
     ids.animator        = World_RegisterComponent(w, &CAnimatorType);
+    World_RegisterComponent(w, &CSocketType);
+    World_RegisterComponent(w, &CViewModelType);
     Script_Register(w);
     Prefab_Register(w);
     World_RegisterComponent(w, &CColliderType);     // physics and characters: so scenes load them
@@ -124,9 +136,50 @@ void Scene_Animate(World *w, float dt) {
     ComponentId ids[] = { id };
     for (Query q = World_Query(w, ids, 1); Query_Next(&q);) {
         CAnimator *a = q.data[0];
-        if (a->playing) a->time += dt * a->speed;
+        if (!a->playing) continue;
+        a->time += dt * a->speed;
+        if (a->fade > 0) {
+            a->from_time += dt * a->speed;
+            a->fade_time += dt;
+            if (a->fade_time >= a->fade) { a->fade = a->fade_time = 0; a->from[0] = 0; }
+        }
     }
 }
+
+bool Animator_Play(World *w, Entity e, const char *clip, float fade) {
+    CAnimator *a = World_GetRaw(w, e, World_FindComponent(w, "Animator"));
+    if (!a) return false;
+    if (!clip) clip = "";
+    if (strcmp(a->clip, clip) == 0) { a->playing = true; return true; }
+    if (fade > 0 && a->playing) {
+        // fading again mid-fade: the clip on its way in becomes the one going out
+        snprintf(a->from, sizeof a->from, "%s", a->clip);
+        a->from_time = a->time;
+        a->fade = fade;
+        a->fade_time = 0;
+    } else {
+        a->from[0] = 0;
+        a->fade = a->fade_time = 0;
+    }
+    snprintf(a->clip, sizeof a->clip, "%s", clip);
+    a->time = 0;
+    a->playing = true;
+    return true;
+}
+
+const char *Animator_Clip(const World *w, Entity e) {
+    const CAnimator *a = World_GetRaw(w, e, World_FindComponent(w, "Animator"));
+    return a ? a->clip : "";
+}
+
+bool Animator_Fading(const World *w, Entity e) {
+    const CAnimator *a = World_GetRaw(w, e, World_FindComponent(w, "Animator"));
+    return a && a->fade > 0;
+}
+
+static SceneBoneFn bone_fn;
+static void       *bone_user;
+void Scene_SetBoneResolver(SceneBoneFn fn, void *user) { bone_fn = fn; bone_user = user; }
 
 Entity Scene_MainCamera(const World *w, Camera3D *out) {
     ComponentId ids[] = { World_FindComponent(w, "Camera"), World_FindComponent(w, "WorldTransform") };
@@ -304,11 +357,15 @@ Matrix Scene_LocalMatrix(const CTransform *t) {
 }
 
 Matrix Scene_WorldMatrix(const World *w, Entity e) {
-    ComponentId tid = World_FindComponent(w, "Transform");
+    ComponentId tid = World_FindComponent(w, "Transform"), sid = World_FindComponent(w, "Socket");
     Matrix m = MatrixIdentity();
     for (int depth = 0; e && depth < 4096; depth++, e = Scene_Parent(w, e)) {
         const CTransform *t = World_GetRaw(w, e, tid);
         if (t) m = MatrixMultiply(m, Scene_LocalMatrix(t));
+        const CSocket *sk = sid != COMPONENT_NONE ? World_GetRaw(w, e, sid) : NULL;
+        Entity parent = sk ? Scene_Parent(w, e) : ENTITY_NULL;
+        Matrix bone;
+        if (sk && parent && sk->bone[0] && bone_fn && bone_fn(w, parent, sk->bone, &bone, bone_user)) m = MatrixMultiply(m, bone);
     }
     return m;
 }
@@ -326,20 +383,24 @@ void Scene_SetWorldPosition(World *w, Entity e, Vector3 p) {
     t->position = Vector3Transform(p, inv);
 }
 
-static void update_below(World *w, SceneIds ids, Entity e, Matrix parent_world, int depth) {
+static void update_below(World *w, SceneIds ids, ComponentId socket, Entity parent, Entity e, Matrix parent_world, int depth) {
     for (; e; e = Scene_NextSibling(w, e)) {
         const CTransform *t = World_GetRaw(w, e, ids.transform);
-        Matrix m = t ? MatrixMultiply(Scene_LocalMatrix(t), parent_world) : parent_world;
+        Matrix local = t ? Scene_LocalMatrix(t) : MatrixIdentity();
+        const CSocket *sk = socket != COMPONENT_NONE && parent ? World_GetRaw(w, e, socket) : NULL;
+        Matrix bone;
+        if (sk && sk->bone[0] && bone_fn && bone_fn(w, parent, sk->bone, &bone, bone_user)) local = MatrixMultiply(local, bone);
+        Matrix m = MatrixMultiply(local, parent_world);
         CWorldTransform *wt = World_GetRaw(w, e, ids.world_transform);
         if (wt) wt->matrix = m;
-        if (depth < 4096) update_below(w, ids, Scene_FirstChild(w, e), m, depth + 1);
+        if (depth < 4096) update_below(w, ids, socket, e, Scene_FirstChild(w, e), m, depth + 1);
     }
 }
 
 void Scene_UpdateTransforms(World *w) {
     SceneIds ids = ids_of(w);
     if (ids.hierarchy == COMPONENT_NONE) return;
-    update_below(w, ids, Scene_FirstRoot(w), MatrixIdentity(), 0);
+    update_below(w, ids, World_FindComponent(w, "Socket"), ENTITY_NULL, Scene_FirstRoot(w), MatrixIdentity(), 0);
 }
 
 // ---------- Files ----------

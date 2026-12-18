@@ -45,6 +45,16 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   `Audio.Play`, `Audio.PlayAt`, `Audio.PlayLoop`, `Audio.Stop`, `Audio.SetPosition`, `Audio.PlayMusic(path, fade)`
   with crossfades, and an **AudioSource** component that plays from an entity and follows it.
   Up to 48 voices at once; the quietest one-shot is reused. No audio device: everything runs, silently.
+- **Animation crossfades**: `Animator.Play(entity, clip, fade)` (`Animator_Play` in C) switches clip by blending
+  the old pose into the new over `fade` seconds, bone by bone (slerp for rotations), with eased progress. Playing
+  the clip that is already playing changes nothing; `Animator.Clip` and `Animator.Fading` tell where it is.
+- **Bone sockets**: a `Socket` component (a bone name) pins an entity to a bone of its parent's animated model,
+  so a sword or torch follows the hand, and its own children follow it. Works in `Scene_UpdateTransforms` and
+  `Scene_WorldMatrix`, including mid-crossfade.
+- **First-person view models**: a `ViewModel` component (own field of view) marks an entity and everything under it
+  as first person. `Scene_DrawViewModels` draws them after the world with the depth cleared (new
+  `Render_ClearDepth`), so arms and weapons never sink into walls. They cast no shadow. Parent them to the camera.
+- New `anim_pose.h`: sample, find and blend bones by hand.
 
 
 ## 0.2.0 (2026-12-17)

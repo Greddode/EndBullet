@@ -108,6 +108,7 @@ static void draw(void *state, GameHost *host) {
                     c->radius, 12, 6, (Color){ 230, 140, 60, 255 });
     }
     Particles_Draw(host->world, cam, host->project->root);   // after the solid things
+    Scene_DrawViewModels(host->world, s->models);            // first-person arms and weapons, over everything
     EndMode3D();
     // 2D on top goes here (DrawText, DrawRectangle ...). The scene's UI (the help text, menus:
     // the editor's UI workspace, engine/gui.h) is drawn over this by the engine afterwards.

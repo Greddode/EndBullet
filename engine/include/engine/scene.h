@@ -40,10 +40,20 @@ typedef struct { float fov; bool main; } CCamera;   // fov: vertical, in degrees
 typedef struct { char path[128]; } CTerrain;        // relative to the project
 // Plays one of its entity's Model's animation clips (Scene_Animate moves it on, Scene_Draw
 // poses the model). clip: the clip's name, "" for the first one.
-typedef struct { char clip[64]; float speed; bool loop; bool playing; float time; } CAnimator;
+// Animator_Play changes clip with a crossfade: from/from_time is the clip fading out, for
+// fade seconds (fade_time of them gone). Not saved in scenes.
+typedef struct { char clip[64]; float speed; bool loop; bool playing; float time;
+                 char from[64]; float from_time, fade, fade_time; } CAnimator;
+// Pins its entity to a bone of its PARENT's animated Model: its Transform is then relative
+// to that bone (a sword in a hand, a torch on a belt). bone: the bone's name in the model.
+typedef struct { char bone[64]; } CSocket;
+// Marks an entity, and everything under it, as seen in first person: drawn after the world
+// with the depth cleared and its own field of view, so it never sinks into a wall
+// (Scene_DrawViewModels). Parent it to the camera. fov: vertical, degrees.
+typedef struct { float fov; } CViewModel;
 
 extern EB_DATA const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType,
-                      CCameraType, CTerrainType, CAnimatorType;
+                      CCameraType, CTerrainType, CAnimatorType, CSocketType, CViewModelType;
 
 typedef struct {
     ComponentId name, transform, world_transform, hierarchy, model, camera, terrain, animator;
@@ -84,6 +94,16 @@ EB_SCRIPT void   Scene_SetName(World *w, Entity e, const char *name);
 Matrix Scene_LocalMatrix(const CTransform *t);
 EB_SCRIPT void   Scene_UpdateTransforms(World *w);                 // every WorldTransform, parents first
 EB_SCRIPT void   Scene_Animate(World *w, float dt);                // moves every playing Animator on by dt seconds
+// Starts clip ("" = the first one) on e's Animator, fading from what it plays now over fade
+// seconds (0 = cut). Playing it again while it is already the current clip changes nothing.
+// Adds no Animator: false if e has none. Starts it playing from time 0.
+EB_SCRIPT bool   Animator_Play(World *w, Entity e, const char *clip, float fade);
+EB_SCRIPT const char *Animator_Clip(const World *w, Entity e);     // the clip it plays ("" if none)
+EB_SCRIPT bool   Animator_Fading(const World *w, Entity e);        // a crossfade is still running
+// Where a bone's socket is (in the model's own space): set by the renderer (scene_render.c),
+// which knows the models; Scene_UpdateTransforms asks it for every Socket.
+typedef bool (*SceneBoneFn)(const World *w, Entity model_entity, const char *bone, Matrix *out, void *user);
+void             Scene_SetBoneResolver(SceneBoneFn fn, void *user);
 Matrix Scene_WorldMatrix(const World *w, Entity e);      // works it out now (no cache needed)
 EB_SCRIPT Vector3 Scene_WorldPosition(const World *w, Entity e);
 EB_SCRIPT void   Scene_SetWorldPosition(World *w, Entity e, Vector3 p);
