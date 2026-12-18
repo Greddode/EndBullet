@@ -17,9 +17,10 @@ then open http://localhost:8000.
 
 ## Notes
 
-- The download buttons link to the latest release page. `site.js` asks GitHub's API for the
-  newest published release and points each button at its file, matched by the end of the name
-  (`data-asset` in `index.html`). Drafts are skipped, so publish a release for it to show.
+- The download buttons link straight to the files of the version in `<body data-version>` in
+  `index.html`. For a new release, change that version and the file names in the six
+  `data-asset` links. Until then, `site.js` checks GitHub for a newer published release and
+  points the buttons at its files (matched by the end of the name, `data-asset`).
 - `images/logo.svg` is the editor's placeholder icon. Replace it (and `images/social.png`, the
   picture shown when the link is shared) when there is a real logo.
 - `images/editor-ui.webp` is a screenshot of the editor's UI workspace.
