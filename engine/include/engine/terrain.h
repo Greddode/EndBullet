@@ -33,7 +33,9 @@
 #define TERRAIN_PATH_MAX   128   // a layer texture path
 #define TERRAIN_SURFACE_MAX 32   // a layer's surface name
 #define TERRAIN_MIN_CELLS  64
-#define TERRAIN_MAX_CELLS  2048
+#define TERRAIN_MAX_CELLS  2048    // one map, or one region of a streamed world
+#define TERRAIN_WORLD_FORMAT 3     // the JSON "format" of a streamed world's index
+#define TERRAIN_MAX_REGIONS 64     // regions per side of a streamed world
 
 typedef struct Terrain Terrain;          // opaque: the engine owns it
 
@@ -183,6 +185,86 @@ void     Terrain_Draw(Terrain *t, Vector3 eye);
 void     Terrain_SetWireframe(bool on);
 int      Terrain_TilesDrawn(void);          // by the last Terrain_Draw
 void     Terrain_UnloadShared(void);        // the shader; call before CloseWindow
+
+// ---------- Streaming: terrain bigger than memory ----------
+//
+// A streamed world is a Terrain too (every function above works on it, across region borders
+// included), but its ground is a square grid of regions, each its own file. Only the ones
+// around a point (the camera or the player) stay in memory.
+//
+//   regions x regions        a grid of equal squares; 16 x 16 regions of 512 m at 1 m spacing is 8 x 8 km
+//   region file              "<name>.regions/r<x>_<z>.terrain": an ordinary terrain file of region_cells cells
+//   index file               "<name>.terrain": JSON, "format" 3 (see below); a region without a file is flat
+//   shared edges             neighbouring regions both hold the samples on their border, and edits keep them equal
+//   window                   (2 * radius + 1)^2 regions around the focus stay loaded: 3 x 3 by default
+//   far mesh                 a coarse mesh of the whole world (every 16 m) is drawn wherever the detailed
+//                            terrain is not (yet), so the horizon is always there and fades into the fog
+//
+// Loading runs on the job system (Jobs_Init), a few regions at a time, and the meshes are built a few
+// tiles a frame, so nothing hitches. Without Jobs_Init the loads run on the calling thread.
+// Colliders exist only for loaded regions: over ground that is not loaded, a query finds nothing,
+// and a character or body stands still instead of falling (see Physics).
+//
+//   Terrain_CreateWorld   a new, flat, empty world (no files until it is saved)
+//   Terrain_MakeWorld     an old single map as one or more regions of a world
+//   Terrain_Stream        move the loaded window to a point, start loads, drop far regions
+//   Terrain_Draw          also streams, around its 'eye', unless Terrain_Stream was called by the game
+//
+// The index file:
+//   { "format": 3, "kind": "world", "regions": 16, "region_cells": 512, "spacing": 1,
+//     "layers": [ ... as in a map ... ], "region_dir": "main.regions", "far": "main.far",
+//     "far_step": 16, "present": [ 0, 1, 17, ... ] }        regions that have a file (z * regions + x)
+//   far: raw, little-endian: heights (float32) then splat (rgba8) of (far_cells + 1)^2 samples.
+// Saving a world to another path (autosave) writes only the changed regions and a "base_regions"
+// folder where the others are found.
+
+typedef enum {
+    TERRAIN_REGION_EMPTY,      // no file: flat ground
+    TERRAIN_REGION_ON_DISK,    // has a file, not in memory
+    TERRAIN_REGION_LOADING,
+    TERRAIN_REGION_LOADED,
+    TERRAIN_REGION_DIRTY,      // in memory, changed since it was saved
+    TERRAIN_REGION_FAILED,     // its file would not read: left alone, never overwritten
+} TerrainRegionState;
+
+// What a query does over a region that is not loaded: nothing (no ground there), or load it now.
+typedef enum { TERRAIN_QUERY_SKIP, TERRAIN_QUERY_LOAD } TerrainQueryMode;
+
+typedef struct {
+    int    loaded, loading, dirty;       // regions in memory, being read, changed and unsaved
+    size_t bytes;                        // memory held by the loaded regions and the far data
+    int    tiles_pending;                // tile meshes still to build (last Terrain_Draw)
+} TerrainStreamInfo;
+
+Terrain *Terrain_CreateWorld(int regions, int region_cells, float spacing);
+// A copy of 'map' placed at region (at_x, at_z) of a new world. Its edge samples repeat past the map's
+// edge, to fill the regions it covers. The new world is in memory and every region it holds is unsaved.
+Terrain *Terrain_MakeWorld(const Terrain *map, int regions, int region_cells, int at_x, int at_z);
+
+bool     Terrain_IsStreamed(const Terrain *t);
+bool     Terrain_IsDirty(const Terrain *t);      // edited since it was loaded or saved (a world: any region)
+
+// Settings. radius: regions each way kept loaded (default 1); installs: regions put in place per
+// Terrain_Stream call (default 1, so a frame never takes more); tile_builds: tile meshes built per
+// Terrain_Draw (default 8); far: draw the far mesh (default on).
+void     Terrain_StreamSettings(Terrain *t, int radius, int installs, int tile_builds, bool far);
+void     Terrain_SetQueryMode(Terrain *t, TerrainQueryMode mode);
+// Moves the window to (x, z): starts loading the regions it needs, puts finished ones in place and
+// frees unchanged ones that are out of it. Call it every frame with the player. Once called, Terrain_Draw leaves
+// the window to you.
+void     Terrain_Stream(Terrain *t, float x, float z);
+// Blocks until every region the window needs is in place (a loading screen, a test).
+void     Terrain_StreamWait(Terrain *t);
+// Loads a region now, on this thread. false if it cannot be read.
+bool     Terrain_LoadRegion(Terrain *t, int rx, int rz);
+bool     Terrain_UnloadRegion(Terrain *t, int rx, int rz);       // false if changed and unsaved, or not loaded
+EB_SCRIPT bool Terrain_IsLoadedAt(const Terrain *t, float x, float z);     // true if the ground under the point is in memory (a map: always)
+EB_SCRIPT int  Terrain_Regions(const Terrain *t);                          // per side; 1 for a map
+EB_SCRIPT int  Terrain_RegionCells(const Terrain *t);                      // cells per region side; a map: its cells
+void     Terrain_RegionAt(const Terrain *t, float x, float z, int *rx, int *rz);   // the region holding a point (clamped)
+TerrainRegionState Terrain_RegionState(const Terrain *t, int rx, int rz);
+Terrain *Terrain_Region(Terrain *t, int rx, int rz);                     // a loaded region's own map (for tools); NULL if not loaded
+TerrainStreamInfo Terrain_StreamInfo(const Terrain *t);
 
 // ---------- Saving ----------
 

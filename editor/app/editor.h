@@ -130,6 +130,8 @@ typedef struct {                                 // the tool's settings, shown b
     float scatter_density, scatter_min, scatter_max, scatter_slope, scatter_spacing;
     float road_width, road_shoulder;             // the Road tool
     bool  road_level;
+    int   world_choice;                          // regions per side of a streamed world: 2, 4, 8, 16
+    float stream_radius;                         // regions kept loaded around the camera, each way
 } TerrainToolSettings;
 // The Scatter component the brush works on: the selected entity's, else the scene's first ("" if none)
 Entity TerrainTool_ScatterTarget(void);
@@ -141,6 +143,10 @@ void  TerrainTool_RoadBack(void);                // drops the last point
 TerrainToolSettings *TerrainTool_Settings(void);
 int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
 void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)
+int  TerrainTool_WorldRegions(int choice);       // 0..3: 2, 4, 8, 16 regions a side
+void TerrainTool_NewWorld(void);                 // replaces the terrain with an empty streamed world (one can't undo it)
+void TerrainTool_ConvertToWorld(void);           // the terrain as region (0, 0) of a streamed world; its data is kept
+void TerrainTool_JumpToRegion(int rx, int rz);   // fly the camera to the middle of a region
 void TerrainTool_ImportHeights(void);            // from import_path; one undo step
 void TerrainTool_ResetStroke(void);
 

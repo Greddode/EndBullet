@@ -518,6 +518,11 @@ static bool gather_all(PhysicsWorld *p, Solver *s, float dt) {
     return true;
 }
 
+// A body over streamed terrain that is not loaded stays where it is until the ground arrives
+static bool body_waits(const PhysicsWorld *p, const PBody *b) {
+    return p->terrain && !Terrain_IsLoadedAt(p->terrain, b->x.x, b->x.z);
+}
+
 void Physics_Simulate(PhysicsWorld *p, float dt) {
     if (dt <= 0) return;
     Physics_Sync(p);
@@ -530,6 +535,7 @@ void Physics_Simulate(PhysicsWorld *p, float dt) {
     for (int i = 0; i < p->body_count; i++) {
         PBody *b = &p->bodies[i];
         if (!b->dynamic) continue;
+        if (body_waits(p, b)) { b->v = b->w = (Vector3){ 0 }; continue; }
         b->v = Vector3Add(b->v, Vector3Scale(p->gravity, b->rb->gravity_scale * dt));
         b->v = Vector3Scale(b->v, 1 / (1 + fmaxf(b->rb->linear_damping, 0) * dt));
         b->w = Vector3Scale(b->w, 1 / (1 + fmaxf(b->rb->angular_damping, 0) * dt));
@@ -544,7 +550,7 @@ void Physics_Simulate(PhysicsWorld *p, float dt) {
     // Integrate, sleep, write back
     for (int i = 0; i < p->body_count; i++) {
         PBody *b = &p->bodies[i];
-        if (!b->dynamic) continue;
+        if (!b->dynamic || body_waits(p, b)) continue;
         b->x = Vector3Add(b->x, Vector3Scale(b->v, dt));
         Quaternion wq = { b->w.x, b->w.y, b->w.z, 0 };
         Quaternion dq = QuaternionMultiply(wq, b->q);

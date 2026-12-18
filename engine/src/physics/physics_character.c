@@ -125,7 +125,18 @@ static bool find_ground(Mover *m, Vector3 feet, float dist, PSweepHit *hit) {
     return true;
 }
 
+// Over streamed terrain that is not in memory yet there is nothing to stand on or collide with: the
+// character waits where it is, instead of falling through the world.
+static bool ground_unknown(const PhysicsWorld *p, Vector3 feet) {
+    return p->terrain && !Terrain_IsLoadedAt(p->terrain, feet.x, feet.z);
+}
+
 uint32_t PhysicsCharacter_Move(const PhysicsWorld *p, PhysicsCharacter *c, Vector3 d, float dt) {
+    if (ground_unknown(p, c->position)) {
+        c->velocity = (Vector3){ 0 };
+        c->flags = 0;
+        return 0;
+    }
     Mover m = { p, c, { c->mask, c->self, 0 }, cosf(c->max_slope) };
     uint32_t flags = 0;
     bool was_grounded = c->grounded;
@@ -203,6 +214,7 @@ uint32_t PhysicsCharacter_Move(const PhysicsWorld *p, PhysicsCharacter *c, Vecto
 
 uint32_t PhysicsCharacter_Update(const PhysicsWorld *p, PhysicsCharacter *c, Vector3 walk_velocity,
                                  float gravity, float dt) {
+    if (ground_unknown(p, c->position)) { c->vertical_speed = 0; return PhysicsCharacter_Move(p, c, (Vector3){ 0 }, dt); }
     if (c->grounded && c->vertical_speed < 0) c->vertical_speed = 0;
     if (!c->grounded || c->vertical_speed > 0) c->vertical_speed -= gravity * dt;
     Vector3 d = { walk_velocity.x * dt, c->vertical_speed * dt, walk_velocity.z * dt };

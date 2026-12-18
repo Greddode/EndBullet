@@ -5,33 +5,24 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
-### Game Lua API
-
-- **Pieces: hand-made rooms and vaults for dungeons** (`pieces.lua`). A `.piece` file is a small text map with a legend,
-  tags, weight, a rotate flag, min and max counts and doors (connectors; by default every walkable cell on the edge).
-  `Grid.stamp(piece, x, y, rot)` places one, and `Grid.generate{ pieces = {...}, count, required, start,
-  corridor_max, seed }` assembles a whole level from them, joined door to door, turned in quarter turns, the same
-  seed giving the same dungeon. The project's `pieces` setting lists the files to load at start.
-- `Scatter.Fill`, `Scatter.FillCircle2`, `Scatter.Add`, `Scatter.Erase`, `Scatter.Clear`, `Scatter.Count`,
-  `Scatter.Save`: place copies from code (a village, a forest), given the entity that has the Scatter component.
-
-### Engine
-
-- **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
-  cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
-  is stretched or changes layer is rebuilt as before.
-- New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
-  steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
-- **Scatter: instanced drawing of thousands of copies of a model** (`scatter.h`). A Scatter component names a
-  model and a `.scatter` file of instances (position, turn, size). Copies are drawn 128 to a draw call with the
-  lit model shader, a 32 m chunk at a time, and chunks outside the view or beyond `cull_distance` are skipped.
-  Instances are not entities. They do not cast shadows yet. `RenderDraw.instances` draws a mesh many times.
-- **Frustum culling.** Models outside the view (and, in shadow passes, outside the light's view) and terrain
-  tiles beside or behind the camera are no longer submitted to the GPU. `Scene_SetCulling(false)` turns it off;
-  `Scene_CullStats()` says how many models were drawn and skipped (`frustum.h`).
-
 ### Editor
 
+- **Scatter brush** (Terrain Tools > "Brush places Scatter copies"): paint trees, grass and rocks on the
+  terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
+  Works on the selected entity's Scatter component (or the first one) and saves with the scene.
+
+- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as the 8 x 8 km Wetlands. The
+  **Regions** section shows the world as a grid (green loaded, blue on disk, orange changed, a white frame where the
+  camera is); click a region to fly there. **Create empty world** makes a flat 2 x 2 to 16 x 16 grid of 512 m regions,
+  and **Make this terrain region 0, 0 of a world** turns an existing map into one, keeping its ground, holes, paint and
+  layers. Brushes, Level, Road, holes and undo work across region borders, and Save writes only the regions that
+  changed. The status line shows how many regions are in memory. Importing a heightmap into a world is written as it goes
+  and cannot be undone.
+- **Level brush** (Terrain tool): a flat plateau at the height where you start the stroke, blending out by Falloff.
+  For village sites. Undoable like every brush.
+- **Road tool** (Terrain tool): click points along the road, Enter lays it. The ground is levelled along the line
+  (with a soft shoulder each side) and a layer is painted on the road. One undo step.
+- **Water**: add a `Water` component to an entity (its height is the water's surface).
 
 - **Hole and Fill brushes** in the Terrain tool (shift swaps them). A hole is a whole cell with no ground, for
   dungeon entrances and cave mouths. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
@@ -40,7 +31,71 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Game Lua API and engine
 
+- **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
+  cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
+  is stretched or changes layer is rebuilt as before.
+- New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
+  steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
 
+- **Pieces: hand-made rooms and vaults for dungeons** (`pieces.lua`). A `.piece` file is a small text map with a legend,
+  tags, weight, a rotate flag, min and max counts and doors (connectors; by default every walkable cell on the edge).
+  `Grid.stamp(piece, x, y, rot)` places one, and `Grid.generate{ pieces = {...}, count, required, start,
+  corridor_max, seed }` assembles a whole level from them, joined door to door, turned in quarter turns, the same
+  seed giving the same dungeon. The project's `pieces` setting lists the files to load at start.
+
+- **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
+  cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
+  is stretched or changes layer is rebuilt as before.
+- New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
+  steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
+
+- `Scatter.Fill`, `Scatter.FillCircle2`, `Scatter.Add`, `Scatter.Erase`, `Scatter.Clear`, `Scatter.Count`,
+  `Scatter.Save`: place copies from code (a village, a forest), given the entity that has the Scatter component.
+
+- **Scatter: instanced drawing of thousands of copies of a model** (`scatter.h`). A Scatter component names a
+  model and a `.scatter` file of instances (position, turn, size). Copies are drawn 128 to a draw call with the
+  lit model shader, a 32 m chunk at a time, and chunks outside the view or beyond `cull_distance` are skipped.
+  Instances are not entities. They do not cast shadows yet. `RenderDraw.instances` draws a mesh many times.
+- **Frustum culling.** Models outside the view (and, in shadow passes, outside the light's view) and terrain
+  tiles beside or behind the camera are no longer submitted to the GPU. `Scene_SetCulling(false)` turns it off;
+  `Scene_CullStats()` says how many models were drawn and skipped (`frustum.h`).
+
+- **Positional 3D audio and volume groups** (`audio.h`). Sounds play on a bus (master, music, sfx, voice,
+  ambient, ui) with volumes the player can set (`Audio.SetBusVolume("music", 0.5)`, mute too). A sound with a
+  position gets quieter with distance (linear or inverse rolloff between a near and a far distance) and is panned
+  by where it is from the listener (an `AudioListener` component, else the main camera).
+  `Audio.Play`, `Audio.PlayAt`, `Audio.PlayLoop`, `Audio.Stop`, `Audio.SetPosition`, `Audio.PlayMusic(path, fade)`
+  with crossfades, and an **AudioSource** component that plays from an entity and follows it.
+  Up to 48 voices at once; the quietest one-shot is reused. No audio device: everything runs, silently.
+
+- **Animation crossfades**: `Animator.Play(entity, clip, fade)` (`Animator_Play` in C) switches clip by blending
+  the old pose into the new over `fade` seconds, bone by bone (slerp for rotations), with eased progress. Playing
+  the clip that is already playing changes nothing; `Animator.Clip` and `Animator.Fading` tell where it is.
+- **Bone sockets**: a `Socket` component (a bone name) pins an entity to a bone of its parent's animated model,
+  so a sword or torch follows the hand, and its own children follow it. Works in `Scene_UpdateTransforms` and
+  `Scene_WorldMatrix`, including mid-crossfade.
+- **First-person view models**: a `ViewModel` component (own field of view) marks an entity and everything under it
+  as first person. `Scene_DrawViewModels` draws them after the world with the depth cleared (new
+  `Render_ClearDepth`), so arms and weapons never sink into walls. They cast no shadow. Parent them to the camera.
+- New `anim_pose.h`: sample, find and blend bones by hand.
+
+- **Terrain streaming** (`terrain.h`, "Streaming"): a `Terrain` can be a world of up to 64 x 64 regions (16 x 16 of
+  512 m at 1 m is 8 x 8 km), each its own terrain file beside a small index file (`"format": 3`). Only the regions
+  around a point stay loaded (3 x 3 by default, about 40 MB with meshes); they are read on the job system and their
+  meshes built a few tiles a frame, so nothing hitches. A coarse far mesh of the whole world fills in beyond them and
+  fades into the fog. Every `Terrain_` function works across region borders (`HeightAt`, `NormalAt`, `Raycast`, `IsHole`,
+  `SurfaceAt`, brushes, roads, undo). Over a region that is not loaded, queries find nothing (or load it, with
+  `Terrain_SetQueryMode`), there is no collider, and characters and bodies stand still instead of falling.
+  New: `Terrain_CreateWorld`, `Terrain_MakeWorld` (an old single-file terrain as part of a world), `Terrain_Stream`,
+  `Terrain_StreamWait`, `Terrain_StreamSettings`, `Terrain_StreamInfo`, `Terrain_RegionState`, `Terrain_IsDirty`;
+  Lua: `Terrain.IsLoadedAt(x, z)`, `Terrain.Regions()`, `Terrain.RegionCells()`. Single-file terrains load and
+  behave as before. Saving to another path (autosave) writes only the changed regions.
+- **Terrain meshes** are built one level of detail at a time, only for tiles in view, with the CPU copy freed after
+  upload: much less memory for big maps, and far fewer draw calls.
+- **Water** (`water.h`): a `Water` component draws a see-through, lit sheet (size, tint, opacity) at its entity's
+  height. `Water.LevelAt(x, z)`, `Water.Contains(pos)` and `Water.Depth(pos)` tell where the water is (swimming,
+  splashes and wading are the game's). Overlapping sheets: the highest wins.
+- **Roads and plateaus in C**: `Terrain_ApplyRoad` and the `TERRAIN_BRUSH_LEVEL` brush.
 - **Terrain holes**: nothing is drawn in a hole, rays and physics (bodies, characters, sweeps) pass through it.
   `Terrain.IsHole(x, z)`, `Terrain.HoleCount()`; in C also `Terrain_SetHole`/`Terrain_GetHole`. Saved with the terrain
   (a `.holes.raw` next to it, only when there are holes) and in game saves.
@@ -48,7 +103,6 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   `Terrain.SurfaceAt(x, z)` gives the name of the strongest layer, `Terrain.LayerAt` its number; both give "" / -1
   over a hole or off the map.
 - `Terrain_ImportHeightFile` (C): the importer behind the editor button, no raylib `Image` needed.
-
 
 ## 0.2.0 (2026-12-17)
 
