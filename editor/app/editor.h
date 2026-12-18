@@ -126,7 +126,11 @@ typedef struct {                                 // the tool's settings, shown b
     float new_spacing;
     char  import_path[256];
     float import_min, import_max;
+    bool  scatter;                               // the brush places Scatter copies instead of sculpting
+    float scatter_density, scatter_min, scatter_max, scatter_slope, scatter_spacing;
 } TerrainToolSettings;
+// The Scatter component the brush works on: the selected entity's, else the scene's first ("" if none)
+Entity TerrainTool_ScatterTarget(void);
 TerrainToolSettings *TerrainTool_Settings(void);
 int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
 void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)

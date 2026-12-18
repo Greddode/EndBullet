@@ -11,6 +11,7 @@
 #include <raymath.h>
 #include "graphics/model_draw.h"
 #include "engine/frustum.h"
+#include "engine/scatter.h"
 #include "assets/material_cache.h"
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
@@ -643,6 +644,42 @@ static const char *MODEL_FS_MAIN =
     "}\n";
 #endif
 
+
+// The same lit shader for many copies of a mesh (Scatter): each copy's matrix comes from an array,
+// picked by the instance number. Draws are made with an identity model matrix, so 'mvp' is the
+// view and projection alone.
+#define INSTANCES 128
+#if defined(RLC_HLSL)
+static const char *INST_VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; uint iid : SV_InstanceID; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    float4x4 m = instModel[i.iid];\n"
+    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
+    "    o.normal = mul(m, float4(i.vertexNormal, 0.0)).xyz;\n"
+    "    float4 w = mul(m, float4(i.vertexPosition, 1.0));\n"
+    "    o.world = w.xyz;\n"
+    "    o.pos = mul(mvp, w);\n"
+    "    return o;\n"
+    "}\n";
+#else
+static const char *INST_VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
+    "uniform mat4 mvp; uniform mat4 instModel[128];\n"
+    "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
+    "void main() {\n"
+    "    mat4 m = instModel[gl_InstanceID];\n"
+    "    uv = vertexTexCoord; color = vertexColor;\n"
+    "    normal = (m * vec4(vertexNormal, 0.0)).xyz;\n"          /* right for even scaling, which foliage has */
+    "    vec4 w = m * vec4(vertexPosition, 1.0);\n"
+    "    world = w.xyz;\n"
+    "    gl_Position = mvp * w;\n"
+    "}\n";
+#endif
+
 static RenderShader model_shader;
 static bool         model_shader_failed;
 static LightingLocs model_locs;
@@ -667,6 +704,32 @@ static bool model_shader_ready(void) {
         tex_rough = Render_ShaderLocation(model_shader, "texture1") - RENDER_IMAGE_LOC;
     }
     return Render_ShaderValid(model_shader);
+}
+
+static RenderShader inst_shader;
+static bool         inst_shader_failed;
+static LightingLocs inst_locs;
+static int          inst_loc_params, inst_loc_tiling, inst_loc_emission, inst_loc_models, inst_tex_albedo, inst_tex_rough;
+
+static bool inst_shader_ready(void) {
+    if (!inst_shader.id && !inst_shader_failed) {
+        size_t n = strlen(MODEL_FS_HEAD) + strlen(LIGHTING_FS) + strlen(MODEL_FS_MAIN) + 1;
+        char *fs = malloc(n);
+        if (fs) {
+            snprintf(fs, n, "%s%s%s", MODEL_FS_HEAD, LIGHTING_FS, MODEL_FS_MAIN);
+            inst_shader = Render_LoadShader(INST_VS, fs);
+            free(fs);
+        }
+        inst_shader_failed = !inst_shader.id;
+        Lighting_Locate(inst_shader, &inst_locs);
+        inst_loc_params = Render_ShaderLocation(inst_shader, "matParams");
+        inst_loc_tiling = Render_ShaderLocation(inst_shader, "matTiling");
+        inst_loc_emission = Render_ShaderLocation(inst_shader, "matEmission");
+        inst_loc_models = Render_ShaderLocation(inst_shader, "instModel");
+        inst_tex_albedo = Render_ShaderLocation(inst_shader, "texture0") - RENDER_IMAGE_LOC;
+        inst_tex_rough = Render_ShaderLocation(inst_shader, "texture1") - RENDER_IMAGE_LOC;
+    }
+    return Render_ShaderValid(inst_shader);
 }
 
 static Vector3 view_eye(void) {
@@ -752,6 +815,89 @@ static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
     if (s->tiling[2] > 0.5f) Render_SetState(saved);
 }
 
+// n copies of a mesh at once; mats are their full model matrices (the model's own node transform included)
+static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, int n, const Shade *s) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
+    RenderDraw d = { .shader = inst_shader, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    d.diffuse = s->color;
+    if (inst_tex_albedo >= 0 && inst_tex_albedo < RENDER_MAX_IMAGES) d.images[inst_tex_albedo].id = s->albedo;
+    if (inst_tex_rough >= 0 && inst_tex_rough < RENDER_MAX_IMAGES) d.images[inst_tex_rough].id = s->rough;
+    float packed[INSTANCES * 16];
+    for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
+    Render_SetUniform(inst_shader, inst_loc_models, packed, n * 64);
+    Render_SetUniform(inst_shader, inst_loc_params, s->params, 16);
+    Render_SetUniform(inst_shader, inst_loc_tiling, s->tiling, 16);
+    Render_SetUniform(inst_shader, inst_loc_emission, s->emission, 16);
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+}
+
+static bool culling = true;
+static SceneCullStats stats, scatter_stats;
+
+// Every Scatter component: its copies, a chunk at a time, the chunks that are in view and in range
+static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vector3 eye) {
+    ComponentId id = World_FindComponent(w, CScatterType.name);
+    if (id == COMPONENT_NONE || !inst_shader_ready()) return;
+    Lighting_Apply(inst_shader, &inst_locs, eye);
+    for (Query q = World_Query((World *)w, &id, 1); Query_Next(&q);) {
+        const CScatter *sc = q.data[0];
+        if (!sc->model[0]) continue;
+        const Model *model = ModelCache_Get(c, sc->model);
+        ScatterSet *set = Scatter_Get(c->root, sc->data);
+        if (!model || !set) continue;
+        const ScatterChunk *chunks;
+        int nch = ScatterSet_Chunks(set, &chunks);
+        const ScatterInstance *items = ScatterSet_Sorted(set);
+        if (!nch || !items) continue;
+        BoundingBox mb = ModelCache_Bounds(c, sc->model);
+        float reach = box_empty(mb) ? 1.0f : fmaxf(Vector3Length(mb.min), Vector3Length(mb.max));
+        float max_scale = 1;
+        for (int i = 0; i < ScatterSet_Count(set); i++) if (items[i].scale > max_scale) max_scale = items[i].scale;
+        reach *= max_scale;
+        CModel cm = { .tint = WHITE };
+        snprintf(cm.path, sizeof cm.path, "%s", sc->model);
+        snprintf(cm.material, sizeof cm.material, "%s", sc->material);
+        CacheEntry *e = entry_of(c, sc->model);
+        Shade shades[64];
+        int ms = model->meshCount < 64 ? model->meshCount : 64;
+        for (int m = 0; m < ms; m++) shade_of(c, e && e->loaded ? e : NULL, model, &cm, m, &shades[m]);
+        for (int ci = 0; ci < nch; ci++) {
+            const ScatterChunk *ch = &chunks[ci];
+            BoundingBox box = { { ch->min_x - reach, ch->min_y - reach, ch->min_z - reach }, { ch->max_x + reach, ch->max_y + reach, ch->max_z + reach } };
+            if (sc->cull_distance > 0) {                 // the nearest point of the box, flat
+                float dx = fmaxf(fmaxf(box.min.x - eye.x, eye.x - box.max.x), 0), dz = fmaxf(fmaxf(box.min.z - eye.z, eye.z - box.max.z), 0);
+                if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) { scatter_stats.culled += ch->count; continue; }
+            }
+            if (culling && !Frustum_SeesBox(view, box)) { scatter_stats.culled += ch->count; continue; }
+            for (int first = 0; first < ch->count; first += INSTANCES) {
+                int n = ch->count - first < INSTANCES ? ch->count - first : INSTANCES;
+                Matrix mats[INSTANCES];
+                int kept = 0;
+                for (int k = 0; k < n; k++) {
+                    const ScatterInstance *in = &items[ch->first + first + k];
+                    if (sc->cull_distance > 0) {
+                        float dx = in->x - eye.x, dz = in->z - eye.z;
+                        if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) continue;
+                    }
+                    Matrix world = MatrixMultiply(MatrixMultiply(MatrixScale(in->scale, in->scale, in->scale), MatrixRotateY(in->yaw)),
+                                                  MatrixTranslate(in->x, in->y, in->z));
+                    mats[kept++] = MatrixMultiply(model->transform, world);
+                }
+                scatter_stats.drawn += kept;
+                scatter_stats.culled += n - kept;
+                for (int m = 0; m < ms; m++) draw_mesh_instanced(model, m, mats, kept, &shades[m]);
+            }
+        }
+    }
+}
+
 typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; float dist; } Later;
 
 static int farthest_first(const void *a, const void *b) {
@@ -763,8 +909,6 @@ static int farthest_first(const void *a, const void *b) {
 // A model whose world box is wholly outside the view is not drawn. An animated one gets a
 // generous box (its pose can reach beyond the rest pose's), and a model with no known bounds
 // is always drawn.
-static bool culling = true;
-static SceneCullStats stats;
 
 void Scene_SetCulling(bool on) { culling = on; }
 bool Scene_Culling(void) { return culling; }
@@ -820,6 +964,10 @@ void Scene_Draw(const World *w, ModelCache *c) {
             later[later_n++] = (Later){ q.entity, model, i, world, s, Vector3DistanceSqr(at, eye) };
         }
     }
+    scatter_stats = (SceneCullStats){ 0, 0 };
+    if (lit) draw_scatter(w, c, &view, eye);
+    stats.drawn += scatter_stats.drawn;
+    stats.culled += scatter_stats.culled;
     if (later_n) {
         qsort(later, (size_t)later_n, sizeof *later, farthest_first);
         RenderState saved = Render_GetState(), st = saved;

@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "engine/scatter.h"
 #include "engine/lighting.h"
 #include "engine/sky.h"
 #include "engine/particles.h"
@@ -64,6 +65,7 @@ bool SceneEdit_Save(void) {
     char *slash = strrchr(folder, '/');
     if (slash) { *slash = 0; SaveFile_MakeFolder(folder); }
     if (!Scene_Save(ed.world, Project_Path(&ed.project, rel))) return false;
+    Scatter_SaveDirty();                              // the scatter files that changed
     Project_SetString(&ed.project, "main_scene", rel);
     return true;
 }

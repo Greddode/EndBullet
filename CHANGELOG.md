@@ -5,8 +5,23 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Editor
+
+- **Scatter brush** (Terrain Tools > "Brush places Scatter copies"): paint trees, grass and rocks on the
+  terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
+  Works on the selected entity's Scatter component (or the first one) and saves with the scene.
+
+### Game Lua API
+
+- `Scatter.Fill`, `Scatter.FillCircle2`, `Scatter.Add`, `Scatter.Erase`, `Scatter.Clear`, `Scatter.Count`,
+  `Scatter.Save`: place copies from code (a village, a forest), given the entity that has the Scatter component.
+
 ### Engine
 
+- **Scatter: instanced drawing of thousands of copies of a model** (`scatter.h`). A Scatter component names a
+  model and a `.scatter` file of instances (position, turn, size). Copies are drawn 128 to a draw call with the
+  lit model shader, a 32 m chunk at a time, and chunks outside the view or beyond `cull_distance` are skipped.
+  Instances are not entities. They do not cast shadows yet. `RenderDraw.instances` draws a mesh many times.
 - **Frustum culling.** Models outside the view (and, in shadow passes, outside the light's view) and terrain
   tiles beside or behind the camera are no longer submitted to the GPU. `Scene_SetCulling(false)` turns it off;
   `Scene_CullStats()` says how many models were drawn and skipped (`frustum.h`).

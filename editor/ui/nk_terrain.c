@@ -95,6 +95,19 @@ void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
         heading(ctx, "Paint layer");
         layer_picker(ctx, t, &s->layer);
     }
+    heading(ctx, "Scatter (trees, grass, rocks)");
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_bool sc = s->scatter;
+    if (nk_checkbox_label(ctx, "Brush places Scatter copies", &sc)) { s->scatter = sc; ed.tool = TOOL_TERRAIN; }
+    if (s->scatter) {
+        slider(ctx, "Density", &s->scatter_density, 0.1f, 100, "%.1f per 100 m2");
+        slider(ctx, "Smallest", &s->scatter_min, 0.1f, 5, "%.2f x");
+        slider(ctx, "Largest", &s->scatter_max, 0.1f, 5, "%.2f x");
+        slider(ctx, "Steepest", &s->scatter_slope, 1, 90, "%.0f degrees");
+        slider(ctx, "Spacing", &s->scatter_spacing, 0, 20, "%.1f m");
+        hint(ctx, "Shift: remove copies. Works on the selected");
+        hint(ctx, "entity's Scatter component, or the first one.");
+    }
     heading(ctx, "View");
     nk_layout_row_dynamic(ctx, ROW, 1);
     nk_checkbox_label(ctx, "Wireframe", &s->wire);

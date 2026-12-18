@@ -84,7 +84,7 @@ void Render_Draw(const RenderDraw *d) {
     sg_apply_bindings(&bind);
     r_apply_uniforms(s, d->model, Render_View(), Render_Projection(), t);
     if (st->wire) r_wire(true);
-    sg_draw(0, d->count, 1);
+    sg_draw(0, d->count, d->instances > 1 ? d->instances : 1);
     if (st->wire) r_wire(false);
     if (st->scissor) sg_apply_scissor_rect(0, 0, t.width, t.height, true);
 }

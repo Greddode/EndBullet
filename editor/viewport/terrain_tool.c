@@ -1,8 +1,11 @@
 #include "app/editor.h"
 #include "engine/draw3d.h"
 #include "engine/log.h"
+#include "engine/scatter.h"
+#include "undo/command.h"
 #include <raymath.h>
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,6 +15,7 @@
 static TerrainToolSettings set = {
     .op = TERRAIN_BRUSH_RAISE, .radius = 12.0f, .strength = 6.0f, .falloff = 0.6f, .layer = 1,
     .size_choice = 2, .new_spacing = 1.0f, .import_path = "assets/heightmap.png", .import_max = 120.0f,
+    .scatter_density = 5.0f, .scatter_min = 0.8f, .scatter_max = 1.2f, .scatter_slope = 35.0f,
 };
 static bool    stroking, has_hit;
 static Vector3 hit;
@@ -22,7 +26,10 @@ int TerrainTool_SizeCells(int choice) { return sizes[choice >= 0 && choice < 5 ?
 
 void TerrainTool_Init(void) {}
 
+static void scatter_end(void);
+
 void TerrainTool_ResetStroke(void) {
+    scatter_end();
     if (stroking && ed.terrain) {
         TerrainUndo *u = Terrain_EndEdit(ed.terrain);
         if (u) { History_Push(u); Editor_MarkDirty(); }
@@ -46,12 +53,100 @@ void TerrainTool_SetOp(int op) {
 
 void TerrainTool_ScaleRadius(float factor) { set.radius = fminf(200.0f, fmaxf(1.0f, set.radius * factor)); }
 
+// ---------- The scatter brush ----------
+// Left mouse places copies of the Scatter component's model inside the ring (density per 100 m2, the
+// scale range, the steepest ground); Shift removes them. One press to release is one undo step: the
+// set before and after are kept.
+
+typedef struct { char path[192]; ScatterInstance *before, *after; int nb, na; } ScatterEdit;
+
+static void scatter_put(const ScatterEdit *e, const ScatterInstance *items, int n) {
+    ScatterSet *s = Scatter_Get(ed.project.root, e->path);
+    ScatterSet_Replace(s, items, n);
+}
+static bool scatter_redo(void *d) { scatter_put(d, ((ScatterEdit *)d)->after, ((ScatterEdit *)d)->na); return true; }
+static void scatter_undo(void *d) { scatter_put(d, ((ScatterEdit *)d)->before, ((ScatterEdit *)d)->nb); }
+static void scatter_free(void *d) { ScatterEdit *e = d; free(e->before); free(e->after); }
+static long long scatter_bytes(const void *d) { const ScatterEdit *e = d; return (long long)(e->nb + e->na) * (long long)sizeof(ScatterInstance); }
+static const CommandType scatter_cmd = { "Scatter", NULL, scatter_redo, scatter_undo, NULL, scatter_free, scatter_bytes };
+
+static bool scatter_stroking;
+static ScatterSet *scatter_set;
+static ScatterInstance *scatter_before;
+static int scatter_before_n;
+static Vector3 scatter_last;
+static unsigned scatter_seed = 1;
+
+Entity TerrainTool_ScatterTarget(void) {
+    if (!ed.world) return ENTITY_NULL;
+    ComponentId id = World_FindComponent(ed.world, CScatterType.name);
+    if (id == COMPONENT_NONE) return ENTITY_NULL;
+    Entity sel = Selection_Primary();
+    if (sel && World_GetRaw(ed.world, sel, id)) return sel;
+    Query q = World_Query(ed.world, &id, 1);
+    return Query_Next(&q) ? q.entity : ENTITY_NULL;
+}
+
+static void scatter_end(void) {
+    if (!scatter_stroking) return;
+    scatter_stroking = false;
+    if (scatter_set) {
+        ScatterEdit e = { 0 };
+        snprintf(e.path, sizeof e.path, "%s", ScatterSet_Path(scatter_set));
+        e.nb = scatter_before_n;
+        e.na = ScatterSet_Count(scatter_set);
+        e.before = scatter_before;
+        e.after = e.na ? malloc((size_t)e.na * sizeof *e.after) : NULL;
+        scatter_before = NULL;
+        bool changed = e.na != e.nb || (e.na && memcmp(ScatterSet_Items(scatter_set), e.before, (size_t)e.na * sizeof *e.after) != 0);
+        if (e.na && e.after) memcpy(e.after, ScatterSet_Items(scatter_set), (size_t)e.na * sizeof *e.after);
+        if (!changed) { free(e.before); free(e.after); return; }
+        if (Command_Run(&scatter_cmd, &e, sizeof e)) Editor_MarkDirty();      // the history owns e's arrays now (even if it refuses)
+        return;
+    }
+    free(scatter_before);
+    scatter_before = NULL;
+}
+
+static void scatter_frame(Terrain *t) {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && has_hit && !scatter_stroking) {
+        Entity e = TerrainTool_ScatterTarget();
+        const CScatter *c = e ? World_GetRaw(ed.world, e, World_FindComponent(ed.world, CScatterType.name)) : NULL;
+        if (!c) { Log_Warning("Add a Scatter component to an entity first (Inspector > Add component > Scatter)"); return; }
+        scatter_set = Scatter_Get(ed.project.root, c->data);
+        if (!scatter_set) return;
+        scatter_before_n = ScatterSet_Count(scatter_set);
+        scatter_before = scatter_before_n ? malloc((size_t)scatter_before_n * sizeof *scatter_before) : NULL;
+        if (scatter_before_n && scatter_before) memcpy(scatter_before, ScatterSet_Items(scatter_set), (size_t)scatter_before_n * sizeof *scatter_before);
+        scatter_stroking = true;
+        scatter_last = (Vector3){ 1e30f, 0, 1e30f };
+    }
+    if (!scatter_stroking) return;
+    if (has_hit && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        float dx = hit.x - scatter_last.x, dz = hit.z - scatter_last.z;
+        if (dx * dx + dz * dz >= set.radius * set.radius * 0.25f) {         // a dab every half radius
+            scatter_last = hit;
+            bool erase = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+            if (erase) {
+                ScatterSet_Erase(scatter_set, hit.x, hit.z, set.radius);
+            } else {
+                ScatterRules r = { .density = set.scatter_density, .min_scale = set.scatter_min, .max_scale = set.scatter_max,
+                                   .max_slope = set.scatter_slope, .min_height = 0, .max_height = 0,
+                                   .min_spacing = set.scatter_spacing, .seed = scatter_seed++ };
+                Scatter_FillCircle(scatter_set, t, hit.x, hit.z, set.radius, &r);
+            }
+        }
+    }
+    if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) scatter_end();
+}
+
 void TerrainTool_Frame(Terrain *t, float dt) {
     has_hit = false;
     if (!t || Play_IsPlaying()) return;
     if (Viewport_Hovered() && !Viewport_Flying())
         has_hit = Terrain_Raycast(t, Viewport_MouseRay(), 8000.0f, &hit);
 
+    if (set.scatter) { scatter_frame(t); return; }
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     if (has_hit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         if (ctrl) {
@@ -89,7 +184,7 @@ static void ring(Terrain *t, float r, Color c) {
 
 void TerrainTool_Draw3D(Terrain *t) {
     if (!has_hit) return;
-    Color c = set.op == TERRAIN_BRUSH_PAINT ? Terrain_LayerTint(t, set.layer) : (Color){ 255, 220, 80, 255 };
+    Color c = set.scatter ? (Color){ 110, 220, 120, 255 } : set.op == TERRAIN_BRUSH_PAINT ? Terrain_LayerTint(t, set.layer) : (Color){ 255, 220, 80, 255 };
     c = ColorBrightness(c, 0.3f);
     ring(t, set.radius, c);
     if (set.falloff < 0.98f) ring(t, set.radius * (1.0f - set.falloff), Fade(c, 0.6f));
