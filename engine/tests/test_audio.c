@@ -232,6 +232,61 @@ TEST(music_fades) {
     remove_tree(DIR);
 }
 
+TEST(bus_settings_are_remembered) {
+    remove_tree(DIR);
+    Audio_ResetBuses();
+    CHECK(!Audio_LoadSettings());                                   // no file set: nothing to read
+    CHECK(!Audio_SaveSettings());
+    Audio_SetSettingsFile(DIR "/data/audio.cfg");                   // (the folder does not exist yet)
+    CHECK_NEAR(Audio_BusVolume("music"), 1.0, 1e-6);                // no file yet: unchanged
+    Audio_SetBusVolume("music", 0.4f);
+    Audio_SetBusMuted("sfx", true);
+    CHECK(Audio_SaveSettings());                                    // and the folder was made
+    Audio_ResetBuses();
+    CHECK_NEAR(Audio_BusVolume("music"), 1.0, 1e-6);
+    CHECK(!Audio_BusMuted("sfx"));
+    CHECK(Audio_LoadSettings());
+    CHECK_NEAR(Audio_BusVolume("music"), 0.4, 1e-4);
+    CHECK(Audio_BusMuted("sfx"));
+    CHECK_NEAR(Audio_BusVolume("master"), 1.0, 1e-6);
+
+    // A change is saved by itself once things have been quiet a moment, and when the game stops
+    World *w = World_Create();
+    Scene_Register(w);
+    Audio_SetBusVolume("voice", 0.25f);
+    Audio_Update(w, 0.1f);                                          // too soon
+    Audio_SetSettingsFile(DIR "/data/audio.cfg");                   // (reads the file again: the change is not there yet)
+    CHECK_NEAR(Audio_BusVolume("voice"), 1.0, 1e-6);
+    Audio_SetBusVolume("voice", 0.25f);
+    Audio_Update(w, 0.3f);
+    Audio_Update(w, 0.3f);                                          // 0.6 s since the change
+    Audio_ResetBuses();
+    Audio_LoadSettings();
+    CHECK_NEAR(Audio_BusVolume("voice"), 0.25, 1e-4);
+    Audio_SetBusVolume("ambient", 0.5f);
+    Audio_StopAll();                                                // flushes
+    Audio_ResetBuses();
+    Audio_LoadSettings();
+    CHECK_NEAR(Audio_BusVolume("ambient"), 0.5, 1e-4);
+
+    // A file with junk and an unknown bus loads what it understands
+    put_text(DIR "/data/audio.cfg", "EBAUDIO 1\nmusic 7 0\nnonsense\ncinema 0.2 1\nui -3 1\n");
+    Audio_ResetBuses();
+    CHECK(Audio_LoadSettings());
+    CHECK_NEAR(Audio_BusVolume("music"), 1.0, 1e-6);                // clamped
+    CHECK_NEAR(Audio_BusVolume("ui"), 0.0, 1e-6);
+    CHECK(Audio_BusMuted("ui"));
+    put_text(DIR "/data/audio.cfg", "not a settings file\nmusic 0.1 0\n");
+    Audio_ResetBuses();
+    CHECK(!Audio_LoadSettings());
+    CHECK_NEAR(Audio_BusVolume("music"), 1.0, 1e-6);
+
+    Audio_SetSettingsFile("");                                      // later tests change buses and write nothing
+    Audio_ResetBuses();
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(distance_gain_and_pan_maths);
     RUN(buses);
@@ -240,5 +295,6 @@ int main(void) {
     RUN(sources_follow_entities_and_stop_with_them);
     RUN(many_sounds_reuse_the_quietest_voice);
     RUN(music_fades);
+    RUN(bus_settings_are_remembered);
     return TEST_RESULT();
 }

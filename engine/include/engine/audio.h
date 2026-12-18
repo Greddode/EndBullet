@@ -9,6 +9,9 @@
 //    at max_distance) and is panned left or right by where it is from the listener. The listener is
 //    the AudioListener component's entity, else the scene's main camera.
 //  - AudioSource: a component that plays a sound from its entity (a campfire, a waterfall, a door).
+//  - SETTINGS: with a settings file set (Audio_SetSettingsFile; the game runtime sets one), bus volumes and
+//    mutes are remembered between runs: loaded when the file is set, saved shortly after any change and
+//    when the game stops. A player's options survive; no Lua is needed.
 //  - One-shot sounds and music from code: Audio.Play, Audio.PlayAt, Audio.PlayMusic (with a fade).
 //
 // Sound files are WAV, OGG, MP3 or FLAC, relative to the project. Without an audio device (a server,
@@ -50,6 +53,14 @@ EB_SCRIPT float Audio_BusVolume(const char *bus);                     // 0..1; 1
 EB_SCRIPT void  Audio_SetBusVolume(const char *bus, float volume);    // "master", "music", "sfx", "voice", "ambient", "ui"
 EB_SCRIPT void  Audio_SetBusMuted(const char *bus, bool muted);
 EB_SCRIPT bool  Audio_BusMuted(const char *bus);
+
+// The file the bus settings are kept in ("" or NULL: none, nothing is remembered). Setting it reads the
+// file if there is one. The game runtime points it into the player's data folder (a project's .saves
+// folder when run from the editor).
+void  Audio_SetSettingsFile(const char *path);
+EB_SCRIPT bool  Audio_LoadSettings(void);     // false: no file, or none set; the buses are left as they were
+EB_SCRIPT bool  Audio_SaveSettings(void);     // now, instead of waiting; false: none set, or it could not be written
+EB_SCRIPT void  Audio_ResetBuses(void);       // every bus back to full volume, unmuted (and saved, with a file)
 
 // One-shots. They return a handle (0: could not play: no such file, or no free voice) to stop or move them.
 EB_SCRIPT int   Audio_Play(const char *sound, const char *bus, float volume);        // not positioned (UI, a stinger)
