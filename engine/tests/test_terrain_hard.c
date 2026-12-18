@@ -211,7 +211,7 @@ TEST(save_load_cycles_and_resaves) {
         Terrain_Stream(w, 1, 1);
         Terrain_StreamWait(w);
         CHECK_EQ_INT(compare(w, copy, 1024, "reloaded"), 0);
-        TerrainBrush b = { .op = TERRAIN_BRUSH_LEVEL, .center = { 512, 512 + cycle * 50 }, .radius = 20, .strength = 1, .target_height = (float)cycle, .falloff = 0 };
+        TerrainBrush b = { .op = TERRAIN_BRUSH_LEVEL, .center = { 512, 512.0f + cycle * 50.0f }, .radius = 20, .strength = 1, .target_height = (float)cycle, .falloff = 0 };
         Terrain_ApplyBrush(w, &b, 0.1f);
         Terrain_ApplyBrush(copy, &b, 0.1f);
     }
