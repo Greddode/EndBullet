@@ -10,6 +10,7 @@
 #include "cJSON.h"
 #include "content_lua.h"          // generated: the Lua parts' bytes (content_lua, grid_lua)
 #include "grid_lua.h"
+#include "pieces_lua.h"
 #include "gameplay_lua.h"
 #include "widgets_lua.h"
 #include "ai_lua.h"
@@ -139,6 +140,7 @@ void Content_Open(GameHost *h) {
         lua_pop(L, 1);
     }
     const struct { const unsigned char *bytes; size_t size; const char *name; } more[] = {   // not static: the sizes are not constant expressions
+        { pieces_lua, pieces_lua_size, "=pieces.lua" },
         { gameplay_lua, gameplay_lua_size, "=gameplay.lua" },
         { widgets_lua, widgets_lua_size, "=widgets.lua" },
         { ai_lua, ai_lua_size, "=ai.lua" },
@@ -173,6 +175,21 @@ void Content_Open(GameHost *h) {
         lua_pushstring(L, tok);
         if (lua_pcall(L, 1, 1, 0) != LUA_OK) { Log_Error("Content: %s", lua_tostring(L, -1)); lua_pop(L, 1); }
         else lua_pop(L, 1);
+        lua_pop(L, 1);
+    }
+    // The project's "pieces" setting: .piece files (hand-made rooms), separated by commas
+    const char *pieces = h->project ? Project_GetString(h->project, "pieces", "") : "";
+    snprintf(buf, sizeof buf, "%s", pieces);
+    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+        while (*tok == ' ') tok++;
+        if (!*tok) continue;
+        lua_getglobal(L, "Pieces");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "load");
+            lua_pushstring(L, tok);
+            if (lua_pcall(L, 1, 1, 0) != LUA_OK) Log_Error("Pieces: %s", lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
         lua_pop(L, 1);
     }
     Content_ApplyPending(L);

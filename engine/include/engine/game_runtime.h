@@ -109,6 +109,13 @@
 //   Grid.generate{ w, h, rooms, room_min, room_max, seed | rng } -> layout   rooms joined by corridors, always connected, the same
 //                              seed the same dungeon; layout.floor[y][x], .rooms, .start, .exit
 //   Grid.build(layout, { floor = "floor", wall = "wall" }) -> count   makes the tile entities (walls only beside floor)
+// PIECES (engine/lua/pieces.lua): hand-made rooms, vaults and corridors as small text maps in .piece files (JSON: rows, legend,
+// tags, weight, rotate, min, max, connectors), listed in project.json "pieces" ("data/pieces/crypt.piece, ...") or loaded by code.
+//   Pieces.load(path [, id]) -> id   Pieces.define(id, def)   Pieces.get(id)   Pieces.has(id)   Pieces.ids([tag])   Pieces.clear()
+//   Grid.stamp(piece, x, y [, rot [, { floor }]]) -> { x, y, w, h, marks, spawned, connectors }   puts a piece on the grid (rot quarter turns)
+//   Grid.generate{ pieces = { "crypt", "#room" }, count = 10, w, h, start = "id" | "#tag", required = { ids }, corridor_max = 3, seed }
+//                              joins pieces door to door (a corridor of 0..corridor_max cells between), rotated when allowed;
+//                              layout also has .cells, .pieces, .marks, .open; Grid.build then makes the tiles, spawns and walls
 // LEVELS MADE BY CODE: Level.load(name, { build = function(name) ... end }) needs no scene file: the level starts empty (no ground) and
 // build fills it the first time (Grid.generate / Grid.build, Content.spawn); on later visits, and after Save.load_game, the
 // remembered entities come back instead. Level.load("level.scene") is the same for hand-made levels; "level.loaded" follows

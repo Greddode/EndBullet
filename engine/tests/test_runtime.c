@@ -608,6 +608,71 @@ TEST(grid_text_maps_and_generated_dungeons) {
     remove_tree(DIR);
 }
 
+// Hand-made pieces: loaded from a .piece file, turned and stamped, and joined by the generator
+TEST(pieces_stamp_turn_and_generate) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/vault.piece",
+        "{ \"rows\": [ \"#####\", \"#@..#\", \"##.##\" ],\n"
+        "  \"legend\": { \"#\": { \"tile\": \"wall\", \"solid\": true }, \".\": \"floor\", \"@\": { \"tile\": \"floor\", \"mark\": \"chest\" } },\n"
+        "  \"tags\": [\"vault\"], \"max\": 1 }\n");
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Pieces.load('vault.piece') ~= 'vault' then return 0 end\n"
+        "  local v = Pieces.get('vault')\n"
+        "  if v.w ~= 5 or v.h ~= 3 or #v.connectors ~= 1 or v.connectors[1].side ~= 'S' then return -1 end\n"   /* only the door is on the edge */
+        "  local r = Grid.stamp('vault', 10, 10)\n"
+        "  if r.w ~= 5 or r.h ~= 3 or Grid.get(11, 11) ~= 'floor' or Grid.get(10, 10) ~= 'wall' then return -2 end\n"
+        "  if r.marks.chest[1].x ~= 11 or r.marks.chest[1].y ~= 11 then return -3 end\n"
+        "  if r.connectors[1].x ~= 12 or r.connectors[1].y ~= 12 or r.connectors[1].side ~= 'S' then return -4 end\n"
+        "  Grid.clear_all()\n"
+        "  local t = Grid.stamp('vault', 0, 0, 1)\n"                  /* a quarter turn: 3 wide, 5 tall, the door faces E */
+        "  if t.w ~= 3 or t.h ~= 5 or t.connectors[1].side ~= 'E' then return -5 end\n"
+        "  local c = t.connectors[1]; if Grid.get(c.x, c.y) ~= 'floor' or c.x ~= 2 then return -6 end\n"
+        "  for rot = 0, 3 do\n"                                        /* four turns come home */
+        "    local tr = Pieces.turned(v, rot); local back = Pieces.turned({ w = tr.w, h = tr.h, cells = tr.cells, connectors = tr.connectors }, 4 - rot)\n"
+        "    if back.w ~= 5 or back.h ~= 3 then return -7 end\n"
+        "  end\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.clear_all()\n"
+        "  Pieces.define('hall', { rows = { '#.#', '...', '#.#' }, legend = { ['#'] = { tile = 'wall', solid = true }, ['.'] = 'floor' }, tags = { 'room' } })\n"
+        "  Pieces.define('room', { rows = { '#####', '.....', '.....', '.....', '#####' }, legend = { ['#'] = { tile = 'wall', solid = true }, ['.'] = 'floor' }, tags = { 'room' } })\n"
+        "  local a = Grid.generate{ seed = 5, w = 60, h = 40, pieces = { 'hall', 'room', 'vault' }, count = 8, required = { 'vault' } }\n"
+        "  local b = Grid.generate{ seed = 5, w = 60, h = 40, pieces = { 'hall', 'room', 'vault' }, count = 8, required = { 'vault' } }\n"
+        "  if #a.pieces ~= #b.pieces then return -1 end\n"
+        "  for i, p in ipairs(a.pieces) do if p.x ~= b.pieces[i].x or p.y ~= b.pieces[i].y or p.rot ~= b.pieces[i].rot then return -2 end end\n"
+        "  if #a.pieces < 5 then return -3 end\n"
+        "  local vaults = 0; for _, p in ipairs(a.pieces) do if p.piece == 'vault' then vaults = vaults + 1 end end\n"
+        "  if vaults ~= 1 then return -4 end\n"                       /* required once, and max = 1 */
+        "  if not a.marks.chest then return -5 end\n"
+        "  for i = 1, #a.pieces do for j = i + 1, #a.pieces do\n"      /* no two pieces overlap */
+        "    local p, o = a.pieces[i], a.pieces[j]\n"
+        "    if p.x < o.x + o.w and o.x < p.x + p.w and p.y < o.y + o.h and o.y < p.y + p.h then return -6 end\n"
+        "  end end\n"
+        "  Grid.build(a, { floor = 'floor', wall = 'wall' })\n"
+        "  local seen, stack, count = {}, { { a.start.x, a.start.y } }, 0\n"
+        "  while #stack > 0 do\n"
+        "    local c = table.remove(stack); local k = c[1] * 1000 + c[2]\n"
+        "    if not seen[k] and Grid.walkable(c[1], c[2]) then\n"
+        "      seen[k] = true; count = count + 1\n"
+        "      for _, n in ipairs(Grid.neighbors(c[1], c[2], false, true)) do stack[#stack + 1] = { n.x, n.y } end\n"
+        "    end\n"
+        "  end\n"
+        "  local floors = 0; for y = 0, a.h - 1 do for x = 0, a.w - 1 do if a.floor[y][x] then floors = floors + 1 end end end\n"
+        "  if count ~= floors then return -7 end\n"                   /* everything the generator made is reachable */
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
 TEST(generated_levels_are_remembered_and_saved) {
     Project pr = { 0 };
     World *w;
@@ -1041,6 +1106,7 @@ int main(void) {
     RUN(game_save_and_load_restores_everything);
     RUN(grid_tiles_cells_and_queries);
     RUN(grid_text_maps_and_generated_dungeons);
+    RUN(pieces_stamp_turn_and_generate);
     RUN(generated_levels_are_remembered_and_saved);
     RUN(inventory_stacks_transfers_and_saves);
     RUN(dialogue_runner_and_shop_rules);

@@ -5,6 +5,14 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Game Lua API
+
+- **Pieces: hand-made rooms and vaults for dungeons** (`pieces.lua`). A `.piece` file is a small text map with a legend,
+  tags, weight, a rotate flag, min and max counts and doors (connectors; by default every walkable cell on the edge).
+  `Grid.stamp(piece, x, y, rot)` places one, and `Grid.generate{ pieces = {...}, count, required, start,
+  corridor_max, seed }` assembles a whole level from them, joined door to door, turned in quarter turns, the same
+  seed giving the same dungeon. The project's `pieces` setting lists the files to load at start.
+
 ### Engine
 
 - **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
