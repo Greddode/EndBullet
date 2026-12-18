@@ -71,6 +71,7 @@ struct Terrain {
     int      region_x, region_z;
     const StreamWorld *owner;           // NULL: a map of its own
     bool     evict_lods;                // keep only the level of detail in use (streamed regions)
+    int      unload_at;                 // terrain_unload_some: where it stopped
 
     // A streamed world: no samples of its own, only regions (cells = the whole world)
     StreamWorld *sw;
@@ -86,6 +87,7 @@ bool    terrain_json_layers(Terrain *t, const cJSON *layers, const char *path);
 cJSON  *terrain_layers_json(const Terrain *t);                                         // a cJSON array (caller owns)
 void    terrain_copy_layers(Terrain *dst, const Terrain *src);
 void    terrain_unload_meshes(Terrain *t);
+int     terrain_unload_some(Terrain *t, int max_tiles);     // frees the meshes of up to that many tiles; returns how many tiles still have some
 Terrain *terrain_new_shell(int cells, float spacing);              // no samples: a streamed world wraps its regions in one
 
 // Drawing: a pass is begin, regions and meshes, end
@@ -93,10 +95,13 @@ typedef struct {
     RenderDraw  d;
     RenderState saved;
     bool        own;
+    bool        cull;             // skip what is outside the view (only for the terrain's own pass)
+    float       plane[4][4];      // left, right, bottom, top of the view: a point is inside when a*x + b*y + c*z + d >= 0
 } TerrainPass;
 void    terrain_pass_begin(TerrainPass *p, const Terrain *layers, Vector3 eye, RenderShader with);
 void    terrain_pass_end(TerrainPass *p);
 void    terrain_pass_mesh(TerrainPass *p, const Mesh *m);
+bool    terrain_pass_sees(const TerrainPass *p, Vector3 mn, Vector3 mx);     // a box may be in view
 // Draws a region's tiles. Builds at most *budget meshes (< 0: no limit); returns how many tiles could
 // not be drawn because the budget ran out.
 int     terrain_pass_region(TerrainPass *p, Terrain *r, Vector3 eye, int *budget);

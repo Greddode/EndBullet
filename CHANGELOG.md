@@ -7,6 +7,13 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor
 
+- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as the 8 x 8 km Wetlands. The
+  **Regions** section shows the world as a grid (green loaded, blue on disk, orange changed, a white frame where the
+  camera is); click a region to fly there. **Create empty world** makes a flat 2 x 2 to 16 x 16 grid of 512 m regions,
+  and **Make this terrain region 0, 0 of a world** turns an existing map into one, keeping its ground, holes, paint and
+  layers. Brushes, Level, Road, holes and undo work across region borders, and Save writes only the regions that
+  changed. The status line shows how many regions are in memory. Importing a heightmap into a world is written as it goes
+  and cannot be undone.
 - **Level brush** (Terrain tool): a flat plateau at the height where you start the stroke, blending out by Falloff.
   For village sites. Undoable like every brush.
 - **Road tool** (Terrain tool): click points along the road, Enter lays it. The ground is levelled along the line
@@ -20,6 +27,19 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Game Lua API and engine
 
+- **Terrain streaming** (`terrain.h`, "Streaming"): a `Terrain` can be a world of up to 64 x 64 regions (16 x 16 of
+  512 m at 1 m is 8 x 8 km), each its own terrain file beside a small index file (`"format": 3`). Only the regions
+  around a point stay loaded (3 x 3 by default, about 40 MB with meshes); they are read on the job system and their
+  meshes built a few tiles a frame, so nothing hitches. A coarse far mesh of the whole world fills in beyond them and
+  fades into the fog. Every `Terrain_` function works across region borders (`HeightAt`, `NormalAt`, `Raycast`, `IsHole`,
+  `SurfaceAt`, brushes, roads, undo). Over a region that is not loaded, queries find nothing (or load it, with
+  `Terrain_SetQueryMode`), there is no collider, and characters and bodies stand still instead of falling.
+  New: `Terrain_CreateWorld`, `Terrain_MakeWorld` (an old single-file terrain as part of a world), `Terrain_Stream`,
+  `Terrain_StreamWait`, `Terrain_StreamSettings`, `Terrain_StreamInfo`, `Terrain_RegionState`, `Terrain_IsDirty`;
+  Lua: `Terrain.IsLoadedAt(x, z)`, `Terrain.Regions()`, `Terrain.RegionCells()`. Single-file terrains load and
+  behave as before. Saving to another path (autosave) writes only the changed regions.
+- **Terrain meshes** are built one level of detail at a time, only for tiles in view, with the CPU copy freed after
+  upload: much less memory for big maps, and far fewer draw calls.
 - **Water** (`water.h`): a `Water` component draws a see-through, lit sheet (size, tint, opacity) at its entity's
   height. `Water.LevelAt(x, z)`, `Water.Contains(pos)` and `Water.Depth(pos)` tell where the water is (swimming,
   splashes and wading are the game's). Overlapping sheets: the highest wins.

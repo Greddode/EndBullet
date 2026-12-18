@@ -86,7 +86,11 @@ void Viewport_SetArea(Rectangle pixels, bool mouse_free) {
 }
 
 void Viewport_Status(char *out, size_t size) {
-    snprintf(out, size, "%d FPS   %d tiles   fly speed %.0f m/s", GetFPS(), Terrain_TilesDrawn(), speed);
+    int n = snprintf(out, size, "%d FPS   %d tiles   fly speed %.0f m/s", GetFPS(), Terrain_TilesDrawn(), speed);
+    if (ed.terrain && Terrain_IsStreamed(ed.terrain) && n > 0 && (size_t)n < size) {
+        TerrainStreamInfo info = Terrain_StreamInfo(ed.terrain);
+        snprintf(out + n, size - (size_t)n, "   %d regions (%.0f MB)%s", info.loaded, info.bytes / 1048576.0, info.tiles_pending ? ", building" : "");
+    }
 }
 
 const char *Viewport_Hint(void) {

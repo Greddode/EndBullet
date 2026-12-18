@@ -11,7 +11,7 @@
 
 static TerrainToolSettings set = {
     .op = TERRAIN_BRUSH_RAISE, .radius = 12.0f, .strength = 6.0f, .falloff = 0.6f, .layer = 1,
-    .size_choice = 2, .new_spacing = 1.0f, .road_width = 5.0f, .road_shoulder = 6.0f, .road_level = true, .import_path = "assets/heightmap.png", .import_max = 120.0f,
+    .size_choice = 2, .world_choice = 3, .stream_radius = 1, .new_spacing = 1.0f, .road_width = 5.0f, .road_shoulder = 6.0f, .road_level = true, .import_path = "assets/heightmap.png", .import_max = 120.0f,
 };
 static bool    stroking, has_hit;
 static float   stroke_h;                         // Level: the ground height where the stroke began
@@ -20,6 +20,8 @@ static Vector3 road[ROAD_MAX];
 static int     road_n;
 static Vector3 hit;
 static const int sizes[] = { 128, 256, 512, 1024, 2048 };
+static const int world_sizes[] = { 2, 4, 8, 16 };
+#define REGION_CELLS 512
 
 TerrainToolSettings *TerrainTool_Settings(void) { return &set; }
 int TerrainTool_SizeCells(int choice) { return sizes[choice >= 0 && choice < 5 ? choice : 2]; }
@@ -144,6 +146,37 @@ void TerrainTool_CreateNew(void) {
     Editor_MarkDirty();
 }
 
+int TerrainTool_WorldRegions(int choice) { return world_sizes[choice >= 0 && choice < 4 ? choice : 3]; }
+
+void TerrainTool_NewWorld(void) {
+    Terrain *t = Terrain_CreateWorld(TerrainTool_WorldRegions(set.world_choice), REGION_CELLS, set.new_spacing);
+    if (!t) { Log_Error("Could not create the world"); return; }
+    Terrain_StreamSettings(t, (int)set.stream_radius, 1, 8, true);
+    Editor_ReplaceTerrain(t);
+    Editor_MarkDirty();
+}
+
+void TerrainTool_ConvertToWorld(void) {
+    if (!ed.terrain || Terrain_IsStreamed(ed.terrain)) return;
+    int need = (Terrain_Cells(ed.terrain) + REGION_CELLS - 1) / REGION_CELLS;
+    int n = TerrainTool_WorldRegions(set.world_choice);
+    if (n < need) { Log_Error("This terrain needs at least %d x %d regions", need, need); return; }
+    Terrain *w = Terrain_MakeWorld(ed.terrain, n, REGION_CELLS, 0, 0);
+    if (!w) { Log_Error("Could not turn the terrain into a world"); return; }
+    Terrain_StreamSettings(w, (int)set.stream_radius, 1, 8, true);
+    Editor_ReplaceTerrain(w);
+    Editor_MarkDirty();
+    Log_Info("The terrain is now a streamed world of %d x %d regions (save the project to write them)", n, n);
+}
+
+void TerrainTool_JumpToRegion(int rx, int rz) {
+    if (!ed.terrain) return;
+    float rs = Terrain_Size(ed.terrain) / Terrain_Regions(ed.terrain);
+    Vector3 at = { (rx + 0.5f) * rs, 0.0f, (rz + 0.5f) * rs };
+    if (Terrain_IsLoadedAt(ed.terrain, at.x, at.z)) at.y = Terrain_HeightAt(ed.terrain, at.x, at.z);
+    Viewport_FocusOn(at);
+}
+
 void TerrainTool_ImportHeights(void) {
     const char *path = set.import_path[0] == '/' ? set.import_path : Project_Path(&ed.project, set.import_path);
     Terrain_BeginEdit(ed.terrain);
@@ -151,5 +184,6 @@ void TerrainTool_ImportHeights(void) {
     TerrainUndo *u = Terrain_EndEdit(ed.terrain);
     if (u) { History_Push(u); Editor_MarkDirty(); }
     if (!ok) return;
+    if (Terrain_IsStreamed(ed.terrain)) { Editor_MarkDirty(); Log_Info("A streamed world's import is written as it goes and cannot be undone"); }
     Log_Info("Imported heights from %s (%.0f to %.0f m)", path, set.import_min, set.import_max);
 }

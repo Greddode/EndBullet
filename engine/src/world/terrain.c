@@ -200,6 +200,16 @@ static void tile_unload(Tile *tl) {
     tl->lod = 0;
 }
 
+int terrain_unload_some(Terrain *t, int max_tiles) {
+    int total = t->tiles * t->tiles, left = 0;
+    for (int i = t->unload_at; i < total; i++) {
+        if (!t->tile[i].have && !t->tile[i].mesh[0].vaoId) continue;
+        if (max_tiles-- > 0) { tile_unload(&t->tile[i]); t->unload_at = i + 1; }
+        else left++;
+    }
+    return left;
+}
+
 void terrain_unload_meshes(Terrain *t) {
     if (t->tile) for (int i = 0; i < t->tiles * t->tiles; i++) tile_unload(&t->tile[i]);
 }
@@ -976,6 +986,15 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *t, Vector3 eye, RenderSha
     p->d.model = MatrixIdentity();
     for (int i = 0; i < TERRAIN_LAYERS && p->own; i++)
         if (tex_index[i] >= 0 && tex_index[i] < RENDER_MAX_IMAGES) p->d.images[tex_index[i]].id = t->layer_tex[i].id;   // 0: white
+    // The four side planes of the view. A point behind the camera fails the left and right ones together.
+    Matrix m = MatrixMultiply(Render_View(), Render_Projection());
+    const float r0[4] = { m.m0, m.m4, m.m8, m.m12 }, r1[4] = { m.m1, m.m5, m.m9, m.m13 }, r3[4] = { m.m3, m.m7, m.m11, m.m15 };
+    for (int k = 0; k < 4; k++) {
+        const float *row = k < 2 ? r0 : r1;
+        float sign = (k & 1) ? -1.0f : 1.0f;
+        for (int i = 0; i < 4; i++) p->plane[k][i] = r3[i] + sign * row[i];
+    }
+    p->cull = p->own;
     p->saved = Render_GetState();
     RenderState st = p->saved;
     st.cull = RENDER_CULL_NONE;        // skirts are seen from both sides
@@ -984,6 +1003,17 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *t, Vector3 eye, RenderSha
 }
 
 void terrain_pass_end(TerrainPass *p) { Render_SetState(p->saved); }
+
+bool terrain_pass_sees(const TerrainPass *p, Vector3 mn, Vector3 mx) {
+    if (!p->cull) return true;
+    for (int k = 0; k < 4; k++) {
+        const float *q = p->plane[k];
+        // the corner farthest along the plane's normal: if even that is behind it, the box is out
+        float x = q[0] >= 0 ? mx.x : mn.x, y = q[1] >= 0 ? mx.y : mn.y, z = q[2] >= 0 ? mx.z : mn.z;
+        if (q[0] * x + q[1] * y + q[2] * z + q[3] < 0) return false;
+    }
+    return true;
+}
 
 void terrain_pass_mesh(TerrainPass *p, const Mesh *m) {
     if (!m->vboId) return;
@@ -1011,6 +1041,8 @@ static int pick_lod(float dist, int prev) {
 int terrain_pass_region(TerrainPass *p, Terrain *t, Vector3 eye, int *budget) {
     float tile_m = TERRAIN_TILE * t->spacing;
     int missing = 0;
+    float size = t->cells * t->spacing, drop = t->spacing * 16.0f + 1.0f;          // the longest skirt
+    if (!terrain_pass_sees(p, (Vector3){ t->origin_x, t->min_h - drop, t->origin_z }, (Vector3){ t->origin_x + size, t->max_h, t->origin_z + size })) return 0;
     for (int tz = 0; tz < t->tiles; tz++) {
         for (int tx = 0; tx < t->tiles; tx++) {
             Tile *tl = &t->tile[tz * t->tiles + tx];
@@ -1020,6 +1052,7 @@ int terrain_pass_region(TerrainPass *p, Terrain *t, Vector3 eye, int *budget) {
                 tile_refresh(t, tx, tz);
             }
             Vector3 c = { t->origin_x + (tx + 0.5f) * tile_m, (tl->min_y + tl->max_y) * 0.5f, t->origin_z + (tz + 0.5f) * tile_m };
+            if (!forced && !terrain_pass_sees(p, (Vector3){ c.x - tile_m * 0.5f, tl->min_y - drop, c.z - tile_m * 0.5f }, (Vector3){ c.x + tile_m * 0.5f, tl->max_y, c.z + tile_m * 0.5f })) continue;
             int lod = pick_lod(Vector3Distance(eye, c) / tile_m, tl->lod);
             tl->lod = (int8_t)(lod + 1);
             int use = lod;
@@ -1037,8 +1070,8 @@ int terrain_pass_region(TerrainPass *p, Terrain *t, Vector3 eye, int *budget) {
                     if (use < 0) { missing++; continue; }
                 }
             }
-            if (use == lod && t->evict_lods)
-                for (int l = 0; l < LODS; l++) if (l != lod && (tl->have & (1u << l))) tile_free_lod(tl, l);
+            if (use == lod && t->evict_lods)                // the big meshes go; the coarse ones are small, and likely next
+                for (int l = 0; l < 2; l++) if (l != lod && (tl->have & (1u << l))) tile_free_lod(tl, l);
             const Mesh *m = &tl->mesh[use];
             if (!m->vboId) continue;
             terrain_pass_mesh(p, m);

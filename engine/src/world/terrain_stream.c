@@ -68,6 +68,8 @@ struct StreamWorld {
     uint8_t *far_state;                   // 0 none, 1 built, 2 stale
     bool     far_dirty;                   // the far data differs from the file
     int      pending_tiles;
+    Terrain **trash;                      // regions let go, whose meshes are freed a few tiles a frame
+    int      trash_n, trash_cap;
 };
 
 static int imin_(int a, int b) { return a < b ? a : b; }
@@ -89,7 +91,7 @@ static Terrain *make_world(int regions, int rc, float spacing) {
     sw->self = t;
     sw->N = regions; sw->rc = rc; sw->spacing = spacing; sw->rsize = rc * spacing;
     sw->reg = calloc((size_t)regions * regions, sizeof *sw->reg);
-    sw->radius = 1; sw->installs = 1; sw->tile_builds = 24; sw->far_on = true; sw->mode = TERRAIN_QUERY_SKIP;
+    sw->radius = 1; sw->installs = 1; sw->tile_builds = 8; sw->far_on = true; sw->mode = TERRAIN_QUERY_SKIP;
     sw->cx = sw->cz = -1;
     sw->far_fs = 16;
     int want = (int)(FAR_STEP_M / spacing + 0.5f);
@@ -119,9 +121,31 @@ static void far_chunk_free(StreamWorld *sw, int i) {
     sw->far_state[i] = 0;
 }
 
+// Freeing hundreds of meshes at once is a hitch: a region that leaves is kept aside until its meshes are gone
+static void trash_flush(StreamWorld *sw, int tiles) {
+    for (int i = 0; i < sw->trash_n; ) {
+        Terrain *t = sw->trash[i];
+        if (terrain_unload_some(t, tiles) == 0) {
+            Terrain_Free(t);
+            sw->trash[i] = sw->trash[--sw->trash_n];
+        } else {
+            tiles = 0;
+            i++;
+        }
+    }
+}
+
 static void region_free(StreamWorld *sw, int i) {
     Region *r = &sw->reg[i];
-    if (r->t) { Terrain_Free(r->t); r->t = NULL; }
+    if (r->t) {
+        if (sw->trash_n == sw->trash_cap) {
+            Terrain **nt = realloc(sw->trash, (size_t)(sw->trash_cap ? sw->trash_cap * 2 : 8) * sizeof *nt);
+            if (nt) { sw->trash = nt; sw->trash_cap = sw->trash_cap ? sw->trash_cap * 2 : 8; }
+        }
+        if (sw->trash_n < sw->trash_cap) sw->trash[sw->trash_n++] = r->t;
+        else Terrain_Free(r->t);
+        r->t = NULL;
+    }
     r->in_edit = false;
     r->complete = false;
 }
@@ -135,6 +159,8 @@ void ts_free(Terrain *t) {
             region_free(sw, i);
             if (sw->far_mesh) far_chunk_free(sw, i);
         }
+        for (int i = 0; i < sw->trash_n; i++) Terrain_Free(sw->trash[i]);
+        free(sw->trash);
         free(sw->reg); free(sw->far_h); free(sw->far_c); free(sw->far_mesh); free(sw->far_state);
         free(sw);
     }
@@ -302,6 +328,8 @@ static void stream_to(StreamWorld *sw, float x, float z, int installs) {
     request_window(sw);
     poll(sw, installs);
     drop_far(sw);
+    if (!sw->manual) return;                      // Terrain_Draw frees the rest, a few at a time
+    trash_flush(sw, 24);
 }
 
 void Terrain_Stream(Terrain *t, float x, float z) {
@@ -331,6 +359,7 @@ void Terrain_StreamWait(Terrain *t) {
         if (!missing) break;
     }
     drop_far(sw);
+    trash_flush(sw, 1 << 20);
 }
 
 bool Terrain_LoadRegion(Terrain *t, int rx, int rz) {
@@ -775,14 +804,19 @@ static void far_sample_region(StreamWorld *sw, int rx, int rz) {
     if (!r->t) return;
     int per = sw->far_per, fs = sw->far_fs;
     int fx1 = rx == sw->N - 1 ? per : per - 1, fz1 = rz == sw->N - 1 ? per : per - 1;
+    bool changed = false;
     for (int fz = 0; fz <= fz1; fz++)
         for (int fx = 0; fx <= fx1; fx++) {
             int i = (r->t->n) * (fz * fs) + fx * fs;
             size_t o = (size_t)(rz * per + fz) * sw->far_n + (rx * per + fx);
+            Color c = r->t->splat[i], old = sw->far_c[o];
+            if (sw->far_h[o] != r->t->h[i] || c.r != old.r || c.g != old.g || c.b != old.b || c.a != old.a) changed = true;
             sw->far_h[o] = r->t->h[i];
-            sw->far_c[o] = r->t->splat[i];
+            sw->far_c[o] = c;
         }
     r->far_stale = false;
+    if (!changed) return;
+    sw->far_dirty = true;
     for (int dz = -1; dz <= 1; dz++)                    // a chunk and its neighbours (normals) are out of date
         for (int dx = -1; dx <= 1; dx++) {
             int ax = rx + dx, az = rz + dz;
@@ -793,7 +827,7 @@ static void far_sample_region(StreamWorld *sw, int rx, int rz) {
 
 static void far_refresh(StreamWorld *sw) {
     for (int i = 0; i < sw->N * sw->N; i++)
-        if (sw->reg[i].far_stale && sw->reg[i].t) far_sample_region(sw, i % sw->N, i / sw->N);
+        if (sw->reg[i].t && (sw->reg[i].far_stale || sw->reg[i].t->dirty)) far_sample_region(sw, i % sw->N, i / sw->N);
 }
 
 static float far_h_at(const StreamWorld *sw, int fx, int fz) {
@@ -877,6 +911,7 @@ void ts_draw(Terrain *t, Vector3 eye, RenderShader with) {
     terrain_ensure_shader();
     if (!sw->manual) stream_to(sw, eye.x, eye.z, sw->installs);
     far_refresh(sw);
+    if (with.id == terrain_shader().id) trash_flush(sw, 24);
     TerrainPass p;
     terrain_pass_begin(&p, t, eye, with);
     terrain_reset_drawn();
@@ -893,6 +928,8 @@ void ts_draw(Terrain *t, Vector3 eye, RenderShader with) {
         int chunk_budget = 6;
         for (int i = 0; i < sw->N * sw->N; i++) {
             if (sw->reg[i].t && sw->reg[i].complete) continue;
+            float x0 = (i % sw->N) * sw->rsize, z0 = (i / sw->N) * sw->rsize, drop = sw->far_fs * sw->spacing * 2.0f + 2.0f;
+            if (!terrain_pass_sees(&p, (Vector3){ x0, sw->self->min_h - drop - sw->far_fs * sw->spacing * 0.1f, z0 }, (Vector3){ x0 + sw->rsize, sw->self->max_h, z0 + sw->rsize })) continue;
             if (sw->far_state[i] != 1) {
                 if (chunk_budget <= 0) continue;
                 far_chunk_build(sw, i % sw->N, i / sw->N);

@@ -14,6 +14,7 @@
 
 static const struct nk_color dim = { 150, 150, 150, 255 };
 static double confirm_until;          // "click again" window for Create
+static int    confirm_what;           // which button it is for: 0 a terrain, 1 a world
 
 static void heading(struct nk_context *ctx, const char *text) {
     nk_layout_row_dynamic(ctx, ROW, 1);
@@ -68,6 +69,44 @@ static void layer_picker(struct nk_context *ctx, Terrain *t, int *layer) {
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         bool on = i == *layer;
         if (nk_selectable_label(ctx, names[i], NK_TEXT_CENTERED, &on) && on) *layer = i;
+    }
+}
+
+// The world's regions as a grid (north up is +Z down the screen): what each is, the camera, and a click flies there
+static void region_overview(struct nk_context *ctx, Terrain *t) {
+    int n = Terrain_Regions(t);
+    float side = nk_window_get_content_region_size(ctx).x - 20.0f;
+    side = side < 120 ? 120 : side > 380 ? 380 : side;
+    nk_layout_row_static(ctx, side, (int)side, 1);
+    struct nk_rect box;
+    if (nk_widget(&box, ctx) == NK_WIDGET_INVALID) return;
+    struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
+    float cell = box.w / n;
+    int ex = 0, ez = 0;
+    Vector3 eye = Viewport_Eye();
+    Terrain_RegionAt(t, eye.x, eye.z, &ex, &ez);
+    int hover_x = -1, hover_z = -1;
+    for (int rz = 0; rz < n; rz++)
+        for (int rx = 0; rx < n; rx++) {
+            struct nk_rect r = nk_rect(box.x + rx * cell, box.y + rz * cell, cell - 1, cell - 1);
+            static const struct nk_color col[] = {
+                { 38, 40, 46, 255 },        // empty
+                { 70, 86, 120, 255 },       // on disk
+                { 190, 170, 70, 255 },      // loading
+                { 80, 160, 90, 255 },       // loaded
+                { 230, 130, 50, 255 },      // changed
+                { 200, 60, 60, 255 },       // would not read
+            };
+            nk_fill_rect(cv, r, 0, col[Terrain_RegionState(t, rx, rz)]);
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, r)) { hover_x = rx; hover_z = rz; }
+            if (nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, r)) TerrainTool_JumpToRegion(rx, rz);
+        }
+    nk_stroke_rect(cv, nk_rect(box.x + ex * cell - 1, box.y + ez * cell - 1, cell + 1, cell + 1), 0, 2, nk_rgb(255, 255, 255));
+    if (hover_x >= 0) {
+        static const char *const names[] = { "empty (flat)", "on disk", "loading", "loaded", "changed, not saved", "unreadable" };
+        char tip[96];
+        snprintf(tip, sizeof tip, "Region %d, %d: %s. Click to fly there", hover_x, hover_z, names[Terrain_RegionState(t, hover_x, hover_z)]);
+        nk_tooltip(ctx, tip);
     }
 }
 
@@ -149,6 +188,23 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     snprintf(text, sizeof text, "%.0f x %.0f m", Terrain_Size(t), Terrain_Size(t));
     nk_label_colored(ctx, text, NK_TEXT_LEFT, dim);
 
+    bool streamed = Terrain_IsStreamed(t);
+    if (streamed) {
+        int n = Terrain_Regions(t);
+        TerrainStreamInfo info = Terrain_StreamInfo(t);
+        heading(ctx, "Regions");
+        snprintf(text, sizeof text, "%d x %d regions of %d cells. %d in memory (%.0f MB), %d changed", n, n, Terrain_RegionCells(t),
+                 info.loaded, info.bytes / 1048576.0, info.dirty);
+        hint(ctx, text);
+        region_overview(ctx, t);
+        hint(ctx, "Green loaded, blue on disk, dark empty, orange changed. White frame: the camera");
+        if (slider(ctx, "Kept loaded", &s->stream_radius, 0, 3, "%.0f")) {
+            s->stream_radius = (float)(int)(s->stream_radius + 0.5f);
+            Terrain_StreamSettings(t, (int)s->stream_radius, 1, 8, true);
+        }
+        hint(ctx, "Regions each way around the camera; 1 is 3 x 3");
+    }
+
     heading(ctx, "Layer look");
     layer_picker(ctx, t, &s->layer);
     LayerLook look;
@@ -177,12 +233,13 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     }
 
     heading(ctx, "Import heightmap");
+    if (streamed) hint(ctx, "Over the whole world; written as it goes (no undo)");
     nk_layout_row_dynamic(ctx, ROW, 1);
     nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, s->import_path, sizeof s->import_path, nk_filter_default);
     slider(ctx, "Lowest", &s->import_min, -200, 200, "%.0f m");
     slider(ctx, "Highest", &s->import_max, 0, 1000, "%.0f m");
     nk_layout_row_dynamic(ctx, ROW + 4, 1);
-    if (nk_button_label(ctx, "Import (can be undone)")) TerrainTool_ImportHeights();
+    if (nk_button_label(ctx, streamed ? "Import" : "Import (can be undone)")) TerrainTool_ImportHeights();
     hint(ctx, "Gray PNG, from project folder");
 
     heading(ctx, "New terrain");
@@ -197,10 +254,31 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     float size = TerrainTool_SizeCells(s->size_choice) * s->new_spacing;
     snprintf(text, sizeof text, "%.0f x %.0f m", size, size);
     hint(ctx, text);
-    bool armed = GetTime() < confirm_until;
+    bool armed = GetTime() < confirm_until && confirm_what == 0;
     nk_layout_row_dynamic(ctx, ROW + 4, 1);
     if (nk_button_label(ctx, armed ? "Click again: replaces this terrain" : "Create new terrain")) {
         if (armed) { TerrainTool_CreateNew(); confirm_until = 0; }
-        else confirm_until = GetTime() + 3.0;
+        else { confirm_until = GetTime() + 3.0; confirm_what = 0; }
+    }
+
+    heading(ctx, "Streamed world");
+    hint(ctx, "Terrain bigger than memory: regions of 512 m, loaded around the camera");
+    static const char *worlds[] = { "2 x 2  (1 km)", "4 x 4  (2 km)", "8 x 8  (4 km)", "16 x 16  (8 km)" };
+    nk_layout_row_begin(ctx, NK_DYNAMIC, ROW, 2);
+    nk_layout_row_push(ctx, 0.28f);
+    nk_label(ctx, "Regions", NK_TEXT_LEFT);
+    nk_layout_row_push(ctx, 0.72f);
+    s->world_choice = nk_combo(ctx, worlds, 4, s->world_choice, ROW, NkDropSize(ctx, 180, 160));
+    nk_layout_row_end(ctx);
+    bool armed_world = GetTime() < confirm_until && confirm_what == 1;
+    nk_layout_row_dynamic(ctx, ROW + 4, 1);
+    if (nk_button_label(ctx, armed_world ? "Click again: replaces this terrain" : "Create empty world")) {
+        if (armed_world) { TerrainTool_NewWorld(); confirm_until = 0; }
+        else { confirm_until = GetTime() + 3.0; confirm_what = 1; }
+    }
+    if (!streamed) {
+        nk_layout_row_dynamic(ctx, ROW + 4, 1);
+        if (nk_button_label(ctx, "Make this terrain region 0, 0 of a world")) TerrainTool_ConvertToWorld();
+        hint(ctx, "Keeps the ground, holes, paint and layers");
     }
 }

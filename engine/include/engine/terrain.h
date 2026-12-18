@@ -246,7 +246,7 @@ bool     Terrain_IsDirty(const Terrain *t);      // edited since it was loaded o
 
 // Settings. radius: regions each way kept loaded (default 1); installs: regions put in place per
 // Terrain_Stream call (default 1, so a frame never takes more); tile_builds: tile meshes built per
-// Terrain_Draw (default 24); far: draw the far mesh (default on).
+// Terrain_Draw (default 8); far: draw the far mesh (default on).
 void     Terrain_StreamSettings(Terrain *t, int radius, int installs, int tile_builds, bool far);
 void     Terrain_SetQueryMode(Terrain *t, TerrainQueryMode mode);
 // Moves the window to (x, z): starts loading the regions it needs, puts finished ones in place and
