@@ -73,6 +73,11 @@ void        Scene_Lighting(const World *w, ModelCache *c, struct Terrain *t, Vec
 // not drawn), with its materials and the lights. Call between BeginMode3D and EndMode3D.
 // Does nothing when gpu = false.
 void        Scene_Draw(const World *w, ModelCache *c);
+// Models outside the view are skipped (in the shadow passes: outside the light's view). On by default.
+typedef struct { int drawn, culled; } SceneCullStats;    // models, in the last Scene_Draw
+void           Scene_SetCulling(bool on);
+bool           Scene_Culling(void);
+SceneCullStats Scene_CullStats(void);
 // World-space AABB of an entity: the 8 corners of its model's local bounds put through
 // its world matrix. Entities without a Model: a 0.5 m box centred on their world position.
 BoundingBox Scene_EntityBounds(const World *w, ModelCache *c, Entity e);

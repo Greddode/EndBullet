@@ -175,6 +175,8 @@ typedef struct {
                                              // (0, normal 0 0 1, colour white, tangent 1 0 0 1)
     RenderBuffer indices;                    // {0}: not indexed
     int count;                               // indices, or vertices
+    int instances;                           // how many times to draw it (0: once); the shader reads gl_InstanceID /
+                                             // SV_InstanceID and picks its own matrix from a uniform array
     Matrix model;
     const float *diffuse, *specular;         // RGBA 0..1 for those roles; NULL leaves them
     RenderImage images[RENDER_MAX_IMAGES];   // per texture index; {0}: what the shader was
