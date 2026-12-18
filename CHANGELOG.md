@@ -3,6 +3,14 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Engine
+
+- **Scatter copies cast shadows**, in the sun's shadow map and in point and spot light shadows (instanced depth
+  passes, same culling and `cull_distance` as drawing; a baked sun map includes every copy).
+- **First-person arms cast shadows** into the world: ViewModel gained `shadows` (on by default).
+
 ## 0.2.1 (2026-12-18)
 
 The first milestone of engine work: everything since 0.2.0.

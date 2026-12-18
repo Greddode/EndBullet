@@ -16,7 +16,9 @@ void Shadows_Render(const World *w, ModelCache *c, Terrain *t, Vector3 eye);
 void Shadows_Apply(RenderShader s, int loc_vp, int loc_params, int loc_map);
 void Shadows_Off(void);                          // this frame has no shadow map
 
-// Drawing casters with a depth shader (scene_render.c, terrain.c)
-void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s);
+// Drawing casters with a depth shader (scene_render.c, terrain.c). Scatter copies are drawn with
+// inst, as far as their cull_distance from eye; an eye of NaN draws every copy (a baked map).
+void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader inst, Vector3 eye);
+RenderShader Scene_LoadDepthInstanced(bool local);   // the depth shader for scatter copies (sun, or point/spot)
 void Terrain_DrawWith(Terrain *t, Vector3 eye, RenderShader s);
 #endif

@@ -49,8 +49,9 @@ typedef struct { char clip[64]; float speed; bool loop; bool playing; float time
 typedef struct { char bone[64]; } CSocket;
 // Marks an entity, and everything under it, as seen in first person: drawn after the world
 // with the depth cleared and its own field of view, so it never sinks into a wall
-// (Scene_DrawViewModels). Parent it to the camera. fov: vertical, degrees.
-typedef struct { float fov; } CViewModel;
+// (Scene_DrawViewModels). Parent it to the camera. fov: vertical, degrees. shadows: it also
+// casts shadows into the world, from where it is.
+typedef struct { float fov; bool shadows; } CViewModel;
 
 extern EB_DATA const TypeInfo CNameType, CTransformType, CWorldTransformType, CHierarchyType, CModelType,
                       CCameraType, CTerrainType, CAnimatorType, CSocketType, CViewModelType;

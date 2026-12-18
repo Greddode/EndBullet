@@ -32,7 +32,7 @@ static const char *FS =
     "void main() { finalColor = vec4(depth, 0.0, 0.0, 1.0); }\n";
 #endif
 
-static RenderShader depth_shader;
+static RenderShader depth_shader, inst_shader;
 static bool         shader_failed;
 static RenderImage  realtime_map, baked_map;
 static Matrix       realtime_vp, baked_vp;
@@ -49,6 +49,7 @@ void Shadows_Off(void) { active = false; }
 static bool ready(void) {
     if (!depth_shader.id && !shader_failed) {
         depth_shader = Render_LoadShader(VS, FS);
+        inst_shader = Scene_LoadDepthInstanced(false);        // (without it, scatter casts no shadow)
         shader_failed = !depth_shader.id;
         if (shader_failed) Log_Error("Shadows: the depth shader did not build; no shadows");
     }
@@ -65,7 +66,7 @@ static RenderImage target(RenderImage *img, int size) {
 
 // Draws the casters into map from the sun's side, over a box of half-width r around centre
 static Matrix draw_map(RenderImage map, int size, Vector3 dir, Vector3 centre, float r, float depth,
-                       const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
+                       const World *w, ModelCache *c, Terrain *t, Vector3 eye, bool whole) {
     Vector3 up = fabsf(dir.y) > 0.95f ? (Vector3){ 1, 0, 0 } : (Vector3){ 0, 1, 0 };
     Matrix view = MatrixLookAt(Vector3Subtract(centre, Vector3Scale(dir, depth)), centre, up);
     // Snap the centre to whole texels, so the shadows don't shimmer as the camera moves
@@ -86,7 +87,7 @@ static Matrix draw_map(RenderImage map, int size, Vector3 dir, Vector3 centre, f
     st.cull = RENDER_CULL_NONE;
     Render_SetState(st);
     if (t) Terrain_DrawWith(t, eye, depth_shader);
-    if (w && c) Scene_DrawWith(w, c, depth_shader);
+    if (w && c) Scene_DrawWith(w, c, depth_shader, inst_shader, whole ? (Vector3){ NAN, NAN, NAN } : eye);
     Render_SetState(old_state);
     Render_SetTarget(old_target);
     Render_SetView(old_view);
@@ -125,7 +126,7 @@ void Shadows_Render(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
             BoundingBox b = scene_box(w, c, t);
             Vector3 centre = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
             float r = Vector3Distance(b.min, b.max) * 0.5f;
-            baked_vp = draw_map(target(&baked_map, BAKED_SIZE), BAKED_SIZE, dir, centre, r, r * 1.5f, w, c, t, eye);
+            baked_vp = draw_map(target(&baked_map, BAKED_SIZE), BAKED_SIZE, dir, centre, r, r * 1.5f, w, c, t, eye, true);
             baked_valid = true;
             bake_asked = false;
             bakes++;
@@ -134,7 +135,7 @@ void Shadows_Render(const World *w, ModelCache *c, Terrain *t, Vector3 eye) {
         params[3] = 0.04f;
     } else {
         float r = fmaxf(sun->shadow_distance, 10.0f) * 0.5f;
-        realtime_vp = draw_map(target(&realtime_map, REALTIME_SIZE), REALTIME_SIZE, dir, eye, r, r * 4.0f, w, c, t, eye);
+        realtime_vp = draw_map(target(&realtime_map, REALTIME_SIZE), REALTIME_SIZE, dir, eye, r, r * 4.0f, w, c, t, eye, false);
         params[2] = 1.0f / REALTIME_SIZE;
         params[3] = 0.02f + r * 0.0004f;
     }
@@ -161,6 +162,7 @@ void Shadows_Unload(void) {
     Render_FreeImage(baked_map);
     realtime_map = baked_map = (RenderImage){ 0 };
     if (depth_shader.id) Render_FreeShader(depth_shader);
-    depth_shader = (RenderShader){ 0 };
+    if (inst_shader.id) Render_FreeShader(inst_shader);
+    depth_shader = inst_shader = (RenderShader){ 0 };
     shader_failed = baked_valid = active = false;
 }
