@@ -56,6 +56,32 @@ void NkTileTools_Panel(struct nk_context *ctx, void *user) {
     nk_layout_row_dynamic(ctx, ROW, 1);
     if (nk_button_label(ctx, "Reload tiles from content files")) TileTool_Reload();
 
+    // ---- Pieces: hand-made rooms ----
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_label(ctx, "Pieces (rooms and vaults)", NK_TEXT_LEFT);
+    nk_layout_row_dynamic(ctx, ROW, 2);
+    {
+        nk_bool on = s->mode == TILE_SELECT;
+        if (nk_selectable_label(ctx, "Select cells", NK_TEXT_CENTERED, &on) && on) { s->mode = TILE_SELECT; Viewport_SetTool(TOOL_TILES); }
+        bool has_pieces = TileTool_PieceCount() > 0;
+        on = s->mode == TILE_PIECE;
+        if (nk_selectable_label(ctx, "Put down piece", NK_TEXT_CENTERED, &on) && on && has_pieces) { s->mode = TILE_PIECE; Viewport_SetTool(TOOL_TILES); }
+    }
+    static char piece_name[48] = "room";
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, piece_name, sizeof piece_name, nk_filter_default);
+    nk_layout_row_dynamic(ctx, ROW, 1);
+    if (nk_button_label(ctx, s->sel_valid ? "Save selection as piece" : "Save selection as piece (select cells first)") && s->sel_valid)
+        TileTool_SavePiece(piece_name);
+    for (int i = 0; i < TileTool_PieceCount(); i++) {
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        nk_bool on = s->mode == TILE_PIECE && s->piece == i;
+        if (nk_selectable_label(ctx, TileTool_PieceName(i), NK_TEXT_LEFT, &on) && on) {
+            s->piece = i; s->mode = TILE_PIECE; Viewport_SetTool(TOOL_TILES);
+        }
+    }
+    note(ctx, "A piece's doors are its walkable cells on the edge. R turns it.");
+
     int n = TileTool_PaletteCount();
     if (n == 0) {
         note(ctx, "No tiles yet. Add content files to project.json:");

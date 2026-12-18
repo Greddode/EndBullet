@@ -138,6 +138,7 @@ void TileTool_Activate(void) {
     ed.tool = TOOL_TILES;
     TileTool_ResetStroke();
     TileTool_Reload();
+    TileTool_ReloadPieces();
     int p = NkDock_Find("tile_tools");
     if (p >= 0) NkDock_Show(p);
 }
@@ -163,20 +164,37 @@ static bool erase_at(int x, int y) {
     return SceneCmd_Delete(&ed.world, e);
 }
 
-static bool paint_at(int x, int y) {
-    if (palette_n == 0 || set.selected < 0 || set.selected >= palette_n) return false;
-    const TilePaletteEntry *t = &palette[set.selected];
-    Entity old = tile_at(x, y, set.floor);
+static int quarter_of(const CTransform *tr) {
+    return tr ? (int)lroundf(2.0f * atan2f(tr->rotation.y, tr->rotation.w) / (PI / 2)) & 3 : 0;
+}
+
+static const TilePaletteEntry *palette_find(const char *id) {
+    for (int i = 0; i < palette_n; i++) if (strcmp(palette[i].id, id) == 0) return &palette[i];
+    return NULL;
+}
+
+bool TileTool_TileAt(int x, int y, int floor, char *id, int id_size, int *rot, bool *solid) {
+    Entity e = tile_at(x, y, floor);
+    if (!e) return false;
+    const CContentRef *r = World_GetRaw(ed.world, e, World_RegisterComponent(ed.world, &CContentRefType));
+    if (!r) return false;
+    snprintf(id, (size_t)id_size, "%s", r->id);
+    if (rot) *rot = quarter_of(World_GetRaw(ed.world, e, ed.ids.transform));
+    if (solid) { const TilePaletteEntry *t = palette_find(r->id); *solid = t && t->solid; }
+    return true;
+}
+
+bool TileTool_PlaceTile(const char *tile_id, int x, int y, int floor, int rot) {
+    const TilePaletteEntry *t = palette_find(tile_id);
+    if (!t) return false;
+    Entity old = tile_at(x, y, floor);
     ComponentId rid = World_RegisterComponent(ed.world, &CContentRefType);
     if (old) {
         const CContentRef *r = World_GetRaw(ed.world, old, rid);
-        const CTransform *tr = World_GetRaw(ed.world, old, ed.ids.transform);
-        int quarter = 0;
-        if (tr) quarter = (int)lroundf(2.0f * atan2f(tr->rotation.y, tr->rotation.w) / (PI / 2)) & 3;
-        if (r && strcmp(r->id, t->id) == 0 && quarter == (set.rot & 3)) return false;      // already that
+        if (r && strcmp(r->id, t->id) == 0 && quarter_of(World_GetRaw(ed.world, old, ed.ids.transform)) == (rot & 3)) return false;   // already that
         SceneCmd_Delete(&ed.world, old);
     }
-    Vector3 at = cell_centre(x, y, set.floor);
+    Vector3 at = cell_centre(x, y, floor);
     Entity e = ENTITY_NULL;
     if (t->prefab[0]) {
         cJSON *j = Prefab_Load(ed.project.root, t->prefab);
@@ -197,11 +215,16 @@ static bool paint_at(int x, int y) {
     snprintf(r->kind, sizeof r->kind, "tile");
     snprintf(r->id, sizeof r->id, "%s", t->id);
     CGridCell *c = World_AddRaw(ed.world, e, World_RegisterComponent(ed.world, &CGridCellType));
-    *c = (CGridCell){ x, y, set.floor };
+    *c = (CGridCell){ x, y, floor };
     CTransform *tr = World_GetRaw(ed.world, e, ed.ids.transform);
-    if (tr) tr->rotation = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, (float)(set.rot & 3) * (PI / 2));
+    if (tr) tr->rotation = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, (float)(rot & 3) * (PI / 2));
     Scene_UpdateTransforms(ed.world);
     return SceneCmd_Created(&ed.world, e);
+}
+
+static bool paint_at(int x, int y) {
+    if (palette_n == 0 || set.selected < 0 || set.selected >= palette_n) return false;
+    return TileTool_PlaceTile(palette[set.selected].id, x, y, set.floor, set.rot);
 }
 
 static bool apply(int x, int y, bool erase) {
@@ -242,14 +265,24 @@ void TileTool_Frame(float dt) {
 
     if (has_hit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !stroking) {
         stroking = true;
-        begin_stroke();
-        last_x = hover_x; last_y = hover_y;
-        if (set.mode == TILE_RECT) { rect_active = true; rect_x = hover_x; rect_y = hover_y; }
-        else apply(hover_x, hover_y, erasing());
+        if (set.mode == TILE_PIECE) {                    // one click, one piece, one undo step
+            History_Begin("Stamp piece");
+            if (TileTool_StampPiece(set.piece, hover_x, hover_y)) Editor_MarkDirty();
+            History_End();
+            stroking = false;
+            return;
+        }
+        if (set.mode == TILE_SELECT) { rect_active = true; rect_x = hover_x; rect_y = hover_y; last_x = hover_x; last_y = hover_y; }
+        else {
+            begin_stroke();
+            last_x = hover_x; last_y = hover_y;
+            if (set.mode == TILE_RECT) { rect_active = true; rect_x = hover_x; rect_y = hover_y; }
+            else apply(hover_x, hover_y, erasing());
+        }
     }
     if (stroking) {
         bool down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-        if (down && has_hit && set.mode != TILE_RECT && (hover_x != last_x || hover_y != last_y)) {
+        if (down && has_hit && set.mode != TILE_RECT && set.mode != TILE_SELECT && (hover_x != last_x || hover_y != last_y)) {
             // A fast drag skips cells: fill the line between
             int dx = abs(hover_x - last_x), dy = abs(hover_y - last_y), n = dx > dy ? dx : dy;
             for (int i = 1; i <= n; i++) {
@@ -259,6 +292,15 @@ void TileTool_Frame(float dt) {
             last_x = hover_x; last_y = hover_y;
         }
         if (!down) {
+            if (set.mode == TILE_SELECT) {
+                if (has_hit) {
+                    set.sel_x1 = rect_x < hover_x ? rect_x : hover_x; set.sel_x2 = rect_x < hover_x ? hover_x : rect_x;
+                    set.sel_y1 = rect_y < hover_y ? rect_y : hover_y; set.sel_y2 = rect_y < hover_y ? hover_y : rect_y;
+                    set.sel_valid = true;
+                }
+                stroking = rect_active = false;
+                return;
+            }
             if (rect_active && has_hit) {
                 int x1 = rect_x < hover_x ? rect_x : hover_x, x2 = rect_x < hover_x ? hover_x : rect_x;
                 int y1 = rect_y < hover_y ? rect_y : hover_y, y2 = rect_y < hover_y ? hover_y : rect_y;
@@ -294,8 +336,18 @@ void TileTool_Draw3D(void) {
             cell_outline(c->x, c->y, c->floor, 0.08f, 0.03f, solid ? (Color){ 220, 90, 70, 200 } : (Color){ 80, 170, 230, 200 });
         }
     }
+    if (set.sel_valid)
+        for (int y = set.sel_y1; y <= set.sel_y2; y++) for (int x = set.sel_x1; x <= set.sel_x2; x++)
+            cell_outline(x, y, set.floor, 0.04f, 0.05f, (Color){ 90, 160, 255, 255 });
     if (!has_hit) return;
     int x1 = hover_x, x2 = hover_x, y1 = hover_y, y2 = hover_y;
+    if (set.mode == TILE_PIECE && TileTool_PieceCount() > 0) {          // the piece's footprint
+        int pw, ph;
+        TileTool_PieceSize(set.piece, &pw, &ph);
+        x2 = hover_x + pw - 1; y2 = hover_y + ph - 1;
+        for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) cell_outline(x, y, set.floor, 0.02f, 0.06f, (Color){ 120, 255, 160, 255 });
+        return;
+    }
     if (rect_active) {
         x1 = rect_x < hover_x ? rect_x : hover_x; x2 = rect_x < hover_x ? hover_x : rect_x;
         y1 = rect_y < hover_y ? rect_y : hover_y; y2 = rect_y < hover_y ? hover_y : rect_y;
@@ -308,5 +360,7 @@ void TileTool_Draw3D(void) {
 }
 
 const char *TileTool_Hint(void) {
+    if (set.mode == TILE_SELECT) return "Drag: choose the cells to save as a piece   Middle: pan";
+    if (set.mode == TILE_PIECE) return "Left: put the piece down   R: turn   Middle: pan";
     return "Left: paint   Shift: erase   R: turn   Middle: pan";
 }
