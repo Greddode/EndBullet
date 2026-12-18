@@ -196,6 +196,7 @@ void  Audio_SetBusVolume(const char *bus, float v) {
     ensure_init();
     int b = bus_of(bus);
     if (b < 0) { Log_Warning("Audio: no bus called '%s' (master, music, sfx, voice, ambient, ui)", bus ? bus : ""); return; }
+    if (v != v) return;                       // not a number: keep the volume it has
     v = Clamp(v, 0.0f, 1.0f);
     if (v != A.bus_volume[b]) { A.bus_volume[b] = v; changed(); }
 }
