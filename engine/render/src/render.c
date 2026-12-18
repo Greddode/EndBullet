@@ -15,7 +15,7 @@ static struct {
     RenderDesc desc;
     bool ready;
     uint32_t target;                 // 0: the screen
-    bool in_pass, clear_next;        // clear_next: the next pass clears (else it keeps the contents)
+    bool in_pass, clear_next, clear_depth_next;        // clear_next: the next pass clears (else it keeps the contents)
     sg_color clear;
     Matrix view, projection;
     RenderState state;
@@ -109,9 +109,10 @@ Matrix r_clip(Matrix m, RTarget t) {
 void r_pass_ensure(void) {
     if (R.in_pass) return;
     sg_load_action load = R.clear_next ? SG_LOADACTION_CLEAR : SG_LOADACTION_LOAD;
+    sg_load_action depth_load = (R.clear_next || R.clear_depth_next) ? SG_LOADACTION_CLEAR : SG_LOADACTION_LOAD;
     sg_pass_action action = {
         .colors[0] = { .load_action = load, .clear_value = R.clear },
-        .depth = { .load_action = load, .clear_value = 1.0f },
+        .depth = { .load_action = depth_load, .clear_value = 1.0f },
         .stencil = { .load_action = load },
     };
     RImage *t = R.target ? r_image(R.target) : NULL;
@@ -119,11 +120,12 @@ void r_pass_ensure(void) {
     else sg_begin_pass(&(sg_pass){ .action = action, .swapchain = sglue_swapchain() });
     R.in_pass = true;
     R.clear_next = false;
+    R.clear_depth_next = false;
 }
 
 // Draws what is batched (and a clear still to do) and ends the pass
 static void end_pass(void) {
-    if (R.clear_next) r_pass_ensure();
+    if (R.clear_next || R.clear_depth_next) r_pass_ensure();
     r_batch_flush();
     if (R.in_pass) sg_end_pass();
     R.in_pass = false;
@@ -160,6 +162,7 @@ void Render_SetTarget(RenderImage target) {
     if (target.id && (!t || !t->target)) { R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] Not a render target", target.id); return; }
     R.target = target.id;
     R.clear_next = false;
+    R.clear_depth_next = false;
     pixel_matrices();
 }
 
@@ -175,6 +178,11 @@ void Render_Clear(Color c) {
     if (r_batch_pending() || R.in_pass) end_pass();     // what came before stays under the clear
     R.clear_next = true;
     R.clear = (sg_color){ c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f };
+}
+
+void Render_ClearDepth(void) {
+    if (r_batch_pending() || R.in_pass) end_pass();     // what came before stays, colours and all
+    R.clear_depth_next = true;
 }
 
 void Render_Flush(void) { r_batch_flush(); }

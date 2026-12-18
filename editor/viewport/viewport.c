@@ -371,6 +371,7 @@ void Viewport_Render(Terrain *t) {
     else Draw3D_Grid(40, 10.0f);
     if (ed.world) { draw_scene(); ColliderView_Draw(); }
     if (ed.world) { Particles_Update(ed.world, GetFrameTime()); Particles_Draw(ed.world, cam, ed.project.root); }   // a preview
+    if (ed.world) Scene_DrawViewModels(ed.world, ed.models);
     if (t && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(t);
     if (ed.tool == TOOL_TILES) TileTool_Draw3D();
     if (ed.tool == TOOL_SELECT) Gizmo_Draw3D(cam);

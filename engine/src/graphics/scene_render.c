@@ -3,6 +3,8 @@
 #include "engine/assets.h"
 #include "engine/terrain.h"
 #include "engine/scene.h"
+#include "engine/anim_pose.h"
+#include "engine/render.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
 #include "assets/fbx_model.h"
@@ -181,6 +183,10 @@ static BoundingBox file_bounds(const char *full) {
 }
 
 // ---------- The cache ----------
+
+#define MAX_LIVE_CACHES 8
+static ModelCache *live_caches[MAX_LIVE_CACHES];
+static bool bone_matrix(const World *w, Entity me, const char *bone, Matrix *out, void *user);
 
 typedef struct {
     char       *path;          // our own copy
@@ -395,11 +401,15 @@ ModelCache *ModelCache_Create(const char *root, bool gpu) {
     while (n > 1 && (c->root[n - 1] == '/' || c->root[n - 1] == '\\')) c->root[--n] = 0;
     c->gpu = gpu;
     c->cook = gpu && c->root[0] && !Vfs_IsPacked(c->root);
+    for (int i = 0; i < MAX_LIVE_CACHES; i++)
+        if (!live_caches[i]) { live_caches[i] = c; break; }
+    Scene_SetBoneResolver(bone_matrix, NULL);
     return c;
 }
 
 void ModelCache_Destroy(ModelCache *c) {
     if (!c) return;
+    for (int i = 0; i < MAX_LIVE_CACHES; i++) if (live_caches[i] == c) live_caches[i] = NULL;
     for (int i = 0; i < c->cap; i++) {
         CacheEntry *e = c->slots[i];
         if (!e) continue;
@@ -481,7 +491,7 @@ int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
 
 // ---------- Animation ----------
 
-#define ANIM_FRAME_TIME (1.0f / 60.0f)     // raylib 6 (and fbx_model.c) sample clips at 60 a second
+#define ANIM_FRAME_TIME (1.0f / ANIM_FRAMES_PER_SECOND)
 
 
 int ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips) {
@@ -509,22 +519,61 @@ static void rest_pose(CacheEntry *e) {
 
 // Poses e's model for the animator (every entity shares the cache's mesh, so this runs just
 // before each one is drawn), or puts the rest pose back
+static int find_clip(const CacheEntry *e, const char *name) {
+    for (int i = 0; i < e->clip_count; i++)
+        if (!name[0] || strcmp(e->clips[i].name, name) == 0) return i;
+    return -1;
+}
+
 static void pose(CacheEntry *e, const CAnimator *a) {
-    int clip = -1;
-    if (a) {
-        for (int i = 0; i < e->clip_count && clip < 0; i++)
-            if (!a->clip[0] || strcmp(e->clips[i].name, a->clip) == 0) clip = i;
-    }
+    int clip = a ? find_clip(e, a->clip) : -1;
     if (clip < 0 || e->clips[clip].keyframeCount <= 0) {
         if (e->posed) rest_pose(e);
         return;
     }
     const ModelAnimation *anim = &e->clips[clip];
-    float last = (float)(anim->keyframeCount - 1), at = a->time / ANIM_FRAME_TIME;
-    if (a->loop) { at = last > 0 ? fmodf(at, last) : 0; if (at < 0) at += last; }
-    else at = Clamp(at, 0, last);
-    UpdateModelAnimation(e->model, *anim, at);
+    float at = Anim_Frame(anim, a->time, a->loop);
+    int from = a->fade > 0 && a->from[0] ? find_clip(e, a->from) : -1;
+    if (from >= 0 && from != clip && e->clips[from].keyframeCount > 0) {          // crossfading
+        const ModelAnimation *out = &e->clips[from];
+        UpdateModelAnimationEx(e->model, *out, Anim_Frame(out, a->from_time, a->loop), *anim, at,
+                               Anim_Ease(a->fade_time / a->fade));
+    } else {
+        UpdateModelAnimation(e->model, *anim, at);
+    }
     e->posed = true;
+}
+
+// ---------- Sockets ----------
+// Where a bone is, in its model's space, for Scene_UpdateTransforms to pin Socket entities:
+// found in whichever cache holds the model (more than one can exist: the editor's and the
+// one a game being played in it makes)
+
+static bool bone_matrix(const World *w, Entity me, const char *bone, Matrix *out, void *user) {
+    (void)user;
+    const CModel *m = World_GetRaw(w, me, World_FindComponent(w, "Model"));
+    if (!m || !m->path[0]) return false;
+    for (int i = 0; i < MAX_LIVE_CACHES; i++) {
+        ModelCache *c = live_caches[i];
+        if (!c || !c->gpu) continue;
+        CacheEntry *e = entry_of(c, m->path);
+        if (!e || !e->loaded) continue;
+        int b = Anim_FindBone(&e->model, bone);
+        if (b < 0) return false;
+        Transform t = e->model.skeleton.bindPose ? e->model.skeleton.bindPose[b] : (Transform){ { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
+        const CAnimator *a = World_GetRaw(w, me, World_FindComponent(w, "Animator"));
+        int clip = a ? find_clip(e, a->clip) : -1;
+        if (clip >= 0 && e->clips[clip].keyframeCount > 0) {
+            t = Anim_SampleBone(&e->clips[clip], Anim_Frame(&e->clips[clip], a->time, a->loop), b);
+            int from = a->fade > 0 && a->from[0] ? find_clip(e, a->from) : -1;
+            if (from >= 0 && from != clip && e->clips[from].keyframeCount > 0)
+                t = Anim_BlendTransform(Anim_SampleBone(&e->clips[from], Anim_Frame(&e->clips[from], a->from_time, a->loop), b), t,
+                                        Anim_Ease(a->fade_time / a->fade));
+        }
+        *out = Anim_TransformMatrix(t);
+        return true;
+    }
+    return false;
 }
 
 static void make_triangles(CacheEntry *e) {
@@ -758,13 +807,28 @@ static int farthest_first(const void *a, const void *b) {
     return (x < y) - (x > y);
 }
 
-void Scene_Draw(const World *w, ModelCache *c) {
-    if (!c || !c->gpu) return;
+// An entity with a ViewModel, or under one: drawn by Scene_DrawViewModels, not with the world
+static bool in_view_model(const World *w, Entity e, ComponentId vm_id, float *fov) {
+    if (vm_id == COMPONENT_NONE) return false;
+    for (int depth = 0; e && depth < 4096; depth++, e = Scene_Parent(w, e)) {
+        const CViewModel *v = World_GetRaw(w, e, vm_id);
+        if (v) { if (fov) *fov = v->fov; return true; }
+    }
+    return false;
+}
+
+// view_models: draws only what is in first person (and counts it), else only what is not
+static int draw_models(const World *w, ModelCache *c, bool view_models) {
+    if (!c || !c->gpu) return 0;
     Vector3 eye = view_eye();
-    if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); }
-    lighting_ready = false;
+    if (!view_models) {       // (the first-person pass keeps the lights the world was drawn with)
+        if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); }
+        lighting_ready = false;
+    }
+    ComponentId vm_id = World_FindComponent(w, "ViewModel");
+    int drawn = 0;
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
-    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return 0;
     bool lit = model_shader_ready();
     if (lit) Lighting_Apply(model_shader, &model_locs, eye);
     ComponentId anim_id = World_FindComponent(w, "Animator");
@@ -772,8 +836,10 @@ void Scene_Draw(const World *w, ModelCache *c) {
     int later_n = 0, later_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
+        if (vm_id != COMPONENT_NONE && in_view_model(w, q.entity, vm_id, NULL) != view_models) continue;
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
+        drawn++;
         CacheEntry *e = entry_of(c, m->path);
         if (e && e->loaded) pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
         Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
@@ -801,16 +867,43 @@ void Scene_Draw(const World *w, ModelCache *c) {
         Render_SetState(saved);
     }
     free(later);
+    return drawn;
+}
+
+void Scene_Draw(const World *w, ModelCache *c) { draw_models(w, c, false); }
+
+int Scene_DrawViewModels(const World *w, ModelCache *c) {
+    if (!c || !c->gpu) return 0;
+    ComponentId vm_id = World_FindComponent(w, "ViewModel");
+    if (vm_id == COMPONENT_NONE) return 0;
+    float fov = 0;
+    ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return 0;
+    bool any = false;
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q) && !any;)
+        any = in_view_model(w, q.entity, vm_id, &fov);
+    if (!any) return 0;
+    int tw, th;
+    Render_TargetSize(&tw, &th);
+    Matrix saved = Render_Projection();
+    Render_ClearDepth();
+    Render_SetProjection(MatrixPerspective(Clamp(fov, 20, 120) * DEG2RAD, (double)tw / (double)(th > 0 ? th : 1), 0.01, 20.0));
+    int n = draw_models(w, c, true);
+    Render_Flush();
+    Render_SetProjection(saved);
+    return n;
 }
 
 // Every model with shader s (the shadow map's depth pass): no materials, no animation pose
 // change (the pose last drawn is used)
 void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s) {
     if (!c || !c->gpu) return;
+    ComponentId vm_id = World_FindComponent(w, "ViewModel");
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
+        if (in_view_model(w, q.entity, vm_id, NULL)) continue;        // first-person arms cast no shadow
         const Model *model = ModelCache_Get(c, m->path);
         if (model) ModelDraw(model, ((const CWorldTransform *)q.data[1])->matrix, WHITE, s);
     }

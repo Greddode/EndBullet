@@ -1025,6 +1025,30 @@ TEST(bug_pass_regressions) {
     remove_tree(DIR);
 }
 
+TEST(animation_from_lua) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *w = World_Create();
+    Scene_Register(w);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity hero = Scene_Create(w, "hero", ENTITY_NULL);
+    CAnimator *a = World_AddRaw(w, hero, World_FindComponent(w, "Animator"));
+    Reflect_SetDefaults(&CAnimatorType, a);
+    strcpy(a->clip, "idle");
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = w };
+    GameRuntime_Start(&h, NULL);
+    char code[256];
+    snprintf(code, sizeof code, "function q()\n  local e = %u\n  if not Animator.Play(e, 'walk', 0.5) then return -1 end\n"
+                                "  if Animator.Clip(e) ~= 'walk' then return -2 end\n"
+                                "  if not Animator.Fading(e) then return -3 end\n  return 1 end", (unsigned)hero);
+    CHECK_NEAR(run_num(&h, code), 1, 0);
+    CHECK(strcmp(((CAnimator *)World_GetRaw(w, hero, World_FindComponent(w, "Animator")))->from, "idle") == 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -1050,5 +1074,6 @@ int main(void) {
     RUN(ai_hunter_chases_and_attacks_in_turns_and_real_time);
     RUN(ai_patrol_flee_and_ranged_behaviours);
     RUN(bug_pass_regressions);
+    RUN(animation_from_lua);
     return TEST_RESULT();
 }
