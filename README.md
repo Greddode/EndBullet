@@ -1,5 +1,3 @@
-Notice I used Claude to make a test on my machine. No code published here was made by Claude.
-
 # EndBullet Engine
 
 A game engine and its editor, written in plain C11 on [sokol](https://github.com/floooh/sokol).
@@ -196,6 +194,10 @@ The project template in `editor/templates` shows the layout.
 
 The engine's sources are in `engine/src/<part>/` and the editor's in `editor/<part>/`; the
 READMEs in those two folders say what each part holds.
+
+## AI Usage
+Notice I used Claude to make a test on my machine for testing some things. No code published here was made by Claude.
+
 
 ## License
 
