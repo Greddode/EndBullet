@@ -438,7 +438,7 @@ TEST(an_8_km_world_stays_inside_its_budget) {
         if (info.bytes > peak) peak = info.bytes;
         if (info.loaded > most) most = info.loaded;
         int rx = (int)(d / 512);
-        if (rx % 3 == 0 && Terrain_IsLoadedAt(t, rx * 512 + 100, rx * 512 + 100)) {
+        if (rx % 3 == 0 && Terrain_IsLoadedAt(t, (float)(rx * 512 + 100), (float)(rx * 512 + 100))) {
             CHECK_NEAR(Terrain_GetSample(t, rx * 512 + 100, rx * 512 + 100), 5.0f + 2 * rx, 1e-4);
             checked++;
         }
