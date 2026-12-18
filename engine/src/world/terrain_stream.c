@@ -60,6 +60,8 @@ struct StreamWorld {
     JobCounter inflight;
     // editing
     bool     editing, no_undo;
+    float   *snap;                // a smoothing brush reads the heights from before it: world samples snap_x0.., snap_w wide
+    int      snap_x0, snap_z0, snap_w, snap_d;
     // the far mesh
     int      far_fs, far_per, far_n;      // samples per far step, far cells per region side, far samples per side
     float   *far_h;
@@ -656,6 +658,8 @@ static void region_range(const StreamWorld *sw, float lo, float hi, int *r0, int
     *r1 = rcoord(sw, hi);
 }
 
+static float world_h(const StreamWorld *sw, const Terrain *r, int ix, int iz);
+
 void ts_brush(Terrain *t, const TerrainBrush *b, float dt) {
     StreamWorld *sw = SW(t);
     if (b->radius <= 0.0f || b->op >= TERRAIN_BRUSH_COUNT) return;
@@ -664,6 +668,24 @@ void ts_brush(Terrain *t, const TerrainBrush *b, float dt) {
     int rx0, rx1, rz0, rz1;
     region_range(sw, b->center.x - b->radius, b->center.x + b->radius, &rx0, &rx1);
     region_range(sw, b->center.y - b->radius, b->center.y + b->radius, &rz0, &rz1);
+    int x0 = (int)floorf((b->center.x - b->radius) / sw->spacing), x1 = (int)ceilf((b->center.x + b->radius) / sw->spacing);
+    int z0 = (int)floorf((b->center.y - b->radius) / sw->spacing), z1 = (int)ceilf((b->center.y + b->radius) / sw->spacing);
+    if (b->op == TERRAIN_BRUSH_SMOOTH) {      // every region smooths from the same heights, so a shared border comes out the same
+        int lo_x = clampi_(x0 - 1, 0, sw->N * sw->rc), hi_x = clampi_(x1 + 1, 0, sw->N * sw->rc);
+        int lo_z = clampi_(z0 - 1, 0, sw->N * sw->rc), hi_z = clampi_(z1 + 1, 0, sw->N * sw->rc);
+        int w = hi_x - lo_x + 1, d = hi_z - lo_z + 1;
+        float *snap = malloc((size_t)w * d * sizeof *snap);
+        if (snap) {
+            for (int z = 0; z < d; z++)
+                for (int x = 0; x < w; x++) {
+                    int wx = lo_x + x, wz = lo_z + z;
+                    int rx = imin_(wx / sw->rc, sw->N - 1), rz = imin_(wz / sw->rc, sw->N - 1);
+                    const Terrain *o = sw->reg[ridx(sw, rx, rz)].t;
+                    snap[z * w + x] = o ? o->h[(wz - rz * sw->rc) * o->n + (wx - rx * sw->rc)] : 0.0f;
+                }
+            sw->snap = snap; sw->snap_x0 = lo_x; sw->snap_z0 = lo_z; sw->snap_w = w; sw->snap_d = d;
+        }
+    }
     for (int rz = rz0; rz <= rz1; rz++)
         for (int rx = rx0; rx <= rx1; rx++) {
             Terrain *r = edit_region(sw, rx, rz);
@@ -674,8 +696,8 @@ void ts_brush(Terrain *t, const TerrainBrush *b, float dt) {
             Terrain_ApplyBrush(r, &lb, dt);
             far_stale_at(sw, rx, rz);
         }
-    int x0 = (int)floorf((b->center.x - b->radius) / sw->spacing), x1 = (int)ceilf((b->center.x + b->radius) / sw->spacing);
-    int z0 = (int)floorf((b->center.y - b->radius) / sw->spacing), z1 = (int)ceilf((b->center.y + b->radius) / sw->spacing);
+    free(sw->snap);
+    sw->snap = NULL;
     seam_sync(sw, x0, z0, x1, z1);
     mark_area(sw, x0, z0, x1, z1);
 }
@@ -787,13 +809,21 @@ void ts_undo(Terrain *t, const TerrainUndo *u, bool after) {
 
 // ---------- Neighbours' samples, for normals and smoothing ----------
 
-float ts_neighbour_h(const Terrain *r, int ix, int iz) {
-    const StreamWorld *sw = r->owner;
+static float world_h(const StreamWorld *sw, const Terrain *r, int ix, int iz) {
     int wx = clampi_(r->region_x * sw->rc + ix, 0, sw->N * sw->rc), wz = clampi_(r->region_z * sw->rc + iz, 0, sw->N * sw->rc);
     int rx = imin_(wx / sw->rc, sw->N - 1), rz = imin_(wz / sw->rc, sw->N - 1);
     const Terrain *o = sw->reg[ridx(sw, rx, rz)].t;
     if (o) return o->h[(wz - rz * sw->rc) * o->n + (wx - rx * sw->rc)];
     return r->h[clampi_(iz, 0, r->cells) * r->n + clampi_(ix, 0, r->cells)];       // not loaded: this region's own edge
+}
+
+float ts_neighbour_h(const Terrain *r, int ix, int iz) {
+    const StreamWorld *sw = r->owner;
+    if (sw->snap) {
+        int wx = clampi_(r->region_x * sw->rc + ix, 0, sw->N * sw->rc) - sw->snap_x0, wz = clampi_(r->region_z * sw->rc + iz, 0, sw->N * sw->rc) - sw->snap_z0;
+        if (wx >= 0 && wz >= 0 && wx < sw->snap_w && wz < sw->snap_d) return sw->snap[wz * sw->snap_w + wx];
+    }
+    return world_h(sw, r, ix, iz);
 }
 
 // ---------- The far mesh ----------
