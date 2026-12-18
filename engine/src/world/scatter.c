@@ -165,7 +165,7 @@ void ScatterSet_Clear(ScatterSet *s) {
 }
 
 int ScatterSet_Erase(ScatterSet *s, float x, float z, float radius) {
-    if (!s) return 0;
+    if (!s || !(radius > 0.0f)) return 0;        // nothing to erase with no reach (or a negative or NaN one)
     int kept = 0;
     float r2 = radius * radius;
     for (int i = 0; i < s->count; i++) {
