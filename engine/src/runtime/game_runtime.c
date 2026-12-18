@@ -1,5 +1,6 @@
 #include "engine/game_runtime.h"
 #include "engine/audio.h"
+#include "engine/crash.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
 #include "engine/scene_render.h"
@@ -428,6 +429,12 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     snprintf(terrain_path, sizeof terrain_path, "%s", Scene_TerrainPath(h->world, NULL));
     const char *root = h->project ? h->project->root : "";
     Audio_SetRoot(root);
+    {   // the player's volumes are kept where the saves are: the project's .saves folder in the editor, else the game's data folder
+        const char *base = h->in_editor ? root : Crash_Folder();
+        char file[640];
+        snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", h->in_editor ? "/.saves/audio.cfg" : "/audio.cfg");
+        Audio_SetSettingsFile(file);
+    }
     h->models = ModelCache_Create(root, true);
     h->physics = Physics_Create(h->world);
     if (h->physics) {

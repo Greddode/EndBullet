@@ -3,6 +3,7 @@
 #include "engine/scene.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
+#include "engine/savefile.h"
 #include <math.h>
 #include <raymath.h>
 #include <stdio.h>
@@ -89,6 +90,9 @@ typedef struct { Music m; bool valid; char path[192]; float level, rate; bool fa
 
 static struct {
     char        root[512];
+    char        settings[512];            // the file the buses are kept in ("": none)
+    bool        settings_dirty;
+    float       settings_wait;            // seconds since the last change (saved once it has been quiet a moment)
     float       bus_volume[AUDIO_BUS_COUNT];
     bool        bus_muted[AUDIO_BUS_COUNT];
     bool        init;
@@ -116,14 +120,90 @@ static int bus_of(const char *name) {
     return -1;
 }
 
+// ---------- Remembered settings ----------
+// A small text file: "EBAUDIO 1", then a line "<bus> <volume> <muted 0 or 1>" for each bus. A line for
+// a bus that is not there is skipped, and a bus with no line keeps its value, so files from older and
+// newer versions load.
+
+static void changed(void) {
+    if (!A.settings[0]) return;
+    A.settings_dirty = true;
+    A.settings_wait = 0;
+}
+
+bool Audio_LoadSettings(void) {
+    ensure_init();
+    if (!A.settings[0]) return false;
+    FILE *f = fopen(A.settings, "r");
+    if (!f) return false;
+    char line[128];
+    bool head = false;
+    while (fgets(line, sizeof line, f)) {
+        if (!head) { head = strncmp(line, "EBAUDIO", 7) == 0; if (!head) break; continue; }
+        char name[32];
+        float vol;
+        int muted = 0;
+        if (sscanf(line, "%31s %f %d", name, &vol, &muted) < 2) continue;
+        int b = bus_of(name);
+        if (b < 0 || vol != vol) continue;
+        A.bus_volume[b] = Clamp(vol, 0.0f, 1.0f);
+        A.bus_muted[b] = muted != 0;
+    }
+    fclose(f);
+    A.settings_dirty = false;
+    return head;
+}
+
+bool Audio_SaveSettings(void) {
+    ensure_init();
+    A.settings_dirty = false;
+    if (!A.settings[0]) return false;
+    char folder[512];
+    snprintf(folder, sizeof folder, "%s", A.settings);
+    char *slash = strrchr(folder, '/');
+    if (!slash) slash = strrchr(folder, '\\');
+    if (slash) { *slash = 0; if (folder[0] && !SaveFile_MakeFolder(folder)) return false; }
+    char tmp[560];
+    snprintf(tmp, sizeof tmp, "%s.tmp", A.settings);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return false;
+    fprintf(f, "EBAUDIO 1\n");
+    for (int i = 0; i < AUDIO_BUS_COUNT; i++) fprintf(f, "%s %.4f %d\n", bus_names[i], A.bus_volume[i], A.bus_muted[i] ? 1 : 0);
+    bool ok = fclose(f) == 0;
+    if (ok) {
+        remove(A.settings);                       // (Windows will not rename over a file)
+        ok = rename(tmp, A.settings) == 0;
+    }
+    if (!ok) remove(tmp);
+    return ok;
+}
+
+void Audio_SetSettingsFile(const char *path) {
+    ensure_init();
+    snprintf(A.settings, sizeof A.settings, "%s", path ? path : "");
+    A.settings_dirty = false;
+    Audio_LoadSettings();
+}
+
+void Audio_ResetBuses(void) {
+    ensure_init();
+    for (int i = 0; i < AUDIO_BUS_COUNT; i++) { A.bus_volume[i] = 1.0f; A.bus_muted[i] = false; }
+    changed();
+}
+
 float Audio_BusVolume(const char *bus) { ensure_init(); int b = bus_of(bus); return b < 0 ? 1.0f : A.bus_volume[b]; }
 void  Audio_SetBusVolume(const char *bus, float v) {
     ensure_init();
     int b = bus_of(bus);
     if (b < 0) { Log_Warning("Audio: no bus called '%s' (master, music, sfx, voice, ambient, ui)", bus ? bus : ""); return; }
-    A.bus_volume[b] = Clamp(v, 0.0f, 1.0f);
+    v = Clamp(v, 0.0f, 1.0f);
+    if (v != A.bus_volume[b]) { A.bus_volume[b] = v; changed(); }
 }
-void Audio_SetBusMuted(const char *bus, bool m) { ensure_init(); int b = bus_of(bus); if (b >= 0) A.bus_muted[b] = m; }
+void Audio_SetBusMuted(const char *bus, bool m) {
+    ensure_init();
+    int b = bus_of(bus);
+    if (b >= 0 && A.bus_muted[b] != m) { A.bus_muted[b] = m; changed(); }
+}
 bool Audio_BusMuted(const char *bus) { ensure_init(); int b = bus_of(bus); return b >= 0 && A.bus_muted[b]; }
 
 static float bus_gain(int bus) {
@@ -386,9 +466,11 @@ void Audio_Update(World *w, float dt) {
         apply(v);
     }
     music_step(dt);
+    if (A.settings_dirty && (A.settings_wait += dt) >= 0.5f) Audio_SaveSettings();
 }
 
 void Audio_StopAll(void) {
+    if (A.settings_dirty) Audio_SaveSettings();
     for (int i = 0; i < MAX_VOICES; i++) free_voice(&A.voices[i]);
     slot_free(&A.music);
     slot_free(&A.old_music);
