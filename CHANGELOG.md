@@ -3,6 +3,30 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## 0.2.2 (2026-12-18)
+
+Shadows, saved audio settings, smoother terrain detail and a hard test pass over everything since 0.2.0.
+
+### Game Lua API and engine
+
+- **Scatter copies cast shadows**, in the sun's shadow map and in point and spot light shadows (instanced depth
+  passes, same culling and `cull_distance` as drawing; a baked sun map includes every copy).
+- **First-person arms cast shadows** into the world: ViewModel gained `shadows` (on by default).
+- **Audio bus volumes and mutes are saved.** They are remembered between runs in `audio.cfg` in the game's data
+  folder (the project's `.saves` folder in the editor): loaded at start, saved shortly after a change and at stop.
+  New Lua: `Audio.SaveSettings`, `Audio.LoadSettings`, `Audio.ResetBuses`.
+- **Smoother terrain detail changes (geomorphing).** A tile's vertices slide in height onto the next coarser
+  level's surface before the level is dropped, so detail levels no longer pop. Works for plain and streamed
+  terrains; Direct3D 11 shader written the same way but untested.
+- Fixes from the hard test pass: a Smooth brush across a streamed world's region border now matches the same edit on a
+  plain map; `Audio.SetBusVolume` ignores NaN; `Scatter.Erase` with a zero or negative radius erases nothing.
+- Feature descriptions in the docs, the changelog and the editor now use general engine terms instead of one game's
+  wording.
+
+### Website
+
+- A project site for GitHub Pages (`website/`) with the download links for the release.
+
 ## 0.2.1 (2026-12-18)
 
 The first milestone of engine work: everything since 0.2.0.
@@ -13,7 +37,7 @@ The first milestone of engine work: everything since 0.2.0.
   terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
   Works on the selected entity's Scatter component (or the first one) and saves with the scene.
 
-- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as an 8 x 8 km map. The
+- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as the 8 x 8 km Wetlands. The
   **Regions** section shows the world as a grid (green loaded, blue on disk, orange changed, a white frame where the
   camera is); click a region to fly there. **Create empty world** makes a flat 2 x 2 to 16 x 16 grid of 512 m regions,
   and **Make this terrain region 0, 0 of a world** turns an existing map into one, keeping its ground, holes, paint and
@@ -21,13 +45,13 @@ The first milestone of engine work: everything since 0.2.0.
   changed. The status line shows how many regions are in memory. Importing a heightmap into a world is written as it goes
   and cannot be undone.
 - **Level brush** (Terrain tool): a flat plateau at the height where you start the stroke, blending out by Falloff.
-  For flat ground to build on. Undoable like every brush.
+  For village sites. Undoable like every brush.
 - **Road tool** (Terrain tool): click points along the road, Enter lays it. The ground is levelled along the line
   (with a soft shoulder each side) and a layer is painted on the road. One undo step.
 - **Water**: add a `Water` component to an entity (its height is the water's surface).
 
 - **Hole and Fill brushes** in the Terrain tool (shift swaps them). A hole is a whole cell with no ground, for
-  cave mouths, pits and tunnels. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
+  dungeon entrances and cave mouths. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
 - **Import heightmap** reads 16-bit PNGs and square `.r16`/`.raw` files (World Machine, Gaea and so on) at full
   precision, so slopes no longer show 256-step terraces.
 
@@ -39,11 +63,11 @@ The first milestone of engine work: everything since 0.2.0.
 - New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
   steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
 
-- **Pieces: hand-made rooms for generated levels** (`pieces.lua`). A `.piece` file is a small text map with a legend,
+- **Pieces: hand-made rooms and vaults for dungeons** (`pieces.lua`). A `.piece` file is a small text map with a legend,
   tags, weight, a rotate flag, min and max counts and doors (connectors; by default every walkable cell on the edge).
   `Grid.stamp(piece, x, y, rot)` places one, and `Grid.generate{ pieces = {...}, count, required, start,
   corridor_max, seed }` assembles a whole level from them, joined door to door, turned in quarter turns, the same
-  seed giving the same level. The project's `pieces` setting lists the files to load at start.
+  seed giving the same dungeon. The project's `pieces` setting lists the files to load at start.
 
 - **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
   cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
@@ -52,7 +76,7 @@ The first milestone of engine work: everything since 0.2.0.
   steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
 
 - `Scatter.Fill`, `Scatter.FillCircle2`, `Scatter.Add`, `Scatter.Erase`, `Scatter.Clear`, `Scatter.Count`,
-  `Scatter.Save`: place copies from code (a forest, a field of props), given the entity that has the Scatter component.
+  `Scatter.Save`: place copies from code (a village, a forest), given the entity that has the Scatter component.
 
 - **Scatter: instanced drawing of thousands of copies of a model** (`scatter.h`). A Scatter component names a
   model and a `.scatter` file of instances (position, turn, size). Copies are drawn 128 to a draw call with the
@@ -105,17 +129,6 @@ The first milestone of engine work: everything since 0.2.0.
   `Terrain.SurfaceAt(x, z)` gives the name of the strongest layer, `Terrain.LayerAt` its number; both give "" / -1
   over a hole or off the map.
 - `Terrain_ImportHeightFile` (C): the importer behind the editor button, no raylib `Image` needed.
-- **Scatter copies cast shadows**, in the sun's shadow map and in point and spot light shadows (instanced depth
-  passes, same culling and `cull_distance` as drawing; a baked sun map includes every copy).
-- **First-person arms cast shadows** into the world: ViewModel gained `shadows` (on by default).
-- **Audio bus volumes and mutes are saved.** They are remembered between runs in `audio.cfg` in the game's data
-  folder (the project's `.saves` folder in the editor): loaded at start, saved shortly after a change and at stop.
-  New Lua: `Audio.SaveSettings`, `Audio.LoadSettings`, `Audio.ResetBuses`.
-- **Smoother terrain detail changes (geomorphing).** A tile's vertices slide in height onto the next coarser
-  level's surface before the level is dropped, so detail levels no longer pop. Works for plain and streamed
-  terrains; Direct3D 11 shader written the same way but untested.
-- Fixes from the hard test pass: a Smooth brush across a streamed world's region border now matches the same edit on a
-  plain map; `Audio.SetBusVolume` ignores NaN; `Scatter.Erase` with a zero or negative radius erases nothing.
 
 ## 0.2.0 (2026-12-17)
 
