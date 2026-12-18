@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EndBullet: a game engine and editor in plain C</title>
+<meta name="description" content="EndBullet is a free, open-source game engine and editor written in plain C11. Make 3D games with Lua 5.4 scripts and no compiler, on Windows and Linux.">
+<meta property="og:title" content="EndBullet game engine">
+<meta property="og:description" content="A game engine and editor written in plain C11. Lua scripting, a full editor, Windows and Linux. MPL-2.0.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://greddode.github.io/EndBullet/">
+<meta property="og:image" content="https://greddode.github.io/EndBullet/images/social.png">
+<link rel="icon" href="images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><img src="images/logo.svg" alt="" width="28" height="28"> EndBullet</a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#scripting">Scripting</a>
+      <a href="#download">Download</a>
+      <a href="#docs">Docs</a>
+      <a class="nav-gh" href="https://github.com/Greddode/EndBullet">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="wrap hero-inner">
+    <div class="hero-text">
+      <p class="eyebrow">Open source · C11 · Lua 5.4 · Windows and Linux</p>
+      <h1>A game engine and editor you can read from end to end.</h1>
+      <p class="lead">EndBullet is written in plain C on <a href="https://github.com/floooh/sokol">sokol</a>. Build scenes in the editor, write game logic in Lua, press F5 to play and export a game you can send to anyone. No compiler needed.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#download">Download <span class="js-version"></span></a>
+        <a class="btn" href="https://github.com/Greddode/EndBullet/wiki/Getting-Started">Get started</a>
+        <a class="btn btn-ghost" href="https://github.com/Greddode/EndBullet">Source on GitHub</a>
+      </div>
+    </div>
+    <figure class="shot">
+      <img src="images/editor-ui.webp" width="1600" height="900" alt="The EndBullet editor: a scene tree on the left, the UI workspace with a settings menu in the middle, the inspector on the right and the log below.">
+      <figcaption>The editor's UI workspace, with the scene tree, inspector and log.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="pillars">
+  <div class="wrap grid-3">
+    <div>
+      <h2>Plain C, small parts</h2>
+      <p>C11 with no hidden runtime. An ECS at the core, rendering on sokol_gfx (OpenGL 4.3, or Direct3D 11 on Windows), and code that builds without warnings on GCC, Clang, MSVC and MinGW.</p>
+    </div>
+    <div>
+      <h2>Games without a compiler</h2>
+      <p>A new project can run on the built-in game program, with all of its behaviour in Lua scripts. Scripts reload while the game plays, and export packs everything into a program and a <code>.pak</code>.</p>
+    </div>
+    <div>
+      <h2>Or bring your own C</h2>
+      <p>A project can also have C game code built with CMake against the engine. Games use raylib's API through a compatibility layer drawn by the engine's own renderer, so raylib itself isn't needed.</p>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="section">
+  <div class="wrap">
+    <h2 class="section-title">What's in it</h2>
+    <p class="section-lead">One repository with the engine, the editor, tests and packaging. The engine knows nothing about any particular game.</p>
+    <div class="features">
+      <article>
+        <h3>Rendering</h3>
+        <p>Materials and textures, a sun plus up to 64 point, spot and area lights, baked sun shadows and opt-in point and spot shadows, sky, fog, particles and frustum culling.</p>
+      </article>
+      <article>
+        <h3>Terrain</h3>
+        <p>Heightmap terrain with painted layers, holes, water, roads and a level brush. Streamed worlds far bigger than memory, in regions of 512 m. 16-bit heightmap import.</p>
+      </article>
+      <article>
+        <h3>Scatter</h3>
+        <p>Paint thousands of trees, rocks and grass onto terrain. Copies are drawn instanced, 128 to a draw call, a chunk at a time, and skipped beyond a cull distance.</p>
+      </article>
+      <article>
+        <h3>Physics</h3>
+        <p>Shapes, mesh colliders, ray and shape queries, triggers, simple rigid bodies and a character controller tested on stairs, slopes, thin walls and seams.</p>
+      </article>
+      <article>
+        <h3>Animation</h3>
+        <p>Skeletal animation with crossfades, bone sockets that pin an entity to a hand, and first-person view models drawn over the world.</p>
+      </article>
+      <article>
+        <h3>Audio</h3>
+        <p>Positional 3D sound with distance rolloff and panning, music crossfades, and volume buses for master, music, effects, voice, ambient and UI.</p>
+      </article>
+      <article>
+        <h3>Game UI</h3>
+        <p>Labels, buttons, text boxes, sliders, panels and layout containers as scene entities, placed with anchors on a canvas that scales with the window. Drag and drop, lists and tooltips.</p>
+      </article>
+      <article>
+        <h3>Gameplay toolkit</h3>
+        <p>Levels and saves, random numbers, a clock (turn-based or fixed tick), events, stats, a content registry, inventory, dialogue, shops, pathfinding and AI.</p>
+      </article>
+      <article>
+        <h3>Tile grids</h3>
+        <p>A tile grid for grid-based games, painted in the editor or generated from hand-made pieces joined door to door, with the same seed giving the same level.</p>
+      </article>
+      <article>
+        <h3>World and data</h3>
+        <p>An ECS with scenes and prefabs, voxel chunks with liquids, reflection, a work-stealing job system and networking. Assets have stable GUIDs and models are cooked.</p>
+      </article>
+      <article>
+        <h3>The editor</h3>
+        <p>Dockable panels, a gizmo, terrain and tile tools, a UI workspace, a Lua code editor, Play mode that restores the scene on Stop, and project templates.</p>
+      </article>
+      <article>
+        <h3>Safe to work in</h3>
+        <p>Undo and redo for every change, autosave and crash recovery, a searchable log, rebindable shortcuts and macros, and project files that upgrade themselves.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="scripting" class="section alt">
+  <div class="wrap split">
+    <div>
+      <h2 class="section-title">Scripting in Lua 5.4</h2>
+      <p>A script is a table of functions attached to an entity. Each entity gets its own <code>self</code>. Save the file while the game is playing and it reloads, keeping its values.</p>
+      <ul class="ticks">
+        <li>A built-in code editor with live syntax checks (Ctrl+F3)</li>
+        <li>Runtime errors in the log, with line numbers</li>
+        <li>A Lua console in the log for the running game, plus pause (F6) and step (F7)</li>
+        <li>Bindings generated from the engine's C headers</li>
+      </ul>
+      <p><a href="https://github.com/Greddode/EndBullet/wiki/Lua-Scripting">Lua scripting guide</a> · <a href="https://github.com/Greddode/EndBullet/wiki/Lua-API-Reference">API reference</a></p>
+    </div>
+<pre class="code" aria-label="Example Lua script"><code><span class="k">local</span> Bob = {}
+
+<span class="k">function</span> <span class="f">Bob.start</span>(self)
+    self.time = <span class="n">0</span>
+    self.base = vec3(self.world:position(self.entity))
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">Bob.update</span>(self, dt)
+    self.time = self.time + dt
+    <span class="k">local</span> y = self.base.y + math.sin(self.time * <span class="n">2</span>) * <span class="n">0.5</span>
+    <span class="k">local</span> b = self.base
+    self.world:set_position(self.entity, vec3(b.x, y, b.z))
+    <span class="k">if</span> Input.KeyPressed(Key.SPACE) <span class="k">then</span>
+        Log.Print(<span class="s">"jump!"</span>)
+    <span class="k">end</span>
+<span class="k">end</span>
+
+<span class="k">return</span> Bob</code></pre>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <h2 class="section-title">From install to a game in about 20 minutes</h2>
+    <ol class="steps">
+      <li><strong>Install</strong> the editor for Windows or Linux from the <a href="#download">downloads</a>.</li>
+      <li><strong>Make a project</strong> from a template: Blank, or Third Person with a player, a follow camera, coins and a HUD.</li>
+      <li><strong>Play it</strong> with F5. Edit the scene and scripts, and the game reloads while you work.</li>
+      <li><strong>Export</strong> a game program and its <code>.pak</code>, ready to zip and share.</li>
+    </ol>
+    <p><a class="btn" href="https://github.com/Greddode/EndBullet/wiki/Getting-Started">Read the Getting Started guide</a></p>
+  </div>
+</section>
+
+<section id="download" class="section alt">
+  <div class="wrap">
+    <h2 class="section-title">Download</h2>
+    <p class="section-lead">Every release is built automatically from a version tag. <span class="js-release-line">All files are on the <a href="https://github.com/Greddode/EndBullet/releases/latest">latest release page</a>.</span></p>
+    <div class="downloads">
+      <div class="dl-card">
+        <h3>Windows 10 and 11</h3>
+        <p class="muted">64-bit. Installs for your account only, no administrator rights needed.</p>
+        <a class="btn btn-primary" data-asset="windows-x64-setup.exe" href="https://github.com/Greddode/EndBullet/releases/latest">Installer (.exe)</a>
+        <a class="btn" data-asset="windows-x64.zip" href="https://github.com/Greddode/EndBullet/releases/latest">Portable zip</a>
+        <p class="note">The installer isn't code-signed yet. If Windows says it protected your PC, choose More info, then Run anyway.</p>
+      </div>
+      <div class="dl-card">
+        <h3>Linux</h3>
+        <p class="muted">64-bit, OpenGL 4.3, X11 or XWayland, PulseAudio or PipeWire.</p>
+        <a class="btn btn-primary" data-asset="x86_64.AppImage" href="https://github.com/Greddode/EndBullet/releases/latest">AppImage</a>
+        <a class="btn" data-asset="_amd64.deb" href="https://github.com/Greddode/EndBullet/releases/latest">Debian / Ubuntu (.deb)</a>
+        <a class="btn" data-asset="x86_64.pkg.tar.zst" href="https://github.com/Greddode/EndBullet/releases/latest">Arch (.pkg.tar.zst)</a>
+        <a class="btn" data-asset="linux-x86_64.tar.gz" href="https://github.com/Greddode/EndBullet/releases/latest">tar.gz</a>
+      </div>
+      <div class="dl-card">
+        <h3>From source</h3>
+        <p class="muted">CMake 3.20+ and a C11 compiler: GCC, Clang, MSVC 2022 or MinGW-w64.</p>
+<pre class="code small"><code>git clone https://github.com/Greddode/EndBullet
+cd EndBullet
+cmake -S . -B build
+cmake --build build -j
+./build/editor/ebeditor</code></pre>
+        <a href="https://github.com/Greddode/EndBullet/wiki/Building-from-Source">Building from source</a>
+      </div>
+    </div>
+    <p class="muted center">Install steps for each system are in the <a href="https://github.com/Greddode/EndBullet/wiki/Installing">Installing</a> guide. What changed in each version is in the <a href="https://github.com/Greddode/EndBullet/blob/main/CHANGELOG.md">changelog</a>.</p>
+  </div>
+</section>
+
+<section id="docs" class="section">
+  <div class="wrap">
+    <h2 class="section-title">Documentation</h2>
+    <p class="section-lead">The guides and the Lua reference live in the <a href="https://github.com/Greddode/EndBullet/wiki">project wiki</a>.</p>
+    <div class="docs">
+      <a href="https://github.com/Greddode/EndBullet/wiki/Installing"><strong>Installing</strong><span>Windows and Linux packages</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Getting-Started"><strong>Getting Started</strong><span>Your first project, played and exported</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Editor-Guide"><strong>Editor Guide</strong><span>Panels, terrain, lights and materials</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Lua-Scripting"><strong>Lua Scripting</strong><span>How scripts work and reload</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Lua-API-Reference"><strong>Lua API Reference</strong><span>Every function, by module</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Game-UI"><strong>Game UI</strong><span>Menus, HUDs and text</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Gameplay-Systems"><strong>Gameplay Systems</strong><span>Saves, items, dialogue and AI</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Tile-Grid"><strong>Tile Grid</strong><span>Grid levels, painted or generated</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Terrain-Streaming"><strong>Terrain</strong><span>Holes, water, roads and streaming</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Scatter"><strong>Scatter, Audio, Animation</strong><span>Foliage, 3D sound and characters</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Exporting-Games"><strong>Exporting Games</strong><span>Send your game to someone</span></a>
+      <a href="https://github.com/Greddode/EndBullet/wiki/Troubleshooting"><strong>Troubleshooting</strong><span>Common problems and the FAQ</span></a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <div>
+      <a class="brand" href="#top"><img src="images/logo.svg" alt="" width="24" height="24"> EndBullet</a>
+      <p class="muted">Free and open source under the <a href="https://github.com/Greddode/EndBullet/blob/main/LICENSE">Mozilla Public License 2.0</a>. Changes to the engine's own files stay under the MPL; your game's own code can use any licence.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="https://github.com/Greddode/EndBullet">Source</a>
+      <a href="https://github.com/Greddode/EndBullet/releases">Releases</a>
+      <a href="https://github.com/Greddode/EndBullet/wiki">Wiki</a>
+      <a href="https://github.com/Greddode/EndBullet/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Greddode/EndBullet/issues">Report a bug</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="site.js" defer></script>
+</body>
+</html>

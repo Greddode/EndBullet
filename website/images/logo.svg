@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- A placeholder icon for the EndBullet Editor: a rounded square in the editor's blue
+       with a ring and a dot. Replace it with the real one when there is one. -->
+  <rect x="16" y="16" width="224" height="224" rx="44" fill="#2b3446"/>
+  <circle cx="128" cy="128" r="70" fill="none" stroke="#78aaf0" stroke-width="18"/>
+  <circle cx="128" cy="128" r="26" fill="#78aaf0"/>
+</svg>
