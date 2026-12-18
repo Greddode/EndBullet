@@ -87,8 +87,9 @@ region whose file will not read is left alone and never overwritten with a flat 
 
 ## What is not there
 
-- LOD changes are discrete (four levels with a margin to stop flicker), not geomorphed. At the distances used they are hard
-  to see, but they are not blended.
+- Detail levels are geomorphed: each tile's vertices slide in height onto the next coarser level's surface over the
+  last part of their range, so a level change moves nothing you can see. Normals and texture coordinates are not
+  blended, and the shadow maps draw the unmorphed surface (a few centimetres off on rough ground at the far levels).
 - The far mesh is a coarse (16 m) heightfield with the strongest layer's colour, no texture detail; it is sunk 1.6 m so the
   detailed terrain covers it.
 - A world's import has no undo; a world is square; all regions share one spacing and one set of layers.

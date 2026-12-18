@@ -935,7 +935,7 @@ void ts_draw(Terrain *t, Vector3 eye, RenderShader with) {
                 far_chunk_build(sw, i % sw->N, i / sw->N);
                 chunk_budget--;
             }
-            terrain_pass_mesh(&p, &sw->far_mesh[i]);
+            terrain_pass_mesh(&p, &sw->far_mesh[i], 0.0f);
         }
     }
     terrain_pass_end(&p);
