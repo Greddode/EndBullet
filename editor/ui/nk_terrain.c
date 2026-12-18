@@ -48,9 +48,10 @@ static bool layer_thumb(const Terrain *t, int layer, struct nk_image *out) {
     return rel && rel[0] && Thumbs_Get(rel, out);
 }
 
-typedef struct { char texture[TERRAIN_PATH_MAX]; } LayerLook;
+typedef struct { char texture[TERRAIN_PATH_MAX]; char surface[TERRAIN_SURFACE_MAX]; } LayerLook;
 static const FieldInfo layer_fields[] = {
     REFLECT_FIELD(LayerLook, texture, FIELD_ASSET, .tooltip = "A picture from the Files panel (empty: plain colour)"),
+    REFLECT_FIELD(LayerLook, surface, FIELD_STRING, .tooltip = "What this ground is called in scripts: Terrain.SurfaceAt gives it (footsteps, foliage)"),
 };
 static const TypeInfo LayerLookType = REFLECT_NAMED_TYPE(LayerLook, "TerrainLayer", layer_fields, NULL);
 
@@ -75,18 +76,22 @@ void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
     Terrain *t = ed.terrain;
     if (!t) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "The scene has no terrain.", NK_TEXT_LEFT, dim); return; }
     TerrainToolSettings *s = TerrainTool_Settings();
-    static const char *ops[] = { "Raise", "Lower", "Smooth", "Flatten", "Noise", "Paint" };
+    static const char *ops[] = { "Raise", "Lower", "Smooth", "Flatten", "Noise", "Paint", "Hole", "Fill" };
     heading(ctx, "Brush");
     for (int row = 0; row < 2; row++) {
-        nk_layout_row_dynamic(ctx, ROW, 3);
-        for (int i = row * 3; i < row * 3 + 3; i++) {
+        nk_layout_row_dynamic(ctx, ROW, 4);
+        for (int i = row * 4; i < row * 4 + 4; i++) {
             bool on = s->op == i;
             if (nk_selectable_label(ctx, ops[i], NK_TEXT_CENTERED, &on) && on) { s->op = i; ed.tool = TOOL_TERRAIN; }
         }
     }
     slider(ctx, "Radius", &s->radius, 1, 200, "%.1f m");
-    slider(ctx, "Strength", &s->strength, 0.1f, 30, "%.1f");
-    slider(ctx, "Falloff", &s->falloff, 0, 1, "%.2f");
+    bool holes = s->op == TERRAIN_BRUSH_HOLE || s->op == TERRAIN_BRUSH_FILL;
+    if (holes) hint(ctx, s->op == TERRAIN_BRUSH_HOLE ? "Cuts whole cells out of the ground" : "Closes holes again");
+    else {
+        slider(ctx, "Strength", &s->strength, 0.1f, 30, "%.1f");
+        slider(ctx, "Falloff", &s->falloff, 0, 1, "%.2f");
+    }
     if (s->op == TERRAIN_BRUSH_FLATTEN) {
         slider(ctx, "Height", &s->flatten_h, -200, 800, "%.1f m");
         hint(ctx, "Ctrl+click: pick height");
@@ -113,7 +118,7 @@ void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
     nk_checkbox_label(ctx, "Wireframe", &s->wire);
     heading(ctx, "Keys");
     hint(ctx, "Left mouse: brush");
-    hint(ctx, "Shift: swap raise/lower");
+    hint(ctx, "Shift: swap raise/lower, hole/fill");
     // shortcuts.cfg can change them (Actions_KeyText reuses one buffer, so copied one by one)
     static const char *const ids[] = { "terrain.raise", "terrain.paint", "terrain.smaller", "terrain.larger" };
     char k[4][32], keys[160];
@@ -141,9 +146,11 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
     layer_picker(ctx, t, &s->layer);
     LayerLook look;
     snprintf(look.texture, sizeof look.texture, "%s", Terrain_LayerTexture(t, s->layer));
+    snprintf(look.surface, sizeof look.surface, "%s", Terrain_LayerSurface(t, s->layer));
     bool had = look.texture[0] != 0;
     if (NkInspector_Fields(ctx, &LayerLookType, &look)) {
         Terrain_SetLayerTexture(t, s->layer, look.texture);
+        Terrain_SetLayerSurface(t, s->layer, look.surface);
         if (!had && look.texture[0]) Terrain_SetLayerTint(t, s->layer, WHITE);  // show the picture as it is
         Editor_MarkDirty();
     }

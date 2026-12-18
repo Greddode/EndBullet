@@ -42,6 +42,8 @@ static TerrainBrush brush(void) {
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     if (shift && b.op == TERRAIN_BRUSH_RAISE) b.op = TERRAIN_BRUSH_LOWER;
     else if (shift && b.op == TERRAIN_BRUSH_LOWER) b.op = TERRAIN_BRUSH_RAISE;
+    else if (shift && b.op == TERRAIN_BRUSH_HOLE) b.op = TERRAIN_BRUSH_FILL;
+    else if (shift && b.op == TERRAIN_BRUSH_FILL) b.op = TERRAIN_BRUSH_HOLE;
     return b;
 }
 
@@ -200,12 +202,10 @@ void TerrainTool_CreateNew(void) {
 
 void TerrainTool_ImportHeights(void) {
     const char *path = set.import_path[0] == '/' ? set.import_path : Project_Path(&ed.project, set.import_path);
-    Image img = LoadImage(path);
-    if (!img.data) { Log_Error("Heightmap not found: %s", path); return; }
     Terrain_BeginEdit(ed.terrain);
-    Terrain_ImportHeights(ed.terrain, img, set.import_min, set.import_max);
+    bool ok = Terrain_ImportHeightFile(ed.terrain, path, set.import_min, set.import_max);
     TerrainUndo *u = Terrain_EndEdit(ed.terrain);
     if (u) { History_Push(u); Editor_MarkDirty(); }
-    UnloadImage(img);
+    if (!ok) return;
     Log_Info("Imported heights from %s (%.0f to %.0f m)", path, set.import_min, set.import_max);
 }

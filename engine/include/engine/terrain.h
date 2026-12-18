@@ -31,6 +31,7 @@
 #define TERRAIN_FORMAT     2      // the JSON file's "format"; the old binary files count as 1 (migrate.h)
 #define TERRAIN_LAYERS     4
 #define TERRAIN_PATH_MAX   128   // a layer texture path
+#define TERRAIN_SURFACE_MAX 32   // a layer's surface name
 #define TERRAIN_MIN_CELLS  64
 #define TERRAIN_MAX_CELLS  2048
 
@@ -64,8 +65,32 @@ void     Terrain_SetSample(Terrain *t, int ix, int iz, float h);
 EB_SCRIPT Color    Terrain_GetSplat(const Terrain *t, int ix, int iz);
 void     Terrain_SetSplat(Terrain *t, int ix, int iz, Color weights);   // rescaled to 255
 
+// ---------- What the ground is ----------
+// Every layer has a surface name ("grass", "dirt", "rock", "sand" at first; yours to rename
+// in the editor's Layer look): the one of the layer that is strongest under a point, for
+// footsteps, foliage, AI and the like. "" over a hole or outside the terrain.
+EB_SCRIPT const char *Terrain_SurfaceAt(const Terrain *t, float x, float z);
+EB_SCRIPT int      Terrain_LayerAt(const Terrain *t, float x, float z);      // 0..3, -1 over a hole or outside
+void     Terrain_SplatAt(const Terrain *t, float x, float z, float weights[TERRAIN_LAYERS]);   // smooth, adds up to 1
+EB_SCRIPT const char *Terrain_LayerSurface(const Terrain *t, int layer);
+void     Terrain_SetLayerSurface(Terrain *t, int layer, const char *name);
+
+// ---------- Holes ----------
+// A hole is a whole cell with no ground: nothing is drawn there, rays and physics pass
+// through it, and a dungeon's stairs can go down. HeightAt still answers with the height the
+// ground would have (so a hole's edge can be matched); use IsHole to tell. Holes are saved
+// with the terrain (a ".holes.raw" next to it, only when there are any) and are part of undo.
+EB_SCRIPT bool     Terrain_IsHole(const Terrain *t, float x, float z);        // the cell under the point
+bool     Terrain_GetHole(const Terrain *t, int ix, int iz);                  // cell ix, iz (0..cells-1)
+void     Terrain_SetHole(Terrain *t, int ix, int iz, bool hole);
+EB_SCRIPT int      Terrain_HoleCount(const Terrain *t);
+
 // Heights from a picture: black = min_h, white = max_h, stretched over the whole terrain.
 void     Terrain_ImportHeights(Terrain *t, Image heightmap, float min_h, float max_h);
+// The same from a file, at full precision: a PNG (8 or 16 bits a channel; 16 gives 65536 steps, so
+// slopes stay smooth where 8 bits would show terraces), or a square ".r16"/".raw" (16-bit
+// little-endian, what World Machine, Gaea and the like export). false (and logged) if unreadable.
+bool     Terrain_ImportHeightFile(Terrain *t, const char *path, float min_h, float max_h);
 
 // ---------- Brushes ----------
 
@@ -76,6 +101,8 @@ typedef enum {
     TERRAIN_BRUSH_FLATTEN,     // pulls toward target_height
     TERRAIN_BRUSH_NOISE,       // roughens with deterministic noise
     TERRAIN_BRUSH_PAINT,       // adds 'layer' to the splat map
+    TERRAIN_BRUSH_HOLE,        // cuts holes: every cell whose centre is in the brush (hard edge)
+    TERRAIN_BRUSH_FILL,        // closes holes again
     TERRAIN_BRUSH_COUNT
 } TerrainBrushOp;
 

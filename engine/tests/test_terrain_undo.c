@@ -62,7 +62,7 @@ TEST(keeps_only_changed_blocks) {
     Terrain_SetSample(t, 33, 33, Terrain_GetSample(t, 33, 33));   // written, not changed
     TerrainUndo *u = Terrain_EndEdit(t);
     CHECK(Terrain_UndoBlocks(u) == 2);
-    CHECK(Terrain_UndoBytes(u) < 2 * 16 * 16 * 16 + 256);   // no whole-rectangle copy
+    CHECK(Terrain_UndoBytes(u) < 2 * 16 * 16 * 18 + 256);   // no whole-rectangle copy (18 bytes a sample: heights, splat, hole flag, before and after)
     Terrain_Undo(t, u);
     CHECK(same(h0, s0));
     Terrain_FreeUndo(u);
