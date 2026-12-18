@@ -11,6 +11,7 @@ code and is included by its path from here, for example `#include "physics/physi
 | `assets/`   | the asset database, importers (glTF, FBX, OBJ), model cooking, materials, atlases, asset dependencies |
 | `io/`       | files and formats: vfs, packs, binary JSON, save files, projects, migrations, export |
 | `graphics/` | drawing the scene: models, animation, lights and shadows, sky, particles, 3D lines, pixel painting |
+| `audio/`    | sounds in the world: buses, 3D gain and panning, sources, music fades |
 | `physics/`  | bodies, shapes, queries, the character controller |
 | `scripting/`| the Lua VM, scripts on entities, Lua saves |
 | `gui/`      | the retained UI (Gui, UI.* in Lua) and the immediate-mode UI |

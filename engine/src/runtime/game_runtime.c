@@ -1,4 +1,5 @@
 #include "engine/game_runtime.h"
+#include "engine/audio.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
 #include "engine/scene_render.h"
@@ -426,6 +427,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     next_reload = 0;
     snprintf(terrain_path, sizeof terrain_path, "%s", Scene_TerrainPath(h->world, NULL));
     const char *root = h->project ? h->project->root : "";
+    Audio_SetRoot(root);
     h->models = ModelCache_Create(root, true);
     h->physics = Physics_Create(h->world);
     if (h->physics) {
@@ -456,6 +458,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
 void GameRuntime_PreUpdate(GameHost *h, float dt) {
     if (level_pending[0]) apply_level(h);                  // Level.load from last frame
     Gui_Update(h->world, h->width, h->height, dt);         // layout, clicks, typing: this frame's events
+    Audio_Update(h->world, dt);                            // sounds follow their entities; the listener follows the camera
     if (!h->scripts) return;
     if (h->in_editor && GetTime() >= next_reload) {        // hot reload of edited scripts
         next_reload = GetTime() + 0.5;
@@ -500,6 +503,7 @@ void GameRuntime_Stop(GameHost *h) {
     if (!h->in_editor) App_SetOverlay(NULL, NULL);
     if (h->world) Gui_Focus(h->world, ENTITY_NULL);
     GameCore_Close();
+    Audio_StopAll();
     ScriptVM_Destroy(h->scripts);
     Physics_Destroy(h->physics);
     ModelCache_Destroy(h->models);

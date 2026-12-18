@@ -1,0 +1,244 @@
+// Audio: distance gain, panning, buses, one-shots, sources on entities, music fades.
+// There is no audio device in a test run: sounds start and never finish by themselves, which is
+// what lets the state be checked.
+#include "test.h"
+#include "test_files.h"
+#include "engine/audio.h"
+#include "engine/scene.h"
+#include <math.h>
+#include <raymath.h>
+#include <stdint.h>
+
+#define DIR "test_audio_tmp"
+
+// A 16-bit mono WAV, 0.5 s of a quiet tone
+static void put_wav(const char *path) {
+    enum { RATE = 8000, N = RATE / 2 };
+    unsigned char h[44 + N * 2];
+    memcpy(h, "RIFF", 4);
+    uint32_t v = 36 + N * 2; memcpy(h + 4, &v, 4);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    v = 16; memcpy(h + 16, &v, 4);
+    uint16_t s = 1; memcpy(h + 20, &s, 2); memcpy(h + 22, &s, 2);
+    v = RATE; memcpy(h + 24, &v, 4);
+    v = RATE * 2; memcpy(h + 28, &v, 4);
+    s = 2; memcpy(h + 32, &s, 2);
+    s = 16; memcpy(h + 34, &s, 2);
+    memcpy(h + 36, "data", 4);
+    v = N * 2; memcpy(h + 40, &v, 4);
+    for (int i = 0; i < N; i++) { int16_t x = (int16_t)(2000 * sinf(i * 0.2f)); memcpy(h + 44 + i * 2, &x, 2); }
+    put_file(path, h, sizeof h);
+}
+
+TEST(distance_gain_and_pan_maths) {
+    CHECK_NEAR(Audio_Gain(1, 2, 40, AUDIO_ROLLOFF_LINEAR), 1.0, 1e-6);          // inside the near distance
+    CHECK_NEAR(Audio_Gain(2, 2, 40, AUDIO_ROLLOFF_LINEAR), 1.0, 1e-6);
+    CHECK_NEAR(Audio_Gain(21, 2, 40, AUDIO_ROLLOFF_LINEAR), 0.5, 1e-6);         // halfway
+    CHECK_NEAR(Audio_Gain(40, 2, 40, AUDIO_ROLLOFF_LINEAR), 0.0, 1e-6);
+    CHECK_NEAR(Audio_Gain(100, 2, 40, AUDIO_ROLLOFF_LINEAR), 0.0, 1e-6);
+    CHECK_NEAR(Audio_Gain(4, 2, 40, AUDIO_ROLLOFF_INVERSE), 0.5, 1e-6);         // inverse: min / distance
+    CHECK(Audio_Gain(39, 2, 40, AUDIO_ROLLOFF_INVERSE) < 0.05f);                // and gone by the far distance
+    CHECK_NEAR(Audio_Gain(40, 2, 40, AUDIO_ROLLOFF_INVERSE), 0.0, 1e-6);
+    CHECK_NEAR(Audio_Gain(1, 5, 5, AUDIO_ROLLOFF_LINEAR), 1.0, 1e-6);           // a degenerate range does not divide by zero
+    CHECK_NEAR(Audio_Gain(6, 5, 5, AUDIO_ROLLOFF_LINEAR), 0.0, 1e-6);
+    float prev = 2;
+    for (float d = 0; d <= 50; d += 0.5f) {                                      // never louder further away
+        float g = Audio_Gain(d, 2, 40, AUDIO_ROLLOFF_INVERSE);
+        CHECK(g <= prev + 1e-6f && g >= 0);
+        prev = g;
+    }
+    Vector3 l = { 0, 0, 0 }, right = { 1, 0, 0 };
+    CHECK(Audio_Pan(l, right, (Vector3){ 10, 0, 0 }) > 0.8f);                   // to the right
+    CHECK(Audio_Pan(l, right, (Vector3){ -10, 0, 0 }) < -0.8f);
+    CHECK_NEAR(Audio_Pan(l, right, (Vector3){ 0, 0, -10 }), 0, 1e-6);           // straight ahead
+    CHECK_NEAR(Audio_Pan(l, right, (Vector3){ 0, 0, 10 }), 0, 1e-6);            // behind: no side
+    CHECK_NEAR(Audio_Pan(l, right, (Vector3){ 0.01f, 0, 0 }), 0, 1e-6);         // on top of the listener
+}
+
+TEST(buses) {
+    CHECK_NEAR(Audio_BusVolume("music"), 1, 1e-6);
+    Audio_SetBusVolume("music", 0.25f);
+    CHECK_NEAR(Audio_BusVolume("music"), 0.25f, 1e-6);
+    Audio_SetBusVolume("music", 7);                                              // clamped
+    CHECK_NEAR(Audio_BusVolume("music"), 1, 1e-6);
+    Audio_SetBusVolume("nope", 0.5f);                                            // unknown: ignored, with a message
+    CHECK_NEAR(Audio_BusVolume("nope"), 1, 1e-6);
+    CHECK(!Audio_BusMuted("sfx"));
+    Audio_SetBusMuted("sfx", true);
+    CHECK(Audio_BusMuted("sfx"));
+    Audio_SetBusMuted("sfx", false);
+}
+
+static World *scene_with_camera(Vector3 at, Vector3 look) {
+    World *w = World_Create();
+    Scene_Register(w);
+    Entity cam = Scene_Create(w, "Camera", ENTITY_NULL);
+    World_AddRaw(w, cam, World_FindComponent(w, "Camera"));
+    Scene_SetWorldPosition(w, cam, at);
+    CTransform *t = World_GetRaw(w, cam, World_FindComponent(w, "Transform"));
+    Matrix m = MatrixInvert(MatrixLookAt(at, look, (Vector3){ 0, 1, 0 }));
+    t->rotation = QuaternionFromMatrix(m);
+    ((CCamera *)World_GetRaw(w, cam, World_FindComponent(w, "Camera")))->main = true;
+    Scene_UpdateTransforms(w);
+    return w;
+}
+
+TEST(one_shots_buses_and_listener) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_wav(DIR "/beep.wav");
+    Audio_SetRoot(DIR);
+    World *w = scene_with_camera((Vector3){ 0, 0, 0 }, (Vector3){ 0, 0, -1 });
+    CHECK_EQ_INT(Audio_Play("missing.wav", "sfx", 1), 0);                        // no such file: 0, with a message
+    put_text(DIR "/broken.wav", "this is not a sound");
+    CHECK_EQ_INT(Audio_Play("broken.wav", "sfx", 1), 0);                         // not a sound file: 0 as well
+    int near_right = Audio_PlayAt("beep.wav", (Vector3){ 3, 0, 0 }, "sfx", 1, 2, 40);
+    int far_left = Audio_PlayAt("beep.wav", (Vector3){ -30, 0, 0 }, "sfx", 1, 2, 40);
+    int flat = Audio_Play("beep.wav", "ui", 0.5f);
+    CHECK(near_right && far_left && flat);
+    CHECK_EQ_INT(Audio_VoiceCount(), 3);
+    Audio_Update(w, 0.016f);
+    float g, p;
+    CHECK(Audio_DebugVoice(near_right, &g, &p));
+    CHECK(g > 0.9f && p > 0.5f);                                                // loud, on the right
+    CHECK(Audio_DebugVoice(far_left, &g, &p));
+    CHECK(g > 0.1f && g < 0.4f && p < -0.5f);                                   // quiet, on the left
+    CHECK(Audio_DebugVoice(flat, &g, &p));
+    CHECK_NEAR(g, 0.5, 1e-5);                                                   // not positioned: its own volume, centred
+    CHECK_NEAR(p, 0, 1e-6);
+    Audio_SetBusVolume("sfx", 0.5f);
+    Audio_SetBusVolume("master", 0.5f);
+    Audio_Update(w, 0.016f);
+    Audio_DebugVoice(near_right, &g, NULL);
+    CHECK(g > 0.2f && g < 0.26f);                                               // 1 * 0.5 * 0.5
+    Audio_DebugVoice(flat, &g, NULL);
+    CHECK_NEAR(g, 0.5 * 0.5, 1e-5);                                             // the ui bus is untouched, master is not
+    Audio_SetBusMuted("master", true);
+    Audio_Update(w, 0.016f);
+    Audio_DebugVoice(near_right, &g, NULL);
+    CHECK_NEAR(g, 0, 1e-6);
+    Audio_SetBusMuted("master", false);
+    Audio_SetBusVolume("sfx", 1);
+    Audio_SetBusVolume("master", 1);
+    Audio_SetPosition(near_right, (Vector3){ -3, 0, 0 });                        // moved to the left
+    Audio_DebugVoice(near_right, NULL, &p);
+    CHECK(p < -0.5f);
+    CHECK(Audio_IsPlaying(near_right));
+    Audio_Stop(near_right);
+    CHECK(!Audio_IsPlaying(near_right));
+    CHECK(!Audio_DebugVoice(near_right, NULL, NULL));                           // a stale handle is not another sound's
+    int again = Audio_Play("beep.wav", "sfx", 1);
+    CHECK(again != near_right);
+    CHECK(!Audio_IsPlaying(near_right));
+    Audio_StopAll();
+    CHECK_EQ_INT(Audio_VoiceCount(), 0);
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(listener_turns_with_the_camera) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_wav(DIR "/beep.wav");
+    Audio_SetRoot(DIR);
+    World *w = scene_with_camera((Vector3){ 0, 0, 0 }, (Vector3){ 1, 0, 0 });    // looks along +X: +Z is on its right
+    int h = Audio_PlayAt("beep.wav", (Vector3){ 0, 0, 5 }, "sfx", 1, 2, 40);
+    Audio_Update(w, 0.016f);
+    float p;
+    Audio_DebugVoice(h, NULL, &p);
+    CHECK(p > 0.5f);
+    Audio_StopAll();
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(sources_follow_entities_and_stop_with_them) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_wav(DIR "/beep.wav");
+    Audio_SetRoot(DIR);
+    World *w = scene_with_camera((Vector3){ 0, 0, 0 }, (Vector3){ 0, 0, -1 });
+    Entity fire = Scene_Create(w, "Fire", ENTITY_NULL);
+    CAudioSource *s = World_AddRaw(w, fire, World_FindComponent(w, "AudioSource"));
+    Reflect_SetDefaults(&CAudioSourceType, s);
+    snprintf(s->sound, sizeof s->sound, "beep.wav");
+    s->loop = true;
+    Scene_SetWorldPosition(w, fire, (Vector3){ 21, 0, 0 });                      // halfway out
+    Scene_UpdateTransforms(w);
+    CHECK_EQ_INT(Audio_VoiceCount(), 0);
+    Audio_Update(w, 0.016f);                                                     // play_on_start
+    CHECK_EQ_INT(Audio_VoiceCount(), 1);
+    Audio_Update(w, 0.016f);
+    CHECK_EQ_INT(Audio_VoiceCount(), 1);                                         // not started twice
+    Scene_SetWorldPosition(w, fire, (Vector3){ 0, 0, -1 });                      // right next to the listener
+    Scene_UpdateTransforms(w);
+    Audio_Update(w, 0.016f);
+    Audio_PlaySource(w, fire);                                                   // by hand: replaces, not stacks
+    CHECK_EQ_INT(Audio_VoiceCount(), 1);
+    Audio_StopSource(w, fire);
+    CHECK_EQ_INT(Audio_VoiceCount(), 0);
+    Audio_Update(w, 0.016f);
+    CHECK_EQ_INT(Audio_VoiceCount(), 0);                                         // stopped stays stopped
+    Audio_PlaySource(w, fire);
+    CHECK_EQ_INT(Audio_VoiceCount(), 1);
+    Scene_DestroyTree(w, fire);
+    Audio_Update(w, 0.016f);
+    CHECK_EQ_INT(Audio_VoiceCount(), 0);                                         // the entity is gone, so is the sound
+    Audio_StopAll();
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(many_sounds_reuse_the_quietest_voice) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_wav(DIR "/beep.wav");
+    Audio_SetRoot(DIR);
+    World *w = scene_with_camera((Vector3){ 0, 0, 0 }, (Vector3){ 0, 0, -1 });
+    int handles[100];
+    for (int i = 0; i < 100; i++) {
+        handles[i] = Audio_PlayAt("beep.wav", (Vector3){ (float)i * 0.4f, 0, 0 }, "sfx", 1, 2, 40);
+        Audio_Update(w, 0.016f);
+        CHECK(handles[i] != 0);
+    }
+    CHECK(Audio_VoiceCount() <= 48);
+    CHECK(Audio_IsPlaying(handles[99]));                                         // the newest got a voice
+    Audio_StopAll();
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+TEST(music_fades) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_wav(DIR "/a.wav");
+    put_wav(DIR "/b.wav");
+    Audio_SetRoot(DIR);
+    World *w = scene_with_camera((Vector3){ 0, 0, 0 }, (Vector3){ 0, 0, -1 });
+    CHECK(!Audio_MusicPlaying());
+    Audio_PlayMusic("a.wav", 0);
+    CHECK(Audio_MusicPlaying());
+    Audio_PlayMusic("b.wav", 2.0f);                                              // a fades out, b in
+    for (int i = 0; i < 60; i++) Audio_Update(w, 0.05f);                         // 3 s
+    CHECK(Audio_MusicPlaying());
+    Audio_StopMusic(1.0f);
+    CHECK(!Audio_MusicPlaying());                                                // the track is leaving
+    for (int i = 0; i < 40; i++) Audio_Update(w, 0.05f);
+    CHECK(!Audio_MusicPlaying());
+    Audio_PlayMusic("missing.ogg", 1);                                           // a missing file changes nothing
+    CHECK(!Audio_MusicPlaying());
+    Audio_StopAll();
+    World_Destroy(w);
+    remove_tree(DIR);
+}
+
+int main(void) {
+    RUN(distance_gain_and_pan_maths);
+    RUN(buses);
+    RUN(one_shots_buses_and_listener);
+    RUN(listener_turns_with_the_camera);
+    RUN(sources_follow_entities_and_stop_with_them);
+    RUN(many_sounds_reuse_the_quietest_voice);
+    RUN(music_fades);
+    return TEST_RESULT();
+}

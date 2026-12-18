@@ -36,6 +36,16 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
   Works on the selected entity's Scatter component (or the first one) and saves with the scene.
 
+### Game Lua API and engine
+
+- **Positional 3D audio and volume groups** (`audio.h`). Sounds play on a bus (master, music, sfx, voice,
+  ambient, ui) with volumes the player can set (`Audio.SetBusVolume("music", 0.5)`, mute too). A sound with a
+  position gets quieter with distance (linear or inverse rolloff between a near and a far distance) and is panned
+  by where it is from the listener (an `AudioListener` component, else the main camera).
+  `Audio.Play`, `Audio.PlayAt`, `Audio.PlayLoop`, `Audio.Stop`, `Audio.SetPosition`, `Audio.PlayMusic(path, fade)`
+  with crossfades, and an **AudioSource** component that plays from an entity and follows it.
+  Up to 48 voices at once; the quietest one-shot is reused. No audio device: everything runs, silently.
+
 
 ## 0.2.0 (2026-12-17)
 
