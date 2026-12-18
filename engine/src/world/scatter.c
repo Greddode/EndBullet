@@ -280,7 +280,7 @@ static int fill(ScatterSet *s, const Terrain *t, Area a, const ScatterRules *r) 
             x = a.x1 + unit(&st) * w; z = a.z1 + unit(&st) * h;
         }
         float yaw = unit(&st) * 6.2831853f, scale = lo + (hi - lo) * unit(&st);
-        if (t && !Terrain_Contains(t, x, z)) continue;
+        if (t && (!Terrain_Contains(t, x, z) || Terrain_IsHole(t, x, z))) continue;       // off the map, or over a hole
         float y = ground_y(t, x, z);
         if (r->max_height > r->min_height && (y < r->min_height || y > r->max_height)) continue;      // no range: any height
         if (t && Terrain_NormalAt(t, x, z).y < cos_max) continue;

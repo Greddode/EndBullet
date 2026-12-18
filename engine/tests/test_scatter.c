@@ -153,10 +153,28 @@ TEST(component_registered_and_lua_functions_by_entity) {
     Scatter_FreeAll();
 }
 
+TEST(fill_skips_terrain_holes) {
+    Scatter_FreeAll();
+    Terrain *t = Terrain_Create(64, 1.0f);
+    for (int z = 20; z < 40; z++)
+        for (int x = 20; x < 40; x++) Terrain_SetHole(t, x, z, true);
+    ScatterSet *s = Scatter_Get(DIR, "holes.scatter");
+    ScatterRules r = rules(20, 9);
+    int n = Scatter_FillRect(s, t, 0, 0, 64, 64, &r);
+    CHECK(n > 100);
+    for (int i = 0; i < n; i++) {
+        const ScatterInstance *it = &ScatterSet_Items(s)[i];
+        CHECK(!(it->x >= 20 && it->x < 40 && it->z >= 20 && it->z < 40));       // none over the hole
+    }
+    Terrain_Free(t);
+    Scatter_FreeAll();
+}
+
 int main(void) {
     RUN(fill_is_repeatable_and_dense_enough);
     RUN(rules_slope_height_spacing_and_scale);
     RUN(erase_and_chunks);
+    RUN(fill_skips_terrain_holes);
     RUN(file_round_trip);
     RUN(component_registered_and_lua_functions_by_entity);
     return TEST_RESULT();
