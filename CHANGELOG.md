@@ -16,6 +16,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Smoother terrain detail changes (geomorphing).** A tile's vertices slide in height onto the next coarser
   level's surface before the level is dropped, so detail levels no longer pop. Works for plain and streamed
   terrains; Direct3D 11 shader written the same way but untested.
+- Fixes from the hard test pass: a Smooth brush across a streamed world's region border now matches the same edit on a
+  plain map; `Audio.SetBusVolume` ignores NaN; `Scatter.Erase` with a zero or negative radius erases nothing.
 
 ## 0.2.1 (2026-12-18)
 
