@@ -608,6 +608,23 @@ TEST(grid_text_maps_and_generated_dungeons) {
     remove_tree(DIR);
 }
 
+TEST(audio_from_lua) {
+    Project pr = { 0 };
+    World *w;
+    GameHost *h = core_start(&w, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Audio.BusVolume('music') ~= 1 then return 0 end\n"
+        "  Audio.SetBusVolume('music', 0.3); if math.abs(Audio.BusVolume('music') - 0.3) > 1e-6 then return -1 end\n"
+        "  Audio.SetBusMuted('sfx', true); if not Audio.BusMuted('sfx') then return -2 end\n"
+        "  Audio.SetBusMuted('sfx', false); Audio.SetBusVolume('music', 1)\n"
+        "  if Audio.Play('nothing.wav', 'sfx', 1) ~= 0 then return -3 end\n"
+        "  if Audio.IsPlaying(0) or Audio.VoiceCount() ~= 0 or Audio.MusicPlaying() then return -4 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(w);
+}
+
 TEST(generated_levels_are_remembered_and_saved) {
     Project pr = { 0 };
     World *w;
@@ -1041,6 +1058,7 @@ int main(void) {
     RUN(game_save_and_load_restores_everything);
     RUN(grid_tiles_cells_and_queries);
     RUN(grid_text_maps_and_generated_dungeons);
+    RUN(audio_from_lua);
     RUN(generated_levels_are_remembered_and_saved);
     RUN(inventory_stacks_transfers_and_saves);
     RUN(dialogue_runner_and_shop_rules);
