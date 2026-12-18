@@ -3,6 +3,14 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Engine
+
+- **Frustum culling.** Models outside the view (and, in shadow passes, outside the light's view) and terrain
+  tiles beside or behind the camera are no longer submitted to the GPU. `Scene_SetCulling(false)` turns it off;
+  `Scene_CullStats()` says how many models were drawn and skipped (`frustum.h`).
+
 ## 0.2.0 (2026-12-17)
 
 Everything since 0.1.2.

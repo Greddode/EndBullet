@@ -10,6 +10,7 @@
 #include "cJSON.h"
 #include <raymath.h>
 #include "graphics/model_draw.h"
+#include "engine/frustum.h"
 #include "assets/material_cache.h"
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
@@ -758,6 +759,29 @@ static int farthest_first(const void *a, const void *b) {
     return (x < y) - (x > y);
 }
 
+// ---------- Culling ----------
+// A model whose world box is wholly outside the view is not drawn. An animated one gets a
+// generous box (its pose can reach beyond the rest pose's), and a model with no known bounds
+// is always drawn.
+static bool culling = true;
+static SceneCullStats stats;
+
+void Scene_SetCulling(bool on) { culling = on; }
+bool Scene_Culling(void) { return culling; }
+SceneCullStats Scene_CullStats(void) { return stats; }
+
+static bool visible(const Frustum *f, ModelCache *c, const CModel *m, Matrix world, bool animated) {
+    BoundingBox b = ModelCache_Bounds(c, m->path);
+    if (box_empty(b)) return true;
+    BoundingBox wb = box_transform(b, world);
+    if (animated) {
+        Vector3 pad = Vector3Scale(Vector3Subtract(wb.max, wb.min), 0.5f);
+        wb.min = Vector3Subtract(wb.min, pad);
+        wb.max = Vector3Add(wb.max, pad);
+    }
+    return Frustum_SeesBox(f, wb);
+}
+
 void Scene_Draw(const World *w, ModelCache *c) {
     if (!c || !c->gpu) return;
     Vector3 eye = view_eye();
@@ -768,6 +792,8 @@ void Scene_Draw(const World *w, ModelCache *c) {
     bool lit = model_shader_ready();
     if (lit) Lighting_Apply(model_shader, &model_locs, eye);
     ComponentId anim_id = World_FindComponent(w, "Animator");
+    Frustum view = Frustum_Current();
+    stats.drawn = stats.culled = 0;
     Later *later = NULL;
     int later_n = 0, later_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
@@ -775,8 +801,10 @@ void Scene_Draw(const World *w, ModelCache *c) {
         const Model *model = ModelCache_Get(c, m->path);
         if (!model) continue;
         CacheEntry *e = entry_of(c, m->path);
-        if (e && e->loaded) pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
         Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
+        if (culling && !visible(&view, c, m, world, anim_id != COMPONENT_NONE && World_GetRaw(w, q.entity, anim_id))) { stats.culled++; continue; }
+        stats.drawn++;
+        if (e && e->loaded) pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL);
         if (!lit) { ModelDraw(model, world, m->tint, (RenderShader){ 0 }); continue; }
         for (int i = 0; i < model->meshCount; i++) {
             Shade s;
@@ -809,10 +837,15 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s) {
     if (!c || !c->gpu) return;
     ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    ComponentId anim_id = World_FindComponent(w, "Animator");
+    Frustum view = Frustum_Current();              // the light's view in a shadow pass
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
         const Model *model = ModelCache_Get(c, m->path);
-        if (model) ModelDraw(model, ((const CWorldTransform *)q.data[1])->matrix, WHITE, s);
+        if (!model) continue;
+        Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
+        if (culling && !visible(&view, c, m, world, anim_id != COMPONENT_NONE && World_GetRaw(w, q.entity, anim_id))) continue;
+        ModelDraw(model, world, WHITE, s);
     }
 }
 

@@ -1,5 +1,6 @@
 #include "engine/terrain.h"
 #include "graphics/lighting_internal.h"
+#include "engine/frustum.h"
 #include "graphics/shadows_internal.h"
 #include "engine/bytes.h"
 #include "engine/log.h"
@@ -733,11 +734,14 @@ static void draw_tiles(Terrain *t, Vector3 eye, RenderShader with) {
     st.wire = wireframe && own;
     Render_SetState(st);
     tiles_drawn = 0;
+    Frustum view = Frustum_Current();
     float tile_m = TERRAIN_TILE * t->spacing;
     for (int tz = 0; tz < t->tiles; tz++) {
         for (int tx = 0; tx < t->tiles; tx++) {
             Tile *tl = &t->tile[tz * t->tiles + tx];
             if (!tl->built) tile_build(t, tx, tz);
+            BoundingBox tb = { { tx * tile_m, tl->min_y - 3.0f, tz * tile_m }, { (tx + 1) * tile_m, tl->max_y + 1.0f, (tz + 1) * tile_m } };
+            if (!Frustum_SeesBox(&view, tb)) continue;                  // behind or beside the camera
             Vector3 c = { (tx + 0.5f) * tile_m, (tl->min_y + tl->max_y) * 0.5f, (tz + 0.5f) * tile_m };
             float dist = Vector3Distance(eye, c) / tile_m;
             int lod = dist < 3.0f ? 0 : dist < 6.0f ? 1 : dist < 12.0f ? 2 : 3;
