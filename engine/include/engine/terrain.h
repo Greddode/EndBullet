@@ -79,7 +79,7 @@ void     Terrain_SetLayerSurface(Terrain *t, int layer, const char *name);
 
 // ---------- Holes ----------
 // A hole is a whole cell with no ground: nothing is drawn there, rays and physics pass
-// through it, and a dungeon's stairs can go down. HeightAt still answers with the height the
+// through it, and stairs can lead down into a space below. HeightAt still answers with the height the
 // ground would have (so a hole's edge can be matched); use IsHole to tell. Holes are saved
 // with the terrain (a ".holes.raw" next to it, only when there are any) and are part of undo.
 EB_SCRIPT bool     Terrain_IsHole(const Terrain *t, float x, float z);        // the cell under the point
@@ -105,7 +105,7 @@ typedef enum {
     TERRAIN_BRUSH_PAINT,       // adds 'layer' to the splat map
     TERRAIN_BRUSH_HOLE,        // cuts holes: every cell whose centre is in the brush (hard edge)
     TERRAIN_BRUSH_FILL,        // closes holes again
-    TERRAIN_BRUSH_LEVEL,       // a plateau for a village: target_height inside the brush, blending out by falloff
+    TERRAIN_BRUSH_LEVEL,       // a flat plateau: target_height inside the brush, blending out by falloff
     TERRAIN_BRUSH_COUNT
 } TerrainBrushOp;
 

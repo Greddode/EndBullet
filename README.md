@@ -24,7 +24,7 @@ submodule.
 - **Gameplay API**: a Lua toolkit for games, described in `engine/include/engine/game_runtime.h`
   and the [wiki](https://github.com/Greddode/EndBullet/wiki/Gameplay-Systems): physics casts and
   triggers, levels and saves, `Rng`, `Clock`, `Events` and `Stats`, a `Content` registry, a tile
-  `Grid` with generated dungeons, `Inventory`, `Dialogue`, `Shop` and `Widgets`, and `Path` and `AI`.
+  `Grid` with generated levels, `Inventory`, `Dialogue`, `Shop` and `Widgets`, and `Path` and `AI`.
 - **Assets**: an asset database with stable GUIDs, model cooking, and export to a game
   program plus a `.pak` archive.
 - **Undo**: terrain strokes are kept as the area they changed, and voxel strokes

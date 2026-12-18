@@ -1,4 +1,4 @@
--- Grid: tile-based levels (dungeons) made of entities, in Lua over Content. Run once at game start (content.c).
+-- Grid: tile-based levels made of entities, in Lua over Content. Run once at game start (content.c).
 -- Documented in game_runtime.h.
 local Grid = {}
 _G.Grid = Grid
@@ -229,7 +229,7 @@ end
 -- Rooms placed apart from each other, each joined to the one before by a corridor, so every floor cell
 -- can be reached from every other. layout = { w, h, floor[y][x] = true, rooms = { {x, y, w, h} }, start = {x, y}, exit = {x, y} }.
 -- Nothing is built yet: Grid.build(layout, tiles) makes the entities. The same seed always gives the same layout.
--- With pieces = { "crypt", "vault", "#room" } (ids, or "#tag" for every piece with a tag) the level is put together from hand-made
+-- With pieces = { "crypt", "treasury", "#room" } (ids, or "#tag" for every piece with a tag) the level is put together from hand-made
 -- pieces (pieces.lua) instead: count = how many (default 10), start = the first piece (id or "#tag"), required = { ids } that must
 -- appear, corridor_max = longest corridor between two pieces (default 3, 0 = pieces touch). The layout also has cells[y][x] = the
 -- piece's tile, pieces = { {x, y, w, h, piece, rot} }, marks = { name = { {x, y} } } and open = doors that lead nowhere.

@@ -1,7 +1,7 @@
 # Terrain streaming
 
 How to make, edit, save and use terrain that is bigger than memory: a world of regions, loaded around the camera
-or the player. Written for the 8 x 8 km Wetlands segment; nothing in it is specific to that game.
+or the player. The default (16 x 16 regions of 512 m, 8 x 8 km) is an example size, not a limit: any grid up to 64 x 64 regions works.
 
 ## The model
 

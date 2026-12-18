@@ -11,7 +11,7 @@
 //                softer light than a point, for windows, panels and screens.
 //
 // The nearest LIGHT_MAX (64) point, spot and area lights to the camera are used each frame; a light beyond its
-// range costs nothing per pixel. Dark dungeons: a few dozen torches around the player all count.
+// range costs nothing per pixel. Dark interiors: a few dozen torches around the player all count.
 // Without a Directional light the scene keeps the default sun (Terrain_SetLighting).
 // Shadows (shadows.h) come from the Directional light.
 #include "engine/ecs.h"

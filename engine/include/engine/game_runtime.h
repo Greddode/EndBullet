@@ -93,7 +93,7 @@
 // recorded (position, rotation, stats, data); when it loads again those replace the scene file's, so a monster killed
 // there stays dead. Content.forget() clears it all for a new game (the next level change records nothing);
 // Content.forget(path) clears one level.
-// a Grid table (tile levels, dungeons: engine/lua/grid.lua). Tiles are entities: content of kind "tile" (set with
+// a Grid table (tile levels: engine/lua/grid.lua). Tiles are entities: content of kind "tile" (set with
 // Grid.setup{ kind = }) with a GridCell component (x, y, floor), so they show in the editor, have prefabs and colliders,
 // and levels remember them (Content). A tile's definition says what it is: solid = true (blocks walking), opaque (blocks
 // sight, default = solid), cost (default 1), plus prefab / name as for any content.
@@ -107,9 +107,9 @@
 //   Grid.load_map(file | text, legend [, { floor }]) -> { w, h, marks, spawned }   a map drawn in text; legend maps a character
 //                              to a tile id or { tile, rot, spawn = {"monster", "rat"}, mark = "start" }
 //   Grid.generate{ w, h, rooms, room_min, room_max, seed | rng } -> layout   rooms joined by corridors, always connected, the same
-//                              seed the same dungeon; layout.floor[y][x], .rooms, .start, .exit
+//                              seed the same level; layout.floor[y][x], .rooms, .start, .exit
 //   Grid.build(layout, { floor = "floor", wall = "wall" }) -> count   makes the tile entities (walls only beside floor)
-// PIECES (engine/lua/pieces.lua): hand-made rooms, vaults and corridors as small text maps in .piece files (JSON: rows, legend,
+// PIECES (engine/lua/pieces.lua): hand-made rooms and corridors as small text maps in .piece files (JSON: rows, legend,
 // tags, weight, rotate, min, max, connectors), listed in project.json "pieces" ("data/pieces/crypt.piece, ...") or loaded by code.
 //   Pieces.load(path [, id]) -> id   Pieces.define(id, def)   Pieces.get(id)   Pieces.has(id)   Pieces.ids([tag])   Pieces.clear()
 //   Grid.stamp(piece, x, y [, rot [, { floor }]]) -> { x, y, w, h, marks, spawned, connectors }   puts a piece on the grid (rot quarter turns)

@@ -1,6 +1,6 @@
 #ifndef ENGINE_SCATTER_H
 #define ENGINE_SCATTER_H
-// Scatter: thousands of copies of one model (trees, grass, rocks, village props) drawn with
+// Scatter: thousands of copies of one model (trees, grass, rocks, props) drawn with
 // a few draw calls. A Scatter component names the model and a .scatter file that holds the
 // instances (position, turn, size; world space). The instances are not entities, so a forest
 // costs memory and a draw call per 128 trees, not a scene full of objects.
