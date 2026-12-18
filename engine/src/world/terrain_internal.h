@@ -100,7 +100,9 @@ typedef struct {
 } TerrainPass;
 void    terrain_pass_begin(TerrainPass *p, const Terrain *layers, Vector3 eye, RenderShader with);
 void    terrain_pass_end(TerrainPass *p);
-void    terrain_pass_mesh(TerrainPass *p, const Mesh *m);
+// Geomorphing: the height change that moves a vertex (sample ix, iz) of a tile at 'step' onto the next coarser level's surface
+float   terrain_morph_dy(const Terrain *t, int bx, int bz, int ix, int iz, int step);
+void    terrain_pass_mesh(TerrainPass *p, const Mesh *m, float morph);   // morph 0..1: how far toward the next coarser level (geomorphing)
 bool    terrain_pass_sees(const TerrainPass *p, Vector3 mn, Vector3 mx);     // a box may be in view
 // Draws a region's tiles. Builds at most *budget meshes (< 0: no limit); returns how many tiles could
 // not be drawn because the budget ran out.

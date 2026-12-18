@@ -13,6 +13,9 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Audio bus volumes and mutes are saved.** They are remembered between runs in `audio.cfg` in the game's data
   folder (the project's `.saves` folder in the editor): loaded at start, saved shortly after a change and at stop.
   New Lua: `Audio.SaveSettings`, `Audio.LoadSettings`, `Audio.ResetBuses`.
+- **Smoother terrain detail changes (geomorphing).** A tile's vertices slide in height onto the next coarser
+  level's surface before the level is dropped, so detail levels no longer pop. Works for plain and streamed
+  terrains; Direct3D 11 shader written the same way but untested.
 
 ## 0.2.1 (2026-12-18)
 

@@ -24,7 +24,7 @@
 
 static RenderShader shader;
 static bool     shader_ready;
-static int      loc_tint, loc_tiling;
+static int      loc_tint, loc_tiling, loc_morph;
 static LightingLocs locs;
 static int      tex_index[TERRAIN_LAYERS];   // where layer i's texture binds (texture0..3)
 static Vector3  sun_dir   = { -0.4f, -1.0f, -0.3f };
@@ -38,13 +38,14 @@ static int      tiles_drawn;
 // (Direct3D 11 builds take the HLSL version: see engine/rlcompat/README.md for its rules)
 #if defined(RLC_HLSL)
 static const char *VS =
-    "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
-    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float morph; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float2 vertexTexCoord2 : TEXCOORD1; };\n"
     "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) {\n"
     "    vs_out o;\n"
-    "    o.uv = i.vertexTexCoord; o.normal = i.vertexNormal; o.splat = i.vertexColor; o.world = i.vertexPosition;\n"
-    "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
+    "    float3 p = i.vertexPosition; p.y += i.vertexTexCoord2.x * morph;\n"
+    "    o.uv = i.vertexTexCoord; o.normal = i.vertexNormal; o.splat = i.vertexColor; o.world = p;\n"
+    "    o.pos = mul(mvp, float4(p, 1.0));\n"
     "    return o;\n"
     "}\n";
 
@@ -69,12 +70,13 @@ static const char *FS_MAIN =
 #else
 static const char *VS =
     "#version 330\n"
-    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
-    "uniform mat4 mvp;\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor; in vec2 vertexTexCoord2;\n"
+    "uniform mat4 mvp; uniform float morph;\n"
     "out vec2 uv; out vec3 normal; out vec4 splat; out vec3 world;\n"
     "void main() {\n"
-    "    uv = vertexTexCoord; normal = vertexNormal; splat = vertexColor; world = vertexPosition;\n"
-    "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
+    "    vec3 p = vertexPosition; p.y += vertexTexCoord2.x * morph;\n"      /* toward the next coarser level's surface */
+    "    uv = vertexTexCoord; normal = vertexNormal; splat = vertexColor; world = p;\n"
+    "    gl_Position = mvp * vec4(p, 1.0);\n"
     "}\n";
 
 static const char *FS_HEAD =
@@ -115,6 +117,7 @@ static void shader_init(void) {
     }
     loc_tint        = Render_ShaderLocation(shader, "layerTint");
     loc_tiling      = Render_ShaderLocation(shader, "layerTiling");
+    loc_morph       = Render_ShaderLocation(shader, "morph");
 
     shader_ready = true;
 }
@@ -864,6 +867,25 @@ static bool quad_has_hole(const Terrain *t, int ix, int iz, int step) {
     return false;
 }
 
+// Geomorphing: how far a vertex of a level with this step moves (in height) to lie on the surface of the
+// next coarser level, step * 2, which is triangulated the same way as build_mesh does (a, b, c / c, b, d
+// over each cell). (ix, iz): the vertex's sample; (bx, bz): the tile's first sample. 0 for the coarsest level.
+float terrain_morph_dy(const Terrain *t, int bx, int bz, int ix, int iz, int step) {
+    int s2 = step * 2;
+    if (step >= (1 << (LODS - 1))) return 0.0f;
+    int x = ix - bx, z = iz - bz;
+    if (x < 0 || z < 0 || x > TERRAIN_TILE || z > TERRAIN_TILE) return 0.0f;      // (a skirt vertex is on the grid's edge too)
+    if (x % s2 == 0 && z % s2 == 0) return 0.0f;                                  // on the coarse grid already
+    int x0 = x - x % s2, z0 = z - z % s2;
+    float u = (float)(x - x0) / (float)s2, vv = (float)(z - z0) / (float)s2;
+    #define H_(dx_, dz_) t->h[(bz + z0 + (dz_)) * t->n + bx + x0 + (dx_)]
+    float a = H_(0, 0), b = H_(0, s2), c = H_(s2, 0), d = H_(s2, s2);
+    #undef H_
+    float coarse = u + vv <= 1.0f ? a + u * (c - a) + vv * (b - a)
+                                  : d + (1.0f - u) * (b - d) + (1.0f - vv) * (c - d);
+    return coarse - t->h[iz * t->n + ix];
+}
+
 // One tile at one level of detail: a grid every 'step' samples, plus a skirt around it
 static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     int q = TERRAIN_TILE / step, side = q + 1;
@@ -875,6 +897,7 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     m.normals   = MemAlloc(m.vertexCount * 3 * sizeof(float));
     m.texcoords = MemAlloc(m.vertexCount * 2 * sizeof(float));
     m.colors    = MemAlloc(m.vertexCount * 4);
+    m.texcoords2 = MemAlloc(m.vertexCount * 2 * sizeof(float));     // x: height change to the coarser level's surface (geomorphing)
     m.indices   = MemAlloc(m.triangleCount * 3 * sizeof(unsigned short));
 
     int bx = tx * TERRAIN_TILE, bz = tz * TERRAIN_TILE;
@@ -893,6 +916,7 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
         m.vertices[v * 3 + 0] = wx; m.vertices[v * 3 + 1] = t->h[iz * t->n + ix] - (dy_); m.vertices[v * 3 + 2] = wz; \
         m.normals[v * 3 + 0] = nn.x; m.normals[v * 3 + 1] = nn.y; m.normals[v * 3 + 2] = nn.z; \
         m.texcoords[v * 2 + 0] = wx; m.texcoords[v * 2 + 1] = wz; \
+        m.texcoords2[v * 2 + 0] = terrain_morph_dy(t, bx, bz, ix, iz, step); m.texcoords2[v * 2 + 1] = 0.0f; \
         m.colors[v * 4 + 0] = sc.r; m.colors[v * 4 + 1] = sc.g; m.colors[v * 4 + 2] = sc.b; m.colors[v * 4 + 3] = sc.a; \
         v++; } while (0)
 
@@ -933,8 +957,8 @@ static Mesh build_mesh(const Terrain *t, int tx, int tz, int step) {
     m.triangleCount = k / 3;
     UploadMesh(&m, false);
     if (m.vaoId) {                       // the graphics card has it now: do not keep a second copy
-        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors); MemFree(m.indices);
-        m.vertices = NULL; m.normals = NULL; m.texcoords = NULL; m.colors = NULL; m.indices = NULL;
+        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors); MemFree(m.texcoords2); MemFree(m.indices);
+        m.vertices = NULL; m.normals = NULL; m.texcoords = NULL; m.colors = NULL; m.texcoords2 = NULL; m.indices = NULL;
     }
     return m;
 }
@@ -1016,8 +1040,9 @@ bool terrain_pass_sees(const TerrainPass *p, Vector3 mn, Vector3 mx) {
     return true;
 }
 
-void terrain_pass_mesh(TerrainPass *p, const Mesh *m) {
+void terrain_pass_mesh(TerrainPass *p, const Mesh *m, float morph) {
     if (!m->vboId) return;
+    if (p->own && loc_morph >= 0) Render_SetUniform(shader, loc_morph, &morph, 4);
     for (int a = 0; a < RENDER_ATTR_COUNT; a++) p->d.attrs[a].id = m->vboId[a];   // raylib's locations are RenderAttr's
     p->d.indices.id = m->vboId[6];                                                // RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES
     p->d.count = m->triangleCount * 3;
@@ -1039,6 +1064,17 @@ static int pick_lod(float dist, int prev) {
     return lod;
 }
 
+// How far a tile's mesh of level 'lod' has moved toward the next coarser level at 'dist' tiles: none until
+// a little before its border, all of it by the border where the level is dropped (counting the lower
+// side of pick_lod's margin), so the switch to the coarser mesh changes nothing you can see.
+static float morph_amount(int lod, float dist) {
+    static const float edge[LODS - 1] = { 3.0f, 6.0f, 12.0f };
+    if (lod >= LODS - 1) return 0.0f;
+    float lo = edge[lod] * 0.60f, hi = edge[lod] * 0.88f;
+    float k = Clamp((dist - lo) / (hi - lo), 0.0f, 1.0f);
+    return k * k * (3.0f - 2.0f * k);
+}
+
 int terrain_pass_region(TerrainPass *p, Terrain *t, Vector3 eye, int *budget) {
     float tile_m = TERRAIN_TILE * t->spacing;
     int missing = 0;
@@ -1054,7 +1090,8 @@ int terrain_pass_region(TerrainPass *p, Terrain *t, Vector3 eye, int *budget) {
             }
             Vector3 c = { t->origin_x + (tx + 0.5f) * tile_m, (tl->min_y + tl->max_y) * 0.5f, t->origin_z + (tz + 0.5f) * tile_m };
             if (!forced && !terrain_pass_sees(p, (Vector3){ c.x - tile_m * 0.5f, tl->min_y - drop, c.z - tile_m * 0.5f }, (Vector3){ c.x + tile_m * 0.5f, tl->max_y, c.z + tile_m * 0.5f })) continue;
-            int lod = pick_lod(Vector3Distance(eye, c) / tile_m, tl->lod);
+            float dist = Vector3Distance(eye, c) / tile_m;
+            int lod = pick_lod(dist, tl->lod);
             tl->lod = (int8_t)(lod + 1);
             int use = lod;
             if (!(tl->have & (1u << lod))) {
@@ -1075,7 +1112,7 @@ int terrain_pass_region(TerrainPass *p, Terrain *t, Vector3 eye, int *budget) {
                 for (int l = 0; l < 2; l++) if (l != lod && (tl->have & (1u << l))) tile_free_lod(tl, l);
             const Mesh *m = &tl->mesh[use];
             if (!m->vboId) continue;
-            terrain_pass_mesh(p, m);
+            terrain_pass_mesh(p, m, morph_amount(use, dist));
             tiles_drawn++;
         }
     }
