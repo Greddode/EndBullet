@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>EndBullet: a game engine and editor in plain C</title>
-<meta name="description" content="EndBullet is a free, open-source game engine and editor written in plain C11. Make 3D games with Lua 5.4 scripts and no compiler, on Windows and Linux.">
+<meta name="description" content="EndBullet is a free, open-source game engine and editor written in plain C11. With a full editor, Lua 5.4 scripting and C game code, on Windows and Linux.">
 <meta property="og:title" content="EndBullet game engine">
 <meta property="og:description" content="A game engine and editor written in plain C11. Lua scripting, a full editor, Windows and Linux. MPL-2.0.">
 <meta property="og:type" content="website">
@@ -35,7 +35,7 @@
     <div class="hero-text">
       <p class="eyebrow">Open source · C11 · Lua 5.4 · Windows and Linux</p>
       <h1>A game engine and editor you can read from end to end.</h1>
-      <p class="lead">EndBullet is written in plain C on <a href="https://github.com/floooh/sokol">sokol</a>. Build scenes in the editor, write game logic in Lua, press F5 to play and export a game you can send to anyone. No compiler needed.</p>
+      <p class="lead">EndBullet is written in plain C on <a href="https://github.com/floooh/sokol">sokol</a>. Build scenes in its editor, write your game in C or Lua, press F5 to play it in place, and export it to send to anyone.</p>
       <div class="cta">
         <a class="btn btn-primary" href="#download">Download <span class="js-version"></span></a>
         <a class="btn" href="https://github.com/Greddode/EndBullet/wiki/Getting-Started">Get started</a>
@@ -56,12 +56,12 @@
       <p>C11 with no hidden runtime. An ECS at the core, rendering on sokol_gfx (OpenGL 4.3, or Direct3D 11 on Windows), and code that builds without warnings on GCC, Clang, MSVC and MinGW.</p>
     </div>
     <div>
-      <h2>Games without a compiler</h2>
-      <p>A new project can run on the built-in game program, with all of its behaviour in Lua scripts. Scripts reload while the game plays, and export packs everything into a program and a <code>.pak</code>.</p>
+      <h2>A full editor</h2>
+      <p>Scene tree, inspector and gizmo, terrain and tile tools, a UI workspace and a code editor. Play mode runs the game inside the editor and puts the scene back on Stop.</p>
     </div>
     <div>
-      <h2>Or bring your own C</h2>
-      <p>A project can also have C game code built with CMake against the engine. Games use raylib's API through a compatibility layer drawn by the engine's own renderer, so raylib itself isn't needed.</p>
+      <h2>C and Lua together</h2>
+      <p>Write game code in C, built with CMake against the engine, and script it in Lua with bindings generated from the engine's headers. C code can also use raylib's API, drawn by the engine's own renderer.</p>
     </div>
   </div>
 </section>
@@ -108,16 +108,16 @@
         <p>A tile grid for grid-based games, painted in the editor or generated from hand-made pieces joined door to door, with the same seed giving the same level.</p>
       </article>
       <article>
-        <h3>World and data</h3>
-        <p>An ECS with scenes and prefabs, voxel chunks with liquids, reflection, a work-stealing job system and networking. Assets have stable GUIDs and models are cooked.</p>
+        <h3>Engine core</h3>
+        <p>An ECS with scenes and prefabs, reflection, a work-stealing job system and networking. Assets have stable GUIDs, models are cooked, and games export to a program and a <code>.pak</code>.</p>
+      </article>
+      <article>
+        <h3>Voxels</h3>
+        <p>Voxel chunks with liquids, for worlds that can be dug and built, alongside the heightmap terrain.</p>
       </article>
       <article>
         <h3>The editor</h3>
-        <p>Dockable panels, a gizmo, terrain and tile tools, a UI workspace, a Lua code editor, Play mode that restores the scene on Stop, and project templates.</p>
-      </article>
-      <article>
-        <h3>Safe to work in</h3>
-        <p>Undo and redo for every change, autosave and crash recovery, a searchable log, rebindable shortcuts and macros, and project files that upgrade themselves.</p>
+        <p>Dockable panels, prefabs, an asset browser that shows where each asset is used, renaming that updates references, and project templates.</p>
       </article>
     </div>
   </div>
