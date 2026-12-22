@@ -31,13 +31,14 @@ int GetRandomValue(int min, int max)
 #if SUPPORT_RPRAND_GENERATOR
     value = rprand_get_value(min, max);
 #else
-    // WARNING: Ranges higher than RAND_MAX will return invalid results
-    // More specifically, if (max - min) > INT_MAX there will be an overflow,
-    // and otherwise if (max - min) > RAND_MAX the random value will incorrectly never exceed a certain threshold
-    // NOTE: Depending on the library it can be as low as 32767
-    if ((unsigned int)(max - min) > (unsigned int)RAND_MAX)
+    // EndBullet: a range of RAND_MAX or more (32767 on Windows, where this used to loop forever) is put together
+    // from several numbers
+    unsigned int span = (unsigned int)max - (unsigned int)min;
+    if (span >= (unsigned int)RAND_MAX)
     {
-        TRACELOG(LOG_WARNING, "Invalid GetRandomValue() arguments, range should not be higher than %i", RAND_MAX);
+        unsigned long long bits = 0;
+        for (int i = 0; i < 4; i++) bits = (bits << 15) | (unsigned long long)(rand() & 0x7FFF);
+        return (int)((long long)min + (long long)(bits % ((unsigned long long)span + 1)));
     }
 
     // NOTE: This one-line approach produces a non-uniform distribution,

@@ -171,6 +171,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   parameters, fade, minimum time), Blend states and Any-state transitions. The new `AnimGraph` component names the
   asset and holds the state and parameters; `AnimGraph_Update` runs before `Scene_Animate`. New Lua: `AnimGraph.SetFloat`,
   `SetBool`, `Trigger`, `GetFloat`, `State`.
+- `GetRandomValue` in a game's C code froze on Windows when the range was larger than 32767. Any range works now.
 
 ### Game UI
 
