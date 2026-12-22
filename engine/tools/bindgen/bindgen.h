@@ -38,5 +38,6 @@ void Manifest_WriteHeader(Text *o);             // what a language library needs
 void Manifest_WriteTypes(Text *o);              // endbullet.d.ts, for editors
 void Manifest_WritePythonTypes(Text *o);        // endbullet.pyi
 void Manifest_WriteCpp(Text *header, Text *source);      // endbullet_api.hpp and .cpp (manifest_cpp.c)
+void Manifest_WriteRust(Text *out);                      // endbullet_api.rs (manifest_rust.c)
 
 #endif

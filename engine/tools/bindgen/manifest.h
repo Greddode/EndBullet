@@ -27,6 +27,9 @@ bool   is_name_start(char c);
 bool   gives_object(const ApiFunction *f);                           // its result belongs to the engine
 bool   can_end_before(const ApiFunction *f, int i);                  // every parameter from i on can be left out
 
+// The name of a component too: in C++ and Rust, whose components are types, the two become one
+bool   Manifest_WithComponent(const char *module);
+
 // A type taken apart. "A | nil" is an optional A.
 typedef enum { TYPE_NAME, TYPE_TEXT, TYPE_FUNCTION, TYPE_MAP, TYPE_LIST, TYPE_UNION } TypeKind;
 typedef struct ApiType {

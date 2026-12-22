@@ -71,6 +71,16 @@ typedef struct {
 
 static void report(Native *n, const char *file, const char *function, const char *message) {
     char text[1400];
+    // One that says its place, as Rust's do, needs only the function
+    size_t length = strlen(file);
+    if (strncmp(message, file, length) == 0 && message[length] == ':' && message[length + 1] >= '0' && message[length + 1] <= '9') {
+        const char *rest = strstr(message + length + 1, ": ");
+        if (rest) {
+            snprintf(text, sizeof text, "%.*s: %s%s%s", (int)(rest - message), message, function ? function : "", function ? ": " : "", rest + 2);
+            Script_ReportError(n->vm, text);
+            return;
+        }
+    }
     snprintf(text, sizeof text, "%s: %s%s%s", file, function ? function : "", function ? ": " : "", message);
     Script_ReportError(n->vm, text);
 }
@@ -401,6 +411,7 @@ static bool poll(void *state) {
 // ---------- One table for each language ----------
 
 static void *create_cpp(ScriptVM *vm, const ScriptVMOptions *limits) { (void)limits; return create(vm, "cpp"); }
+static void *create_rust(ScriptVM *vm, const ScriptVMOptions *limits) { (void)limits; return create(vm, "rust"); }
 
 #define NATIVE(name_, extensions_, create_) {                                                                     \
     .version = SCRIPT_LANGUAGE_VERSION, .name = name_, .extensions = extensions_, .create = create_, .destroy = destroy, .run = run, \
@@ -410,5 +421,6 @@ static void *create_cpp(ScriptVM *vm, const ScriptVMOptions *limits) { (void)lim
 
 const ScriptLanguage *ScriptNative_Language(const char *id) {
     static const ScriptLanguage cpp = NATIVE("C++", ".cpp;.cc;.cxx", create_cpp);
-    return strcmp(id, "cpp") == 0 ? &cpp : NULL;
+    static const ScriptLanguage rust = NATIVE("Rust", ".rs", create_rust);
+    return strcmp(id, "cpp") == 0 ? &cpp : strcmp(id, "rust") == 0 ? &rust : NULL;
 }

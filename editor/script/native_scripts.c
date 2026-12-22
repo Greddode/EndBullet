@@ -4,22 +4,30 @@
 #include "app/toolchains.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
+#include "engine/script_language.h"
 #include "engine/thread.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define SOURCES ".cpp;.cc;.cxx"
-#define WATCHED ".cpp;.cc;.cxx;.h;.hpp;.hh;.hxx;.inl"
+#define WATCHED ".cpp;.cc;.cxx;.h;.hpp;.hh;.hxx;.inl;.rs"
 #define SCAN_EVERY 0.75
+
+typedef enum { CPP, RUST, LANGUAGES } Language;
+static const struct { const char *name, *folder, *extensions, *has; } languages[LANGUAGES] = {
+    [CPP]  = { "C++",  "cpp",  ".cpp;.cc;.cxx", "endbullet.hpp" },
+    [RUST] = { "Rust", "rust", ".rs",           "endbullet_api.rs" },
+};
 
 typedef struct { char file[200], text[400]; } FileError;
 
 static struct {
     char          root[1024];
     NativeState   state;
-    int           sources;
+    int           sources[LANGUAGES];                       // how many files
+    Language      building;
+    bool          failed;                                    // one of the languages did
     long          changed, built;                            // signatures of the files: as they are, as they were built
     ChildProcess *build;
     int           builds;
@@ -47,31 +55,36 @@ static const char *full_path(const char *root) {
     return full;
 }
 
-static long signature(const char *root, int *sources) {
+static long signature(const char *root, int sources[LANGUAGES]) {
     char dir[1100];
     long sum = 0;
-    *sources = 0;
+    memset(sources, 0, LANGUAGES * sizeof *sources);
     snprintf(dir, sizeof dir, "%s/assets", root);
     if (DirectoryExists(dir)) {
         FilePathList files = LoadDirectoryFilesEx(dir, WATCHED, true);
         sum = (long)files.count;
         for (unsigned i = 0; i < files.count; i++) {
             sum = sum * 31 + GetFileModTime(files.paths[i]) + GetFileLength(files.paths[i]);
-            if (IsFileExtension(files.paths[i], SOURCES)) ++*sources;
+            for (int k = 0; k < LANGUAGES; k++) if (IsFileExtension(files.paths[i], languages[k].extensions)) sources[k]++;
         }
         UnloadDirectoryFiles(files);
     }
-    snprintf(dir, sizeof dir, "%s/native/CMakeLists.txt", root);
-    return sum * 31 + (FileExists(dir) ? GetFileModTime(dir) : 0);
+    static const char *const own[] = { "CMakeLists.txt", "Cargo.toml" };
+    for (int i = 0; i < 2; i++) {
+        snprintf(dir, sizeof dir, "%s/native/%s", root, own[i]);
+        sum = sum * 31 + (FileExists(dir) ? GetFileModTime(dir) : 0);
+    }
+    return sum;
 }
+static bool any(const int sources[LANGUAGES]) { return sources[CPP] || sources[RUST]; }
 
-// The folder with endbullet.hpp, "" if it is not installed
-static const char *runtime_folder(void) {
+// The folder with what the language is built with, "" if it is not installed
+static const char *runtime_folder(Language language) {
     static char dir[1100];
-    static const char *const places[] = { "runtimes/cpp", "../runtimes/cpp", "../../runtimes/cpp" };
+    static const char *const places[] = { "runtimes", "../runtimes", "../../runtimes" };
     for (int i = 0; i < 3; i++) {
-        snprintf(dir, sizeof dir, "%s%s", GetApplicationDirectory(), places[i]);
-        if (!FileExists(TextFormat("%s/endbullet.hpp", dir))) continue;
+        snprintf(dir, sizeof dir, "%s%s/%s", GetApplicationDirectory(), places[i], languages[language].folder);
+        if (!FileExists(TextFormat("%s/%s", dir, languages[language].has))) continue;
         for (char *c = dir; *c; c++) if (*c == '\\') *c = '/';
         return dir;
     }
@@ -87,7 +100,7 @@ static bool write_changed(const char *path, const char *text) {          // left
     return false;
 }
 
-static const char project_file[] =
+static const char cmake_file[] =
     "# Builds this project's C++ scripts (assets/**/*.cpp) into one library. The editor runs it when a script is\n"
     "# saved. It is yours to change: add include folders and libraries below.\n"
     "cmake_minimum_required(VERSION 3.20)\n"
@@ -98,7 +111,7 @@ static const char project_file[] =
     "# target_include_directories(ebnative_cpp PRIVATE include)\n"
     "# target_link_libraries(ebnative_cpp PRIVATE some_library)\n";
 
-static bool write_files(const char *root, const char *runtime) {
+static bool write_cpp(const char *root, const char *runtime) {
     char path[1300], text[6000];
     snprintf(path, sizeof path, "%s/build/native/generated", root);
     if (!SaveFile_MakeFolder(path)) { Log_Error("Script: cannot make the folder %s", path); return false; }
@@ -118,12 +131,119 @@ static bool write_files(const char *root, const char *runtime) {
     if (!FileExists(path)) {
         char folder[1100];
         snprintf(folder, sizeof folder, "%s/native", root);
-        ok = SaveFile_MakeFolder(folder) && write_changed(path, project_file) && ok;
+        ok = SaveFile_MakeFolder(folder) && write_changed(path, cmake_file) && ok;
         // clangd, which many code editors complete C++ with
         snprintf(path, sizeof path, "%s/.clangd", root);
         if (!FileExists(path)) write_changed(path, "CompileFlags:\n    CompilationDatabase: build/native/cmake\n");
     }
     return ok;
+}
+
+static const char cargo_file[] =
+    "# Builds this project's Rust scripts (assets/**/*.rs) into one library. The editor runs it when a script is\n"
+    "# saved. It is yours to change: add crates under [dependencies].\n"
+    "[package]\n"
+    "name = \"scripts\"\n"
+    "version = \"0.1.0\"\n"
+    "edition = \"2021\"\n"
+    "\n"
+    "[lib]\n"
+    "name = \"ebnative_rust\"\n"
+    "crate-type = [\"cdylib\"]\n"
+    "path = \"../build/native/generated/scripts.rs\"           # written by the editor: a mod for each file\n"
+    "\n"
+    "[dependencies]\n"
+    "endbullet = { path = \"../build/native/generated/endbullet\" }\n"
+    "\n"
+    "[profile.release]\n"
+    "incremental = true\n"
+    "strip = true\n"
+    "\n"
+    "[workspace]\n";
+
+typedef struct { char *text; size_t n; } Growing;
+static void append(Growing *g, const char *s) {
+    size_t n = strlen(s);
+    char *more = realloc(g->text, g->n + n + 1);
+    if (!more) return;
+    memcpy(more + g->n, s, n + 1);
+    g->text = more;
+    g->n += n;
+}
+
+static int by_path(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+// A mod for each .rs file, in one for each folder: assets/scripts/spin.rs is crate::scripts::spin
+static bool write_mods(Growing *out, const char *folder, int depth) {
+    if (depth > 12) return false;
+    FilePathList list = LoadDirectoryFiles(folder);
+    if (list.count) qsort(list.paths, list.count, sizeof *list.paths, by_path);
+    Growing taken = { 0 };
+    append(&taken, " ");
+    bool found = false;
+    for (int folders = 0; folders < 2; folders++) {
+        for (unsigned i = 0; i < list.count; i++) {
+            const char *path = list.paths[i];
+            if (GetFileName(path)[0] == '.' || DirectoryExists(path) != (bool)folders || (!folders && !IsFileExtension(path, ".rs"))) continue;
+            Growing inner = { 0 };
+            if (folders && !write_mods(&inner, path, depth + 1)) { free(inner.text); continue; }
+            char name[160], find[170];
+            NativeTypes_RustName(folders ? GetFileName(path) : GetFileNameWithoutExt(path), name, sizeof name - 8);
+            for (;;) {
+                snprintf(find, sizeof find, " %s ", name);
+                if (!strstr(taken.text, find) || strlen(name) > sizeof name - 2) break;
+                strcat(name, "_");
+            }
+            append(&taken, find + 1);
+            if (folders) { append(out, "pub mod "); append(out, name); append(out, " {\n"); append(out, inner.text); append(out, "}\n"); }
+            else { append(out, "#[path = \""); append(out, path); append(out, "\"]\npub mod "); append(out, name); append(out, ";\n"); }
+            free(inner.text);
+            found = true;
+        }
+    }
+    free(taken.text);
+    UnloadDirectoryFiles(list);
+    return found;
+}
+
+static bool write_rust(const char *root, const char *runtime) {
+    char path[1300], folder[1100];
+    snprintf(folder, sizeof folder, "%s/build/native/generated/endbullet/src", root);
+    if (!SaveFile_MakeFolder(folder)) { Log_Error("Script: cannot make the folder %s", folder); return false; }
+    bool ok = true;
+    // The engine's crate goes with the project: its components are a part of it
+    FilePathList files = LoadDirectoryFilesEx(runtime, ".rs", false);
+    for (unsigned i = 0; i < files.count; i++) {
+        char *text = LoadFileText(files.paths[i]);
+        snprintf(path, sizeof path, "%s/%s", folder, GetFileName(files.paths[i]));
+        ok = text && write_changed(path, text) && ok;
+        if (text && strcmp(GetFileName(path), languages[RUST].has) == 0) {
+            char *components = NativeTypes_Rust(text);
+            snprintf(path, sizeof path, "%s/endbullet_components.rs", folder);
+            ok = components && write_changed(path, components) && ok;
+            free(components);
+        }
+        if (text) UnloadFileText(text);
+    }
+    UnloadDirectoryFiles(files);
+    snprintf(path, sizeof path, "%s/build/native/generated/endbullet/Cargo.toml", root);
+    ok = write_changed(path, "[package]\nname = \"endbullet\"\nversion = \"0.0.0\"\nedition = \"2021\"\n") && ok;
+
+    Growing mods = { 0 };
+    char assets[1200];
+    snprintf(assets, sizeof assets, "%s/assets", full_path(root));
+    append(&mods, "// Written by the editor before each build: do not edit\n#![allow(dead_code)]\nendbullet::module!(\"");
+    append(&mods, full_path(root));
+    append(&mods, "\");\n");
+    write_mods(&mods, assets, 0);
+    snprintf(path, sizeof path, "%s/build/native/generated/scripts.rs", root);
+    ok = mods.text && write_changed(path, mods.text) && ok;
+    free(mods.text);
+
+    snprintf(path, sizeof path, "%s/native/Cargo.toml", root);
+    if (FileExists(path)) return ok;
+    snprintf(folder, sizeof folder, "%s/native", root);
+    return SaveFile_MakeFolder(folder) && write_changed(path, cargo_file) && ok;
 }
 
 // Whether CMake has set the folder up, for the project where it is now
@@ -195,15 +315,78 @@ const char *NativeScripts_FileError(const char *rel) {
 
 // ---------- Building ----------
 
-static bool tools_there(void) {
+static bool tools_there(Language language) {
     Toolchains_UseInstalled();
+    if (language == RUST) {
+        if (Toolchains_Status(TOOL_RUST).found) return true;
+        Log_Error("Script: Rust scripts need Rust (cargo), which is not installed. %s%s", Toolchains_CanDownload() ? "Editor settings > Build tools can download it" : "Install with: ",
+                  Toolchains_CanDownload() ? "" : Toolchains_InstallCommand());
+        return false;
+    }
     bool cmake = Toolchains_Status(TOOL_CMAKE).found, compiler = Toolchains_Status(TOOL_COMPILER).found;
 #ifdef _WIN32
     compiler = true;                                         // Visual Studio is not on PATH: CMake finds it
 #endif
     if (cmake && compiler) return true;
     Log_Error("Script: C++ scripts need %s%s%s, which %s not installed. %s%s", cmake ? "" : "CMake", cmake || compiler ? "" : " and ", compiler ? "" : "a C++ compiler",
-              cmake || compiler ? "is" : "are", Toolchains_CanDownload() ? "The Project panel can download it" : "Install with: ", Toolchains_CanDownload() ? "" : Toolchains_InstallCommand());
+              cmake || compiler ? "is" : "are", Toolchains_CanDownload() ? "Editor settings > Build tools can download it" : "Install with: ", Toolchains_CanDownload() ? "" : Toolchains_InstallCommand());
+    return false;
+}
+
+static bool start(Language language) {
+    const char *root = native.root, *runtime = runtime_folder(language);
+    if (!runtime[0]) { Log_Error("Script: the files %s scripts are built with are missing (runtimes/%s next to the editor)", languages[language].name, languages[language].folder); return false; }
+    if (!tools_there(language) || !(language == RUST ? write_rust : write_cpp)(root, runtime)) return false;
+    char command[2600], build[128];
+    if (language == RUST) snprintf(command, sizeof command, "cargo build --release --manifest-path native/Cargo.toml --target-dir build/native/cargo --message-format short");
+    else {
+        snprintf(build, sizeof build, "cmake --build build/native/cmake --config RelWithDebInfo -j %d", Thread_CpuCount());
+        snprintf(command, sizeof command, "cmake -S \"%s/native\" -B build/native/cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo && %s", full_path(root), build);
+        if (configured(root)) snprintf(command, sizeof command, "%s", build);
+    }
+    native.build = ChildProcess_Command(command, root, take_line, NULL);
+    if (!native.build) return false;
+    native.building = language;
+    native.state = NATIVE_BUILDING;
+    Log_Info("Script: building the %s scripts", languages[language].name);
+    return true;
+}
+
+// The next language from that one on; without one the build is over
+static void start_from(int language) {
+    for (; language < LANGUAGES; language++) {
+        if (!native.sources[language]) continue;
+        native.last_count = native.errors_said = 0;
+        if (start((Language)language)) return;
+        native.failed = true;
+    }
+    native.builds++;
+    native.state = native.failed ? NATIVE_FAILED : NATIVE_READY;
+}
+
+// Cargo leaves the library in a folder and under a name of its own. In place only when it is whole.
+static bool place_rust_library(void) {
+#if defined(_WIN32)
+    static const char *const before = "", *const extension = ".dll";
+#elif defined(__APPLE__)
+    static const char *const before = "lib", *const extension = ".dylib";
+#else
+    static const char *const before = "lib", *const extension = ".so";
+#endif
+    char from[1300], to[1300], half[1310];
+    snprintf(from, sizeof from, "%s/build/native/cargo/release/%sebnative_rust%s", native.root, before, extension);
+    snprintf(to, sizeof to, "%s/build/native/%s", native.root, Script_RuntimeFileName(Script_RuntimeOf("a.rs")));
+    snprintf(half, sizeof half, "%s.new", to);
+    if (FileExists(to) && GetFileModTime(to) > GetFileModTime(from) && GetFileLength(to) == GetFileLength(from)) return true;
+    int size = 0;
+    unsigned char *bytes = LoadFileData(from, &size);
+    bool ok = bytes && SaveFileData(half, bytes, size);
+    if (bytes) UnloadFileData(bytes);
+#ifdef _WIN32
+    if (ok) remove(to);
+#endif
+    if (ok && rename(half, to) == 0) return true;
+    Log_Error("Script: cannot write %s", to);
     return false;
 }
 
@@ -212,26 +395,16 @@ bool NativeScripts_Build(const char *root, bool again) {
         NativeScripts_Stop();
         snprintf(native.root, sizeof native.root, "%s", root);
     }
-    long now = signature(root, &native.sources);
-    if (!native.sources) { native.state = NATIVE_NONE; return true; }
+    long now = signature(root, native.sources);
+    if (!any(native.sources)) { native.state = NATIVE_NONE; return true; }
     if (native.state == NATIVE_BUILDING) { native.again = native.again || again || now != native.built; return true; }
     if (!again && native.state == NATIVE_READY && now == native.built) return true;
     native.changed = native.built = now;
     native.state = NATIVE_FAILED;
-    native.error_count = native.errors_said = native.last_count = 0;
-    native.again = false;
-    const char *runtime = runtime_folder();
-    if (!runtime[0]) { Log_Error("Script: the files C++ scripts are built with are missing (runtimes/cpp next to the editor)"); return false; }
-    if (!tools_there() || !write_files(root, runtime)) return false;
-    char command[2600], build[128];
-    snprintf(build, sizeof build, "cmake --build build/native/cmake --config RelWithDebInfo -j %d", Thread_CpuCount());
-    snprintf(command, sizeof command, "cmake -S \"%s/native\" -B build/native/cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo && %s", full_path(root), build);
-    if (configured(root)) snprintf(command, sizeof command, "%s", build);
-    native.build = ChildProcess_Command(command, root, take_line, NULL);
-    if (!native.build) return false;
-    Log_Info("Script: building the C++ scripts");
-    native.state = NATIVE_BUILDING;
-    return true;
+    native.error_count = 0;
+    native.again = native.failed = false;
+    start_from(0);
+    return native.state != NATIVE_FAILED;
 }
 
 static void poll_build(void) {
@@ -239,15 +412,18 @@ static void poll_build(void) {
     if (!native.build || ChildProcess_Poll(native.build, &code)) return;
     ChildProcess_Close(native.build);
     native.build = NULL;
-    native.builds++;
-    native.state = code == 0 ? NATIVE_READY : NATIVE_FAILED;
-    if (code == 0) Log_Info("Script: the C++ scripts are built");
+    const char *name = languages[native.building].name;
+    if (code == 0 && native.building == RUST && !place_rust_library()) code = 1;
+    if (code == 0) Log_Info("Script: the %s scripts are built", name);
     else {
+        native.failed = true;
         // No line looked like an error: all of it may help
         int first = native.last_count > 40 ? native.last_count - 40 : 0;
         for (int i = first; i < native.last_count && !native.errors_said; i++) Log_Error("%s", native.last[i % 40]);
-        Log_Error("Script: the C++ scripts did not build%s", native.errors_said > 50 ? " (more errors are not shown)" : "");
+        Log_Error("Script: the %s scripts did not build%s", name, native.errors_said > 50 ? " (more errors are not shown)" : "");
     }
+    start_from(native.building + 1);
+    if (native.state == NATIVE_BUILDING) return;
     if (native.again) NativeScripts_Build(native.root, true);
 }
 
@@ -255,17 +431,17 @@ void NativeScripts_Frame(const char *root, bool automatic) {
     if (strcmp(native.root, root) != 0) {
         NativeScripts_Stop();
         snprintf(native.root, sizeof native.root, "%s", root);
-        if (root[0]) native.changed = native.built = signature(root, &native.sources);
-        native.state = native.sources ? NATIVE_CHANGED : NATIVE_NONE;
+        if (root[0]) native.changed = native.built = signature(root, native.sources);
+        native.state = any(native.sources) ? NATIVE_CHANGED : NATIVE_NONE;
     }
     if (!root[0]) return;
     poll_build();
     if (GetTime() < native.next_scan) return;
     native.next_scan = GetTime() + SCAN_EVERY;
-    int sources;
-    long now = signature(root, &sources);
-    if (!sources) { if (native.state != NATIVE_BUILDING) native.state = NATIVE_NONE; native.sources = 0; native.changed = now; return; }
-    native.sources = sources;
+    int sources[LANGUAGES];
+    long now = signature(root, sources);
+    if (native.state != NATIVE_BUILDING) memcpy(native.sources, sources, sizeof sources);
+    if (!any(sources)) { if (native.state != NATIVE_BUILDING) native.state = NATIVE_NONE; native.changed = now; return; }
     if (native.state == NATIVE_NONE) native.state = NATIVE_CHANGED;
     if (now == native.changed) return;
     native.changed = now;

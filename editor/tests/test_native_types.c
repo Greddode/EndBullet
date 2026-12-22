@@ -1,4 +1,4 @@
-// The components as C++ structs (editor/script/native_types.c). That they compile and have the engine's
+// The components as C++ and Rust structs (editor/script/native_types.c). That they compile and have the engine's
 // layout is checked by the compiler, when test_native_scripts builds a project.
 #include "test.h"
 #include "script/native_types.h"
@@ -42,14 +42,37 @@ TEST(cpp) {
     World_Destroy(world);
 }
 
+TEST(rust) {
+    World *world = World_Create();
+    Scene_Register(world);
+    World_RegisterComponent(world, &fast);
+    char *text = NativeTypes_Rust("pub struct Audio;\n// with component: Transform\n// with component: Missing\npub struct TransformOptions {\n");
+    CHECK(text != NULL);
+    if (text) {
+        CHECK(strstr(text, "pub struct Audio_ {") != NULL);               // the name is taken by a module
+        CHECK(strstr(text, "const NAME: &'static str = \"Audio\";") != NULL);
+        CHECK(strstr(text, "    /// m/s\n    pub speed: f32,") != NULL);
+        CHECK(strstr(text, "pub engine_0_: [u8; 4],") != NULL);           // a field that is not described
+        CHECK(strstr(text, "pub struct Audio_Mode(pub i32);") != NULL);
+        CHECK(strstr(text, "pub const Run_fast: Self = Self(1);") != NULL);
+        CHECK(strstr(text, "on: true, speed: 2.5, engine_0_: [0; 4], mode: Audio_Mode(1), title: Text([97,34,98,0,0,0,0,0]), target: Entity(0),") != NULL);
+        CHECK(strstr(text, "pub struct Transform {") != NULL && strstr(text, "pub struct Transform;") == NULL);
+        CHECK(strstr(text, "pub struct Missing;") != NULL);
+        CHECK(strstr(text, "size_of::<Audio_>() == 28") != NULL);
+    }
+    free(text);
+    World_Destroy(world);
+}
+
 int main(int argc, char **argv) {
-    if (argc > 2) {                                                       // writes the file, to look at: <endbullet_api.hpp> <out>
+    if (argc > 2) {                                                       // writes the file, to look at: <endbullet_api.hpp or .rs> <out>
         World *world = World_Create();
         Scene_Register(world);
-        char *api = LoadFileText(argv[1]), *text = api ? NativeTypes_Cpp(api) : NULL;
+        char *api = LoadFileText(argv[1]), *text = !api ? NULL : IsFileExtension(argv[1], ".rs") ? NativeTypes_Rust(api) : NativeTypes_Cpp(api);
         if (text) SaveFileText(argv[2], text);
         return text ? 0 : 1;
     }
     RUN(cpp);
+    RUN(rust);
     return TEST_RESULT();
 }

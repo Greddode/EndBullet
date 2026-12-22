@@ -26,14 +26,15 @@ set(SCRIPT_API_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/script_api.h)     # 
 set(SCRIPT_API_TYPES ${CMAKE_CURRENT_BINARY_DIR}/generated/endbullet.d.ts)      # for editors
 set(SCRIPT_API_PYTHON_TYPES ${CMAKE_CURRENT_BINARY_DIR}/generated/endbullet.pyi)
 set(SCRIPT_API_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/cpp/endbullet_api.hpp ${CMAKE_CURRENT_BINARY_DIR}/generated/cpp/endbullet_api.cpp)
+set(SCRIPT_API_RUST ${CMAKE_CURRENT_BINARY_DIR}/generated/rust/endbullet_api.rs)
 add_custom_command(
-    OUTPUT  ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${SCRIPT_API_CPP}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/generated/cpp
-    COMMAND ${BINDGEN_COMMAND} ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${SCRIPT_API_CPP} ${ENGINE_HEADERS} ${SCRIPT_API_FILES}
+    OUTPUT  ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${SCRIPT_API_CPP} ${SCRIPT_API_RUST}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/generated/cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/rust
+    COMMAND ${BINDGEN_COMMAND} ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${SCRIPT_API_CPP} ${SCRIPT_API_RUST} ${ENGINE_HEADERS} ${SCRIPT_API_FILES}
     DEPENDS ${BINDGEN_COMMAND} ${ENGINE_HEADERS} ${SCRIPT_API_FILES}
     COMMENT "Generating Lua bindings and api.json"
     VERBATIM)
-add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${SCRIPT_API_CPP})
+add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${SCRIPT_API_CPP} ${SCRIPT_API_RUST})
 
 # Vendored libraries (cgltf, stb_image, ufbx for FBX), compiled in one file that is not ours
 # to keep warning-free.
@@ -123,4 +124,5 @@ if (EB_SCRIPT_LANGUAGES)
     add_subdirectory(languages/js)
     add_subdirectory(languages/py)
     add_subdirectory(languages/cpp)
+    add_subdirectory(languages/rust)
 endif()

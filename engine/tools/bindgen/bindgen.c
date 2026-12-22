@@ -1,6 +1,6 @@
 // bindgen: writes the Lua glue for engine functions marked EB_SCRIPT.
 //
-//     eb_bindgen <output.c> <api.json> <api.h> <api.d.ts> <api.pyi> <api.hpp> <api.cpp> <header.h>... <file.api>...
+//     eb_bindgen <output.c> <api.json> <api.h> <api.d.ts> <api.pyi> <api.hpp> <api.cpp> <api.rs> <header.h>... <file.api>...
 //
 // Reads each header, finds every declaration that starts with EB_SCRIPT (see
 // engine/include/engine/script_bind.h for what is supported) and writes one C file with a
@@ -642,12 +642,12 @@ static bool is_api_file(const char *path) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 9) {
-        fprintf(stderr, "usage: %s <output.c> <api.json> <api.h> <api.d.ts> <api.pyi> <api.hpp> <api.cpp> <header.h>... <file.api>...\n", argv[0]);
+    if (argc < 10) {
+        fprintf(stderr, "usage: %s <output.c> <api.json> <api.h> <api.d.ts> <api.pyi> <api.hpp> <api.cpp> <api.rs> <header.h>... <file.api>...\n", argv[0]);
         return 2;
     }
-    int n = argc - 8;
-    char **files = argv + 8;
+    int n = argc - 9;
+    char **files = argv + 9;
     char **text = xrealloc(NULL, (size_t)n * sizeof *text);
     Tokens *all = xrealloc(NULL, (size_t)n * sizeof(Tokens));
     for (int i = 0; i < n; i++) {
@@ -671,7 +671,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < n; i++) if (is_api_file(files[i])) Manifest_Read(files[i], text[i]);
     Manifest_Check();
 
-    Text glue = { 0 }, json = { 0 }, header = { 0 }, types = { 0 }, python = { 0 }, cpp_header = { 0 }, cpp_source = { 0 };
+    Text glue = { 0 }, json = { 0 }, header = { 0 }, types = { 0 }, python = { 0 }, cpp_header = { 0 }, cpp_source = { 0 }, rust = { 0 };
     emit(&glue);
     write_file(argv[1], glue.s, glue.len);
     Manifest_WriteJSON(&json);
@@ -685,6 +685,8 @@ int main(int argc, char **argv) {
     Manifest_WriteCpp(&cpp_header, &cpp_source);
     write_file(argv[6], cpp_header.s, cpp_header.len);
     write_file(argv[7], cpp_source.s, cpp_source.len);
+    Manifest_WriteRust(&rust);
+    write_file(argv[8], rust.s, rust.len);
     for (int i = 0; i < n; i++) { free(all[i].t); free(text[i]); }
     free(all);
     free(text);
@@ -695,6 +697,7 @@ int main(int argc, char **argv) {
     free(python.s);
     free(cpp_header.s);
     free(cpp_source.s);
+    free(rust.s);
     free(funcs);
     return 0;
 }

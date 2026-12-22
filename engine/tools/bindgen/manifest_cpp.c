@@ -19,7 +19,8 @@ static const char *mark(const char *name) { return in_words(name, cpp_words) ? "
 static const char *const with_component[] = {
     "Animator", "Camera2D", "Prefab", "Scatter", "SpriteAnimator", "Stats", "Terrain", "TileMap", "Water", NULL
 };
-static const char *functions_mark(const char *module) { return in_words(module, with_component) ? "Functions" : ""; }
+bool Manifest_WithComponent(const char *module) { return in_words(module, with_component); }
+static const char *functions_mark(const char *module) { return Manifest_WithComponent(module) ? "Functions" : ""; }
 
 // ---------- Types ----------
 
