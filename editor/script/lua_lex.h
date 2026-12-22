@@ -26,4 +26,6 @@ int LuaLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int
 int JsLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int *count);
 // And for Python (py_lex.c)
 int PyLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int *count);
+// And for C++ (cpp_lex.c)
+int CppLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int *count);
 #endif

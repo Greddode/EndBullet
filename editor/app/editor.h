@@ -265,7 +265,8 @@ bool ScriptEdit_OpenLocation(const char *text);   // opens that file at that lin
 void ScriptEdit_Saved(const char *rel);           // written by the script editor: check it, reload it in Play
 int  ScriptEdit_Count(void);                      // the project's scripts
 const char *ScriptEdit_At(int i);
-bool ScriptEdit_New(const char *ext, char *rel, size_t size);      // assets/scripts/ScriptN.lua or .js, from a template
+const char *ScriptEdit_LanguageName(int i);                        // "Lua", "C++", ...: those a new script can be in; NULL after the last
+bool ScriptEdit_New(int language, char *rel, size_t size);         // assets/scripts/ScriptN.lua, .cpp, ... from a template
 bool ScriptEdit_Drawer(struct nk_context *ctx, Entity entity, void *data);   // the Script component's
 
 // ---------- autosave_edit.c ----------

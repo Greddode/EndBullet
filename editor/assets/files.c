@@ -48,6 +48,7 @@ static Kind kind_of(const char *rel, bool folder) {
     if (IsFileExtension(rel, ".lua")) return (Kind){ "LUA", (Color){ 190, 140, 240, 255 } };
     if (IsFileExtension(rel, ".js;.mjs")) return (Kind){ "JS", (Color){ 235, 205, 80, 255 } };
     if (IsFileExtension(rel, ".py")) return (Kind){ "PY", (Color){ 95, 160, 215, 255 } };
+    if (IsFileExtension(rel, ".cpp;.cc;.cxx;.hpp;.hh;.hxx;.inl")) return (Kind){ "C++", (Color){ 110, 150, 220, 255 } };
     if (IsFileExtension(rel, ".vcode")) return (Kind){ "VS", (Color){ 230, 120, 170, 255 } };
     if (IsFileExtension(rel, ".animgraph")) return (Kind){ "ANM", (Color){ 240, 170, 90, 255 } };
     if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };

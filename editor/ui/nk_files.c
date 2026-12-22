@@ -80,7 +80,7 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
     if (rel[0] && !folder) {
         if (Files_Placeable(rel) && nk_contextual_item_label(ctx, "Place in scene", NK_TEXT_LEFT)) Files_Place(rel, Viewport_PlacePoint());
         if (IsFileExtension(rel, ".prefab") && nk_contextual_item_label(ctx, "Create variant", NK_TEXT_LEFT)) PrefabEdit_CreateVariant(rel);
-        if (IsFileExtension(rel, ".lua;.js;.mjs;.py") && nk_contextual_item_label(ctx, "Edit script", NK_TEXT_LEFT)) ScriptEdit_Open(rel, 0);
+        if (IsFileExtension(rel, ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.inl") && nk_contextual_item_label(ctx, "Edit script", NK_TEXT_LEFT)) ScriptEdit_Open(rel, 0);
         if (IsFileExtension(rel, ".vcode;.animgraph") && nk_contextual_item_label(ctx, "Edit graph", NK_TEXT_LEFT)) NkGraph_Open(rel);
         if (IsFileExtension(rel, ".sheet") && nk_contextual_item_label(ctx, "Edit sheet", NK_TEXT_LEFT)) NkSheet_Open(rel);
         if (IsFileExtension(rel, ".png;.jpg;.jpeg;.bmp;.tga") && nk_contextual_item_label(ctx, "New sprite sheet", NK_TEXT_LEFT)) NkSheet_New(rel);
@@ -101,9 +101,8 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
     }
     if (nk_contextual_item_label(ctx, "New folder", NK_TEXT_LEFT) && Files_NewFolder()) start_rename();
     char made[1024];
-    if (nk_contextual_item_label(ctx, "New Lua script", NK_TEXT_LEFT) && ScriptEdit_New(".lua", made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
-    if (nk_contextual_item_label(ctx, "New JavaScript script", NK_TEXT_LEFT) && ScriptEdit_New(".js", made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
-    if (nk_contextual_item_label(ctx, "New Python script", NK_TEXT_LEFT) && ScriptEdit_New(".py", made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
+    for (int i = 0; ScriptEdit_LanguageName(i); i++)
+        if (nk_contextual_item_label(ctx, TextFormat("New %s script", ScriptEdit_LanguageName(i)), NK_TEXT_LEFT) && ScriptEdit_New(i, made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
     if (nk_contextual_item_label(ctx, "New visual script", NK_TEXT_LEFT) && GraphEdit_New(GRAPH_SCRIPT, made, sizeof made)) { Files_Refresh(); Files_Reveal(made); NkGraph_Open(made); }
     if (nk_contextual_item_label(ctx, "New animation graph", NK_TEXT_LEFT) && GraphEdit_New(GRAPH_ANIM, made, sizeof made)) { Files_Refresh(); Files_Reveal(made); NkGraph_Open(made); }
     if (nk_contextual_item_label(ctx, "New material", NK_TEXT_LEFT) && AssetInspector_NewMaterial(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }

@@ -600,7 +600,8 @@ public:
 #define EB_KEEP(...) void keep_state(::eb::State &state_) override { state_.keep_all(#__VA_ARGS__, __VA_ARGS__); }
 
 namespace detail {
-struct Registered { EbScript script; std::string file; Registered *next; Registered(const char *file, EbScript script); };
+struct Registered { EbScript script; std::string file; Registered *next, *twin = nullptr; Registered(const char *file, EbScript script, Registered *&of_class); };
+[[noreturn]] void two_of_one_name(const Registered &one);
 template <class F> auto guarded(F &&f, decltype(f()) failed) noexcept -> decltype(f()) {
     try { return f(); }
     catch (const std::exception &e) { host->set_error(vm, e.what()); }
@@ -610,7 +611,8 @@ template <class F> auto guarded(F &&f, decltype(f()) failed) noexcept -> decltyp
 int call_hook(EntityScript &script, std::string_view name, const EbValue *args, int count);
 template <class T> struct ScriptOf {
     static_assert(std::is_base_of_v<EntityScript, T>, "EB_ENTITY_SCRIPT: the class has to extend eb::EntityScript");
-    static void *create(EbEntity entity) { return guarded([&]() -> void * { being_made = entity; return static_cast<EntityScript *>(new T()); }, nullptr); }
+    static inline Registered *of_class = nullptr;           // two files with a class of one name have this one and its functions in common
+    static void *create(EbEntity entity) { return guarded([&]() -> void * { if (of_class && of_class->twin) two_of_one_name(*of_class); being_made = entity; return static_cast<EntityScript *>(new T()); }, nullptr); }
     static void destroy(void *self) { guarded([&] { delete static_cast<EntityScript *>(self); return true; }, false); }
     static int call(void *self, const char *name, const EbValue *args, int count) { return guarded([&] { return call_hook(*static_cast<EntityScript *>(self), name, args, count); }, int(EB_CALL_FAILED)); }
     static bool state(void *self, const EbState *state, bool saving) { return guarded([&] { State s{ state, saving }; static_cast<EntityScript *>(self)->keep_state(s); return true; }, false); }
@@ -622,6 +624,6 @@ template <class T> struct ScriptOf {
 // Makes a class the script of its file
 #define EB_ENTITY_SCRIPT(Class) \
     static const ::eb::detail::Registered eb_script_of_this_file(__FILE__, { nullptr, ::eb::detail::ScriptOf<Class>::create, ::eb::detail::ScriptOf<Class>::destroy, \
-                                                                             ::eb::detail::ScriptOf<Class>::call, ::eb::detail::ScriptOf<Class>::state });
+                                                                             ::eb::detail::ScriptOf<Class>::call, ::eb::detail::ScriptOf<Class>::state }, ::eb::detail::ScriptOf<Class>::of_class);
 
 #include "endbullet_components.hpp"           // written by the editor: every component of the game

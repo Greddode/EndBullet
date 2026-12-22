@@ -145,6 +145,8 @@ static const char bad_cpp[] =
     "#include <endbullet.hpp>\nusing namespace eb;\n"
     "struct Bad : EntityScript {\n    void update(double) override { world.get<Transform>(entity); throw std::runtime_error(\"on purpose\"); }\n    void reload() override { Lua.set(\"reloads\", Lua[\"reloads\"].as<int>(0) + 1); }\n};\nEB_ENTITY_SCRIPT(Bad)\n";
 
+static const char twin_cpp[] = "#include <endbullet.hpp>\nstruct Twin : eb::EntityScript {};\nEB_ENTITY_SCRIPT(Twin)\n";
+
 static void put_counter(int version) {
     char text[4096], number[8];
     size_t n = 0;
@@ -184,6 +186,8 @@ TEST(values_and_functions) {
     put("assets/scripts/shared.hpp", shared_hpp);
     put("assets/scripts/values.cpp", values_cpp);
     put("assets/scripts/bad.cpp", bad_cpp);
+    put("assets/scripts/twin1.cpp", twin_cpp);
+    put("assets/scripts/twin2.cpp", twin_cpp);
     put_counter(1);
     CHECK_EQ_INT(build(), NATIVE_READY);
     begin();
@@ -202,7 +206,7 @@ TEST(values_and_functions) {
 
 TEST(errors_and_reload) {
     begin();
-    Entity counter = scripted("assets/scripts/counter.cpp"), bad = scripted("assets/scripts/bad.cpp"), none = scripted("assets/scripts/none.cpp");
+    Entity counter = scripted("assets/scripts/counter.cpp"), bad = scripted("assets/scripts/bad.cpp"), none = scripted("assets/scripts/none.cpp"), twin = scripted("assets/scripts/twin2.cpp");
     ScriptVM_Update(vm, 0.1f);
     ScriptVM_Update(vm, 0.1f);
     CHECK(ScriptVM_CallMethod(vm, counter, "on_trigger_enter", bad));
@@ -213,6 +217,8 @@ TEST(errors_and_reload) {
     CHECK(error && strcmp(error, "assets/scripts/bad.cpp: update: on purpose") == 0);
     error = ScriptVM_EntityError(vm, none);
     CHECK(error && strstr(error, "no script in it"));
+    error = ScriptVM_EntityError(vm, twin);
+    CHECK(error && strstr(error, "twin1.cpp") && strstr(error, "twin2.cpp") && strstr(error, "a class of the same name"));
     CHECK_EQ_INT(ScriptVM_ReloadChanged(vm), 0);
 
     // One that does not compile: the old code goes on, and the error has its place
@@ -225,7 +231,7 @@ TEST(errors_and_reload) {
 
     // New code: kept fields stay, others start again; so do the functions it had given
     put("assets/scripts/bad.cpp", bad_cpp);
-    put("assets/scripts/none.cpp", bad_cpp);
+    put("assets/scripts/none.cpp", "#include <endbullet.hpp>\nstruct None : eb::EntityScript {};\nEB_ENTITY_SCRIPT(None)\n");
     put_counter(2);
     CHECK_EQ_INT(build(), NATIVE_READY);
     CHECK(NativeScripts_FileError("assets/scripts/bad.cpp") == NULL);

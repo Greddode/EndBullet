@@ -366,7 +366,7 @@ void LuaGlobals::set(std::string_view name, const Value &value) const { table().
 namespace detail {
 
 static Registered *first;
-Registered::Registered(const char *path, EbScript made) : script(made), file(path), next(first) {
+Registered::Registered(const char *path, EbScript made, Registered *&of_class) : script(made), file(path), next(first) {
     // The engine calls it as the project does: assets/scripts/spin.cpp
     for (char &c : file) if (c == '\\') c = '/';
     const std::string project = EB_PROJECT_FOLDER "/";
@@ -374,6 +374,11 @@ Registered::Registered(const char *path, EbScript made) : script(made), file(pat
     else if (size_t at = file.find("/assets/"); at != std::string::npos) file.erase(0, at + 1);
     script.file = file.c_str();
     first = this;
+    twin = of_class;
+    of_class = this;
+}
+void two_of_one_name(const Registered &one) {
+    throw Error("the scripts " + one.twin->file + " and " + one.file + " have a class of the same name: give one of them another name");
 }
 
 struct Held { std::shared_ptr<Callable> callable; };

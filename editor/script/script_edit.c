@@ -8,6 +8,7 @@
 #include "engine/graph.h"
 #include "script/graph_edit.h"
 #include "script/script_types.h"
+#include "script/native_scripts.h"
 #include "engine/assets.h"
 #include "engine/log.h"
 #include <ctype.h>
@@ -18,7 +19,8 @@
 // errors when saved; opening one at a line; new scripts; the Script component's drawer.
 
 #define MAX_SCRIPTS    512
-#define SCRIPT_FILES ".lua;.js;.mjs;.py;.vcode"
+#define SCRIPT_FILES ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.vcode"
+#define NATIVE_FILES ".cpp;.cc;.cxx"        // built all together: native_scripts.c knows their errors
 #define SCAN_EVERY 1.0
 #define ROW        24
 
@@ -69,6 +71,7 @@ static ScriptFile *known(const char *rel) {
 
 // Compiles f (new or changed). While playing, the game's VM reloads it and reports errors.
 static void check(ScriptFile *f, const ScriptFile *before, bool report) {
+    if (IsFileExtension(f->rel, NATIVE_FILES)) return;
     if (IsFileExtension(f->rel, ".vcode")) {                      // a visual script: does it compile?
         char reason[200] = "";
         char *code = Graph_CompileFile(Project_Path(&ed.project, f->rel), reason, sizeof reason);
@@ -132,6 +135,7 @@ static const char *path_of(const char *stored) {
 
 const char *ScriptEdit_FileError(const char *stored) {
     const ScriptFile *f = known(path_of(stored));
+    if (f && IsFileExtension(f->rel, NATIVE_FILES)) return NativeScripts_FileError(f->rel);
     return f && f->error[0] ? f->error : NULL;
 }
 
@@ -264,8 +268,31 @@ static const char *new_py_text =
     "    def update(self, dt):\n"
     "        pass\n";
 
-bool ScriptEdit_New(const char *ext, char *rel, size_t size) {
-    if (!ed.has_project) return false;
+static const char *new_cpp_text =
+    "// @NAME@: an entity script. Each entity running it gets its own object (entity, world).\n"
+    "// It has the same functions as Lua; build/native/generated in the project's folder lists them.\n"
+    "#include <endbullet.hpp>\n"
+    "using namespace eb;\n"
+    "\n"
+    "struct @NAME@ : EntityScript {\n"
+    "    void start() override {\n"
+    "    }\n"
+    "\n"
+    "    void update(double dt) override {\n"
+    "    }\n"
+    "};\n"
+    "EB_ENTITY_SCRIPT(@NAME@)\n";
+
+static const struct { const char *name, *ext, *const *text; } languages[] = {
+    { "Lua", ".lua", &new_script_text }, { "JavaScript", ".js", &new_js_text }, { "Python", ".py", &new_py_text }, { "C++", ".cpp", &new_cpp_text },
+};
+#define LANGUAGES ((int)(sizeof languages / sizeof *languages))
+
+const char *ScriptEdit_LanguageName(int i) { return i >= 0 && i < LANGUAGES ? languages[i].name : NULL; }
+
+bool ScriptEdit_New(int language, char *rel, size_t size) {
+    if (!ed.has_project || !ScriptEdit_LanguageName(language)) return false;
+    const char *ext = languages[language].ext;
     const char *folder = "assets/scripts";
     MakeDirectory(Project_Path(&ed.project, folder));
     char name[32] = "Script";
@@ -276,7 +303,7 @@ bool ScriptEdit_New(const char *ext, char *rel, size_t size) {
     }
     char text[1024];
     size_t n = 0;
-    for (const char *p = strcmp(ext, ".js") == 0 ? new_js_text : strcmp(ext, ".py") == 0 ? new_py_text : new_script_text; *p && n < sizeof text - 32; p++) {
+    for (const char *p = *languages[language].text; *p && n < sizeof text - 32; p++) {
         if (strncmp(p, "@NAME@", 6) == 0) { n += (size_t)snprintf(text + n, sizeof text - n, "%s", name); p += 5; }
         else text[n++] = *p;
     }
@@ -308,17 +335,16 @@ bool ScriptEdit_Drawer(struct nk_context *ctx, Entity entity, void *data) {
         for (int i = 0; i < script_count; i++) {
             bool on = strcmp(scripts[i].rel, shown) == 0;
             char label[220];
-            if (snprintf(label, sizeof label, "%s%s", scripts[i].rel, scripts[i].error[0] ? "  (error)" : "") < 0) label[0] = '\0';
+            if (snprintf(label, sizeof label, "%s%s", scripts[i].rel, ScriptEdit_FileError(scripts[i].rel) ? "  (error)" : "") < 0) label[0] = '\0';
             if (nk_combo_item_label(ctx, label, NK_TEXT_LEFT) && !on) set_path(s, scripts[i].rel);
         }
         nk_combo_end(ctx);
     }
-    if (nk_combo_begin_label(ctx, "New", NkDropSize(ctx, 160, 98))) {
-        static const char *const labels[] = { "Lua script", "JavaScript script", "Python script" }, *const exts[] = { ".lua", ".js", ".py" };
+    if (nk_combo_begin_label(ctx, "New", NkDropSize(ctx, 160, 24 + LANGUAGES * 28))) {
         nk_layout_row_dynamic(ctx, ROW, 1);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < LANGUAGES; i++) {
             char rel[256];
-            if (nk_combo_item_label(ctx, labels[i], NK_TEXT_LEFT) && ScriptEdit_New(exts[i], rel, sizeof rel)) { set_path(s, rel); ScriptEdit_Open(rel, 1); }
+            if (nk_combo_item_label(ctx, TextFormat("%s script", languages[i].name), NK_TEXT_LEFT) && ScriptEdit_New(i, rel, sizeof rel)) { set_path(s, rel); ScriptEdit_Open(rel, 1); }
         }
         nk_combo_end(ctx);
     }

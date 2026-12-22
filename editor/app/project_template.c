@@ -183,7 +183,7 @@ int ProjectTemplate_Find(const char *id) {
 // ---------- Copying one ----------
 
 static bool is_text(const char *name) {
-    return IsFileExtension(name, ".lua;.js;.mjs;.py;.scene;.prefab;.md;.txt;.json;.cfg;.obj;.mtl;.c;.h;.in;.gitignore");
+    return IsFileExtension(name, ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.inl;.scene;.prefab;.md;.txt;.json;.cfg;.obj;.mtl;.c;.h;.in;.gitignore");
 }
 
 // from: a template's files folder (or a folder in it); rel: the same place in the project

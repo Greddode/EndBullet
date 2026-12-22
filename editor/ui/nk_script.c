@@ -110,7 +110,7 @@ void NkScript_Close(void) { if (doc()) request_close(active); }
 void NkScript_Undo(void) { TextBuffer *t = text(); if (t && TextBuffer_Undo(t)) ScriptView_Follow(); }
 void NkScript_Redo(void) { TextBuffer *t = text(); if (t && TextBuffer_Redo(t)) ScriptView_Follow(); }
 void NkScript_SelectAll(void) { TextBuffer *t = text(); if (t) TextBuffer_SelectAll(t); }
-void NkScript_Comment(void) { TextBuffer *t = text(); if (t) { TextBuffer_ToggleComment(t, IsFileExtension(doc()->rel, ".js;.mjs") ? "//" : IsFileExtension(doc()->rel, ".py") ? "#" : "--"); ScriptView_Follow(); } }
+void NkScript_Comment(void) { TextBuffer *t = text(); if (t) { TextBuffer_ToggleComment(t, IsFileExtension(doc()->rel, ".js;.mjs;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.c;.inl") ? "//" : IsFileExtension(doc()->rel, ".py") ? "#" : "--"); ScriptView_Follow(); } }
 void NkScript_Duplicate(void) { TextBuffer *t = text(); if (t) { TextBuffer_DuplicateLines(t); ScriptView_Follow(); } }
 
 // The selection, or the cursor's whole line when nothing is selected
@@ -240,9 +240,8 @@ static void open_menu(struct nk_context *ctx) {
     if (!nk_combo_begin_label(ctx, "Open", NkDropSize(ctx, 360, 340))) return;
     nk_layout_row_dynamic(ctx, 22, 1);
     char rel[256];
-    if (nk_combo_item_label(ctx, "New Lua script", NK_TEXT_LEFT) && ScriptEdit_New(".lua", rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
-    if (nk_combo_item_label(ctx, "New JavaScript script", NK_TEXT_LEFT) && ScriptEdit_New(".js", rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
-    if (nk_combo_item_label(ctx, "New Python script", NK_TEXT_LEFT) && ScriptEdit_New(".py", rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
+    for (int i = 0; ScriptEdit_LanguageName(i); i++)
+        if (nk_combo_item_label(ctx, TextFormat("New %s script", ScriptEdit_LanguageName(i)), NK_TEXT_LEFT) && ScriptEdit_New(i, rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
     for (int i = 0; i < ScriptEdit_Count(); i++)
         if (nk_combo_item_label(ctx, ScriptEdit_At(i), NK_TEXT_LEFT)) NkScript_Open(ScriptEdit_At(i), 0, NULL);
     nk_combo_end(ctx);
@@ -280,11 +279,12 @@ static void tab_bar(struct nk_context *ctx, float w) {
 static void empty_page(struct nk_context *ctx, float h) {
     nk_layout_row_dynamic(ctx, 24, 1);
     nk_label(ctx, "No script is open. Pick one, or use Edit on a Script component or in Files.", NK_TEXT_LEFT);
-    nk_layout_row_static(ctx, 28, 170, 3);
+    int languages = 0;
+    while (ScriptEdit_LanguageName(languages)) languages++;
+    nk_layout_row_static(ctx, 28, 170, languages);
     char rel[256];
-    if (nk_button_label(ctx, "New Lua script") && ScriptEdit_New(".lua", rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
-    if (nk_button_label(ctx, "New JavaScript script") && ScriptEdit_New(".js", rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
-    if (nk_button_label(ctx, "New Python script") && ScriptEdit_New(".py", rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
+    for (int i = 0; i < languages; i++)
+        if (nk_button_label(ctx, TextFormat("New %s script", ScriptEdit_LanguageName(i))) && ScriptEdit_New(i, rel, sizeof rel)) NkScript_Open(rel, 1, NULL);
     float list_h = h - 24 - 28 - 4 * ctx->style.window.spacing.y;
     if (list_h < 40) return;
     nk_layout_row_dynamic(ctx, list_h, 1);
