@@ -14,7 +14,7 @@ static int test_failures, test_checks;
 static const char *test_current;
 
 #define TEST(name) static void name(void)
-#define RUN(name) do { test_current = #name; int before_ = test_failures; name(); \
+#define RUN(name) do { test_current = #name; int before_ = test_failures; fflush(stdout); name(); \
     printf("%s %s\n", test_failures == before_ ? "  ok  " : "  FAIL", #name); } while (0)
 #define CHECK(cond) do { test_checks++; if (!(cond)) { test_failures++; \
     printf("    %s:%d: %s: CHECK(%s)\n", __FILE__, __LINE__, test_current, #cond); } } while (0)
