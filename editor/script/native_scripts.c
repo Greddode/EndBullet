@@ -226,7 +226,11 @@ bool NativeScripts_Build(const char *root, bool again) {
     char command[2600], build[128];
     snprintf(build, sizeof build, "cmake --build build/native/cmake --config RelWithDebInfo -j %d", Thread_CpuCount());
     snprintf(command, sizeof command, "cmake -S \"%s/native\" -B build/native/cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo && %s", full_path(root), build);
-    if (configured(root)) snprintf(command, sizeof command, "%s", build);
+    bool there = configured(root);
+#ifdef _WIN32
+    there = false;                                       // Visual Studio would see a new file only a build later
+#endif
+    if (there) snprintf(command, sizeof command, "%s", build);
     native.build = ChildProcess_Command(command, root, take_line, NULL);
     if (!native.build) return false;
     Log_Info("Script: building the C++ scripts");
