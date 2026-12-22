@@ -109,7 +109,7 @@ static float lin_mass_inv(const PJoint *p, Vector3 d) {      // 1 / effective ma
 static Mat3 point_k(const PJoint *p) {
     Mat3 k = { { 0 } };
     for (int c = 0; c < 3; c++) {
-        Vector3 e = { c == 0, c == 1, c == 2 }, col = { 0 };
+        Vector3 e = { c == 0 ? 1.0f : 0.0f, c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f }, col = { 0 };
         if (moves(p->a)) {
             col = Vector3Add(col, Vector3Scale(e, p->a->inv_mass));
             col = Vector3Add(col, Vector3CrossProduct(inv_inertia_mul(p->a, Vector3CrossProduct(p->ra, e)), p->ra));
@@ -126,7 +126,7 @@ static Mat3 point_k(const PJoint *p) {
 static Mat3 ang_k(const PJoint *p) {
     Mat3 k = { { 0 } };
     for (int c = 0; c < 3; c++) {
-        Vector3 e = { c == 0, c == 1, c == 2 }, col = { 0 };
+        Vector3 e = { c == 0 ? 1.0f : 0.0f, c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f }, col = { 0 };
         if (moves(p->a)) col = Vector3Add(col, inv_inertia_mul(p->a, e));
         if (moves(p->b)) col = Vector3Add(col, inv_inertia_mul(p->b, e));
         mat3_set_col(&k, c, col);
