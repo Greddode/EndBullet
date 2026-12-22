@@ -74,6 +74,7 @@ if (EB_BUILD_TESTS)
             target_compile_options(editor_${name} PRIVATE -Wall -Wextra)
         endif()
         add_test(NAME editor_${name} COMMAND editor_${name})
+        set_tests_properties(editor_${name} PROPERTIES TIMEOUT 300)     # one that hangs fails soon, with what it wrote
         if (name STREQUAL "test_native_scripts" AND TARGET ebnative_cpp_files)
             add_dependencies(editor_${name} ebnative_cpp_files)
         endif()
