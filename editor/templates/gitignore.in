@@ -2,3 +2,5 @@ build/
 .ebcache/
 *.bak
 endbullet.d.ts
+endbullet.pyi
+__builtins__.pyi
