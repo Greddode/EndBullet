@@ -3,6 +3,19 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Editor and engine
+
+- **Timeline** ([docs/timeline.md](docs/timeline.md)). Cutscenes, camera moves and timed events without code, in 3D and 2D.
+  A `.timeline` file holds tracks along one clock: **property** tracks (any number, vector, colour or on/off field of a
+  component, with eases), **event** keys that reach the entity's script as `on_timeline_event`, **audio**, **animation**
+  clips and **camera cuts**. A `Timeline` component plays it; `Timeline.Play`, `Pause`, `Seek`, `Stop`, `IsPlaying`,
+  `Finished` and `Time` start and steer it from Lua, JavaScript, Python, C++ and Rust.
+- **The Timeline panel** opens with a `.timeline` file (it starts closed). Drag the ruler to scrub: the scene shows that
+  moment without changing the saved scene. **Record** turns a change made in the scene into a key. Drag keys, edit them
+  below the tracks, undo and redo with everything else.
+
 ## 0.3.0 (2026-12-22)
 
 ### Breaking: clearer names

@@ -26,6 +26,8 @@ submodule.
   (`engine/tools/bindgen`), reflection and a work-stealing job system.
 - **Multiplayer**: one player hosts, up to 64 join ([docs/multiplayer.md](docs/multiplayer.md)). Shared entities with smoothed
   movement, named values and messages, from scripts or C; the same scripts run a single-player game.
+- **Timeline**: cutscenes, camera moves and timed events from tracks of keys, with a scrubbing editor panel
+  ([docs/timeline.md](docs/timeline.md)).
 - **Gameplay API**: a Lua toolkit for games, described in `engine/include/engine/game_runtime.h`
   and the [wiki](https://github.com/Greddode/EndBullet/wiki/Gameplay-Systems): physics casts and
   triggers, levels and saves, `Random`, `Clock`, `Events` and `Stats`, a `Content` registry, a tile
