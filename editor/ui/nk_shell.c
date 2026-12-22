@@ -22,6 +22,8 @@
 
 #define MENU_H   30
 #define LAYOUT_KEY     "nk.layout"
+#define LAYOUT_VER_KEY "nk.layout.version"
+#define LAYOUT_VERSION 2
 // Everyday panels only. The rest (terrain, tile, graph, sprite sheet, add-ons, profiler) are closed
 // until the tool or file that needs them is used, and open from the View menu at any time.
 #define DEFAULT_LAYOUT "v0.72(h0.18(scene|files,h0.68(viewport,inspector|project|game)),log)"
@@ -314,6 +316,41 @@ static void close_unlisted(const char *line) {
     }
 }
 
+// Layouts saved before version 2 have the specialised panels (and the add-ons' panels) piled
+// into the Scene stack, which was the old default. Take them out of that stack once, so they
+// start closed (View menu). Panels the user put anywhere else stay where they are.
+static void migrate_layout(char *line, size_t size) {
+    static const char *const piled[] = { "terrain_tools", "tile_tools", "profiler", "graph", "addons", "sheet", "tilemap", "mesh_tool" };
+    const char *at = NULL;
+    for (const char *p = line; (p = strstr(p, "scene")); p += 5)
+        if ((p == line || strchr("(,|*", p[-1])) && (!p[5] || strchr("|,)", p[5]))) { at = p; break; }
+    if (!at) return;
+    const char *a = at, *b = at;
+    while (a > line && !strchr("(,", a[-1])) a--;
+    while (*b && !strchr(",)", *b)) b++;
+    char kept[CONFIG_VALUE_MAX]; kept[0] = 0;
+    const char *t = a;
+    while (t < b) {
+        const char *e = t;
+        while (e < b && *e != '|') e++;
+        char id[64]; size_t n = (size_t)(e - t);
+        if (n >= sizeof id) n = sizeof id - 1;
+        memcpy(id, t, n); id[n] = 0;
+        const char *name = id + (id[0] == '*');
+        bool drop = false;
+        for (size_t i = 0; i < sizeof piled / sizeof *piled; i++)
+            if (!strncmp(name, piled[i], strlen(piled[i])) && (!name[strlen(piled[i])] || name[strlen(piled[i])] == '.')) drop = true;
+        if (!drop) {
+            if (kept[0]) strncat(kept, "|", sizeof kept - strlen(kept) - 1);
+            strncat(kept, id, sizeof kept - strlen(kept) - 1);
+        }
+        t = e < b ? e + 1 : e;
+    }
+    char out[CONFIG_VALUE_MAX];
+    snprintf(out, sizeof out, "%.*s%s%s", (int)(a - line), line, kept, b);
+    snprintf(line, size, "%s", out);
+}
+
 static void add_panels(const Config *settings) {
     NkDock_Add("scene", "Scene", NkScene_Panel, NULL);
     NkDock_Add("files", "Files", NkFiles_Panel, NULL);
@@ -333,8 +370,11 @@ static void add_panels(const Config *settings) {
     NkDock_Add("log", "Log", NkLog_Panel, NULL);
     NkDock_SetDefault(DEFAULT_LAYOUT);
     NkDock_SetResetHook(close_unlisted);
-    if (!NkDock_SetLayout(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT))) NkDock_SetLayout(DEFAULT_LAYOUT);
-    close_unlisted(Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT));
+    char saved[CONFIG_VALUE_MAX];
+    snprintf(saved, sizeof saved, "%s", Config_Get(settings, LAYOUT_KEY, DEFAULT_LAYOUT));
+    if (Config_GetInt(settings, LAYOUT_VER_KEY, 1, 1, 1000) < LAYOUT_VERSION) migrate_layout(saved, sizeof saved);
+    if (!NkDock_SetLayout(saved)) { NkDock_SetLayout(DEFAULT_LAYOUT); snprintf(saved, sizeof saved, "%s", DEFAULT_LAYOUT); }
+    close_unlisted(saved);
 }
 
 // "Save changes before closing?" over everything
@@ -487,6 +527,7 @@ void NkShell_Shutdown(Config *settings) {
     char layout[CONFIG_VALUE_MAX];
     NkDock_Layout(layout, sizeof layout);
     if (layout[0]) Config_Set(settings, LAYOUT_KEY, layout);
+    Config_SetInt(settings, LAYOUT_VER_KEY, LAYOUT_VERSION);
     NkViewport_Shutdown();
     Thumbs_Clear();
     free_font();
