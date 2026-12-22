@@ -3,6 +3,9 @@
 // environment variables before sokol loads GL. Windows: the exports in gpu_exports.c (built
 // into each executable: a DLL's would not count) ask the NVIDIA and AMD drivers. The name comes from
 // the GL renderer string or, on D3D11, the DXGI adapter.
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE   // RTLD_DEFAULT (dlfcn.h) under strict C11, as on Ubuntu 22.04
+#endif
 #include "rlcompat.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
