@@ -13,7 +13,7 @@ What is in this folder
   source\               the engine's source, which games with their own C code build
   Lua-API.txt           every Lua function scripts can use
   runtimes\             JavaScript and Python for scripts (Export adds them to games that
-                        have .js or .py files), and what C++ scripts are built with
+                        have .js or .py files), and what C++ and Rust scripts are built with
   tools\                downloads the optional build tools (CMake and a C/C++ compiler, Rust)
                         for Edit > Settings; they go in %LOCALAPPDATA%\EndBullet\toolchains
   LICENSE.txt           the Mozilla Public License 2.0

@@ -110,7 +110,7 @@ void NkScript_Close(void) { if (doc()) request_close(active); }
 void NkScript_Undo(void) { TextBuffer *t = text(); if (t && TextBuffer_Undo(t)) ScriptView_Follow(); }
 void NkScript_Redo(void) { TextBuffer *t = text(); if (t && TextBuffer_Redo(t)) ScriptView_Follow(); }
 void NkScript_SelectAll(void) { TextBuffer *t = text(); if (t) TextBuffer_SelectAll(t); }
-void NkScript_Comment(void) { TextBuffer *t = text(); if (t) { TextBuffer_ToggleComment(t, IsFileExtension(doc()->rel, ".js;.mjs;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.c;.inl") ? "//" : IsFileExtension(doc()->rel, ".py") ? "#" : "--"); ScriptView_Follow(); } }
+void NkScript_Comment(void) { TextBuffer *t = text(); if (t) { TextBuffer_ToggleComment(t, IsFileExtension(doc()->rel, ".js;.mjs;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.c;.inl;.rs") ? "//" : IsFileExtension(doc()->rel, ".py") ? "#" : "--"); ScriptView_Follow(); } }
 void NkScript_Duplicate(void) { TextBuffer *t = text(); if (t) { TextBuffer_DuplicateLines(t); ScriptView_Follow(); } }
 
 // The selection, or the cursor's whole line when nothing is selected

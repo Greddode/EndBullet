@@ -112,8 +112,8 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "The editor, the engine and its source, the built-in game and the Getting Started guide."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "A shortcut to the editor on your desktop."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCpp} "CMake and the LLVM-MinGW compiler, for games with C code. Downloads about 250 MB from their GitHub releases, about 950 MB once unpacked."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecRust} "rustup and cargo from rust-lang.org. EndBullet cannot script in Rust yet; this only installs the language."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCpp} "CMake and the LLVM-MinGW compiler, for C++ scripts and games with C code. Downloads about 250 MB from their GitHub releases, about 950 MB once unpacked."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecRust} "rustup and cargo from rust-lang.org, for scripts in Rust."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Removes what the installer put there. Projects are elsewhere (Documents, by default) and the

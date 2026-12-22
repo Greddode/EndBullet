@@ -80,7 +80,7 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
     if (rel[0] && !folder) {
         if (Files_Placeable(rel) && nk_contextual_item_label(ctx, "Place in scene", NK_TEXT_LEFT)) Files_Place(rel, Viewport_PlacePoint());
         if (IsFileExtension(rel, ".prefab") && nk_contextual_item_label(ctx, "Create variant", NK_TEXT_LEFT)) PrefabEdit_CreateVariant(rel);
-        if (IsFileExtension(rel, ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.inl") && nk_contextual_item_label(ctx, "Edit script", NK_TEXT_LEFT)) ScriptEdit_Open(rel, 0);
+        if (IsFileExtension(rel, ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.inl;.rs") && nk_contextual_item_label(ctx, "Edit script", NK_TEXT_LEFT)) ScriptEdit_Open(rel, 0);
         if (IsFileExtension(rel, ".vcode;.animgraph") && nk_contextual_item_label(ctx, "Edit graph", NK_TEXT_LEFT)) NkGraph_Open(rel);
         if (IsFileExtension(rel, ".sheet") && nk_contextual_item_label(ctx, "Edit sheet", NK_TEXT_LEFT)) NkSheet_Open(rel);
         if (IsFileExtension(rel, ".png;.jpg;.jpeg;.bmp;.tga") && nk_contextual_item_label(ctx, "New sprite sheet", NK_TEXT_LEFT)) NkSheet_New(rel);

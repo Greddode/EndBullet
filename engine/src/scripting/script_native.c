@@ -59,7 +59,7 @@ typedef struct {
     void                *library;
     const EbModule      *module;                              // NULL: nothing is loaded
     char                 copy[1200];
-    long                 mtime;                               // of the library that was tried last
+    int64_t              mtime;                               // of the library that was tried last
     int                  size;
     Module              *modules;
     int                  module_count;
@@ -127,7 +127,7 @@ static bool copy_library(Native *n, const char *from) {
 // The library as it is on disk now. False if there is none or it does not work (reported).
 static bool load(Native *n, const char *path) {
     bool shipped = Pack_MountedCount() > 0;
-    n->mtime = GetFileModTime(path);
+    n->mtime = ScriptRuntime_FileTime(path);
     n->size = file_size(path);
     if (!shipped && !copy_library(n, path)) return false;
     n->library = ScriptRuntime_OpenLibrary(shipped ? path : n->copy);
@@ -363,7 +363,7 @@ static bool poll(void *state) {
     if (Pack_MountedCount() || n->running) return false;      // not from inside one of its scripts
     char path[1200];
     snprintf(path, sizeof path, "%s", library_path(n));
-    if (!FileExists(path) || (GetFileModTime(path) == n->mtime && file_size(path) == n->size)) return false;
+    if (!FileExists(path) || (ScriptRuntime_FileTime(path) == n->mtime && file_size(path) == n->size)) return false;
 
     for (int i = 0; i < n->instance_count; i++) {
         Instance *in = &n->instances[i];

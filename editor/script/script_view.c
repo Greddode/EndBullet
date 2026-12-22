@@ -290,7 +290,7 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
     line_h = roundf(font->height * 1.4f);
     tab_px = width("    ", 4);
     if (tab_px <= 0) tab_px = 4 * font->height * 0.5f;
-    lex = IsFileExtension(d->rel, ".js;.mjs") ? JsLex_Line : IsFileExtension(d->rel, ".py") ? PyLex_Line
+    lex = IsFileExtension(d->rel, ".js;.mjs") ? JsLex_Line : IsFileExtension(d->rel, ".py") ? PyLex_Line : IsFileExtension(d->rel, ".rs") ? RustLex_Line
         : IsFileExtension(d->rel, ".cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.c;.inl") ? CppLex_Line : LuaLex_Line;
     relex(t);
     const struct nk_input *in = &ctx->input;

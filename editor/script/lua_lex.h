@@ -28,4 +28,6 @@ int JsLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int 
 int PyLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int *count);
 // And for C++ (cpp_lex.c)
 int CppLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int *count);
+// And for Rust (rust_lex.c)
+int RustLex_Line(const char *line, int n, int state, LuaSpan *spans, int max, int *count);
 #endif

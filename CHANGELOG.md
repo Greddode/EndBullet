@@ -53,7 +53,6 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Optional build tools on Windows.** The installer can download CMake with the LLVM-MinGW C/C++ compiler, and Rust
   (both off by default; every download is checked against a SHA-256). **Edit > Settings > Build tools** shows what was
   found and can download them later; on Linux it gives the package-manager command. The system PATH is not changed.
-  Rust scripting is not supported yet.
 - **Git-friendly scenes and prefabs.** Scene format 2: every entity keeps its own id for life, so adding, removing or
   moving one no longer renumbers the rest. Components are listed by name, lists of numbers sit on one line, floats are
   written short (`0.1`, not `0.10000000149011612`) and files end with a newline. Older files load as before and are
@@ -79,7 +78,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   (`world.get<Transform>(entity)->position`), and Lua and the other languages can call them and be called. Saving a file
   builds it, a running game takes up the new code and keeps the fields listed in `EB_KEEP`, and compile errors open at their
   line. A project with C++ scripts plays in a window and a process of its own, so a crash does not take the editor along.
-  It needs a C++ 20 compiler and CMake (Editor settings > Build tools, or the Windows installer's downloads).
+  It needs a C++ 20 compiler and CMake (Edit > Settings > Build tools, or the Windows installer's downloads).
+- **Rust scripts.** `.rs` files work the same way: `impl EntityScript for Door { fn update(&mut self, dt: f32) { ... } }`
+  and `entity_script!(Door);`. Functions have their types and documentation, components are structs, a panic stops only
+  its script and says the line, and `keep!(...)` lists the fields that outlive a build. `native/Cargo.toml` is the
+  project's own, to add crates to. It needs Rust (the same downloads have it).
 - **Player key rebinding.** Named actions (`Input.AddAction("fire", ...)`, `Input.ActionPressed("fire")`) with two keyboard or
   mouse bindings and a gamepad one, a "press a key" mode (`Input.StartRebind`), hold-or-toggle, look sensitivity and inverted
   look, saved in `controls.cfg`. The CharacterController uses the `move_*`, `run` and `jump` actions, so it now also walks with

@@ -19,8 +19,8 @@
 // errors when saved; opening one at a line; new scripts; the Script component's drawer.
 
 #define MAX_SCRIPTS    512
-#define SCRIPT_FILES ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.vcode"
-#define NATIVE_FILES ".cpp;.cc;.cxx"        // built all together: native_scripts.c knows their errors
+#define SCRIPT_FILES ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.rs;.vcode"
+#define NATIVE_FILES ".cpp;.cc;.cxx;.rs"    // built all together: native_scripts.c knows their errors
 #define SCAN_EVERY 1.0
 #define ROW        24
 
@@ -283,8 +283,30 @@ static const char *new_cpp_text =
     "};\n"
     "EB_ENTITY_SCRIPT(@NAME@)\n";
 
+static const char *new_rust_text =
+    "// @NAME@: an entity script. Each entity running it gets its own @NAME@.\n"
+    "// It has the same functions as Lua; build/native/generated/endbullet in the project's folder lists them.\n"
+    "use endbullet::prelude::*;\n"
+    "\n"
+    "struct @NAME@ {\n"
+    "    entity: Entity,\n"
+    "}\n"
+    "\n"
+    "impl EntityScript for @NAME@ {\n"
+    "    fn new(entity: Entity) -> Self {\n"
+    "        @NAME@ { entity }\n"
+    "    }\n"
+    "\n"
+    "    fn start(&mut self) {\n"
+    "    }\n"
+    "\n"
+    "    fn update(&mut self, dt: f32) {\n"
+    "    }\n"
+    "}\n"
+    "entity_script!(@NAME@);\n";
+
 static const struct { const char *name, *ext, *const *text; } languages[] = {
-    { "Lua", ".lua", &new_script_text }, { "JavaScript", ".js", &new_js_text }, { "Python", ".py", &new_py_text }, { "C++", ".cpp", &new_cpp_text },
+    { "Lua", ".lua", &new_script_text }, { "JavaScript", ".js", &new_js_text }, { "Python", ".py", &new_py_text }, { "C++", ".cpp", &new_cpp_text }, { "Rust", ".rs", &new_rust_text },
 };
 #define LANGUAGES ((int)(sizeof languages / sizeof *languages))
 

@@ -232,7 +232,7 @@ static bool write_rust(const char *root, const char *runtime) {
     Growing mods = { 0 };
     char assets[1200];
     snprintf(assets, sizeof assets, "%s/assets", full_path(root));
-    append(&mods, "// Written by the editor before each build: do not edit\n#![allow(dead_code)]\nendbullet::module!(\"");
+    append(&mods, "// Written by the editor before each build: do not edit\n#![allow(dead_code, unused_variables)]\nendbullet::module!(\"");
     append(&mods, full_path(root));
     append(&mods, "\");\n");
     write_mods(&mods, assets, 0);
@@ -319,7 +319,7 @@ static bool tools_there(Language language) {
     Toolchains_UseInstalled();
     if (language == RUST) {
         if (Toolchains_Status(TOOL_RUST).found) return true;
-        Log_Error("Script: Rust scripts need Rust (cargo), which is not installed. %s%s", Toolchains_CanDownload() ? "Editor settings > Build tools can download it" : "Install with: ",
+        Log_Error("Script: Rust scripts need Rust (cargo), which is not installed. %s%s", Toolchains_CanDownload() ? "Edit > Settings > Build tools can download it" : "Install with: ",
                   Toolchains_CanDownload() ? "" : Toolchains_InstallCommand());
         return false;
     }
@@ -329,7 +329,7 @@ static bool tools_there(Language language) {
 #endif
     if (cmake && compiler) return true;
     Log_Error("Script: C++ scripts need %s%s%s, which %s not installed. %s%s", cmake ? "" : "CMake", cmake || compiler ? "" : " and ", compiler ? "" : "a C++ compiler",
-              cmake || compiler ? "is" : "are", Toolchains_CanDownload() ? "Editor settings > Build tools can download it" : "Install with: ", Toolchains_CanDownload() ? "" : Toolchains_InstallCommand());
+              cmake || compiler ? "is" : "are", Toolchains_CanDownload() ? "Edit > Settings > Build tools can download it" : "Install with: ", Toolchains_CanDownload() ? "" : Toolchains_InstallCommand());
     return false;
 }
 

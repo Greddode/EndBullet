@@ -33,7 +33,7 @@ static void heading(struct nk_context *ctx, const char *text) {
 }
 
 static void build_tools(struct nk_context *ctx) {
-    heading(ctx, "Build tools (for C++ scripts and games with their own C code)");
+    heading(ctx, "Build tools (for C++ and Rust scripts, and games with their own C code)");
     for (int i = 0; i < TOOL_COUNT; i++) {
         row_label(ctx, Toolchains_Name((Tool)i));
         nk_label(ctx, !tools[i].found ? "not found" : tools[i].ours ? "installed by EndBullet" : tools[i].path, NK_TEXT_LEFT);
@@ -50,7 +50,7 @@ static void build_tools(struct nk_context *ctx) {
         if (nk_button_label(ctx, "Check again")) check_tools();
     }
     nk_layout_row_dynamic(ctx, 20, 1);
-    nk_label_colored(ctx, Toolchains_CanDownload() ? "A download runs in its own window. Rust scripting is not supported yet."
+    nk_label_colored(ctx, Toolchains_CanDownload() ? "A download runs in its own window."
                                                    : Toolchains_InstallCommand(), NK_TEXT_LEFT, nk_rgb(140, 140, 140));
 }
 

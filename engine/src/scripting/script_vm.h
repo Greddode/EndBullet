@@ -54,6 +54,7 @@ bool ScriptRuntime_Load(const char *path);
 // Libraries: NULL if it cannot be opened (reported) or has no such symbol
 void *ScriptRuntime_OpenLibrary(const char *path);
 void *ScriptRuntime_Symbol(void *library, const char *name);
+int64_t ScriptRuntime_FileTime(const char *path);             // when it was written, finer than seconds: a small build takes less
 void  ScriptRuntime_CloseLibrary(void *library);
 
 // script_native.c: the language of a native runtime (ScriptRuntime.native). NULL if there is none.

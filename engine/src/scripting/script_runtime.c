@@ -15,16 +15,34 @@
     static void *lib_open(const char *p)         { return LoadLibraryA(p); }
     static void *lib_sym(void *h, const char *s) { return GetProcAddress(h, s); }
     __declspec(dllimport) int __stdcall FreeLibrary(void *library);
+    __declspec(dllimport) int __stdcall GetFileAttributesExA(const char *path, int level, void *data);
     static void lib_close(void *h)               { FreeLibrary(h); }
     static const char *lib_error(void)           { return "LoadLibrary failed"; }
 #else
     #include <dlfcn.h>
+    #include <sys/stat.h>
     #define LIBRARY_SUFFIX ".so"
     static void *lib_open(const char *p)         { return dlopen(p, RTLD_NOW | RTLD_LOCAL); }
     static void *lib_sym(void *h, const char *s) { return dlsym(h, s); }
     static void lib_close(void *h)               { dlclose(h); }
     static const char *lib_error(void)           { const char *e = dlerror(); return e ? e : "unknown"; }
 #endif
+
+int64_t ScriptRuntime_FileTime(const char *path) {
+#ifdef _WIN32
+    struct { unsigned long attributes, created[2], read[2], written[2], size[2]; } data;             // WIN32_FILE_ATTRIBUTE_DATA
+    if (!GetFileAttributesExA(path, 0, &data)) return 0;
+    return (int64_t)(((uint64_t)data.written[1] << 32) | data.written[0]);
+#else
+    struct stat s;
+    if (stat(path, &s) != 0) return 0;
+  #ifdef __APPLE__
+    return (int64_t)s.st_mtimespec.tv_sec * 1000000000 + s.st_mtimespec.tv_nsec;
+  #else
+    return (int64_t)s.st_mtim.tv_sec * 1000000000 + s.st_mtim.tv_nsec;
+  #endif
+#endif
+}
 
 static const ScriptRuntime runtimes[] = {
     { "js", "JavaScript", ".js;.mjs", false },

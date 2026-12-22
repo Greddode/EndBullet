@@ -23,7 +23,7 @@ function(endbullet_scripts)
         target_compile_options(ebnative_cpp PRIVATE /W3 /utf-8 /EHsc)
         set_property(TARGET ebnative_cpp PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)          # nothing to install beside it
     else()
-        target_compile_options(ebnative_cpp PRIVATE -Wall -Wextra)
+        target_compile_options(ebnative_cpp PRIVATE -Wall -Wextra -Wno-unused-parameter)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(ebnative_cpp PRIVATE -fno-gnu-unique)          # such symbols would keep an old library in use
         endif()
