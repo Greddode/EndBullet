@@ -649,7 +649,7 @@ static bool module_getattr(int argc, py_Ref argv) {
     PY_CHECK_ARGC(2);
     Py *py = py_of();
     const char *module = module_name(argv), *name = py_tostr(&argv[1]);
-    ScriptValue table, v, key = { .kind = SCRIPT_STRING, .as.string = name, .length = strlen(name) };
+    ScriptValue table = { 0 }, v = { 0 }, key = { .kind = SCRIPT_STRING, .as.string = name, .length = strlen(name) };
     int mark = H->mark(py->vm), kept = 0;
     bool ok = H->global(py->vm, module, &table) && table.kind == SCRIPT_OBJECT && (kept = H->keep(py->vm, table.as.slot)) != 0 && H->get(py->vm, kept, &key, &v);
     py_TValue value;
