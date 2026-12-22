@@ -16,6 +16,9 @@ foreach(src ${ENGINE_TESTS})
     if (name MATCHES "^test_(script_js|export|network_game)$" AND TARGET ebscript_js)
         add_dependencies(${name} ebscript_js)                  # loaded when they run
     endif()
+    if (name MATCHES "^test_(script_py|export|network_game)$" AND TARGET ebscript_py)
+        add_dependencies(${name} ebscript_py)
+    endif()
 endforeach()
 
 # Benchmarks (bench_*.c): built, but not run by ctest. Run them by hand on a Release build.

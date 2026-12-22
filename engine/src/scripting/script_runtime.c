@@ -25,6 +25,7 @@
 
 static const ScriptRuntime runtimes[] = {
     { "js", "JavaScript", ".js;.mjs" },
+    { "py", "Python", ".py" },
 };
 enum { RUNTIME_COUNT = (int)(sizeof runtimes / sizeof *runtimes) };
 static bool tried[RUNTIME_COUNT];                 // a library that does not work is not loaded again and again
