@@ -155,7 +155,7 @@ host did: `Level.load(name, { build = ... })`.
 
 ## In other languages
 
-JavaScript has the same functions under the same names, and in visual scripts those with plain parameters are nodes. A game in C
+JavaScript and Python have the same functions under the same names, and in visual scripts those with plain parameters are nodes. A game in C
 uses [`engine/network.h`](../engine/include/engine/network.h).
 
 ## What it does not do

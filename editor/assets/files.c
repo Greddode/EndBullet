@@ -47,6 +47,7 @@ static Kind kind_of(const char *rel, bool folder) {
     if (IsFileExtension(rel, ".wav;.ogg;.mp3;.flac;.qoa")) return (Kind){ "SND", (Color){ 230, 180, 90, 255 } };
     if (IsFileExtension(rel, ".lua")) return (Kind){ "LUA", (Color){ 190, 140, 240, 255 } };
     if (IsFileExtension(rel, ".js;.mjs")) return (Kind){ "JS", (Color){ 235, 205, 80, 255 } };
+    if (IsFileExtension(rel, ".py")) return (Kind){ "PY", (Color){ 95, 160, 215, 255 } };
     if (IsFileExtension(rel, ".vcode")) return (Kind){ "VS", (Color){ 230, 120, 170, 255 } };
     if (IsFileExtension(rel, ".animgraph")) return (Kind){ "ANM", (Color){ 240, 170, 90, 255 } };
     if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };
@@ -208,7 +209,7 @@ static void update_references(AssetDependencies *before, const char *from, const
     int n = AssetDependencies_UsedBy(before, from, list, 64);
     for (int i = 0; i < n && i < 64; i++) {
         char tmp[PATH_MAX_];
-        if (!IsFileExtension(list[i], ".scene;.prefab;.json;.lua;.js;.mjs;.vcode;.animgraph") && !AssetDependencies_MovedPath(list[i], from, to, tmp, sizeof tmp))
+        if (!IsFileExtension(list[i], ".scene;.prefab;.json;.lua;.js;.mjs;.py;.vcode;.animgraph") && !AssetDependencies_MovedPath(list[i], from, to, tmp, sizeof tmp))
             Log_Warning("Files: %s reads %s by a relative path: move them together, or it will miss it", list[i], from);
     }
     char pf[PATH_MAX_], pt[PATH_MAX_];

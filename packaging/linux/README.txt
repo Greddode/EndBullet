@@ -10,7 +10,8 @@ What is in this folder
   templates/            the files a new project starts with
   source/               the engine's source, which games with their own C code build
   Lua-API.txt           every Lua function scripts can use
-  runtimes/             JavaScript for scripts; Export adds it to games that have .js files
+  runtimes/             JavaScript and Python for scripts; Export adds them to games that
+                        have .js or .py files
   LICENSE.txt           the Mozilla Public License 2.0
 
 Needs a 64-bit Linux with OpenGL 4.3, X11 (or Wayland with XWayland) and PulseAudio or

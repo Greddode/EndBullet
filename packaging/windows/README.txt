@@ -12,7 +12,8 @@ What is in this folder
   templates\            the files a new project starts with
   source\               the engine's source, which games with their own C code build
   Lua-API.txt           every Lua function scripts can use
-  runtimes\             JavaScript for scripts; Export adds it to games that have .js files
+  runtimes\             JavaScript and Python for scripts; Export adds them to games that
+                        have .js or .py files
   tools\                downloads the optional build tools (CMake and a C/C++ compiler, Rust)
                         for Edit > Settings; they go in %LOCALAPPDATA%\EndBullet\toolchains
   LICENSE.txt           the Mozilla Public License 2.0

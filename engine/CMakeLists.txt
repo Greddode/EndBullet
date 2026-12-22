@@ -24,14 +24,15 @@ set(SCRIPT_BINDINGS ${CMAKE_CURRENT_BINARY_DIR}/generated/script_bindings.c)
 set(SCRIPT_API_JSON ${CMAKE_CURRENT_BINARY_DIR}/generated/api.json)
 set(SCRIPT_API_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/script_api.h)     # for the languages in languages/
 set(SCRIPT_API_TYPES ${CMAKE_CURRENT_BINARY_DIR}/generated/endbullet.d.ts)      # for editors
+set(SCRIPT_API_PYTHON_TYPES ${CMAKE_CURRENT_BINARY_DIR}/generated/endbullet.pyi)
 add_custom_command(
-    OUTPUT  ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES}
+    OUTPUT  ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/generated
-    COMMAND ${BINDGEN_COMMAND} ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${ENGINE_HEADERS} ${SCRIPT_API_FILES}
+    COMMAND ${BINDGEN_COMMAND} ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES} ${ENGINE_HEADERS} ${SCRIPT_API_FILES}
     DEPENDS ${BINDGEN_COMMAND} ${ENGINE_HEADERS} ${SCRIPT_API_FILES}
     COMMENT "Generating Lua bindings and api.json"
     VERBATIM)
-add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES})
+add_custom_target(engine_script_bindings DEPENDS ${SCRIPT_BINDINGS} ${SCRIPT_API_JSON} ${SCRIPT_API_HEADER} ${SCRIPT_API_TYPES} ${SCRIPT_API_PYTHON_TYPES})
 
 # Vendored libraries (cgltf, stb_image, ufbx for FBX), compiled in one file that is not ours
 # to keep warning-free.

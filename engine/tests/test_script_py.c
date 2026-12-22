@@ -187,7 +187,7 @@ TEST(entity_scripts) {
                               "    def update(self, dt):\n        self.world.get(self.entity, 'Transform').position.x += self.speed * dt\n    def on_hit(self, other):\n        Lua.hit = other\n    def stop(self):\n        Lua.stopped = self.at\n");
     put_text(DIR "/functions.py", "step = 5\n\ndef start(self):\n    self.n = step\n\ndef update(self, dt):\n    self.n += 1\n    Lua.n = self.n\n");
     put_text(DIR "/derived.py", "from class_base import Base\n\nclass Real(Base):\n    def start(self):\n        super().start()\n        Lua.name = world.name(self.entity)\n");
-    put_text(DIR "/class_base.py", "class Base(EntityScript):\n    def start(self):\n        Lua.plain = self.entity\n");
+    put_text(DIR "/class_base.py", "class Base(EntityScript):\n    def start(self):\n        super().start()\n        Lua.plain = self.entity\n");
     Entity a = scripted("class.py"), b = scripted("class.py");
     scripted("functions.py");
     Entity p = scripted("derived.py");
@@ -274,6 +274,8 @@ TEST(errors_and_limits) {
     CHECK(Script_CheckSyntax("from a import b\nclass X(EntityScript):\n    pass\n", "x.py", err, sizeof err));
     CHECK(!Script_CheckSyntax("a = 1\nb = ;\n", "x.py", err, sizeof err));
     CHECK_TEXT(err, "x.py:2: SyntaxError:");
+    CHECK(!Script_CheckSyntax("class A(B, C):\n    pass\n", "x.py", err, sizeof err));
+    CHECK_TEXT(err, "x.py:1: SyntaxError: a class can extend only one other");
     CHECK(!Script_CheckSyntax("def f():\nreturn 1\n", "x.py", err, sizeof err));
     CHECK_TEXT(err, "x.py:2: SyntaxError:");
     end();

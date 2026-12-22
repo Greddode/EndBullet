@@ -138,6 +138,12 @@ TEST(runtimes_of_used_languages_only) {
     CHECK(FileExists(library));
     CHECK(FileExists(DIR "/out/ebscript_js-license.txt"));
 
+    put_text(DIR "/proj/assets/c.py", "class C(EntityScript): pass");
+    CHECK(Export_Project(&project, DIR "/out", NULL, &opt));
+    CHECK(strcmp(opt.runtimes, "JavaScript, Python") == 0);
+    CHECK(FileExists(DIR "/out/ebscript_py-license.txt"));
+    remove(DIR "/proj/assets/c.py");
+
     remove(DIR "/proj/assets/b.js");                             // and it goes when the last script does
     CHECK(Export_Project(&project, DIR "/out", NULL, &opt));
     CHECK(opt.runtimes[0] == '\0');

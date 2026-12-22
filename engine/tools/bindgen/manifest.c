@@ -479,7 +479,10 @@ static void write_signatures(Text *o) {
             out(o, ")\", %s },", table ? "true" : "false");
         }
     }
-    out(o, "\n    { 0, 0, 0, false }\n};\n#endif\n");
+    out(o, "\n    { 0, 0, 0, false }\n};\n\n// What the engine calls in an entity's script\nstatic const char *const script_api_hooks[] = {");
+    const Group *hooks = find_group(GROUP_HOOKS, "");
+    for (int i = 0; hooks && i < hooks->function_count; i++) out(o, "\n    \"%s\",", hooks->functions[i].name);
+    out(o, "\n    0\n};\n#endif\n");
 }
 
 void Manifest_WriteHeader(Text *o) {
@@ -693,4 +696,202 @@ void Manifest_WriteTypes(Text *o) {
         out(o, " };\n");
     }
     out(o, "declare const console: { log(...values: any[]): void; info(...values: any[]): void; debug(...values: any[]): void; warn(...values: any[]): void; error(...values: any[]): void };\n");
+}
+
+// ---------- Python ----------
+
+// A stub file, for editors. given: the type is of a parameter, where a list or a dict does for a vector or a
+// table with fields.
+
+static void py_type(Cursor *c, Text *o, bool given);
+
+static void py_single(Cursor *c, Text *o, bool given) {
+    static const char *const names[][3] = {
+        { "boolean", "bool", "bool" }, { "integer", "int", "int" }, { "number", "float", "float" }, { "string", "str", "str" }, { "entity", "Entity", "Entity" },
+        { "vector2", "Vector2", "_Vector2" }, { "vector3", "Vector3", "_Vector3" }, { "vector4", "Vector4", "_Vector4" }, { "quaternion", "Quaternion", "_Quaternion" },
+        { "color", "Color", "_Color" }, { "ray", "Ray", "Ray | dict[str, Any]" }, { "table", "Table", "dict[Any, Any]" }, { "object", "Any", "Any" }, { "any", "Any", "Any" },
+        { "nil", "None", "None" }, { NULL, NULL, NULL }
+    };
+    Text t = { 0 };
+    space(c);
+    if (*c->p == '"') {
+        const char *a = c->p++;
+        while (*c->p != '"') c->p++;
+        c->p++;
+        out(&t, "Literal[%.*s]", (int)(c->p - a), a);
+    } else if (take(c, "(")) {
+        py_type(c, &t, given);
+        expect(c, ")");
+    } else {
+        char *n = name(c, false);
+        if (strcmp(n, "function") == 0) {
+            // Callable has no way to say "these may be left out", which every handler may do
+            if (take(c, "(")) {
+                for (int depth = 1; depth;) {
+                    if (take(c, "(")) depth++;
+                    else if (take(c, ")")) depth--;
+                    else c->p++;
+                }
+                if (take(c, ":")) { Text unused = { 0 }; py_single(c, &unused, false); free(unused.s); }
+            }
+            out(&t, "Callable[..., Any]");
+        } else if (strcmp(n, "table") == 0 && take(c, "<")) {
+            out(&t, "dict[str, ");
+            py_type(c, &t, given);
+            expect(c, ">");
+            out(&t, "]");
+        } else {
+            int i = 0;
+            while (names[i][0] && strcmp(names[i][0], n) != 0) i++;
+            if (names[i][0]) out(&t, "%s", names[i][given ? 2 : 1]);
+            else out(&t, "%s%s", n, given && find_group(GROUP_RECORD, n) ? " | dict[str, Any]" : "");
+        }
+        free(n);
+    }
+    while (take(c, "[]")) {
+        Text list = { 0 };
+        out(&list, given ? "Sequence[%s]" : "list[%s]", t.s);
+        free(t.s);
+        t = list;
+    }
+    out(o, "%s", t.s);
+    free(t.s);
+}
+
+static void py_type(Cursor *c, Text *o, bool given) {
+    py_single(c, o, given);
+    while (take(c, "|")) { out(o, " | "); py_single(c, o, given); }
+    if (take(c, "?")) out(o, " | None");
+}
+
+static void python_type(Text *o, const char *type_text, bool given) {
+    Cursor c = { type_text, 0 };
+    py_type(&c, o, given);
+}
+
+static void python_doc(Text *o, const char *indent, const char *doc) {
+    if (!doc || !doc[0]) return;
+    out(o, "%s\"\"\"", indent);
+    for (const char *p = doc; *p; p++) out(o, *p == '\\' || (*p == '"' && !p[1]) ? "\\%c" : "%c", *p);
+    out(o, "\"\"\"\n");
+}
+
+static void python_function(Text *o, const char *indent, const ApiFunction *f, bool method) {
+    out(o, "%sdef %s(%s", indent, f->name, method ? "self" : "");
+    for (int i = 0; i < f->param_count; i++) {
+        const ApiField *p = &f->params[i];
+        bool last = can_end_before(f, i);
+        out(o, "%s%s%s%s: ", i || method ? ", " : "", p->variadic ? "*" : "", p->name, python_mark(p->name));
+        python_type(o, p->type, true);
+        if (p->optional && p->type[strlen(p->type) - 1] != '?' && !p->variadic) out(o, " | None");
+        if (last && !p->variadic) out(o, " = ...");
+    }
+    out(o, ") -> ");
+    if (!f->return_count) out(o, "None");
+    else if (f->return_count == 1) python_type(o, f->returns[0], false);
+    else {
+        out(o, "tuple[");
+        for (int i = 0; i < f->return_count; i++) { if (i) out(o, ", "); python_type(o, f->returns[i], false); }
+        out(o, "]");
+    }
+    if (!f->doc[0]) { out(o, ": ...\n"); return; }
+    out(o, ":\n");
+    char deeper[16];
+    snprintf(deeper, sizeof deeper, "%s    ", indent);
+    python_doc(o, deeper, f->doc);
+}
+
+static void python_field(Text *o, const char *indent, const ApiField *f, bool settable) {
+    if (in_words(f->name, python_words)) return;              // only getattr reaches it
+    out(o, "%s%s: ", indent, f->name);
+    python_type(o, f->type, settable);
+    if (f->optional) out(o, " | None");
+    static const char *const of_dict[] = { "clear", "copy", "get", "items", "keys", "pop", "update", "values", NULL };
+    out(o, in_words(f->name, of_dict) ? "  # type: ignore\n" : "\n");
+    python_doc(o, indent, f->doc);
+}
+
+static void python_vector(Text *o, const char *name, const char *parts, const char *number, const char *more) {
+    out(o, "class %s:\n", name);
+    for (const char *p = parts; *p; p++) out(o, "    %c: %s\n", *p, number);
+    out(o, "    @overload\n    def __init__(self");
+    for (const char *p = parts; *p; p++) out(o, ", %c: float = ...", *p);
+    out(o, ") -> None: ...\n    @overload\n    def __init__(self, parts: Vector2 | Vector3 | Vector4 | Quaternion | Color | Sequence[float] | dict[str, Any], /) -> None: ...\n"
+           "    def copy(self) -> %s: ...\n    def __len__(self) -> int: ...\n    def __iter__(self) -> Iterator[%s]: ...\n"
+           "    def __getitem__(self, part: int | str) -> %s: ...\n    def __setitem__(self, part: int | str, value: float) -> None: ...\n%s\n", name, number, number, more);
+}
+
+#define PYTHON_CALCULATES(V) \
+    "    def length(self) -> float: ...\n    def normalized(self) -> " V ": ...\n    def dot(self, other: _" V ") -> float: ...\n    def distance(self, other: _" V ") -> float: ...\n" \
+    "    def lerp(self, other: _" V ", t: float) -> " V ": ...\n    def __neg__(self) -> " V ": ...\n" \
+    "    def __add__(self, other: _" V ") -> " V ": ...\n    def __radd__(self, other: _" V ") -> " V ": ...\n    def __sub__(self, other: _" V ") -> " V ": ...\n    def __rsub__(self, other: _" V ") -> " V ": ...\n" \
+    "    def __mul__(self, other: float | _" V ") -> " V ": ...\n    def __rmul__(self, other: float | _" V ") -> " V ": ...\n    def __truediv__(self, other: float | _" V ") -> " V ": ...\n    def __rtruediv__(self, other: float | _" V ") -> " V ": ...\n"
+
+void Manifest_WritePythonTypes(Text *o) {
+    out(o, "%s",
+        "# What scripts can call, for editors: completion, and what every function takes and gives.\n"
+        "# Generated from the engine's script API: do not edit.\n"
+        "from typing import Any, Callable, Iterator, Literal, Sequence, overload\n\n"
+        "Entity = int\n\"\"\"An entity's number. No entity is None.\"\"\"\n\n");
+    python_vector(o, "Vector2", "xy", "float", PYTHON_CALCULATES("Vector2"));
+    python_vector(o, "Vector3", "xyz", "float", PYTHON_CALCULATES("Vector3") "    def cross(self, other: _Vector3) -> Vector3: ...\n");
+    python_vector(o, "Vector4", "xyzw", "float", PYTHON_CALCULATES("Vector4"));
+    python_vector(o, "Quaternion", "xyzw", "float",
+        "    def length(self) -> float: ...\n    def normalized(self) -> Quaternion: ...\n    def dot(self, other: _Quaternion) -> float: ...\n    def __neg__(self) -> Quaternion: ...\n"
+        "    @overload\n    def __mul__(self, other: Quaternion) -> Quaternion: ...\n    @overload\n    def __mul__(self, other: Vector3) -> Vector3: ...\n");
+    python_vector(o, "Color", "rgba", "int", "");
+    static const char *const kinds[] = { "Vector2", "Vector3", "Vector4", "Quaternion", "Color", NULL };
+    static const char *const functions[] = { "vector2", "vector3", "vector4", "quaternion", "color", NULL };
+    for (int i = 0; kinds[i]; i++) out(o, "%s = %s\n_%s = %s | Sequence[float] | dict[str, float]\n", functions[i], kinds[i], kinds[i], kinds[i]);
+    out(o, "\n# A field of a component: it gives a vector, and takes a list or a dict too\n");
+    for (int i = 0; kinds[i]; i++)
+        out(o, "class _%sField:\n    def __get__(self, instance: Any, owner: Any = ...) -> %s: ...\n    def __set__(self, instance: Any, value: _%s) -> None: ...\n", kinds[i], kinds[i], kinds[i]);
+    out(o, "%s",
+        "\nclass Table(dict[Any, Any]):\n    \"\"\"A table with names: its values are attributes too, and one it does not have is None.\"\"\"\n"
+        "    def __getattr__(self, name: str) -> Any: ...\n    def __setattr__(self, name: str, value: Any) -> None: ...\n\n"
+        "class Ray(Table):\n    position: Vector3\n    direction: Vector3\n\n"
+        "class Component:\n    \"\"\"A component of an entity, in place: reading and writing its fields reads and writes the entity's.\"\"\"\n\n"
+        "Lua: Any\n\"\"\"Everything Lua scripts and the game's own C code define: Lua.name\"\"\"\n\nclass EngineError(Exception): ...\n\n");
+    for (int i = 0; i < group_count; i++) {
+        const Group *g = &groups[i];
+        if (g->kind == GROUP_CLASS || g->kind == GROUP_RECORD || g->kind == GROUP_MODULE) {
+            bool module = g->kind == GROUP_MODULE, world = strcmp(g->name, "World") == 0;
+            out(o, "class %s%s%s:\n", module ? "_Module" : "", g->name, g->kind == GROUP_RECORD ? "(Table)" : "");
+            python_doc(o, "    ", g->doc);
+            for (int k = 0; k < g->field_count; k++) python_field(o, "    ", &g->fields[k], false);
+            for (int k = 0; k < g->function_count; k++) {
+                const ApiFunction *f = &g->functions[k];
+                if (world && (strcmp(f->name, "get") == 0 || strcmp(f->name, "add") == 0 || strcmp(f->name, "each") == 0)) continue;
+                python_function(o, "    ", f, true);
+            }
+            if (world)                                        // the editor puts these there again, for every component
+                out(o, "    # components\n    def get(self, entity: Entity | None, type: str) -> Any: ...\n"
+                       "    def add(self, entity: Entity, type: str, fields: dict[str, Any] | Component | None = ..., **values: Any) -> Any: ...\n"
+                       "    def each(self, *types: str) -> Iterator[Any]: ...\n    # end of components\n");
+            if (!g->doc[0] && !g->field_count && !g->function_count) out(o, "    pass\n");
+            if (module) out(o, "%s: _Module%s\n", g->name, g->name);
+            out(o, "\n");
+        } else if (g->kind == GROUP_GLOBAL) {
+            for (int k = 0; k < g->field_count; k++) python_field(o, "", &g->fields[k], false);
+            for (int k = 0; k < g->function_count; k++) if (!in_words(g->functions[k].name, functions)) python_function(o, "", &g->functions[k], false);
+            out(o, "\n");
+        } else if (g->kind == GROUP_HOOKS) {
+            out(o, "class EntityScript:\n    \"\"\"The script of an entity: a class that extends this. The engine calls the functions it has.\"\"\"\n"
+                   "    entity: Entity\n    \"\"\"The entity the script is on\"\"\"\n    world: World\n");
+            for (int k = 0; k < g->function_count; k++) python_function(o, "    ", &g->functions[k], true);
+            out(o, "\n");
+        }
+    }
+    for (int i = 0; i < constants_count; i++) {
+        if (constants[i].c_enum) {
+            out(o, "%s = Literal[", constants[i].name);
+            for (int v = 0; v < constants[i].count; v++) out(o, "%s\"%s\"", v ? ", " : "", constants[i].values[v]);
+            out(o, "]\n");
+            continue;
+        }
+        out(o, "class _Constants%s:\n", constants[i].name);
+        python_doc(o, "    ", constants[i].doc);
+        for (int v = 0; v < constants[i].count; v++) if (is_name_start(constants[i].values[v][0])) out(o, "    %s: int\n", constants[i].values[v]);
+        out(o, "%s: _Constants%s\n", constants[i].name, constants[i].name);
+    }
 }

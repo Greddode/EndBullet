@@ -2492,10 +2492,8 @@ static Error* compile_class(Compiler* self, int decorators) {
             check(EXPR(self));
             has_base = true;  // [base]
         }
-        while(match(TK_COMMA)) {
-            // ignore extra bases
-            check(consume_type_hints(self));
-        }
+        // EndBullet: upstream ignores the other bases
+        if(match(TK_COMMA)) return SyntaxError(self, "a class can extend only one other here");
         consume(TK_RPAREN);
     }
     if(!has_base) {

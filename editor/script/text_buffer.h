@@ -68,7 +68,7 @@ void TextBuffer_Newline(TextBuffer *b);
 // Tab / Shift+Tab: a selection over several lines indents or unindents them; otherwise Tab
 // inserts the indent unit and Shift+Tab unindents the cursor's line
 void TextBuffer_Indent(TextBuffer *b, bool out);
-void TextBuffer_ToggleComment(TextBuffer *b, const char *prefix);   // "--" for Lua, "//" for JavaScript
+void TextBuffer_ToggleComment(TextBuffer *b, const char *prefix);   // "--" for Lua, "//" for JavaScript, "#" for Python
 void TextBuffer_DuplicateLines(TextBuffer *b);           // the cursor's line or the selected ones
 void TextBuffer_Replace(TextBuffer *b, size_t from, size_t to, const char *text);   // one step
 

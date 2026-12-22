@@ -774,6 +774,12 @@ bool Py_OpenValues(Py *py) {
     return ok;
 }
 
+static bool nothing(int argc, py_Ref argv) {
+    (void)argc; (void)argv;
+    py_newnone(py_retval());
+    return true;
+}
+
 bool Py_OpenPrelude(Py *py) {
     char *code = malloc(prelude_py_size + 1);
     if (!code) return Py_Throw(py, "not enough memory");
@@ -786,6 +792,8 @@ bool Py_OpenPrelude(Py *py) {
     py->prelude = *module;
     py_ItemRef script = py_getdict(module, py_name("EntityScript"));
     py->entity_script = py_totype(script);
+    // super().start() may be called whether there is one or not. (The engine only calls functions in Python.)
+    for (int i = 0; script_api_hooks[i]; i++) py_bindmethod(py->entity_script, script_api_hooks[i], nothing);
     set_builtin("EntityScript", script);
     // The engine's names, for a code editor that wants to see them imported
     static const char *const more[] = { "world", "Lua", "EntityScript", "EngineError", "Table", "Vector2", "Vector3", "Vector4", "Quaternion", "Color",

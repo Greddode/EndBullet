@@ -46,3 +46,5 @@ endif()
 
 # What must go wherever the library goes
 configure_file(${POCKETPY}/LICENSE ${CMAKE_BINARY_DIR}/runtimes/ebscript_py-license.txt COPYONLY)
+add_custom_command(TARGET ebscript_py POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${CMAKE_CURRENT_BINARY_DIR}/../../generated/endbullet.pyi ${CMAKE_BINARY_DIR}/runtimes/endbullet.pyi VERBATIM)

@@ -21,7 +21,7 @@ submodule.
   rich text and translations (`.csv` string tables) come with it.
 - **Lighting**: sun, up to 64 point, spot and area lights (the nearest are used), baked sun
   shadows, and opt-in shadows for point and spot lights (`cast_shadows`).
-- **Code**: scripts in Lua 5.4 or JavaScript ([engine/languages](engine/languages/README.md)), which can be mixed in
+- **Code**: scripts in Lua 5.4, JavaScript or Python ([engine/languages](engine/languages/README.md)), which can be mixed in
   one game, with bindings generated from `EB_SCRIPT` headers
   (`engine/tools/bindgen`), reflection and a work-stealing job system.
 - **Multiplayer**: one player hosts, up to 64 join ([docs/multiplayer.md](docs/multiplayer.md)). Shared entities with smoothed

@@ -8,6 +8,7 @@ such files. A game of Lua scripts neither loads nor ships any of this.
 | Folder | Files | Library | Built on |
 |---|---|---|---|
 | `js` | `.js` `.mjs` | `ebscript_js` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.18.0, MIT (`engine/third_party/quickjs`) |
+| `py` | `.py` | `ebscript_py` | [pocketpy](https://github.com/pocketpy/pocketpy) 2.2.1, MIT (`engine/third_party/pocketpy`) |
 
 ## How it fits together
 
@@ -36,6 +37,24 @@ There is no Node or browser API: no `fetch`, `setTimeout` (use `Clock.schedule`)
 
 Both engine-side limits hold (memory, and instructions for each call), and errors read
 `file.js:line: message` as Lua's do.
+
+## Python
+
+- `py.c`: entity scripts, limits, errors
+- `py_modules.c`: imports, hot reload, and going back when a new version fails
+- `py_values.c`: values and calls across the border
+- `py_vectors.c`: `Vector2` to `Color`, values of their own or a component's in place
+- `py_views.c`: components and the world
+- `prelude.py`: `EntityScript` and the methods of the engine's tables
+
+What differs from Lua, on purpose: lists count from 0, "nothing" is `None`, several results are a tuple, engine
+functions take their parameters by name too (`Physics.raycast(origin, direction, max_distance=5)`), vectors
+calculate, and a field a component does not have is an error. An entity script is the one class in a file that
+extends `EntityScript`, or functions such as `update(self, dt)`.
+
+pocketpy is a small Python 3 made for games. It has no pip packages and no files or network, and a few parts of the
+language are missing: `finally` and `else` after `try`, generator expressions (a list comprehension does), more than
+one base class, classes inside classes or functions, `nonlocal`, `async`, and integers beyond 64 bits. Changes to it are listed in `third_party/pocketpy/README.endbullet.md`.
 
 ## Adding a language
 

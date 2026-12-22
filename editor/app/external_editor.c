@@ -125,7 +125,7 @@ static bool find_with(const char *text, const char *ext, char *path, size_t size
 }
 
 bool ExternalEditor_FindLocation(const char *text, char *path, size_t size, int *line) {
-    static const char *const exts[] = { ".lua", ".js", ".mjs" };
+    static const char *const exts[] = { ".lua", ".js", ".mjs", ".py" };
     const char *first = NULL;
     for (size_t i = 0; text && i < sizeof exts / sizeof *exts; i++) {
         char found[512];

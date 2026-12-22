@@ -25,7 +25,7 @@ static void slug_of(const char *name, char *out, size_t cap) {
     }
     while (k && out[k - 1] == '_') k--;
     out[k] = '\0';
-    static const char *taken[] = { "engine", "engine_shared", "raylib", "lua_core", "eb_bindgen", "quickjs", "ebscript_js", "game", "uninstall" };
+    static const char *taken[] = { "engine", "engine_shared", "raylib", "lua_core", "eb_bindgen", "quickjs", "ebscript_js", "pocketpy", "ebscript_py", "game", "uninstall" };
     bool clash = !out[0] || (out[0] >= '0' && out[0] <= '9');
     for (size_t i = 0; i < sizeof taken / sizeof *taken; i++) clash |= strcmp(out, taken[i]) == 0;
     if (clash) {                                           // a CMake target of the engine's, or no name
@@ -183,7 +183,7 @@ int ProjectTemplate_Find(const char *id) {
 // ---------- Copying one ----------
 
 static bool is_text(const char *name) {
-    return IsFileExtension(name, ".lua;.js;.mjs;.scene;.prefab;.md;.txt;.json;.cfg;.obj;.mtl;.c;.h;.in;.gitignore");
+    return IsFileExtension(name, ".lua;.js;.mjs;.py;.scene;.prefab;.md;.txt;.json;.cfg;.obj;.mtl;.c;.h;.in;.gitignore");
 }
 
 // from: a template's files folder (or a folder in it); rel: the same place in the project

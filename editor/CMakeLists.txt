@@ -101,7 +101,7 @@ if (WIN32 AND NOT MSVC)
 endif()
 add_dependencies(ebeditor ebgame ebplayer)            # Play and Export use them
 if (TARGET ebscript_js)
-    add_dependencies(ebeditor ebscript_js)            # the runtimes folder next to the editor's
+    add_dependencies(ebeditor ebscript_js ebscript_py)            # the runtimes folder next to the editor's
 endif()
 
 # An example native add-on (addons/addon_api.h): built next to the editor; the add-on loader's

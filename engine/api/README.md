@@ -2,7 +2,7 @@
 
 Everything a script can call is listed in one place, whatever language the script is in. The
 build puts two sources together into `build/engine/generated/api.json` (and, for the other languages,
-`script_api.h` and the TypeScript types `endbullet.d.ts`):
+`script_api.h` and the types for code editors, `endbullet.d.ts` and `endbullet.pyi`):
 
 - **C functions marked `EB_SCRIPT`** in `engine/include/engine/*.h` (see `script_bind.h`). They
   need nothing here: the generator reads them, with the comment next to them, from the header.
@@ -25,7 +25,7 @@ module Physics                      // functions scripts call as Physics.name
 raycast(origin: vector3, direction: vector3, max_distance?: number, options?: QueryOptions): RayHit?
 overlap(shape: Shape, options?: QueryOptions): (entity[], boolean?)     // two results
 
-class Inventory                     // an object: scripts call its functions on it (inv:add in Lua, inv.add in JavaScript)
+class Inventory                     // an object: scripts call its functions on it (inv:add in Lua, inv.add in JavaScript and Python)
 field money: number
 add(item: string, count: integer): integer
 

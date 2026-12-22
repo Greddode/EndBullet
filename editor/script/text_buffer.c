@@ -466,12 +466,13 @@ static bool has_word(const char *s, size_t n, const char *w) {
     return false;
 }
 
-// The text before the cursor opens a block, in Lua or JavaScript
+// The text before the cursor opens a block, in Lua, JavaScript or Python
 static bool opens_block(const char *s, size_t n) {
     while (n > 0 && (is_blank(s[n - 1]) || s[n - 1] == '\r')) n--;
     if (n == 0) return false;
     char last = s[n - 1];
     if (last == '{' || last == '(' || last == '[') return true;
+    if (last == ':') return n < 2 || s[n - 2] != ':';                                   // (not Lua's ::label::)
     if (ends_with_word(s, n, "then") || ends_with_word(s, n, "do") || ends_with_word(s, n, "else") ||
         ends_with_word(s, n, "repeat")) return true;
     return last == ')' && has_word(s, n, "function");

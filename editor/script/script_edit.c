@@ -14,11 +14,11 @@
 #include <stdio.h>
 #include <string.h>
 
-// Scripts (editor.h, script_edit.c): the project's Lua and JavaScript files, checked for syntax
+// Scripts (editor.h, script_edit.c): the project's script files, checked for syntax
 // errors when saved; opening one at a line; new scripts; the Script component's drawer.
 
 #define MAX_SCRIPTS    512
-#define SCRIPT_FILES ".lua;.js;.mjs;.vcode"
+#define SCRIPT_FILES ".lua;.js;.mjs;.py;.vcode"
 #define SCAN_EVERY 1.0
 #define ROW        24
 
@@ -114,9 +114,12 @@ void ScriptEdit_Frame(void) {
     memcpy(scripts, found, (size_t)found_n * sizeof *scripts);
     script_count = found_n;
     if (vm && changed) ScriptVM_ReloadChanged(vm);      // now, and also while paused
-    bool js = false;
-    for (int i = 0; i < script_count && !js; i++) js = IsFileExtension(scripts[i].rel, ".js;.mjs");
-    if (js) ScriptTypes_Update(ed.project.root);
+    bool js = false, python = false;
+    for (int i = 0; i < script_count; i++) {
+        js |= IsFileExtension(scripts[i].rel, ".js;.mjs");
+        python |= IsFileExtension(scripts[i].rel, ".py");
+    }
+    if (js || python) ScriptTypes_Update(ed.project.root, js, python);
 }
 
 void ScriptEdit_Rescan(void) { next_scan = 0; }
@@ -249,6 +252,18 @@ static const char *new_js_text =
     "    }\n"
     "}\n";
 
+static const char *new_py_text =
+    "# @NAME@: an entity script. Each entity running it gets its own object (self.entity, self.world).\n"
+    "# It has the same functions as Lua; endbullet.pyi in the project's folder lists them.\n"
+    "\n"
+    "\n"
+    "class @NAME@(EntityScript):\n"
+    "    def start(self):\n"
+    "        pass\n"
+    "\n"
+    "    def update(self, dt):\n"
+    "        pass\n";
+
 bool ScriptEdit_New(const char *ext, char *rel, size_t size) {
     if (!ed.has_project) return false;
     const char *folder = "assets/scripts";
@@ -261,7 +276,7 @@ bool ScriptEdit_New(const char *ext, char *rel, size_t size) {
     }
     char text[1024];
     size_t n = 0;
-    for (const char *p = strcmp(ext, ".js") == 0 ? new_js_text : new_script_text; *p && n < sizeof text - 32; p++) {
+    for (const char *p = strcmp(ext, ".js") == 0 ? new_js_text : strcmp(ext, ".py") == 0 ? new_py_text : new_script_text; *p && n < sizeof text - 32; p++) {
         if (strncmp(p, "@NAME@", 6) == 0) { n += (size_t)snprintf(text + n, sizeof text - n, "%s", name); p += 5; }
         else text[n++] = *p;
     }
@@ -298,10 +313,10 @@ bool ScriptEdit_Drawer(struct nk_context *ctx, Entity entity, void *data) {
         }
         nk_combo_end(ctx);
     }
-    if (nk_combo_begin_label(ctx, "New", NkDropSize(ctx, 160, 70))) {
-        static const char *const labels[] = { "Lua script", "JavaScript script" }, *const exts[] = { ".lua", ".js" };
+    if (nk_combo_begin_label(ctx, "New", NkDropSize(ctx, 160, 98))) {
+        static const char *const labels[] = { "Lua script", "JavaScript script", "Python script" }, *const exts[] = { ".lua", ".js", ".py" };
         nk_layout_row_dynamic(ctx, ROW, 1);
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 3; i++) {
             char rel[256];
             if (nk_combo_item_label(ctx, labels[i], NK_TEXT_LEFT) && ScriptEdit_New(exts[i], rel, sizeof rel)) { set_path(s, rel); ScriptEdit_Open(rel, 1); }
         }

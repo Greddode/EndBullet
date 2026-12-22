@@ -11,5 +11,6 @@ but for what is marked `EndBullet` in the files:
 - `py_freevm`: frees one of the 16 interpreters (`GlobalSetup.c`)
 - `PK_MAX_MODULE_PATH_LEN` can be set from CMake (`config.h`)
 - `a, b = value` takes anything that can be iterated, not only lists and tuples (`ceval.c`)
+- A class with more than one base is a `SyntaxError` instead of losing the others (`compiler.c`)
 - A generator counts as running while it runs, so that one that was cut short cannot be entered again (`generator.c`)
 - `time_ns` with MinGW's old C runtime (`time.c`)

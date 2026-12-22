@@ -1,7 +1,7 @@
 name: Windows installer
 
 # Builds the Windows package and tries it on real Windows: install it, export a project that
-# uses JavaScript, download the optional build tools the way the installer and the editor do,
+# uses JavaScript and Python, download the optional build tools the way the installer and the editor do,
 # build a C game with them, and uninstall. Only when the packaging changes (it downloads
 # about 500 MB of tools), or by hand.
 
@@ -41,20 +41,22 @@ jobs:
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "setup returned $($p.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\EndBullet"
-          foreach ($f in 'ebeditor.exe', 'tools\get-tools.ps1', 'runtimes\ebscript_js.dll') {
+          foreach ($f in 'ebeditor.exe', 'tools\get-tools.ps1', 'runtimes\ebscript_js.dll', 'runtimes\ebscript_py.dll') {
             if (-not (Test-Path "$app\$f")) { throw "not installed: $f" }
           }
           if (Test-Path "$env:LOCALAPPDATA\EndBullet\toolchains") { throw "tools were downloaded without being asked for" }
-      - name: Export a project that uses JavaScript
+      - name: Export a project that uses JavaScript and Python
         run: |
           New-Item -ItemType Directory -Force smoke\assets\scripts | Out-Null
           Set-Content -Encoding ascii smoke\project.json '{"format": 1, "name": "Smoke Test", "game_module": "builtin", "game_program": "builtin"}'
           Set-Content -Encoding ascii smoke\assets\scripts\hello.js 'export default {};'
+          Set-Content -Encoding ascii smoke\assets\scripts\hello.py 'class Hello(EntityScript): pass'
           $p = Start-Process "$env:LOCALAPPDATA\Programs\EndBullet\ebeditor.exe" -ArgumentList '--export', "`"$PWD\smoke`"" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "export returned $($p.ExitCode)" }
           Get-ChildItem -Recurse smoke\export | Select-Object FullName
           if (-not (Test-Path 'smoke\export\Smoke Test.exe')) { throw 'no exported game' }
           if (-not (Get-ChildItem -Recurse smoke\export -Filter ebscript_js.dll)) { throw 'no JavaScript runtime in the export' }
+          if (-not (Get-ChildItem -Recurse smoke\export -Filter ebscript_py.dll)) { throw 'no Python runtime in the export' }
       - name: Download the build tools
         run: |
           & "$env:LOCALAPPDATA\Programs\EndBullet\tools\get-tools.ps1" -Tools 'cpp,rust'

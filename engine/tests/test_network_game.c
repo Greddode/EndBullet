@@ -1,4 +1,4 @@
-// Multiplayer in a running game: the Network module from Lua and JavaScript, the runtime's
+// Multiplayer in a running game: the Network module from Lua, JavaScript and Python, the runtime's
 // levels and physics. The other player is a bare session (network/session.h) in this program.
 #include "test.h"
 #include "test_files.h"
@@ -295,11 +295,29 @@ TEST(from_javascript) {
     end();
 }
 
+TEST(from_python) {
+    begin();
+    put_text(DIR "/net.py",
+        "total = []\n"
+        "Network.On('add', lambda sender, a, b: total.append(sender + a + b))\n"
+        "Network.SendHost('add', 2, 3)\n"
+        "if total != [5]: raise Exception(f'total is {total}')\n"
+        "Network.Set(None, 'names', ['a', 'b'])\n"
+        "if Network.Get(None, 'names')[1] != 'b': raise Exception('names')\n"
+        "e = Network.Spawn('hero.prefab', vector3(1, 2, 3), {'values': {'hp': 5}})\n"
+        "if Network.Get(e, 'hp') != 5 or not Network.IsMine(e): raise Exception('spawn')\n");
+    int before = ScriptVM_ErrorCount(game.scripts);
+    CHECK(ScriptVM_RunFile(game.scripts, "net.py"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(game.scripts), before);
+    end();
+}
+
 int main(void) {
     RUN(playing_alone);
     RUN(hosting_from_lua);
     RUN(joining_from_lua);
     RUN(levels_are_followed);
     RUN(from_javascript);
+    RUN(from_python);
     return TEST_RESULT();
 }

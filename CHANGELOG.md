@@ -69,6 +69,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   writes `endbullet.d.ts` into projects that have some, so that editors such as VS Code complete every function and
   component. The runtime (QuickJS-ng, 1.2 MB) is a library that Export adds only to games with `.js` files; see
   `engine/languages/README.md`.
+- **Python.** Scripts can be `.py` files too, next to Lua and JavaScript, with the same functions, hot reload and limits:
+  `class Door(EntityScript): def update(self, dt): ...`. Parameters can be given by name, vectors calculate
+  (`t.position += direction * speed * dt`), and `import` works between files. The editor makes, highlights and checks them, and writes
+  `endbullet.pyi` into projects that have some, for completion in VS Code. The runtime (pocketpy, under 1 MB on Linux) is a small
+  Python 3 without pip packages; Export adds it only to games with `.py` files.
 - **Player key rebinding.** Named actions (`Input.AddAction("fire", ...)`, `Input.ActionPressed("fire")`) with two keyboard or
   mouse bindings and a gamepad one, a "press a key" mode (`Input.StartRebind`), hold-or-toggle, look sensitivity and inverted
   look, saved in `controls.cfg`. The CharacterController uses the `move_*`, `run` and `jump` actions, so it now also walks with
