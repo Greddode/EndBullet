@@ -347,11 +347,14 @@ static void migrate_layout(char *line, size_t size) {
         t = e < b ? e + 1 : e;
     }
     char out[CONFIG_VALUE_MAX];
-    size_t head = (size_t)(a - line);
-    if (head >= sizeof out) head = sizeof out - 1;
-    memcpy(out, line, head); out[head] = 0;
-    strncat(out, kept, sizeof out - strlen(out) - 1);
-    strncat(out, b, sizeof out - strlen(out) - 1);
+    size_t used = 0, head = (size_t)(a - line), klen = strlen(kept), tail = strlen(b);
+    if (head > sizeof out - 1) head = sizeof out - 1;
+    memcpy(out, line, head); used = head;
+    if (klen > sizeof out - 1 - used) klen = sizeof out - 1 - used;
+    memcpy(out + used, kept, klen); used += klen;
+    if (tail > sizeof out - 1 - used) tail = sizeof out - 1 - used;
+    memcpy(out + used, b, tail); used += tail;
+    out[used] = 0;
     snprintf(line, size, "%s", out);
 }
 
