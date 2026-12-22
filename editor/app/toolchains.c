@@ -114,6 +114,9 @@ void Toolchains_UseInstalled(void) {
     }
     // CMake on Windows assumes Visual Studio; with only our compiler there, say which to use
     if (use_compiler && !getenv("CMAKE_GENERATOR") && !has_visual_studio()) _putenv_s("CMAKE_GENERATOR", "MinGW Makefiles");
+    // Rust for the GNU toolchain takes any gcc it finds to link with; ours has not all that it needs, and Rust's own has
+    const char *rust_flags = "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS";
+    if (use_compiler && !getenv(rust_flags)) _putenv_s(rust_flags, "-C link-self-contained=yes");
 }
 
 // The script the installed editor ships, next to it (or a folder up, from direct3d\)

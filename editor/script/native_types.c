@@ -263,7 +263,7 @@ static void rust_float(Text *t, float x) {
 
 // One value of a new component. p NULL: nothing is known, so all is 0
 static void rust_value(Text *t, const FieldInfo *f, const char *p, const char *type_name) {
-    static const char zero[16];
+    static const char zero[16] = { 0 };
     if (f->kind == FIELD_STRING || f->kind == FIELD_ASSET) {
         out(t, "Text([");
         for (uint32_t k = 0; k < f->size; k++) out(t, "%s%u", k ? "," : "", p ? (unsigned char)p[k] : 0);
