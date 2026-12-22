@@ -3,7 +3,7 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
-## Unreleased
+## 0.3.0 (2026-12-22)
 
 ### Breaking: clearer names
 
@@ -214,7 +214,7 @@ The first milestone of engine work: everything since 0.2.0.
   terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
   Works on the selected entity's Scatter component (or the first one) and saves with the scene.
 
-- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as the 8 x 8 km Wetlands. The
+- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as an 8 x 8 km world. The
   **Regions** section shows the world as a grid (green loaded, blue on disk, orange changed, a white frame where the
   camera is); click a region to fly there. **Create empty world** makes a flat 2 x 2 to 16 x 16 grid of 512 m regions,
   and **Make this terrain region 0, 0 of a world** turns an existing map into one, keeping its ground, holes, paint and
@@ -222,7 +222,7 @@ The first milestone of engine work: everything since 0.2.0.
   changed. The status line shows how many regions are in memory. Importing a heightmap into a world is written as it goes
   and cannot be undone.
 - **Level brush** (Terrain tool): a flat plateau at the height where you start the stroke, blending out by Falloff.
-  For village sites. Undoable like every brush.
+  For building sites. Undoable like every brush.
 - **Road tool** (Terrain tool): click points along the road, Enter lays it. The ground is levelled along the line
   (with a soft shoulder each side) and a layer is painted on the road. One undo step.
 - **Water**: add a `Water` component to an entity (its height is the water's surface).
@@ -253,7 +253,7 @@ The first milestone of engine work: everything since 0.2.0.
   steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
 
 - `Scatter.Fill`, `Scatter.FillCircle2`, `Scatter.Add`, `Scatter.Erase`, `Scatter.Clear`, `Scatter.Count`,
-  `Scatter.Save`: place copies from code (a village, a forest), given the entity that has the Scatter component.
+  `Scatter.Save`: place copies from code (a town, a forest), given the entity that has the Scatter component.
 
 - **Scatter: instanced drawing of thousands of copies of a model** (`scatter.h`). A Scatter component names a
   model and a `.scatter` file of instances (position, turn, size). Copies are drawn 128 to a draw call with the
