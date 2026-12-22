@@ -267,7 +267,7 @@ static bool collect(Job *j) {
 
 static bool is_json_name(const char *rel) {
     return strcmp(rel, PROJECT_FILE) == 0 || ends_with(rel, ".json") || ends_with(rel, ".scene") || ends_with(rel, ".terrain") ||
-           ends_with(rel, ".prefab") || ends_with(rel, ".sheet") ||
+           ends_with(rel, ".prefab") || ends_with(rel, ".sheet") || ends_with(rel, ".timeline") ||
            ends_with(rel, ".tileset") || ends_with(rel, ".tilemap");
 }
 

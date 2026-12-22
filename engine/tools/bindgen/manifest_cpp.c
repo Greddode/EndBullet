@@ -17,7 +17,7 @@ static const char *mark(const char *name) { return in_words(name, cpp_words) ? "
 // Modules with the name of a component. The component is the struct of that name (the editor writes it), and
 // has the module's functions from the struct that is written here: Camera2DFunctions.
 static const char *const with_component[] = {
-    "Animator", "Camera2D", "Prefab", "Scatter", "SpriteAnimator", "Stats", "Terrain", "TileMap", "Water", NULL
+    "Animator", "Camera2D", "Prefab", "Scatter", "SpriteAnimator", "Stats", "Terrain", "Timeline", "TileMap", "Water", NULL
 };
 bool Manifest_WithComponent(const char *module) { return in_words(module, with_component); }
 static const char *functions_mark(const char *module) { return Manifest_WithComponent(module) ? "Functions" : ""; }
