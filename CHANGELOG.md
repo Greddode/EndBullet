@@ -3,6 +3,16 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Physics
+
+- **Joints** ([docs/joints.md](docs/joints.md)). A **Joint** component ties two rigid bodies together, or one body to the world:
+  **Fixed**, **Ball**, **Hinge**, **Slider**, **Rope** (and rod) and **Spring**. Hinges and sliders have limits and a motor;
+  any joint can **break** under a force or torque you choose; joined bodies can be kept from colliding. The viewport draws every
+  joint, the inspector, undo and prefabs work as for any component, and scripts add and change joints like any other component.
+  Chains, a body 100 times heavier than its links, stacks beside joints and a motor-driven car are covered by tests.
+
 ## 0.3.0 (2026-12-22)
 
 ### Breaking: clearer names

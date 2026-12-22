@@ -5,7 +5,7 @@
 // anything. A box body stands in as its eight corners (points), against everything, plus the
 // other side's corners when that is a box too; so a box resting on a face, an edge or a
 // corner is right, and a box sliding edge-on across another box's edge is the one case it
-// can miss. Bodies are kept simple: no joints, no persistent contacts.
+// can miss. Bodies are kept simple: no persistent contacts. Joints are in physics_joint.c.
 #include "physics/physics_internal.h"
 #include "engine/scene.h"
 #include "engine/network.h"
@@ -23,19 +23,6 @@
 #define SLEEP_SPEED2   0.01f    // (m/s)^2 and (rad/s)^2 under which a body counts as still
 #define SLEEP_AFTER    0.5f     // seconds still before it sleeps
 #define MAX_PER_PAIR   16
-
-struct PBody {
-    Entity      e;
-    int         col;
-    CRigidBody *rb;
-    bool        dynamic;        // simulated this step (mass > 0 and awake)
-    float       inv_mass;
-    Vector3     inv_inertia;    // in body axes
-    Vector3     x;              // centre of mass, world
-    Quaternion  q;
-    Vector3     off;            // centre of mass from the entity's origin, in body axes
-    Vector3     v, w;
-};
 
 typedef struct {
     int     a, b;               // bodies; b = -1 for a static collider or the terrain
@@ -70,6 +57,7 @@ typedef struct {
 } Solver;
 
 void bodies_free(PhysicsWorld *physics) {
+    joints_free(physics);
     free(physics->bodies);
     physics->bodies = NULL;
     physics->body_count = physics->body_cap = 0;
@@ -86,7 +74,7 @@ void bodies_free(PhysicsWorld *physics) {
 
 // ---------- Gathering ----------
 
-static Matrix entity_matrix(const PhysicsWorld *physics, Entity entity) {
+Matrix entity_matrix(const PhysicsWorld *physics, Entity entity) {
     CWorldTransform *wt = World_GetRaw(physics->world, entity, physics->world_id);
     if (wt) return wt->matrix;
     CTransform *t = World_GetRaw(physics->world, entity, physics->transform_id);
@@ -94,7 +82,7 @@ static Matrix entity_matrix(const PhysicsWorld *physics, Entity entity) {
 }
 
 // The rotation in a matrix with scale (and shear) taken out, the same way world_shape does
-static Quaternion matrix_rotation(Matrix m) {
+Quaternion matrix_rotation(Matrix m) {
     Vector3 x = { m.m0, m.m1, m.m2 }, y = { m.m4, m.m5, m.m6 };
     float xl = Vector3Length(x);
     x = xl > 1e-12f ? Vector3Scale(x, 1.0f / xl) : (Vector3){ 1, 0, 0 };
@@ -170,7 +158,7 @@ void bodies_gather(PhysicsWorld *physics) {
 
 // ---------- Contacts ----------
 
-static Vector3 inv_inertia_mul(const PBody *b, Vector3 v) {
+Vector3 inv_inertia_mul(const PBody *b, Vector3 v) {
     Vector3 l = Vector3RotateByQuaternion(v, QuaternionInvert(b->q));
     l = (Vector3){ l.x * b->inv_inertia.x, l.y * b->inv_inertia.y, l.z * b->inv_inertia.z };
     return Vector3RotateByQuaternion(l, b->q);
@@ -327,6 +315,7 @@ static bool gather_visit(const PhysicsWorld *cp, int ci, void *user) {
     PBody *a = &physics->bodies[g->bi];
     const PCollider *ac = &physics->cols[a->col], *oc = &physics->cols[ci];
     if (ci == a->col || oc->trigger || !(oc->layer & ac->mask)) return true;
+    if (physics->pair_count && joints_no_collide(physics, ac->e, oc->e)) return true;     // joined: they do not collide
     if (oc->body < 0) {
         add_contacts(g, &oc->shape, -1, 0.6f, 0.0f, oc->e);
         return true;
@@ -352,11 +341,11 @@ static bool gather_tri(const PShape *tri, void *user) {
 
 // ---------- Solver ----------
 
-static Vector3 point_velocity(const PBody *b, Vector3 r) {
+Vector3 point_velocity(const PBody *b, Vector3 r) {
     return Vector3Add(b->v, Vector3CrossProduct(b->w, r));
 }
 
-static float effective_mass(const PBody *a, const PBody *b, Vector3 ra, Vector3 rb, Vector3 d) {
+float effective_mass(const PBody *a, const PBody *b, Vector3 ra, Vector3 rb, Vector3 d) {
     float k = 0;
     if (a && a->dynamic) {
         Vector3 rn = Vector3CrossProduct(ra, d);
@@ -404,8 +393,10 @@ static void prepare(PhysicsWorld *physics, Solver *s, float dt) {
     }
 }
 
-static void solve(PhysicsWorld *physics, Solver *s) {
-    for (int it = 0; it < ITERATIONS; it++) {
+static void solve(PhysicsWorld *physics, Solver *s, float dt) {
+    int iterations = physics->joint_count ? JOINT_ITERATIONS : ITERATIONS;
+    for (int it = 0; it < iterations; it++) {
+        joints_solve(physics, dt);
         for (int i = 0; i < s->count; i++) {
             Contact *c = &s->c[i];
             PBody *a = &physics->bodies[c->a], *b = c->b >= 0 ? &physics->bodies[c->b] : NULL;
@@ -536,6 +527,7 @@ void Physics_Simulate(PhysicsWorld *physics, float dt) {
     Solver *s = physics->solver;
     if (!s) return;
     s->count = 0;
+    joints_gather(physics);
 
     // Forces
     for (int i = 0; i < physics->body_count; i++) {
@@ -551,9 +543,10 @@ void Physics_Simulate(PhysicsWorld *physics, float dt) {
     physics->last_contacts = s->count;
 
     prepare(physics, s, dt);
-    solve(physics, s);
+    joints_prepare(physics, dt);
+    solve(physics, s, dt);
 
-    // Integrate, sleep, write back
+    // Integrate (the joints then take the correction speed out again), sleep, write back
     for (int i = 0; i < physics->body_count; i++) {
         PBody *b = &physics->bodies[i];
         if (!b->dynamic || body_waits(physics, b)) continue;
@@ -562,6 +555,12 @@ void Physics_Simulate(PhysicsWorld *physics, float dt) {
         Quaternion dq = QuaternionMultiply(wq, b->q);
         b->q = QuaternionNormalize((Quaternion){ b->q.x + 0.5f * dt * dq.x, b->q.y + 0.5f * dt * dq.y,
                                                  b->q.z + 0.5f * dt * dq.z, b->q.w + 0.5f * dt * dq.w });
+    }
+    joints_relax(physics, dt);
+    joints_finish(physics, dt);
+    for (int i = 0; i < physics->body_count; i++) {
+        PBody *b = &physics->bodies[i];
+        if (!b->dynamic || body_waits(physics, b)) continue;
         CRigidBody *rb = b->rb;
         if (Vector3LengthSqr(b->v) < SLEEP_SPEED2 && Vector3LengthSqr(b->w) < SLEEP_SPEED2) {
             rb->sleep_time += dt;
