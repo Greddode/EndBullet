@@ -1,0 +1,28 @@
+name: Crash
+on: { push: { branches: [py-msvc-crash] } }
+jobs:
+  msvc:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DEB_GFX=gl
+      - run: cmake --build build --target editor_test_native_scripts editor_test_native_rust
+      - shell: pwsh
+        run: |
+          foreach ($t in 'editor_test_native_scripts', 'editor_test_native_rust') {
+            "== $t"
+            $p = Start-Process "build\editor\$t.exe" -WorkingDirectory build\editor -PassThru -NoNewWindow -RedirectStandardOutput "$t.txt" -RedirectStandardError "$t.err"
+            $null = $p.Handle
+            $done = $p.WaitForExit(120000)
+            "done $done exit $($p.ExitCode)"
+            Get-Content "$t.txt", "$t.err" -Tail 60
+            "-- processes"
+            Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -gt (Get-Date).AddMinutes(-6) } | ForEach-Object { "$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(300, "$($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) $($_.CommandLine)".Length)) }
+            if (-not $done) {
+              $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+              if (Test-Path $cdb) { & $cdb -pv -p $p.Id -y "build\editor" -c "~*k 40; q" | Select-Object -Last 120 }
+              Stop-Process -Id $p.Id -Force
+            }
+          }
