@@ -173,6 +173,14 @@ static void append(Growing *g, const char *s) {
 
 static int by_path(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+// In a Rust text a \ would start an escape
+static void append_path(Growing *out, const char *path) {
+    char text[1300];
+    snprintf(text, sizeof text, "%s", path);
+    for (char *c = text; *c; c++) if (*c == '\\') *c = '/';
+    append(out, text);
+}
+
 // A mod for each .rs file, in one for each folder: assets/scripts/spin.rs is crate::scripts::spin
 static bool write_mods(Growing *out, const char *folder, int depth) {
     if (depth > 12) return false;
@@ -196,7 +204,7 @@ static bool write_mods(Growing *out, const char *folder, int depth) {
             }
             append(&taken, find + 1);
             if (folders) { append(out, "pub mod "); append(out, name); append(out, " {\n"); append(out, inner.text); append(out, "}\n"); }
-            else { append(out, "#[path = \""); append(out, path); append(out, "\"]\npub mod "); append(out, name); append(out, ";\n"); }
+            else { append(out, "#[path = \""); append_path(out, path); append(out, "\"]\npub mod "); append(out, name); append(out, ";\n"); }
             free(inner.text);
             found = true;
         }

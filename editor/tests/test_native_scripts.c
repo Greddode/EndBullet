@@ -246,6 +246,7 @@ TEST(errors_and_reload) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);          // what it wrote is there if it hangs
     RUN(lines_of_compilers);
     if (!Toolchains_Status(TOOL_CMAKE).found || !Toolchains_Status(TOOL_COMPILER).found) { printf("no CMake or compiler here: the rest is left out\n"); return TEST_RESULT(); }
     remove_tree(DIR);

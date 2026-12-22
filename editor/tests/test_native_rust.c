@@ -144,6 +144,7 @@ TEST(errors_and_reload) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);          // what it wrote is there if it hangs
     if (!Toolchains_Status(TOOL_RUST).found) { printf("no Rust here: left out\n"); return TEST_RESULT(); }
     remove_tree(DIR);
     MakeDirectory(DIR);
