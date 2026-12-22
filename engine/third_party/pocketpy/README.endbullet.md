@@ -14,3 +14,4 @@ but for what is marked `EndBullet` in the files:
 - A class with more than one base is a `SyntaxError` instead of losing the others (`compiler.c`)
 - A generator counts as running while it runs, so that one that was cut short cannot be entered again (`generator.c`)
 - `time_ns` with MinGW's old C runtime (`time.c`)
+- Three functions of `object.c` are not `PK_INLINE`: Visual Studio could not link them
