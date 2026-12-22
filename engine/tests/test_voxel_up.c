@@ -31,7 +31,7 @@ static Vector3 answer(Vector3 p) {
 }
 
 // Meshes the slab and reports its tile and light. False unless every vertex agrees.
-static bool look(Facing ground, int *tile, float *light) {
+static bool look(Facing ground, int *tile, float *shade) {
     static Chunk c;
     Chunk_Init(&c, 0, 0, 0);
     Chunk_Fill(&c, slab, &ground);
@@ -39,45 +39,45 @@ static bool look(Facing ground, int *tile, float *light) {
     bool ok = c.has_model && c.model.meshes[0].vertexCount > 0;
     if (ok) {
         const Mesh *m = &c.model.meshes[0];
-        *tile = (int)m->texcoords[0]; *light = m->texcoords[1];
+        *tile = (int)m->texcoords[0]; *shade = m->texcoords[1];
         for (int i = 1; i < m->vertexCount; i++)
-            if ((int)m->texcoords[i * 2] != *tile || fabsf(m->texcoords[i * 2 + 1] - *light) > 1e-4f) ok = false;
+            if ((int)m->texcoords[i * 2] != *tile || fabsf(m->texcoords[i * 2 + 1] - *shade) > 1e-4f) ok = false;
     }
     Chunk_Free(&c);
     return ok;
 }
 
 TEST(no_function_means_plus_y) {
-    int tile = 0; float light = 0;
+    int tile = 0; float shade = 0;
     Voxel_SetUpFn(NULL);
-    CHECK(look((Facing){ 1, 1 }, &tile, &light));
+    CHECK(look((Facing){ 1, 1 }, &tile, &shade));
     CHECK_EQ_INT(tile, TOP_TILE);
-    CHECK_NEAR(light, 0.35 + 0.65 * 0.8, 1e-5);
-    CHECK(look((Facing){ 0, 1 }, &tile, &light));         // a wall
+    CHECK_NEAR(shade, 0.35 + 0.65 * 0.8, 1e-5);
+    CHECK(look((Facing){ 0, 1 }, &tile, &shade));         // a wall
     CHECK_EQ_INT(tile, SIDE_TILE);
-    CHECK_NEAR(light, 0.35 + 0.65 * 0.4, 1e-5);
+    CHECK_NEAR(shade, 0.35 + 0.65 * 0.4, 1e-5);
 }
 
 TEST(plus_y_from_a_function_changes_nothing) {
-    int tile = 0; float light = 0;
+    int tile = 0; float shade = 0;
     facing = (Facing){ 1, 1 };
     Voxel_SetUpFn(answer);
-    CHECK(look((Facing){ 0, 1 }, &tile, &light));
+    CHECK(look((Facing){ 0, 1 }, &tile, &shade));
     CHECK_EQ_INT(tile, SIDE_TILE);
-    CHECK_NEAR(light, 0.35 + 0.65 * 0.4, 1e-5);
-    CHECK(look((Facing){ 2, 1 }, &tile, &light));
-    CHECK_NEAR(light, 0.35 + 0.65 * 0.3, 1e-5);
+    CHECK_NEAR(shade, 0.35 + 0.65 * 0.4, 1e-5);
+    CHECK(look((Facing){ 2, 1 }, &tile, &shade));
+    CHECK_NEAR(shade, 0.35 + 0.65 * 0.3, 1e-5);
 }
 
 TEST(ground_looks_the_same_on_every_side) {
     Voxel_SetUpFn(answer);
     for (int axis = 0; axis < 3; axis++)
         for (int s = -1; s <= 1; s += 2) {
-            int tile = 0; float light = 0;
+            int tile = 0; float shade = 0;
             facing = (Facing){ axis, (float)s };
-            CHECK(look(facing, &tile, &light));
+            CHECK(look(facing, &tile, &shade));
             CHECK_EQ_INT(tile, TOP_TILE);
-            CHECK_NEAR(light, 0.35 + 0.65 * 0.8, 1e-5);
+            CHECK_NEAR(shade, 0.35 + 0.65 * 0.8, 1e-5);
         }
 }
 
