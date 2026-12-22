@@ -6,6 +6,7 @@
 #include "engine/game_runtime.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
+#include "engine/timeline.h"
 #include "engine/water.h"
 #include "engine/vfs.h"
 #include "engine/terrain.h"
@@ -692,6 +693,47 @@ TEST(audio_from_lua) {
     World_Destroy(world);
 }
 
+TEST(a_timeline_tells_its_script_and_a_script_starts_it) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/show.timeline",
+        "{ \"length\": 1, \"tracks\": [ { \"kind\": \"event\", \"keys\": [ { \"t\": 0.5, \"text\": \"half\" } ] },\n"
+        "  { \"kind\": \"property\", \"target\": \"Door\", \"component\": \"Transform\", \"field\": \"position\", \"width\": 3,\n"
+        "    \"keys\": [ { \"t\": 0, \"v\": [0, 0, 0] }, { \"t\": 1, \"v\": [0, 10, 0] } ] } ] }\n");
+    put_text(DIR "/show.lua",
+        "local Show = {}\n"
+        "function Show.start(self) heard = {}; ended = 0 end\n"
+        "function Show.on_timeline_event(self, name) heard[#heard + 1] = name end\n"
+        "function Show.on_timeline_end(self) ended = ended + 1 end\n"
+        "return Show\n");
+    World *world = World_Create();
+    SceneIds ids = Scene_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity door = Scene_Create(world, "Door", ENTITY_NULL);
+    Entity show = Scene_Create(world, "Show", ENTITY_NULL);
+    CScript *s = World_AddRaw(world, show, Script_Register(world));
+    strcpy(s->path, "show.lua");
+    s->enabled = true;
+    CTimeline *t = World_AddRaw(world, show, World_FindComponent(world, "Timeline"));
+    Reflect_SetDefaults(&CTimelineType, t);
+    strcpy(t->asset, "show.timeline");
+    t->playing = false;                                  // a script starts it
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    frames(&h, 30);
+    CHECK_NEAR(((CTransform *)World_GetRaw(world, door, ids.transform))->position.y, 0, 1e-6);
+    CHECK_NEAR(run_num(&h, "function q() return #heard end"), 0, 0);
+    CHECK(Timeline_Play(world, show, true));
+    frames(&h, 90);
+    CHECK_NEAR(((CTransform *)World_GetRaw(world, door, ids.transform))->position.y, 10, 1e-4);
+    CHECK_NEAR(run_num(&h, "function q() return #heard end"), 1, 0);
+    CHECK_NEAR(run_num(&h, "function q() return ended end"), 1, 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
 TEST(generated_levels_are_remembered_and_saved) {
     Project pr = { 0 };
     World *world;
@@ -1334,6 +1376,7 @@ int main(void) {
     RUN(grid_text_maps_and_generated_dungeons);
     RUN(pieces_stamp_turn_and_generate);
     RUN(audio_from_lua);
+    RUN(a_timeline_tells_its_script_and_a_script_starts_it);
     RUN(generated_levels_are_remembered_and_saved);
     RUN(inventory_stacks_transfers_and_saves);
     RUN(dialogue_runner_and_shop_rules);

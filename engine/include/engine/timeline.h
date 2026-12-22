@@ -73,6 +73,9 @@ typedef struct {
 
 bool Timeline_Load(Timeline *timeline, const char *path);        // false (logged) if it cannot be read
 bool Timeline_Save(const Timeline *timeline, const char *path);
+// The file's text: written by Timeline_ToText (free it with free), read by FromText (false if it is not a timeline)
+char *Timeline_ToText(const Timeline *timeline);
+bool  Timeline_FromText(Timeline *timeline, const char *text);
 void Timeline_SortKeys(TimelineTrack *track);                    // by time (stable)
 const char *Timeline_EaseName(int ease);                         // "linear" ...
 const char *Timeline_KindName(int kind);                         // "property" ...

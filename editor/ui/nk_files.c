@@ -12,6 +12,7 @@
 #include "assets/thumbs.h"
 #include "scene/inspector.h"
 #include "script/graph_edit.h"
+#include "script/timeline_edit.h"
 #include "engine/log.h"
 #include <raymath.h>
 #include <stdio.h>
@@ -83,6 +84,7 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
         if (IsFileExtension(rel, ".lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.hh;.hxx;.h;.inl;.rs") && nk_contextual_item_label(ctx, "Edit script", NK_TEXT_LEFT)) ScriptEdit_Open(rel, 0);
         if (IsFileExtension(rel, ".vcode;.animgraph") && nk_contextual_item_label(ctx, "Edit graph", NK_TEXT_LEFT)) NkGraph_Open(rel);
         if (IsFileExtension(rel, ".sheet") && nk_contextual_item_label(ctx, "Edit sheet", NK_TEXT_LEFT)) NkSheet_Open(rel);
+        if (IsFileExtension(rel, ".timeline") && nk_contextual_item_label(ctx, "Edit timeline", NK_TEXT_LEFT)) NkTimeline_Open(rel);
         if (IsFileExtension(rel, ".png;.jpg;.jpeg;.bmp;.tga") && nk_contextual_item_label(ctx, "New sprite sheet", NK_TEXT_LEFT)) NkSheet_New(rel);
         if (IsFileExtension(rel, ".png;.jpg;.jpeg;.bmp;.tga") && nk_contextual_item_label(ctx, "New tile set", NK_TEXT_LEFT)) TilePaint_NewSet(rel);
         if (nk_contextual_item_label(ctx, "Open with system", NK_TEXT_LEFT)) Files_OpenExternal(rel);
@@ -105,6 +107,7 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
         if (nk_contextual_item_label(ctx, TextFormat("New %s script", ScriptEdit_LanguageName(i)), NK_TEXT_LEFT) && ScriptEdit_New(i, made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
     if (nk_contextual_item_label(ctx, "New visual script", NK_TEXT_LEFT) && GraphEdit_New(GRAPH_SCRIPT, made, sizeof made)) { Files_Refresh(); Files_Reveal(made); NkGraph_Open(made); }
     if (nk_contextual_item_label(ctx, "New animation graph", NK_TEXT_LEFT) && GraphEdit_New(GRAPH_ANIM, made, sizeof made)) { Files_Refresh(); Files_Reveal(made); NkGraph_Open(made); }
+    if (nk_contextual_item_label(ctx, "New timeline", NK_TEXT_LEFT) && TimelineEdit_New(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); NkTimeline_Open(made); }
     if (nk_contextual_item_label(ctx, "New material", NK_TEXT_LEFT) && AssetInspector_NewMaterial(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
     if (nk_contextual_item_label(ctx, "New UI theme", NK_TEXT_LEFT) && AssetInspector_NewTheme(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }
     if (nk_contextual_item_label(ctx, "New string table", NK_TEXT_LEFT) && AssetInspector_NewStrings(made, sizeof made)) { Files_Refresh(); Files_Reveal(made); }

@@ -75,18 +75,11 @@ void Timeline_RemoveKey(TimelineTrack *track, int index) {
     track->key_count--;
 }
 
-bool Timeline_Load(Timeline *timeline, const char *path) {
+bool Timeline_FromText(Timeline *timeline, const char *text) {
     memset(timeline, 0, sizeof *timeline);
     timeline->length = 5;
-    int size = 0;
-    unsigned char *data = VirtualFiles_Exists(path) ? LoadFileData(path, &size) : NULL;
-    cJSON *json = data ? cJSON_ParseWithLength((const char *)data, (size_t)size) : NULL;
-    if (data) UnloadFileData(data);
-    if (!cJSON_IsObject(json)) {
-        Log_Warning("Timeline: cannot read %s", path);
-        cJSON_Delete(json);
-        return false;
-    }
+    cJSON *json = text ? cJSON_Parse(text) : NULL;
+    if (!cJSON_IsObject(json)) { cJSON_Delete(json); return false; }
     timeline->length = (float)number_of(json, "length", 5);
     if (timeline->length < 0.1f) timeline->length = 0.1f;
     timeline->loop = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "loop"));
@@ -122,7 +115,19 @@ bool Timeline_Load(Timeline *timeline, const char *path) {
     return true;
 }
 
-bool Timeline_Save(const Timeline *timeline, const char *path) {
+bool Timeline_Load(Timeline *timeline, const char *path) {
+    int size = 0;
+    unsigned char *data = VirtualFiles_Exists(path) ? LoadFileData(path, &size) : NULL;
+    char *text = data ? malloc((size_t)size + 1) : NULL;
+    if (text) { memcpy(text, data, (size_t)size); text[size] = 0; }
+    if (data) UnloadFileData(data);
+    bool ok = Timeline_FromText(timeline, text);
+    free(text);
+    if (!ok) Log_Warning("Timeline: cannot read %s", path);
+    return ok;
+}
+
+char *Timeline_ToText(const Timeline *timeline) {
     cJSON *json = cJSON_CreateObject();
     cJSON_AddNumberToObject(json, "length", Reflect_ShortFloat(timeline->length));
     cJSON_AddBoolToObject(json, "loop", timeline->loop);
@@ -159,8 +164,16 @@ bool Timeline_Save(const Timeline *timeline, const char *path) {
     }
     char *text = Scene_Text(json);
     cJSON_Delete(json);
-    bool ok = text && SaveFileText(path, text);
+    char *copy = text ? malloc(strlen(text) + 1) : NULL;        // plain malloc, so callers need no cJSON
+    if (copy) memcpy(copy, text, strlen(text) + 1);
     cJSON_free(text);
+    return copy;
+}
+
+bool Timeline_Save(const Timeline *timeline, const char *path) {
+    char *text = Timeline_ToText(timeline);
+    bool ok = text && SaveFileText(path, text);
+    free(text);
     return ok;
 }
 
