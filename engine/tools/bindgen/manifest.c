@@ -1,29 +1,17 @@
 // The script API's description: reads the .api files (engine/api/README.md has the format), takes
 // the EB_SCRIPT functions from bindgen.c, and writes them all as one JSON file. Other languages'
 // bindings, type definitions and documentation are made from it.
-#include "bindgen.h"
+#include "manifest.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef enum { GROUP_MODULE, GROUP_CLASS, GROUP_RECORD, GROUP_GLOBAL, GROUP_HOOKS, GROUP_EVENTS } GroupKind;
 static const char *const group_words[] = { "module", "class", "record", "global", "hooks", "events" };
 
-typedef struct {
-    GroupKind    kind;
-    char        *name, *doc;                     // name: "" for global, hooks and events
-    ApiFunction *functions;
-    int          function_count;
-    ApiField    *fields;
-    int          field_count;
-} Group;
-
-typedef struct { char *name, *doc; char **values; int count; bool c_enum; } Constants;
-
-static Group     *groups;
-static int        group_count;
-static Constants *constants;
-static int        constants_count;
+Group     *groups;
+int        group_count;
+Constants *constants;
+int        constants_count;
 
 // Type names used, checked once everything is read
 typedef struct { char *name; const char *file; int line; } Use;
@@ -34,7 +22,7 @@ static int  use_count;
 
 typedef struct { const char *p; int line; } Cursor;
 
-static bool is_name_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+bool is_name_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 static bool is_name_char(char c)  { return is_name_start(c) || (c >= '0' && c <= '9'); }
 static void space(Cursor *c)      { while (*c->p == ' ' || *c->p == '\t' || *c->p == '\r') c->p++; }
 
@@ -68,7 +56,7 @@ static char *name(Cursor *c, bool dots) {
     return copy_range(a, c->p);
 }
 
-static bool in_words(const char *s, const char *const *list) {
+bool in_words(const char *s, const char *const *list) {
     for (int i = 0; list[i]; i++) if (strcmp(list[i], s) == 0) return true;
     return false;
 }
@@ -162,7 +150,7 @@ static void add_return(ApiFunction *f, char *t) {
     f->returns[f->return_count++] = t;
 }
 
-static Group *find_group(GroupKind kind, const char *group_name) {
+Group *find_group(GroupKind kind, const char *group_name) {
     for (int i = 0; i < group_count; i++)
         if (groups[i].kind == kind && strcmp(groups[i].name, group_name) == 0) return &groups[i];
     return NULL;
@@ -436,7 +424,7 @@ void Manifest_WriteJSON(Text *o) {
 
 // ---------- For language libraries ----------
 
-static bool gives_object(const ApiFunction *f) {
+bool gives_object(const ApiFunction *f) {
     for (int i = 0; i < f->return_count; i++) if (strcmp(f->returns[i], "object") == 0 || strcmp(f->returns[i], "object?") == 0) return true;
     return false;
 }
@@ -450,7 +438,7 @@ static const char *const python_words[] = {
 static const char *python_mark(const char *name) { return in_words(name, python_words) ? "_" : ""; }
 
 // Whether every parameter from i on can be left out, so that i can be too
-static bool can_end_before(const ApiFunction *f, int i) {
+bool can_end_before(const ApiFunction *f, int i) {
     for (; i < f->param_count; i++) if (!f->params[i].optional && !f->params[i].variadic) return false;
     return true;
 }
@@ -894,4 +882,95 @@ void Manifest_WritePythonTypes(Text *o) {
         for (int v = 0; v < constants[i].count; v++) if (is_name_start(constants[i].values[v][0])) out(o, "    %s: int\n", constants[i].values[v]);
         out(o, "%s: _Constants%s\n", constants[i].name, constants[i].name);
     }
+}
+
+// ---------- Types taken apart ----------
+
+static ApiType *parse_union(Cursor *c);
+
+static ApiType *new_type(TypeKind kind) {
+    ApiType *t = xrealloc(NULL, sizeof *t);
+    *t = (ApiType){ .kind = kind };
+    return t;
+}
+
+static ApiType *parse_single(Cursor *c) {
+    ApiType *t;
+    space(c);
+    if (*c->p == '"') {
+        const char *a = c->p++;
+        while (*c->p != '"') c->p++;
+        t = new_type(TYPE_TEXT);
+        t->name = copy_range(a, ++c->p);
+    } else if (take(c, "(")) {
+        t = parse_union(c);
+        expect(c, ")");
+    } else {
+        char *n = name(c, false);
+        if (strcmp(n, "function") == 0) {
+            t = new_type(TYPE_FUNCTION);
+            if (take(c, "(")) {
+                for (int depth = 1; depth; c->p++) depth += (*c->p == '(') - (*c->p == ')');
+                if (take(c, ":")) free_type(parse_single(c));
+            }
+        } else if (strcmp(n, "table") == 0 && take(c, "<")) {
+            t = new_type(TYPE_MAP);
+            t->of = parse_union(c);
+            expect(c, ">");
+        } else {
+            t = new_type(TYPE_NAME);
+            t->name = n;
+            n = NULL;
+        }
+        free(n);
+    }
+    while (take(c, "[]")) {
+        ApiType *list = new_type(TYPE_LIST);
+        list->of = t;
+        t = list;
+    }
+    return t;
+}
+
+static ApiType *parse_union(Cursor *c) {
+    ApiType *first = NULL, **end = &first;
+    bool optional = false;
+    int count = 0;
+    do {
+        ApiType *t = parse_single(c);
+        if (t->kind == TYPE_NAME && strcmp(t->name, "nil") == 0) { optional = true; free_type(t); continue; }
+        *end = t;
+        end = &t->next;
+        count++;
+    } while (take(c, "|"));
+    if (take(c, "?")) optional = true;
+    if (count != 1) {
+        ApiType *t = new_type(TYPE_UNION);
+        t->of = first;
+        first = t;
+    }
+    first->optional = first->optional || optional;
+    return first;
+}
+
+ApiType *parse_type(const char *text) {
+    Cursor c = { text, 0 };
+    return parse_union(&c);
+}
+
+void free_type(ApiType *t) {
+    while (t) {
+        ApiType *next = t->next;
+        free_type(t->of);
+        free(t->name);
+        free(t);
+        t = next;
+    }
+}
+
+bool is_texts(const ApiType *t) {
+    if (t->kind == TYPE_TEXT) return true;
+    if (t->kind != TYPE_UNION) return false;
+    for (const ApiType *p = t->of; p; p = p->next) if (!is_texts(p)) return false;
+    return true;
 }

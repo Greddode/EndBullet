@@ -140,8 +140,7 @@ static const char *full_path(const ScriptVM *vm, const char *path, char *buf, si
     return buf;
 }
 
-// A script's name for messages: its file, not its GUID
-static const char *shown_name(const ScriptVM *vm, const char *path) {
+const char *ScriptVM_ShownName(const ScriptVM *vm, const char *path) {
     const char *shown = Asset_IsRef(path) ? Assets_Resolve(vm->base, path) : NULL;
     return shown ? shown : path;
 }
@@ -191,22 +190,28 @@ static bool run_file(ScriptVM *vm, const char *path, bool module) {
     int language = language_of(full);
     if (language < 0) {
         const ScriptRuntime *missing = Script_RuntimeOf(full);
-        if (missing) snprintf(message, sizeof message, "%.150s: the %s runtime (%s) is not next to the program", shown_name(vm, path), missing->name, Script_RuntimeFileName(missing));
-        else snprintf(message, sizeof message, "%.180s: no script language here runs %.20s files", shown_name(vm, path), GetFileExtension(full) ? GetFileExtension(full) : "such");
+        if (missing) snprintf(message, sizeof message, "%.150s: the %s runtime (%s) is not next to the program", ScriptVM_ShownName(vm, path), missing->name, Script_RuntimeFileName(missing));
+        else snprintf(message, sizeof message, "%.180s: no script language here runs %.20s files", ScriptVM_ShownName(vm, path), GetFileExtension(full) ? GetFileExtension(full) : "such");
         Script_ReportError(vm, message);
         return false;
+    }
+    const ScriptRuntime *runtime = Script_RuntimeOf(full);
+    if (runtime && runtime->native) {                         // compiled: there is no text to read
+        void *native = state_of(vm, language);
+        const char *file = ScriptVM_ShownName(vm, path);
+        return native && (module ? languages[language]->load_module(native, path, "", file) : languages[language]->run(native, "", file));
     }
     bool graph = IsFileExtension(full, GRAPH_EXT);            // a visual script: compiled to Lua here
     char *text = !VirtualFiles_Exists(full) ? NULL : graph ? Graph_CompileFile(full, message, sizeof message)
                                                   : VirtualFiles_ReadText(full);       // from the .pak in an exported game
     if (!text) {
         char why[256];
-        snprintf(why, sizeof why, "%.100s: %.140s", shown_name(vm, path), message[0] ? message : "could not read the file");
+        snprintf(why, sizeof why, "%.100s: %.140s", ScriptVM_ShownName(vm, path), message[0] ? message : "could not read the file");
         Script_ReportError(vm, why);
         return false;
     }
     void *state = state_of(vm, language);
-    const char *name = shown_name(vm, path);                  // errors name the file, not its GUID
+    const char *name = ScriptVM_ShownName(vm, path);                  // errors name the file, not its GUID
     bool ok = state && (module ? languages[language]->load_module(state, path, text, name)
                                : languages[language]->run(state, text, name));
     if (graph) free(text); else VirtualFiles_Free(text);
@@ -279,6 +284,14 @@ static void start_instance(ScriptVM *vm, int index) {
     ScriptVM_CallInstance(vm, index, "start", NULL, 0);
 }
 
+void ScriptVM_RestartInstance(ScriptVM *vm, int index) {
+    ScriptInstance *in = &vm->run[index];
+    in->failed = false;
+    in->error[0] = 0;
+    in->object = 0;
+    start_instance(vm, index);
+}
+
 static void remove_instance(ScriptVM *vm, int index) {
     ScriptVM_CallInstance(vm, index, "stop", NULL, 0);
     const ScriptInstance *in = &vm->run[index];
@@ -341,7 +354,7 @@ static bool reload_module(ScriptVM *vm, const char *path) {
     watch(vm, path, true);
     if (!run_file(vm, path, true)) return false;              // the old code stays
     watched(vm, path)->loaded = true;
-    Log_Info("Script: reloaded %s", shown_name(vm, path));
+    Log_Info("Script: reloaded %s", ScriptVM_ShownName(vm, path));
     for (int i = 0; i < vm->run_count; i++) {
         ScriptInstance *in = &vm->run[i];
         if (strcmp(in->path, path) != 0) continue;
@@ -360,7 +373,7 @@ static bool reload_importers(ScriptVM *vm, const char *path) {
     int language = language_of(path);
     bool ok = list != NULL;
     if (list && language >= 0 && vm->states[language] && languages[language]->affected) {
-        int n = languages[language]->affected(vm->states[language], shown_name(vm, path), list, MAX);
+        int n = languages[language]->affected(vm->states[language], ScriptVM_ShownName(vm, path), list, MAX);
         for (int i = 0; i < n; i++) if (strcmp(list[i], path) != 0) ok = reload_module(vm, list[i]) && ok;
     }
     free(list);
@@ -370,9 +383,14 @@ static bool reload_importers(ScriptVM *vm, const char *path) {
 bool ScriptVM_ReloadFile(ScriptVM *vm, const char *path) {
     lua_settop(vm->L, 0);
     const ScriptFile *f = watched(vm, path);
+    int language = language_of(path);
+    if (language >= 0 && languages[language]->poll) {
+        if (vm->states[language]) languages[language]->poll(vm->states[language]);
+        return true;                                          // what changes these scripts is a build
+    }
     if (!f) {
         char message[256];
-        snprintf(message, sizeof message, "%.200s was never run", shown_name(vm, path));
+        snprintf(message, sizeof message, "%.200s was never run", ScriptVM_ShownName(vm, path));
         Script_ReportError(vm, message);
         return false;
     }
@@ -382,7 +400,7 @@ bool ScriptVM_ReloadFile(ScriptVM *vm, const char *path) {
     if (module) ok = reload_module(vm, path);
     else if (run) {
         ok = ScriptVM_RunFile(vm, path);
-        if (ok) Log_Info("Script: reloaded %s", shown_name(vm, path));
+        if (ok) Log_Info("Script: reloaded %s", ScriptVM_ShownName(vm, path));
     }
     return imported ? reload_importers(vm, path) && ok : ok;
 }
@@ -394,10 +412,13 @@ void ScriptVM_MarkChanged(ScriptVM *vm, const char *path) {
 
 int ScriptVM_ReloadChanged(ScriptVM *vm) {
     int n = 0;
+    lua_settop(vm->L, 0);
+    for (int i = 0; i < language_count; i++) if (vm->states[i] && languages[i]->poll && languages[i]->poll(vm->states[i])) n++;
     for (int i = 0; i < vm->file_count; i++) {
         char full[1024];
         full_path(vm, vm->files[i].path, full, sizeof full);
-        if (!VirtualFiles_Exists(full)) continue;
+        const ScriptRuntime *runtime = Script_RuntimeOf(full);
+        if ((runtime && runtime->native) || !VirtualFiles_Exists(full)) continue;
         long t = VirtualFiles_ModTime(full);
         int size = (int)VirtualFiles_FileSize(full);
         if (t == vm->files[i].mtime && size == vm->files[i].size) continue;

@@ -37,5 +37,6 @@ void Manifest_WriteJSON(Text *o);
 void Manifest_WriteHeader(Text *o);             // what a language library needs of it, as C tables
 void Manifest_WriteTypes(Text *o);              // endbullet.d.ts, for editors
 void Manifest_WritePythonTypes(Text *o);        // endbullet.pyi
+void Manifest_WriteCpp(Text *header, Text *source);      // endbullet_api.hpp and .cpp (manifest_cpp.c)
 
 #endif

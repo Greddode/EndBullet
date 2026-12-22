@@ -51,11 +51,24 @@ extern const ScriptLanguage script_lua;               // script_lua.c
 // script_runtime.c: loads and registers the library of the language that runs such files. False if
 // there is none, or it is not installed.
 bool ScriptRuntime_Load(const char *path);
+// Libraries: NULL if it cannot be opened (reported) or has no such symbol
+void *ScriptRuntime_OpenLibrary(const char *path);
+void *ScriptRuntime_Symbol(void *library, const char *name);
+void  ScriptRuntime_CloseLibrary(void *library);
+
+// script_native.c: the language of a native runtime (ScriptRuntime.native). NULL if there is none.
+const ScriptLanguage *ScriptNative_Language(const char *id);
 
 // The entity's running script (an index into run) that has not failed, or -1
 int  ScriptVM_FindRunning(const ScriptVM *vm, Entity entity);
 // Reads a file and watches it, for a language's imports. Freed with VirtualFiles_Free.
 char *ScriptVM_ReadImport(ScriptVM *vm, const char *name);
+// script_host.c: the language's functions are gone, and new ones may be where they were
+void ScriptHost_ForgetCallbacks(ScriptVM *vm, const void *state);
+// A script's name for messages: its file, not its GUID
+const char *ScriptVM_ShownName(const ScriptVM *vm, const char *path);
+// Starts a script that had failed, or whose object is gone, from the beginning
+void ScriptVM_RestartInstance(ScriptVM *vm, int index);
 // A full instruction budget for a call from another language into Lua, unless Lua is waiting for it
 void ScriptVM_ResetBudget(ScriptVM *vm);
 // Calls a function of a running script, marking it failed on an error

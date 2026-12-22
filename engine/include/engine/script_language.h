@@ -26,7 +26,7 @@
 //
 // THREADS. Everything here is called on the main thread.
 
-#define SCRIPT_LANGUAGE_VERSION 1
+#define SCRIPT_LANGUAGE_VERSION 2
 
 // A value that goes between a script and the engine.
 //
@@ -113,6 +113,11 @@ typedef struct ScriptLanguage {
     void *(*hold_function)(void *state, void *function);
     void  (*drop_function)(void *state, void *held);
     bool  (*call_function)(void *state, void *held, const ScriptValue *args, int arg_count);
+
+    // For languages whose scripts are one library that a build makes, not files that are read
+    // (scripting/script_native.c): called instead of loading changed files again. Takes up the
+    // library if it is a new one, makes the instances anew and says so with true.
+    bool  (*poll)(void *state);
 } ScriptLanguage;
 
 // Makes a language known to every VM from now on. The table is not copied: keep it. False if
@@ -196,6 +201,12 @@ typedef struct ScriptHost {
     // The entities that have every type, oldest first. *out is freed with free_entities. -1: an error
     int   (*entities)(ScriptVM *vm, const char *const *types, int type_count, Entity **out);
     void  (*free_entities)(Entity *entities);
+
+    // For compiled scripts, which have the components as structs. component_type: a number for
+    // component(), 0 (an error) if there is no such type or its size is another one. component: the
+    // entity's own, NULL if it has none; good until components are added or removed.
+    uint32_t (*component_type)(ScriptVM *vm, const char *type, size_t size);
+    void *(*component)(ScriptVM *vm, Entity entity, uint32_t type);
 } ScriptHost;
 
 typedef const ScriptLanguage *(*ScriptOpenFn)(const ScriptHost *host);
@@ -203,13 +214,18 @@ typedef const ScriptLanguage *(*ScriptOpenFn)(const ScriptHost *host);
 const ScriptHost *Script_Host(void);
 
 // The languages there are libraries for, whether loaded or not
-typedef struct ScriptRuntime { const char *id, *name, *extensions; } ScriptRuntime;     // "js", "JavaScript", ".js;.mjs"
+//
+// native: the scripts are compiled, all of a project's into one library, ebnative_<id>, which is the
+// project's own (languages/eb_native.h). The engine has what runs them.
+typedef struct ScriptRuntime { const char *id, *name, *extensions; bool native; } ScriptRuntime;     // "js", "JavaScript", ".js;.mjs"
 int  Script_RuntimeCount(void);
 const ScriptRuntime *Script_RuntimeAt(int i);
-const char *Script_RuntimeFileName(const ScriptRuntime *runtime);      // "ebscript_js.dll"
+const char *Script_RuntimeFileName(const ScriptRuntime *runtime);      // "ebscript_js.dll", "ebnative_cpp.dll"
 const ScriptRuntime *Script_RuntimeOf(const char *path);     // by the extension; NULL if Lua runs it or nothing does
 // Where its library is ("" if it is not installed): next to the program, in its runtimes folder,
-// or, in a build tree, in the runtimes folder of the build.
+// or, in a build tree, in the runtimes folder of the build. Of a native one: next to a shipped game.
 const char *Script_RuntimeLibrary(const ScriptRuntime *runtime);
+// Where a project's native scripts are built to: <project>/build/native/ebnative_cpp.dll
+const char *Script_NativeLibrary(const ScriptRuntime *runtime, const char *project);
 
 #endif

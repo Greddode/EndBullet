@@ -136,6 +136,18 @@ static void push_callback(lua_State *L, ScriptVM *vm, const ScriptValue *v) {
     lua_remove(L, -2);
 }
 
+void ScriptHost_ForgetCallbacks(ScriptVM *vm, const void *state) {
+    lua_State *L = vm->L;
+    if (!lua_checkstack(L, 6)) return;
+    if (lua_getfield(L, LUA_REGISTRYINDEX, CALLBACK_META "s") == LUA_TTABLE)
+        for (lua_pushnil(L); lua_next(L, -2);) {
+            const Callback *c = lua_getupvalue(L, -1, 1) ? lua_touserdata(L, -1) : NULL;
+            lua_pop(L, 2);
+            if (c && vm->states[c->language] == state) { lua_pushvalue(L, -1); lua_pushnil(L); lua_rawset(L, -4); }
+        }
+    lua_pop(L, 1);
+}
+
 static const ScriptValue *push_value(lua_State *L, ScriptVM *vm, const ScriptValue *v, const ScriptValue *end) {
     luaL_checkstack(L, 6, "a table nested too deeply");
     if (v >= end) return luaL_error(L, "a table without an end"), v;
@@ -576,6 +588,15 @@ static int h_entities(ScriptVM *vm, const char *const *types, int type_count, En
 
 static void h_free_entities(Entity *entities) { free(entities); }
 
+static uint32_t h_component_type(ScriptVM *vm, const char *type, size_t size) {
+    ComponentId id = component(vm, type);
+    if (id == COMPONENT_NONE) return 0;
+    if (World_ComponentType(vm->w, id)->size != size) { fail(vm, "the component %s has changed: build the scripts again%s", type, ""); return 0; }
+    return (uint32_t)id + 1;
+}
+
+static void *h_component(ScriptVM *vm, Entity entity, uint32_t type) { return type ? World_GetRaw(vm->w, entity, (ComponentId)(type - 1)) : NULL; }
+
 // ---------- The table ----------
 
 static void h_log(int level, const char *text) {
@@ -595,6 +616,7 @@ const ScriptHost *Script_Host(void) {
         .length = h_length, .next = h_next, .give = h_give,
         .add_component = h_add_component, .view = h_view, .view_of = h_view_of, .view_get = h_view_get, .view_set = h_view_set,
         .view_count = h_view_count, .view_name = h_view_name, .entities = h_entities, .free_entities = h_free_entities,
+        .component_type = h_component_type, .component = h_component,
     };
     return &host;
 }
