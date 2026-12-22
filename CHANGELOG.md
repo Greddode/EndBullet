@@ -17,7 +17,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **A tidier default layout.** The editor opens with Scene, Files, Viewport, Inspector, Project, Game and Log. Terrain Tools,
   Terrain, Tile Tools, Profiler, Graph, Add-ons, Sprite Sheet and Tile Map start closed: the terrain and tile panels open when
   you pick that tool, the others when you open a file that needs them, and all of them from the **View** menu. Saved layouts
-  are kept; a panel your layout does not list stays closed ("Reset layout" on a panel tab brings back the default).
+  are kept; a panel your layout does not list stays closed ("Reset layout" on a panel tab brings back the default). A layout
+  saved by an older editor, which piled those panels into the Scene stack, has them taken out of it once, on the first start.
 - **Multiplayer** ([docs/multiplayer.md](docs/multiplayer.md)). One player hosts and up to 64 join, over the internet or a
   local network. A `NetworkEntity` component shares an entity: where it is (smoothed), chosen components, and named values.
   `Network.Host`, `Join`, `Search`, `Spawn`, `Set`, `Send...` and `Call...` from Lua, JavaScript and visual scripts. The same
