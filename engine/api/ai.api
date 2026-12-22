@@ -1,0 +1,46 @@
+// lua/ai.lua: paths over the Grid's cells, and behaviours
+
+module Path
+find(from_x: integer, from_y: integer, to_x: integer, to_y: integer, options?: PathOptions): (any[]?, number?)      // the cells to walk and what they cost
+reachable(x: integer, y: integer, budget: number, options?: PathOptions): any[]      // cheapest first
+distance(from_x: integer, from_y: integer, to_x: integer, to_y: integer, options?: PathOptions): number?
+
+record PathOptions
+field floor?: integer
+field diagonals?: boolean
+field walkable?: function(x: integer, y: integer): boolean
+field cost?: function(x: integer, y: integer): number
+field blocked?: function(x: integer, y: integer): boolean
+field adjacent?: boolean                                    // stop next to the goal
+field max_cost?: number
+field max_nodes?: integer
+
+module AI
+define(name: string, behaviour: table)                      // { start, states = { name = { enter, think, exit } } }; states are given the brain
+attach(entity: entity, behaviour: string | table, settings?: table): Brain      // "hunter", "patrol", "flee" and "ranged" are built in
+detach(entity: entity)
+brain(entity: entity): Brain?
+occupied(x: integer, y: integer): any                       // a brain's entity stands on that cell
+take_turns()                                                // turn mode: every brain thinks once
+
+class Brain
+field entity: entity
+field state: string
+field cfg: any                                              // the settings given to AI.attach
+field mem: any                                              // yours to keep things in
+cell(): (integer, integer, integer)
+set_state(name: string)
+sees(other: entity, range?: number): boolean
+distance_to(other: entity): number                          // in cells
+path_to(x: integer, y: integer, options?: PathOptions): (any[]?, number?)
+move(path: any): boolean
+walking(): boolean
+wander(radius?: integer): boolean
+
+events
+ai.attack(entity: entity, target: entity)
+ai.shoot(entity: entity, target: entity)
+ai.state(entity: entity, state: string, from?: string)
+ai.moved(entity: entity, x: integer, y: integer)
+ai.fled(entity: entity)
+ai.turn_done()

@@ -1,0 +1,33 @@
+{
+	"entities":	[{
+			"id":	1,
+			"components":	{
+				"Name":	{
+					"text":	"Camera"
+				},
+				"Transform":	{
+					"position":	[1, 2, 3],
+					"rotation":	[0, 0, 0, 1],
+					"scale":	[1, 1, 1]
+				},
+				"Camera":	{
+					"fov":	70,
+					"main":	true
+				}
+			},
+			"parent":	0
+		}, {
+			"id":	2,
+			"components":	{
+				"Name":	{
+					"text":	"Lamp"
+				},
+				"Transform":	{
+					"position":	[0, 1, 0],
+					"rotation":	[0, 0, 0, 1],
+					"scale":	[1, 1, 1]
+				}
+			},
+			"parent":	1
+		}]
+}

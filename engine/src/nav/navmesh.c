@@ -1,0 +1,506 @@
+// The navigation mesh: baking from the physics world, A* paths, and the file format.
+#include "engine/navmesh.h"
+#include "engine/draw3d.h"
+#include "engine/log.h"
+#include "engine/savefile.h"
+#include "engine/vfs.h"
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_CELLS   4000000
+#define MAX_LAYERS  8
+#define NAV_MAGIC   0x56414E45u    // "ENAV"
+#define NAV_VERSION 1u
+
+// 8 directions: even ones are straight, odd ones diagonal; the opposite of d is (d + 4) & 7
+static const int DX[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+static const int DZ[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+
+struct NavigationMesh {
+    NavigationBakeSettings s;
+    int      w, d;               // columns on x and z
+    float    ox, oz;             // the corner of column (0, 0)
+    int      n;                  // spans
+    int     *col_start;          // w*d+1: the spans of column c are col_start[c] .. col_start[c+1]-1
+    float   *y;                  // per span: the floor height
+    uint8_t *links;              // per span: bit k set = it connects to direction k
+    uint8_t *blocked;            // per span: runtime obstacle layer (not saved; NULL = none)
+    int      blocked_n;
+    uint32_t block_version;
+    uint64_t block_sig;          // what the obstacle layer was built from (0 = nothing yet)
+    int     *col_of;             // per span: its column
+    // Scratch for paths
+    uint32_t *stamp;
+    float    *g;
+    int      *parent;
+    uint32_t  generation;
+    int      *heap;
+    int       heap_cap;
+    float    *f;                 // the search's estimates
+    int       searched;          // spans the last FindPath expanded
+};
+
+NavigationBakeSettings NavBakeSettings_Default(void) {
+    return (NavigationBakeSettings){ .min = { -20, -10, -20 }, .max = { 20, 30, 20 }, .cell = 0.5f, .agent_radius = 0.4f,
+                              .agent_height = 1.8f, .step_height = 0.4f, .max_slope = 0.8f, .mask = PHYS_LAYER_ALL };
+}
+
+NavigationBakeSettings NavigationMesh_Settings(const NavigationMesh *navigation_mesh) { return navigation_mesh->s; }
+int NavigationMesh_SpanCount(const NavigationMesh *navigation_mesh) { return navigation_mesh->n; }
+int NavigationMesh_LinkCount(const NavigationMesh *navigation_mesh) {
+    int c = 0;
+    for (int i = 0; i < navigation_mesh->n; i++) for (int k = 0; k < 8; k++) c += (navigation_mesh->links[i] >> k) & 1;
+    return c;
+}
+
+void NavigationMesh_Free(NavigationMesh *navigation_mesh) {
+    if (!navigation_mesh) return;
+    free(navigation_mesh->col_start); free(navigation_mesh->y); free(navigation_mesh->links); free(navigation_mesh->blocked); free(navigation_mesh->col_of);
+    free(navigation_mesh->stamp); free(navigation_mesh->g); free(navigation_mesh->parent); free(navigation_mesh->heap); free(navigation_mesh->f);
+    free(navigation_mesh);
+}
+
+// The largest rise between neighbouring floors that still counts as walkable: a step, or a
+// slope of max_slope over the distance between the cell centres
+static float max_rise(const NavigationBakeSettings *s, int dir) {
+    float len = s->cell * ((dir & 1) ? 1.41421356f : 1.0f);
+    float slope = tanf(s->max_slope) * len;
+    return slope > s->step_height ? slope : s->step_height;
+}
+
+// The span of column c nearest in height to y that is within max_dy of it, or -1
+static int span_near(const NavigationMesh *navigation_mesh, int c, float y, float max_dy) {
+    int best = -1;
+    float bd = max_dy;
+    for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) {
+        float dy = fabsf(navigation_mesh->y[i] - y);
+        if (dy <= bd) { bd = dy; best = i; }
+    }
+    return best;
+}
+
+static int neighbour(const NavigationMesh *navigation_mesh, int span, int dir) {
+    int c = navigation_mesh->col_of[span];
+    int cx = c % navigation_mesh->w, cz = c / navigation_mesh->w;
+    int nx = cx + DX[dir], nz = cz + DZ[dir];
+    if (nx < 0 || nz < 0 || nx >= navigation_mesh->w || nz >= navigation_mesh->d) return -1;
+    return span_near(navigation_mesh, nz * navigation_mesh->w + nx, navigation_mesh->y[span], max_rise(&navigation_mesh->s, dir));
+}
+
+// ---------- Baking ----------
+
+static bool floor_clear(const PhysicsWorld *physics, const NavigationBakeSettings *s, const PhysicsFilter *f, float x, float y, float z) {
+    float r = s->agent_radius, bottom = y + s->step_height, top = y + s->agent_height;
+    float ya = bottom + r, yb = top - r;
+    if (yb < ya) ya = yb = 0.5f * (bottom + top);
+    PhysicsShape cap = PhysicsShape_Capsule((Vector3){ x, ya, z }, (Vector3){ x, yb, z }, r);
+    if (Physics_Overlap(physics, &cap, f, NULL, 0) > 0) return false;
+    return !Physics_OverlapTerrain(physics, &cap);
+}
+
+typedef struct { float *y; int n, cap; } FloatList;
+static bool push_y(FloatList *l, float v) {
+    if (l->n == l->cap) {
+        int nc = l->cap ? l->cap * 2 : 1024;
+        float *ny = realloc(l->y, (size_t)nc * sizeof *ny);
+        if (!ny) return false;
+        l->y = ny; l->cap = nc;
+    }
+    l->y[l->n++] = v;
+    return true;
+}
+
+NavigationMesh *NavigationMesh_Bake(const PhysicsWorld *physics, const NavigationBakeSettings *in) {
+    if (!physics || !in) return NULL;
+    NavigationBakeSettings s = *in;
+    if (s.cell < 0.05f) s.cell = 0.05f;
+    if (s.agent_radius < 0.01f) s.agent_radius = 0.01f;
+    if (s.agent_height < s.agent_radius * 2) s.agent_height = s.agent_radius * 2;
+    if (s.step_height < 0) s.step_height = 0;
+    float sx = s.max.x - s.min.x, sz = s.max.z - s.min.z;
+    if (sx <= 0 || sz <= 0 || s.max.y <= s.min.y) return NULL;
+    long long w = (long long)ceilf(sx / s.cell), d = (long long)ceilf(sz / s.cell);
+    if (w < 1 || d < 1 || w * d > MAX_CELLS) { Log_Error("NavigationMesh: the box is %lld x %lld cells (at most %d)", w, d, MAX_CELLS); return NULL; }
+
+    NavigationMesh *navigation_mesh = calloc(1, sizeof *navigation_mesh);
+    if (!navigation_mesh) return NULL;
+    navigation_mesh->s = s; navigation_mesh->w = (int)w; navigation_mesh->d = (int)d; navigation_mesh->ox = s.min.x; navigation_mesh->oz = s.min.z;
+    navigation_mesh->col_start = malloc((size_t)(w * d + 1) * sizeof(int));
+    FloatList ys = { 0 };
+    PhysicsFilter f = { s.mask, ENTITY_NULL, 0 };
+    float min_ny = cosf(s.max_slope);
+    bool ok = navigation_mesh->col_start != NULL;
+    for (int c = 0; ok && c < navigation_mesh->w * navigation_mesh->d; c++) {
+        navigation_mesh->col_start[c] = ys.n;
+        float x = navigation_mesh->ox + ((c % navigation_mesh->w) + 0.5f) * s.cell, z = navigation_mesh->oz + ((c / navigation_mesh->w) + 0.5f) * s.cell;
+        float y0 = s.max.y, above = 1e30f;      // above: the surface over the one just hit
+        for (int layer = 0; layer < MAX_LAYERS && y0 > s.min.y; layer++) {
+            PhysicsHit hit;
+            if (!Physics_Raycast(physics, (Vector3){ x, y0, z }, (Vector3){ 0, -1, 0 }, y0 - s.min.y, &f, &hit)) break;
+            y0 = hit.point.y - 0.02f;
+            float room = above - hit.point.y;
+            above = hit.point.y;
+            if (hit.normal.y < min_ny || room < s.agent_height) continue;     // too steep, or inside something or too low
+            if (!floor_clear(physics, &s, &f, x, hit.point.y, z)) continue;
+            ok = push_y(&ys, hit.point.y);
+        }
+    }
+    if (!ok || ys.n == 0) { if (ok) Log_Warning("NavigationMesh: nothing walkable found in the box"); free(ys.y); NavigationMesh_Free(navigation_mesh); return NULL; }
+    navigation_mesh->col_start[navigation_mesh->w * navigation_mesh->d] = ys.n;
+    navigation_mesh->n = ys.n;
+    navigation_mesh->y = ys.y;
+    navigation_mesh->links = calloc((size_t)navigation_mesh->n, 1);
+    navigation_mesh->col_of = malloc((size_t)navigation_mesh->n * sizeof(int));
+    if (!navigation_mesh->links || !navigation_mesh->col_of) { NavigationMesh_Free(navigation_mesh); return NULL; }
+    for (int c = 0; c < navigation_mesh->w * navigation_mesh->d; c++)
+        for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) navigation_mesh->col_of[i] = c;
+
+    // Links: straight ones first, then diagonals that have both straight neighbours
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < navigation_mesh->n; i++) {
+            int c = navigation_mesh->col_of[i];
+            float x = navigation_mesh->ox + ((c % navigation_mesh->w) + 0.5f) * s.cell, z = navigation_mesh->oz + ((c / navigation_mesh->w) + 0.5f) * s.cell;
+            for (int k = pass; k < 8; k += 2) {
+                int j = neighbour(navigation_mesh, i, k);
+                if (j < 0) continue;
+                if (pass == 1 && (!((navigation_mesh->links[i] >> ((k + 7) & 7)) & 1) || !((navigation_mesh->links[i] >> ((k + 1) & 7)) & 1))) continue;
+                // A wall thinner than a cell: a ray at the height of a step, between the two floors
+                float h = s.step_height + 0.05f;
+                Vector3 a = { x, navigation_mesh->y[i] + h, z };
+                Vector3 b = { x + DX[k] * s.cell, navigation_mesh->y[j] + h, z + DZ[k] * s.cell };
+                Vector3 dir = { b.x - a.x, b.y - a.y, b.z - a.z };
+                float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+                PhysicsHit hit;
+                if (len > 1e-5f && Physics_Raycast(physics, a, dir, len, &f, &hit)) continue;
+                navigation_mesh->links[i] |= (uint8_t)(1u << k);
+            }
+        }
+    return navigation_mesh;
+}
+
+// ---------- Blocked cells ----------
+
+static Vector3 span_pos(const NavigationMesh *navigation_mesh, int i);
+static int nearest_span_ex(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist, bool free_only);
+
+void NavigationMesh_ClearBlocked(NavigationMesh *navigation_mesh) {
+    if (!navigation_mesh) return;
+    if (navigation_mesh->blocked) memset(navigation_mesh->blocked, 0, (size_t)navigation_mesh->n);
+    navigation_mesh->blocked_n = 0;
+    navigation_mesh->block_version++;
+}
+int NavigationMesh_BlockedCount(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->blocked_n : 0; }
+uint32_t NavigationMesh_BlockVersion(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->block_version : 0; }
+uint64_t NavigationMesh_BlockSignature(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->block_sig : 0; }
+void     NavigationMesh_SetBlockSignature(NavigationMesh *navigation_mesh, uint64_t sig) { if (navigation_mesh) navigation_mesh->block_sig = sig; }
+
+static Vector3 rot_inv(Quaternion q, Vector3 v) {          // rotate v by the inverse of the unit quaternion q
+    float x = -q.x, y = -q.y, z = -q.z, w = q.w;
+    float tx = 2 * (y * v.z - z * v.y), ty = 2 * (z * v.x - x * v.z), tz = 2 * (x * v.y - y * v.x);
+    return (Vector3){ v.x + w * tx + (y * tz - z * ty), v.y + w * ty + (z * tx - x * tz), v.z + w * tz + (x * ty - y * tx) };
+}
+
+int NavigationMesh_Block(NavigationMesh *navigation_mesh, const NavBlock *b) {
+    if (!navigation_mesh || !b) return 0;
+    if (!navigation_mesh->blocked) { navigation_mesh->blocked = calloc((size_t)navigation_mesh->n, 1); if (!navigation_mesh->blocked) return 0; }
+    float m = b->margin + navigation_mesh->s.agent_radius + navigation_mesh->s.cell * 0.35f;
+    float ah = navigation_mesh->s.agent_height * 0.5f;
+    // The columns the shape can reach: its bounding circle on the ground plane
+    float reach = (b->shape == NAV_BLOCK_CYLINDER ? b->half.x : sqrtf(b->half.x * b->half.x + b->half.y * b->half.y + b->half.z * b->half.z)) + m;
+    int x0 = (int)floorf((b->center.x - reach - navigation_mesh->ox) / navigation_mesh->s.cell), x1 = (int)floorf((b->center.x + reach - navigation_mesh->ox) / navigation_mesh->s.cell);
+    int z0 = (int)floorf((b->center.z - reach - navigation_mesh->oz) / navigation_mesh->s.cell), z1 = (int)floorf((b->center.z + reach - navigation_mesh->oz) / navigation_mesh->s.cell);
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 >= navigation_mesh->w) x1 = navigation_mesh->w - 1;
+    if (z1 >= navigation_mesh->d) z1 = navigation_mesh->d - 1;
+    int added = 0;
+    for (int cz = z0; cz <= z1; cz++)
+        for (int cx = x0; cx <= x1; cx++) {
+            int c = cz * navigation_mesh->w + cx;
+            for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) {
+                if (navigation_mesh->blocked[i]) continue;
+                Vector3 p = span_pos(navigation_mesh, i);
+                Vector3 d = { p.x - b->center.x, p.y + ah - b->center.y, p.z - b->center.z };
+                Vector3 q = rot_inv(b->rotation, d);
+                bool hit;
+                if (b->shape == NAV_BLOCK_CYLINDER) hit = q.x * q.x + q.z * q.z <= (b->half.x + m) * (b->half.x + m) && fabsf(q.y) <= b->half.y + ah;
+                else hit = fabsf(q.x) <= b->half.x + m && fabsf(q.z) <= b->half.z + m && fabsf(q.y) <= b->half.y + ah;
+                if (hit) { navigation_mesh->blocked[i] = 1; added++; }
+            }
+        }
+    navigation_mesh->blocked_n += added;
+    return added;
+}
+
+bool NavigationMesh_IsBlocked(const NavigationMesh *navigation_mesh, Vector3 p) {
+    if (!navigation_mesh || !navigation_mesh->blocked) return false;
+    int i = nearest_span_ex(navigation_mesh, p, navigation_mesh->s.cell * 1.5f + 0.5f, false);
+    return i >= 0 && navigation_mesh->blocked[i];
+}
+
+void NavigationMesh_DrawBlocked(const NavigationMesh *navigation_mesh, Color c) {
+    if (!navigation_mesh || !navigation_mesh->blocked || navigation_mesh->blocked_n == 0) return;
+    float h = navigation_mesh->s.cell * 0.45f;
+    for (int i = 0; i < navigation_mesh->n; i++) {
+        if (!navigation_mesh->blocked[i]) continue;
+        Vector3 p = span_pos(navigation_mesh, i);
+        p.y += 0.06f;
+        Vector3 a = { p.x - h, p.y, p.z - h }, b = { p.x + h, p.y, p.z - h }, e = { p.x + h, p.y, p.z + h }, d = { p.x - h, p.y, p.z + h };
+        Draw3D_Line(a, b, c); Draw3D_Line(b, e, c); Draw3D_Line(e, d, c); Draw3D_Line(d, a, c);
+        Draw3D_Line(a, e, c); Draw3D_Line(b, d, c);
+    }
+}
+
+// ---------- Queries ----------
+
+static Vector3 span_pos(const NavigationMesh *navigation_mesh, int i) {
+    int c = navigation_mesh->col_of[i];
+    return (Vector3){ navigation_mesh->ox + ((c % navigation_mesh->w) + 0.5f) * navigation_mesh->s.cell, navigation_mesh->y[i], navigation_mesh->oz + ((c / navigation_mesh->w) + 0.5f) * navigation_mesh->s.cell };
+}
+
+// The span nearest to p within max_dist (a sphere), or -1
+static int nearest_span_ex(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist, bool free_only) {
+    int cx = (int)floorf((p.x - navigation_mesh->ox) / navigation_mesh->s.cell), cz = (int)floorf((p.z - navigation_mesh->oz) / navigation_mesh->s.cell);
+    int reach = (int)ceilf(max_dist / navigation_mesh->s.cell) + 1;
+    int best = -1;
+    float bd = max_dist * max_dist;
+    for (int dz = -reach; dz <= reach; dz++)
+        for (int dx = -reach; dx <= reach; dx++) {
+            int x = cx + dx, z = cz + dz;
+            if (x < 0 || z < 0 || x >= navigation_mesh->w || z >= navigation_mesh->d) continue;
+            int c = z * navigation_mesh->w + x;
+            for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) {
+                if (free_only && navigation_mesh->blocked && navigation_mesh->blocked[i]) continue;
+                Vector3 q = span_pos(navigation_mesh, i);
+                float ex = q.x - p.x, ey = q.y - p.y, ez = q.z - p.z, dd = ex * ex + ey * ey + ez * ez;
+                if (dd <= bd) { bd = dd; best = i; }
+            }
+        }
+    return best;
+}
+
+static int nearest_span(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist) { return nearest_span_ex(navigation_mesh, p, max_dist, true); }
+
+static float default_reach(const NavigationMesh *navigation_mesh, float max_dist) {
+    return max_dist > 0 ? max_dist : 4 * navigation_mesh->s.cell + 1.0f;
+}
+
+bool NavigationMesh_Nearest(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist, Vector3 *out) {
+    if (!navigation_mesh) return false;
+    int i = nearest_span(navigation_mesh, p, default_reach(navigation_mesh, max_dist));
+    if (i < 0) return false;
+    if (out) *out = span_pos(navigation_mesh, i);
+    return true;
+}
+
+// A binary min-heap of spans by f = g + h
+static bool heap_push(NavigationMesh *navigation_mesh, int *n, int span, const float *fv) {
+    if (*n == navigation_mesh->heap_cap) {
+        int nc = navigation_mesh->heap_cap ? navigation_mesh->heap_cap * 2 : 256;
+        int *nh = realloc(navigation_mesh->heap, (size_t)nc * sizeof(int));
+        if (!nh) return false;
+        navigation_mesh->heap = nh; navigation_mesh->heap_cap = nc;
+    }
+    int i = (*n)++;
+    navigation_mesh->heap[i] = span;
+    while (i > 0) {
+        int pa = (i - 1) / 2;
+        if (fv[navigation_mesh->heap[pa]] <= fv[navigation_mesh->heap[i]]) break;
+        int t = navigation_mesh->heap[pa]; navigation_mesh->heap[pa] = navigation_mesh->heap[i]; navigation_mesh->heap[i] = t;
+        i = pa;
+    }
+    return true;
+}
+static int heap_pop(NavigationMesh *navigation_mesh, int *n, const float *fv) {
+    int top = navigation_mesh->heap[0];
+    navigation_mesh->heap[0] = navigation_mesh->heap[--(*n)];
+    int i = 0;
+    for (;;) {
+        int l = 2 * i + 1, r = l + 1, m = i;
+        if (l < *n && fv[navigation_mesh->heap[l]] < fv[navigation_mesh->heap[m]]) m = l;
+        if (r < *n && fv[navigation_mesh->heap[r]] < fv[navigation_mesh->heap[m]]) m = r;
+        if (m == i) break;
+        int t = navigation_mesh->heap[m]; navigation_mesh->heap[m] = navigation_mesh->heap[i]; navigation_mesh->heap[i] = t;
+        i = m;
+    }
+    return top;
+}
+
+static float dist3(Vector3 a, Vector3 b) {
+    float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+    return sqrtf(x * x + y * y + z * z);
+}
+
+// Walks the straight line a..b over the mesh, column by column, along links
+bool NavigationMesh_Walkable(const NavigationMesh *navigation_mesh, Vector3 a, Vector3 b) {
+    if (!navigation_mesh) return false;
+    int cur = nearest_span_ex(navigation_mesh, a, default_reach(navigation_mesh, 0), false);    // the start may be inside an obstacle
+    if (cur < 0) return false;
+    float len = sqrtf((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z));
+    int steps = (int)ceilf(len / (navigation_mesh->s.cell * 0.5f));
+    int cx = navigation_mesh->col_of[cur] % navigation_mesh->w, cz = navigation_mesh->col_of[cur] / navigation_mesh->w;
+    for (int s = 1; s <= steps; s++) {
+        float t = (float)s / (float)steps;
+        int x = (int)floorf((a.x + (b.x - a.x) * t - navigation_mesh->ox) / navigation_mesh->s.cell);
+        int z = (int)floorf((a.z + (b.z - a.z) * t - navigation_mesh->oz) / navigation_mesh->s.cell);
+        if (x == cx && z == cz) continue;
+        int dx = x - cx, dz = z - cz, dir = -1;
+        for (int k = 0; k < 8; k++) if (DX[k] == dx && DZ[k] == dz) dir = k;
+        if (dir < 0 || !((navigation_mesh->links[cur] >> dir) & 1)) return false;
+        cur = neighbour(navigation_mesh, cur, dir);
+        if (cur < 0 || (navigation_mesh->blocked && navigation_mesh->blocked[cur])) return false;
+        cx = x; cz = z;
+    }
+    return true;
+}
+
+int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to, bool partial, Vector3 *out, int max) {
+    NavigationMesh *navigation_mesh = (NavigationMesh *)cnm;     // the scratch memory is the only thing changed
+    if (!navigation_mesh || !out || max < 1) return 0;
+    float reach = default_reach(navigation_mesh, 0);
+    int start = nearest_span_ex(navigation_mesh, from, reach, false), goal = nearest_span(navigation_mesh, to, reach);
+    if (start < 0 || goal < 0) return 0;
+    if (!navigation_mesh->stamp) {
+        navigation_mesh->stamp = calloc((size_t)navigation_mesh->n, sizeof(uint32_t));
+        navigation_mesh->g = malloc((size_t)navigation_mesh->n * sizeof(float));
+        navigation_mesh->parent = malloc((size_t)navigation_mesh->n * sizeof(int));
+        if (!navigation_mesh->stamp || !navigation_mesh->g || !navigation_mesh->parent) return 0;
+    }
+    navigation_mesh->searched = 0;
+    if (!navigation_mesh->f) navigation_mesh->f = malloc((size_t)navigation_mesh->n * sizeof(float));   // kept: a big one is slow to make
+    float *fv = navigation_mesh->f;
+    if (!fv) return 0;
+    if (++navigation_mesh->generation == 0) { memset(navigation_mesh->stamp, 0, (size_t)navigation_mesh->n * sizeof(uint32_t)); navigation_mesh->generation = 1; }
+    Vector3 gp = span_pos(navigation_mesh, goal);
+    int hn = 0, found = -1, closest = start;
+    float closest_h = dist3(span_pos(navigation_mesh, start), gp);
+    navigation_mesh->stamp[start] = navigation_mesh->generation; navigation_mesh->g[start] = 0; navigation_mesh->parent[start] = -1; fv[start] = closest_h;
+    heap_push(navigation_mesh, &hn, start, fv);
+    while (hn > 0) {
+        int cur = heap_pop(navigation_mesh, &hn, fv);
+        if (cur == goal) { found = cur; break; }
+        navigation_mesh->searched++;
+        Vector3 cp = span_pos(navigation_mesh, cur);
+        float h = dist3(cp, gp);
+        if (h < closest_h) { closest_h = h; closest = cur; }
+        for (int k = 0; k < 8; k++) {
+            if (!((navigation_mesh->links[cur] >> k) & 1)) continue;
+            int nb = neighbour(navigation_mesh, cur, k);
+            if (nb < 0 || (navigation_mesh->blocked && navigation_mesh->blocked[nb])) continue;
+            Vector3 np = span_pos(navigation_mesh, nb);
+            float ng = navigation_mesh->g[cur] + dist3(cp, np);
+            if (navigation_mesh->stamp[nb] == navigation_mesh->generation && navigation_mesh->g[nb] <= ng) continue;
+            navigation_mesh->stamp[nb] = navigation_mesh->generation; navigation_mesh->g[nb] = ng; navigation_mesh->parent[nb] = cur;
+            fv[nb] = ng + dist3(np, gp);
+            if (!heap_push(navigation_mesh, &hn, nb, fv)) return 0;
+        }
+    }
+    if (found < 0) {
+        if (!partial || closest == start) return 0;
+        found = closest;
+    }
+    int len = 0;
+    for (int i = found; i >= 0; i = navigation_mesh->parent[i]) len++;
+    Vector3 *pts = malloc((size_t)len * sizeof *pts);
+    if (!pts) return 0;
+    int k = len;
+    for (int i = found; i >= 0; i = navigation_mesh->parent[i]) pts[--k] = span_pos(navigation_mesh, i);
+    // Straighten: from each point, jump to the furthest one that can be walked to in a line
+    int count = 0, i = 0;
+    if (len < 1) { free(pts); return 0; }
+    out[count++] = pts[0];
+    while (i < len - 1 && count < max) {
+        int j = i + 1;
+        for (int t = (i + 64 < len - 1 ? i + 64 : len - 1); t > i + 1; t--)
+            if (NavigationMesh_Walkable(navigation_mesh, pts[i], pts[t])) { j = t; break; }
+        out[count++] = pts[j];
+        i = j;
+    }
+    free(pts);
+    return count;
+}
+
+int NavigationMesh_LastSearchSize(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->searched : 0; }
+
+// ---------- Debug view ----------
+
+void NavigationMesh_DrawDebug(const NavigationMesh *navigation_mesh, Color floor, Color links) {
+    if (!navigation_mesh) return;
+    float h = navigation_mesh->s.cell * 0.5f, up = 0.03f;
+    for (int i = 0; i < navigation_mesh->n; i++) {
+        Vector3 p = span_pos(navigation_mesh, i);
+        p.y += up;
+        Vector3 a = { p.x - h, p.y, p.z - h }, b = { p.x + h, p.y, p.z - h }, c = { p.x + h, p.y, p.z + h }, d = { p.x - h, p.y, p.z + h };
+        // Only the edges where the mesh ends: a cell's side with no link across it
+        if (!((navigation_mesh->links[i] >> 6) & 1)) Draw3D_Line(a, b, floor);
+        if (!((navigation_mesh->links[i] >> 0) & 1)) Draw3D_Line(b, c, floor);
+        if (!((navigation_mesh->links[i] >> 2) & 1)) Draw3D_Line(c, d, floor);
+        if (!((navigation_mesh->links[i] >> 4) & 1)) Draw3D_Line(d, a, floor);
+        for (int k = 0; k < 8; k += 2) {            // links between cells on different heights (steps, ramps)
+            if (!((navigation_mesh->links[i] >> k) & 1)) continue;
+            int j = neighbour(navigation_mesh, i, k);
+            if (j >= 0 && fabsf(navigation_mesh->y[j] - navigation_mesh->y[i]) > 0.05f && (k == 0 || k == 2))
+                Draw3D_Line(p, (Vector3){ p.x + DX[k] * navigation_mesh->s.cell, navigation_mesh->y[j] + up, p.z + DZ[k] * navigation_mesh->s.cell }, links);
+        }
+    }
+}
+
+// ---------- Files ----------
+
+typedef struct { uint32_t magic, version; NavigationBakeSettings s; int32_t w, d, n; float ox, oz; } FileHeader;
+
+bool NavigationMesh_Save(const NavigationMesh *navigation_mesh, const char *path) {
+    if (!navigation_mesh || !path) return false;
+    size_t cols = (size_t)navigation_mesh->w * navigation_mesh->d + 1;
+    size_t size = sizeof(FileHeader) + cols * 4 + (size_t)navigation_mesh->n * 4 + (size_t)navigation_mesh->n;
+    unsigned char *buf = malloc(size), *q = buf;
+    if (!buf) return false;
+    FileHeader h = { NAV_MAGIC, NAV_VERSION, navigation_mesh->s, navigation_mesh->w, navigation_mesh->d, navigation_mesh->n, navigation_mesh->ox, navigation_mesh->oz };
+    memcpy(q, &h, sizeof h); q += sizeof h;
+    memcpy(q, navigation_mesh->col_start, cols * 4); q += cols * 4;
+    memcpy(q, navigation_mesh->y, (size_t)navigation_mesh->n * 4); q += (size_t)navigation_mesh->n * 4;
+    memcpy(q, navigation_mesh->links, (size_t)navigation_mesh->n);
+    char folder[1100];
+    snprintf(folder, sizeof folder, "%s", path);
+    char *slash = strrchr(folder, '/');
+    if (slash) { *slash = 0; SaveFile_MakeFolder(folder); }
+    bool ok = SaveFileData(path, buf, (int)size);
+    free(buf);
+    if (!ok) Log_Error("NavigationMesh: could not write %s", path);
+    return ok;
+}
+
+NavigationMesh *NavigationMesh_Load(const char *path) {
+    size_t len = 0;
+    unsigned char *data = path && VirtualFiles_Exists(path) ? VirtualFiles_ReadFile(path, &len) : NULL;
+    if (!data) { Log_Error("NavigationMesh: could not read %s", path ? path : "(none)"); return NULL; }
+    NavigationMesh *navigation_mesh = NULL;
+    FileHeader h = { 0 };
+    if (len >= sizeof h) memcpy(&h, data, sizeof h);
+    if (len < sizeof h || h.magic != NAV_MAGIC || h.version != NAV_VERSION || h.w < 1 || h.d < 1 || h.n < 1 ||
+        (long long)h.w * h.d > MAX_CELLS) {
+        Log_Error("NavigationMesh: %s is not a navigation mesh this version can read (bake it again)", path);
+        goto done;
+    }
+    size_t cols = (size_t)h.w * h.d + 1;
+    if (len != sizeof h + cols * 4 + (size_t)h.n * 5) { Log_Error("NavigationMesh: %s is damaged", path); goto done; }
+    navigation_mesh = calloc(1, sizeof *navigation_mesh);
+    if (!navigation_mesh) goto done;
+    navigation_mesh->s = h.s; navigation_mesh->w = h.w; navigation_mesh->d = h.d; navigation_mesh->n = h.n; navigation_mesh->ox = h.ox; navigation_mesh->oz = h.oz;
+    navigation_mesh->col_start = malloc(cols * 4); navigation_mesh->y = malloc((size_t)h.n * 4); navigation_mesh->links = malloc((size_t)h.n); navigation_mesh->col_of = malloc((size_t)h.n * 4);
+    if (!navigation_mesh->col_start || !navigation_mesh->y || !navigation_mesh->links || !navigation_mesh->col_of) { NavigationMesh_Free(navigation_mesh); navigation_mesh = NULL; goto done; }
+    const unsigned char *q = data + sizeof h;
+    memcpy(navigation_mesh->col_start, q, cols * 4); q += cols * 4;
+    memcpy(navigation_mesh->y, q, (size_t)h.n * 4); q += (size_t)h.n * 4;
+    memcpy(navigation_mesh->links, q, (size_t)h.n);
+    for (int c = 0; c < navigation_mesh->w * navigation_mesh->d; c++) {
+        if (navigation_mesh->col_start[c] < 0 || navigation_mesh->col_start[c + 1] < navigation_mesh->col_start[c] || navigation_mesh->col_start[c + 1] > navigation_mesh->n) { Log_Error("NavigationMesh: %s is damaged", path); NavigationMesh_Free(navigation_mesh); navigation_mesh = NULL; goto done; }
+        for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) navigation_mesh->col_of[i] = c;
+    }
+done:
+    VirtualFiles_Free(data);
+    return navigation_mesh;
+}

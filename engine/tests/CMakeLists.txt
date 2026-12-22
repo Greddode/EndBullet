@@ -1,0 +1,32 @@
+# One test program per file test_*.c, each run by ctest.
+file(GLOB ENGINE_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.c)
+foreach(src ${ENGINE_TESTS})
+    get_filename_component(name ${src} NAME_WE)
+    add_executable(${name} ${src})
+    target_link_libraries(${name} PRIVATE engine)
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/engine/src)   # (a few tests reach into an internal header)
+    target_compile_definitions(${name} PRIVATE TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+                               SCRIPT_API_JSON="${CMAKE_BINARY_DIR}/engine/generated/api.json")
+    if (MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME ${name} COMMAND ${name})
+    if (name MATCHES "^test_(script_js|export|network_game)$" AND TARGET ebscript_js)
+        add_dependencies(${name} ebscript_js)                  # loaded when they run
+    endif()
+endforeach()
+
+# Benchmarks (bench_*.c): built, but not run by ctest. Run them by hand on a Release build.
+file(GLOB ENGINE_BENCHES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bench_*.c)
+foreach(src ${ENGINE_BENCHES})
+    get_filename_component(name ${src} NAME_WE)
+    add_executable(${name} ${src})
+    target_link_libraries(${name} PRIVATE engine)
+    if (MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+    endif()
+endforeach()

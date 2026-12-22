@@ -1,0 +1,425 @@
+# Changelog
+
+All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
+Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
+
+## Unreleased
+
+### Breaking: clearer names
+
+- Abbreviated Lua and C names are spelled out (`vec3` -> `vector3`, `Rng` -> `Random`, `Nav` -> `Navigation`, and more), with no
+  aliases for the old ones. See [docs/migrating-names.md](docs/migrating-names.md) to update a project.
+
+### Editor and engine
+
+- **2D is a tab.** **2D** now sits at the top of the editor beside 3D, UI and Script instead of a button over the view. Terrain
+  and tile tools switch back to 3D, and tile painting to 2D, as before.
+- **A tidier default layout.** The editor opens with Scene, Files, Viewport, Inspector, Project, Game and Log. Terrain Tools,
+  Terrain, Tile Tools, Profiler, Graph, Add-ons, Sprite Sheet and Tile Map start closed: the terrain and tile panels open when
+  you pick that tool, the others when you open a file that needs them, and all of them from the **View** menu. Saved layouts
+  are kept; a panel your layout does not list stays closed ("Reset layout" on a panel tab brings back the default).
+- **Multiplayer** ([docs/multiplayer.md](docs/multiplayer.md)). One player hosts and up to 64 join, over the internet or a
+  local network. A `NetworkEntity` component shares an entity: where it is (smoothed), chosen components, and named values.
+  `Network.Host`, `Join`, `Search`, `Spawn`, `Set`, `Send...` and `Call...` from Lua, JavaScript and visual scripts. The same
+  scripts run a single-player game. Late joining, level changes, lost packets and passwords are handled.
+- **Play with several players.** **Players** in the Game panel opens a window for each other player when you press Play
+  (`ebeditor --players <n>`). A new project template, **Multiplayer**.
+- **Fixed: the editor froze on Windows while it built** a C game. It now keeps drawing and fills the log as it goes,
+  as on Linux, and closing it ends the build.
+- **Fixed: New project on Windows** could not make the project's folder.
+- **C game code from an installed editor.** The installer and the Linux packages now carry the engine's source, so
+  **New project > C game code** works without a clone of the repository (CMake and a C compiler are still needed).
+  `ebeditor --create <folder> <template> [c]` makes a project without opening a window.
+- **2D: sprites and a 2D camera** (first step of the 2D suite, [docs/2d.md](docs/2d.md)). A `Sprite` component draws an
+  image in the world's XY plane, sorted by layer, order and (optionally) height. A `Camera2D` looks straight at it, with
+  optional pixel snap for pixel art. 2D and 3D things share one scene, and existing games draw sprites with no code
+  change. A new project template, **2D**.
+- **Editor 2D view.** The **2D** button (Ctrl+2) looks straight at the XY plane: pan, zoom at the mouse, click and drag
+  to move things, drop an image onto the view to make a sprite, and create sprites and 2D cameras from the right-click
+  menu. A scene whose main camera is a Camera2D opens in it.
+- **Sprite animation.** A `.sheet` file cuts a picture into a grid and names clips of it; `SpriteAnimator` plays them, and
+  scripts hear `on_animation_event` and `on_animation_end`. The **Sprite Sheet** panel edits them (double-click a sheet,
+  or right click an image > New sprite sheet).
+- **Tile maps.** A `TileMap` component draws a layer of tiles from a `.tileset` and a `.tilemap` file. The editor paints
+  them in the 2D view (brush, erase, rectangle, fill, 16-tile autotiles; one undo step a stroke), and scripts read and
+  change cells with `TileMap.Get`, `Set`, `Fill`, `Cell` and `Solid`.
+- **2D physics.** `Collider2D` (box or circle, solid or trigger) and `Body2D` (dynamic with gravity, or kinematic), solid
+  tiles, `Physics2D.MoveAndSlide`, raycasts and overlaps, and the same `on_collision` / `on_trigger_*` script callbacks
+  as in 3D. Its own small solver in the XY plane; 3D physics is unchanged.
+- **Visual scripting for 2D.** Animation event and animation ended nodes, and Make / Split 2D vector. The 2D functions
+  are nodes too.
+- **2D camera follow, limits, shake and parallax.** `Camera2D` can follow an entity with smoothing and stay inside
+  limits; `Camera2D.Shake`; a `Parallax` component for backgrounds and foregrounds.
+- **Optional build tools on Windows.** The installer can download CMake with the LLVM-MinGW C/C++ compiler, and Rust
+  (both off by default; every download is checked against a SHA-256). **Edit > Settings > Build tools** shows what was
+  found and can download them later; on Linux it gives the package-manager command. The system PATH is not changed.
+  Rust scripting is not supported yet.
+- **Git-friendly scenes and prefabs.** Scene format 2: every entity keeps its own id for life, so adding, removing or
+  moving one no longer renumbers the rest. Components are listed by name, lists of numbers sit on one line, floats are
+  written short (`0.1`, not `0.10000000149011612`) and files end with a newline. Older files load as before and are
+  rewritten when saved (or by the editor's project upgrade); an older engine cannot read format 2 properly. Also fixes a
+  prefab update that could mix up an entity you added to an instance with one the prefab gained.
+- **Groundwork for more script languages.** Everything scripts can call is now described in one place: the `EB_SCRIPT`
+  headers and `engine/api/*.api`, which the build turns into `api.json`. A test compares it with a running game, so a new
+  Lua function has to be added there too (`engine/api/README.md`). The script VM runs languages through
+  `engine/script_language.h`; Lua is the first, and Lua scripts work as before.
+- **JavaScript.** Scripts can be `.js` files, next to or instead of Lua, with the same functions, hot reload and
+  error messages: `export default class Door extends EntityScript { update(dt) { ... } }`. `import` works between files
+  and reloads with them, and `Lua.name` reaches what Lua scripts define. The editor makes, highlights and opens them, and
+  writes `endbullet.d.ts` into projects that have some, so that editors such as VS Code complete every function and
+  component. The runtime (QuickJS-ng, 1.2 MB) is a library that Export adds only to games with `.js` files; see
+  `engine/languages/README.md`.
+- **Player key rebinding.** Named actions (`Input.AddAction("fire", ...)`, `Input.ActionPressed("fire")`) with two keyboard or
+  mouse bindings and a gamepad one, a "press a key" mode (`Input.StartRebind`), hold-or-toggle, look sensitivity and inverted
+  look, saved in `controls.cfg`. The CharacterController uses the `move_*`, `run` and `jump` actions, so it now also walks with
+  the left stick, jumps with pad A, and the FollowCamera turns with the right stick.
+- **Accessibility options.** `Accessibility.SetTextScale`, `SetHighContrast` and `SetReduceMotion` apply to every game UI.
+  The Third Person template has an options menu (F1 or pad Start) that offers all of it.
+- **Draw distance and simpler far-away models.** A `Model` has a `draw_distance`, a game has a default
+  (`"draw_distance"` in `project.json`, or `Scene.SetDrawDistance`), and a new `ModelLod` component draws one or two
+  simpler files from the distances you give. Both apply to shadows too.
+- **Faster culling, UI and pathfinding.** Models are tested against the view on the job threads with cheaper maths, the
+  UI layout walks only the parts of the scene that hold UI, and navigation agents share a search budget per frame, so many
+  new targets at once no longer freeze a frame: some agents wait a few frames for their path. `Navigation.SetPathBudget`
+  changes the budget (default 15,000 floor spans; 0 removes the limit).
+- **Faster scene loading and transforms.** Loading a scene took time with the square of its size (20,000 entities: 13 s,
+  now 0.13 s on the same machine); saving no longer does either. World transforms are worked out with less arithmetic and,
+  from 2,000 entities, on the job threads (scenes with `Socket` entities stay on one thread). `Level.load` now removes
+  every old root, not only the first 4,096. `CHierarchy` gained a `last_child` field.
+- **Large-world measurements.** The profiler has new zones (Transforms, Cull, Animation, Particles, Nav, AI, Physics sync,
+  Scene load and unload; Nav is no longer counted under Characters), and `bench_stress` builds a world of 10,000 to 200,000
+  entities and reports what each part of a frame costs (`engine/tests/bench_stress.c`).
+- **Moving navigation obstacles.** A `NavObstacle` component (box or cylinder) blocks the navigation mesh wherever its entity
+  moves, without a re-bake: agents path around it and look for a new way when it moves into their path. Lua gets
+  `Nav.SetObstacle(entity, on)` and `Nav.blocked(point)`; the editor draws obstacle shapes and the cells they block.
+- **Post-processing.** A new `PostFx` component (Create post-processing in the scene panel or viewport menu) sets
+  exposure, tone mapping (None, Reinhard, ACES, Filmic), bloom, a vignette and distance fog. The scene is drawn into a
+  16-bit float image and a fixed stack of passes writes the result; written for OpenGL and Direct3D 11 (the Direct3D 11 shader is untested on real hardware). Fog gained a
+  start distance and can use the Sky's colour. Games made from the templates use it; custom game modules wrap their 3D
+  drawing in `PostFx_Begin` / `PostFx_End` (`engine/postfx.h`).
+
+- **Post-processing effect chain.** A `PostEffect` component (Create post effect) is one ordered pass on the finished
+  picture: Grade, Blur, Sharpen, Pixelate, Chromatic aberration, Film grain, or a **Custom** shader file written once in
+  HLSL-style words that runs on OpenGL and Direct3D 11 (reloaded on save). Works with or without `PostFx`; the built-in set
+  (exposure, tone mapping, bloom, vignette, fog) stays as is. Call `PostFx_SetRoot` before `PostFx_Begin` in custom
+  game modules.
+- **Fog on particles, water and voxel meshes.** PostFx fog now covers them too: particles blend toward the fog colour
+  (additive ones fade), voxels get `Voxel_SetFogExp`. Particles have a Fogged checkbox (on by default).
+
+### Editor
+
+- **Graph panel zoom and breakpoints.** Ctrl+wheel and the -, +, Fit buttons zoom the canvas (25% to 150%).
+  A breakpoint (click the dot at a node's left edge, or F9) pauses Play after the frame in which the node ran and
+  shows the values its inputs and the script's variables had, with Resume and Step. The Third Person template
+  gained a sample visual script (`bob.vcode`) on a bobbing marker.
+- **Lua add-ons, packages and a trust prompt.** An add-on can now be a folder with an `addon.json` and a Lua
+  script: it gets an `editor` table (actions, menu items, panels with buttons, checkboxes, sliders and text fields,
+  events, project files, creating entities) and runs in a sandbox with memory and time limits. Add-ons pack into
+  one `.ebaddon` file (Package in the Add-ons panel, or `ebeditor --pack-addon`) and install from one. Add-ons that
+  are not built in ask **Allow add-on to run** before they first run, and again when their files change; the answer
+  is kept for the user, so a project cannot allow itself. Panels added by an add-on turned on later now appear in the
+  View menu. See `editor/addons/example/hello_lua/`.
+- **Profiler panel** (View > Show profiler, Ctrl+Shift+P): a graph of the last 240 frames and every timed zone
+  with its average and worst time over the last second. Freeze keeps a picture to read, Copy puts the report on
+  the clipboard. Zones cover the editor's update and draw, the viewport, the game's UI, scripts, audio, physics,
+  characters, lights, shadow passes, terrain, models, water and particles.
+- **Snapping for the gizmo**: a Snap toggle (Y) and steps for move (0.1 to 8 m), turn (1 to 90 degrees) and scale
+  under the viewport's tools. Moves can land on the world grid or step from where the drag began; Ctrl flips
+  snapping for one drag, and a snapping move shows its grid. The settings are kept in `editor.cfg`.
+- **Checkboxes show plainly when they are on**: a ticked box is filled with the accent colour and outlined.
+
+
+- NavSurface has a **Bake** button and **Frame the level**; the baked mesh and the bake box are drawn in the viewport.
+- **Create variant** on a `.prefab` in the Files panel and **Save as prefab variant** on an instance in the Scene panel.
+  Applying a change to a base prefab updates instances of its variants too.
+
+- **Graph panel**: a node canvas for visual scripts (`.vcode`) and animation graphs (`.animgraph`). Right-click to add a
+  node (with search), drag between pins to link, pan, box select, edit properties and unconnected input values in the
+  side column, undo and redo with the normal history, **Write Lua** to leave a graph behind as text. Opens from the
+  Files panel; compile errors and runtime errors select the node that caused them.
+
+### Game Lua API and engine
+
+- **Profiler** (`engine/profiler.h`): named zones timed with `Prof_Begin` / `Prof_End`, kept per frame in a ring
+  of 240 frames, with `Prof_ZoneAverage`, `Prof_ZoneMax` and `Prof_Report` for a game's own display.
+
+- **Navigation mesh.** A `NavSurface` component bakes the level's colliders and terrain into a walkable mesh (floors an
+  agent-sized capsule fits on, linked across steps and ramps, several floors per spot), saved as a `.navmesh` file and
+  loaded with the game. Paths are found with A* and straightened. A `NavAgent` component walks its entity to a target,
+  steering a `CharacterController` when it has one, and calls `on_nav_arrived` / `on_nav_failed`. New Lua: `Nav.find`,
+  `Nav.nearest`, `Nav.walkable`, `Nav.bake`, `Nav.save`, `Nav.load`, `Nav.ready`, `Nav.SetTarget`, `Nav.Stop`, `Nav.State`.
+- **Prefab variants.** A prefab file can be a variant of another: it stores only its overrides and follows its base.
+  Loading resolves it, so instances, `Prefab.spawn`, the content registry and exports need no changes.
+
+
+- **Visual scripting.** A `.vcode` file is accepted anywhere a `.lua` file is on the Script component: the engine
+  compiles it to Lua (`Graph_CompileLua`), so it shares the runtime, hot reload and errors. Event, flow (Branch,
+  Sequence, For, While, For each, Wait), variable, maths, logic, vector and component nodes, plus **a node for every
+  `EB_SCRIPT` function** (the binding generator now lists them: `Script_FunctionAt`).
+- **Animation graphs.** `.animgraph` state machines with transitions (conditions over float, bool and trigger
+  parameters, fade, minimum time), Blend states and Any-state transitions. The new `AnimGraph` component names the
+  asset and holds the state and parameters; `AnimGraph_Update` runs before `Scene_Animate`. New Lua: `AnimGraph.SetFloat`,
+  `SetBool`, `Trigger`, `GetFloat`, `State`.
+
+### Game UI
+
+- **Themes.** A `.theme` file gives every widget its look (colours, flat or nine-patch boxes, font, focus ring);
+  a Canvas names one. A **Style** component keeps a widget's own colours, font or boxes. New in Files:
+  *New UI theme*; the Inspector edits it live.
+- **Nine-patch** Image mode (`patch_*` corner sizes) and nine-patch pictures in theme boxes.
+- **New widgets:** ScrollBox (wheel, drag bars, either direction), ListBox, Dropdown and Tabs, with a `selected`
+  event, `UI.selected / select / items / set_items / open`.
+- **Keyboard and gamepad navigation** (Canvas `navigate`): arrows, d-pad, Tab, Enter / A, focus ring, a **Focus**
+  component for explicit neighbours, `focus_entered` / `focus_exited` events, `UI.nav_focus`.
+- **Tweens:** a `Tween` component and system that move any reflected number (`Control.modulate.a`,
+  `Transform.position.y`, ...), 13 easings, loop and ping-pong; Lua `UI.tween`, `UI.stop_tweens`, `tween_finished`.
+- **Rich text** for Labels: `[b] [u] [s] [color=...] [size=...] [img=...]`.
+- **Translations:** `.csv` string tables, a **Localize** component, `UI.tr / set_language / language / languages /
+  load_strings`.
+- **UI workspace:** drag the anchor pins, snap to the parent and sibling edges with guide lines (Alt: off, Shift on a
+  corner: keep the shape), Align and distribute menu, the new widgets in Add.
+- Editor checkboxes: the ticked state is a larger, lighter square.
+
+## 0.2.2 (2026-12-18)
+
+Shadows, saved audio settings, smoother terrain detail and a hard test pass over everything since 0.2.0.
+
+### Game Lua API and engine
+
+- **Scatter copies cast shadows**, in the sun's shadow map and in point and spot light shadows (instanced depth
+  passes, same culling and `cull_distance` as drawing; a baked sun map includes every copy).
+- **First-person arms cast shadows** into the world: ViewModel gained `shadows` (on by default).
+- **Audio bus volumes and mutes are saved.** They are remembered between runs in `audio.cfg` in the game's data
+  folder (the project's `.saves` folder in the editor): loaded at start, saved shortly after a change and at stop.
+  New Lua: `Audio.SaveSettings`, `Audio.LoadSettings`, `Audio.ResetBuses`.
+- **Smoother terrain detail changes (geomorphing).** A tile's vertices slide in height onto the next coarser
+  level's surface before the level is dropped, so detail levels no longer pop. Works for plain and streamed
+  terrains; Direct3D 11 shader written the same way but untested.
+- Fixes from the hard test pass: a Smooth brush across a streamed world's region border now matches the same edit on a
+  plain map; `Audio.SetBusVolume` ignores NaN; `Scatter.Erase` with a zero or negative radius erases nothing.
+- Feature descriptions in the docs, the changelog and the editor now use general engine terms instead of one game's
+  wording.
+
+### Website
+
+- A project site for GitHub Pages (`website/`) with the download links for the release.
+
+## 0.2.1 (2026-12-18)
+
+The first milestone of engine work: everything since 0.2.0.
+
+### Editor
+
+- **Scatter brush** (Terrain Tools > "Brush places Scatter copies"): paint trees, grass and rocks on the
+  terrain. Density, size range, steepest ground and spacing; Shift removes; one stroke is one undo step.
+  Works on the selected entity's Scatter component (or the first one) and saves with the scene.
+
+- **Streamed terrain worlds** (Terrain panel): terrain bigger than memory, such as the 8 x 8 km Wetlands. The
+  **Regions** section shows the world as a grid (green loaded, blue on disk, orange changed, a white frame where the
+  camera is); click a region to fly there. **Create empty world** makes a flat 2 x 2 to 16 x 16 grid of 512 m regions,
+  and **Make this terrain region 0, 0 of a world** turns an existing map into one, keeping its ground, holes, paint and
+  layers. Brushes, Level, Road, holes and undo work across region borders, and Save writes only the regions that
+  changed. The status line shows how many regions are in memory. Importing a heightmap into a world is written as it goes
+  and cannot be undone.
+- **Level brush** (Terrain tool): a flat plateau at the height where you start the stroke, blending out by Falloff.
+  For village sites. Undoable like every brush.
+- **Road tool** (Terrain tool): click points along the road, Enter lays it. The ground is levelled along the line
+  (with a soft shoulder each side) and a layer is painted on the road. One undo step.
+- **Water**: add a `Water` component to an entity (its height is the water's surface).
+
+- **Hole and Fill brushes** in the Terrain tool (shift swaps them). A hole is a whole cell with no ground, for
+  dungeon entrances and cave mouths. Undo and redo work, and the terrain's Layer look has a **Surface** name field.
+- **Import heightmap** reads 16-bit PNGs and square `.r16`/`.raw` files (World Machine, Gaea and so on) at full
+  precision, so slopes no longer show 256-step terraces.
+
+### Game Lua API and engine
+
+- **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
+  cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
+  is stretched or changes layer is rebuilt as before.
+- New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
+  steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
+
+- **Pieces: hand-made rooms and vaults for dungeons** (`pieces.lua`). A `.piece` file is a small text map with a legend,
+  tags, weight, a rotate flag, min and max counts and doors (connectors; by default every walkable cell on the edge).
+  `Grid.stamp(piece, x, y, rot)` places one, and `Grid.generate{ pieces = {...}, count, required, start,
+  corridor_max, seed }` assembles a whole level from them, joined door to door, turned in quarter turns, the same
+  seed giving the same dungeon. The project's `pieces` setting lists the files to load at start.
+
+- **Mesh colliders that stand still are no longer rebuilt every frame.** A 200 000 triangle level
+  cost about 16 ms a frame in `Physics_Sync`; it now costs about 2 ms. A mesh that moves, turns,
+  is stretched or changes layer is rebuilt as before.
+- New tests (`test_collision`): the character on stairs (plain, stretched, turned, going down),
+  steps that are too tall, thin walls at high speed, corners, scaled walls and triangle seams.
+
+- `Scatter.Fill`, `Scatter.FillCircle2`, `Scatter.Add`, `Scatter.Erase`, `Scatter.Clear`, `Scatter.Count`,
+  `Scatter.Save`: place copies from code (a village, a forest), given the entity that has the Scatter component.
+
+- **Scatter: instanced drawing of thousands of copies of a model** (`scatter.h`). A Scatter component names a
+  model and a `.scatter` file of instances (position, turn, size). Copies are drawn 128 to a draw call with the
+  lit model shader, a 32 m chunk at a time, and chunks outside the view or beyond `cull_distance` are skipped.
+  Instances are not entities. They do not cast shadows yet. `RenderDraw.instances` draws a mesh many times.
+- **Frustum culling.** Models outside the view (and, in shadow passes, outside the light's view) and terrain
+  tiles beside or behind the camera are no longer submitted to the GPU. `Scene_SetCulling(false)` turns it off;
+  `Scene_CullStats()` says how many models were drawn and skipped (`frustum.h`).
+
+- **Positional 3D audio and volume groups** (`audio.h`). Sounds play on a bus (master, music, sfx, voice,
+  ambient, ui) with volumes the player can set (`Audio.SetBusVolume("music", 0.5)`, mute too). A sound with a
+  position gets quieter with distance (linear or inverse rolloff between a near and a far distance) and is panned
+  by where it is from the listener (an `AudioListener` component, else the main camera).
+  `Audio.Play`, `Audio.PlayAt`, `Audio.PlayLoop`, `Audio.Stop`, `Audio.SetPosition`, `Audio.PlayMusic(path, fade)`
+  with crossfades, and an **AudioSource** component that plays from an entity and follows it.
+  Up to 48 voices at once; the quietest one-shot is reused. No audio device: everything runs, silently.
+
+- **Animation crossfades**: `Animator.Play(entity, clip, fade)` (`Animator_Play` in C) switches clip by blending
+  the old pose into the new over `fade` seconds, bone by bone (slerp for rotations), with eased progress. Playing
+  the clip that is already playing changes nothing; `Animator.Clip` and `Animator.Fading` tell where it is.
+- **Bone sockets**: a `Socket` component (a bone name) pins an entity to a bone of its parent's animated model,
+  so a sword or torch follows the hand, and its own children follow it. Works in `Scene_UpdateTransforms` and
+  `Scene_WorldMatrix`, including mid-crossfade.
+- **First-person view models**: a `ViewModel` component (own field of view) marks an entity and everything under it
+  as first person. `Scene_DrawViewModels` draws them after the world with the depth cleared (new
+  `Render_ClearDepth`), so arms and weapons never sink into walls. They cast no shadow. Parent them to the camera.
+- New `anim_pose.h`: sample, find and blend bones by hand.
+
+- **Terrain streaming** (`terrain.h`, "Streaming"): a `Terrain` can be a world of up to 64 x 64 regions (16 x 16 of
+  512 m at 1 m is 8 x 8 km), each its own terrain file beside a small index file (`"format": 3`). Only the regions
+  around a point stay loaded (3 x 3 by default, about 40 MB with meshes); they are read on the job system and their
+  meshes built a few tiles a frame, so nothing hitches. A coarse far mesh of the whole world fills in beyond them and
+  fades into the fog. Every `Terrain_` function works across region borders (`HeightAt`, `NormalAt`, `Raycast`, `IsHole`,
+  `SurfaceAt`, brushes, roads, undo). Over a region that is not loaded, queries find nothing (or load it, with
+  `Terrain_SetQueryMode`), there is no collider, and characters and bodies stand still instead of falling.
+  New: `Terrain_CreateWorld`, `Terrain_MakeWorld` (an old single-file terrain as part of a world), `Terrain_Stream`,
+  `Terrain_StreamWait`, `Terrain_StreamSettings`, `Terrain_StreamInfo`, `Terrain_RegionState`, `Terrain_IsDirty`;
+  Lua: `Terrain.IsLoadedAt(x, z)`, `Terrain.Regions()`, `Terrain.RegionCells()`. Single-file terrains load and
+  behave as before. Saving to another path (autosave) writes only the changed regions.
+- **Terrain meshes** are built one level of detail at a time, only for tiles in view, with the CPU copy freed after
+  upload: much less memory for big maps, and far fewer draw calls.
+- **Water** (`water.h`): a `Water` component draws a see-through, lit sheet (size, tint, opacity) at its entity's
+  height. `Water.LevelAt(x, z)`, `Water.Contains(pos)` and `Water.Depth(pos)` tell where the water is (swimming,
+  splashes and wading are the game's). Overlapping sheets: the highest wins.
+- **Roads and plateaus in C**: `Terrain_ApplyRoad` and the `TERRAIN_BRUSH_LEVEL` brush.
+- **Terrain holes**: nothing is drawn in a hole, rays and physics (bodies, characters, sweeps) pass through it.
+  `Terrain.IsHole(x, z)`, `Terrain.HoleCount()`; in C also `Terrain_SetHole`/`Terrain_GetHole`. Saved with the terrain
+  (a `.holes.raw` next to it, only when there are holes) and in game saves.
+- **Ground type under a point**: every layer has a surface name (grass, dirt, rock, sand by default, renamable).
+  `Terrain.SurfaceAt(x, z)` gives the name of the strongest layer, `Terrain.LayerAt` its number; both give "" / -1
+  over a hole or off the map.
+- `Terrain_ImportHeightFile` (C): the importer behind the editor button, no raylib `Image` needed.
+
+## 0.2.0 (2026-12-17)
+
+Everything since 0.1.2.
+
+### Game UI
+
+- **Game UI system** (`gui.h`): Godot-style UI elements that live in the scene as entities (a
+  `Control` plus one element component): Label, Button, TextBox, Image, Panel, CheckBox, Slider,
+  ProgressBar, and the layout containers Column, Row, Grid, Center and Margin. They are placed by
+  anchors and offsets on a Canvas designed at 1280x720 that scales with the window. Layout, input
+  and drawing are systems over plain-data components.
+- **UI workspace** in the editor, next to 3D and Script (Ctrl+F4): the game's screen at a chosen
+  size, where elements are added, picked, dragged, resized and anchored with Godot's presets, with
+  snapping, zoom and pan.
+- **Lua `UI` table**: `UI.find`, `UI.text`, `UI.set_text`, `UI.show`, `UI.hide`, `UI.visible`,
+  `UI.rect`, `UI.focus`, `UI.wants_mouse`, `UI.wants_keyboard`, `UI.pressed`, `UI.create`,
+  `UI.connect`, and `on_pressed`, `on_toggled`, `on_text_submitted` and similar callbacks on an
+  element's own script. While a TextBox is typed in, the game sees no keys; over a button, no clicks.
+- **UI kit additions**: drag and drop, scrolling lists, typewriter text, icons, and tooltips that
+  follow the mouse.
+- **Template HUDs**: Blank and Third Person build their help text and HUD from UI entities (a coin
+  counter and `hud.lua` in Third Person, a help panel with a Hide button in Blank).
+- The embedded Inter font moved into the engine (`engine/fonts`).
+
+### Gameplay API (Lua)
+
+- **Physics**: `Physics.raycast`, `Physics.sweep` (sphere and capsule), `Physics.overlap`,
+  `Physics.inside`, `Physics.impulse`, `Physics.wake`, `Physics.gravity` and `Physics.set_gravity`,
+  with layer masks and options. Trigger colliders call `on_trigger_enter` and `on_trigger_exit` on
+  both scripts and emit `trigger.enter` and `trigger.exit` events.
+- **Levels**: `Level.load` (keeping chosen entities such as the player), `Level.add`,
+  `Level.current`. A level can be a scene file or built by code (`build = fn`). Each level scene can
+  bring its own terrain, or none.
+- **Saves**: `Save.write`, `Save.read`, `Save.list` and friends for Lua tables (the old file is kept
+  as `.bak`), and `Save.game`, `Save.load_game` and `Save.info` for whole games: level, content
+  entities, remembered levels, Rng, Clock and your own registered sections.
+- **Game core**: `Rng` (seeded, repeatable, with dice rolls and separate streams), `Clock` (real-time
+  ticks or turn-based `Clock.advance`, with a job scheduler), `Events` (a named event bus with
+  wildcards, `post`, and owners), and `Stats` (named numbers with flat, percent, mult and set
+  modifiers, min, max and timed sources).
+- **Content registry**: items, monsters and anything else defined as data in `.json` or `.lua`
+  files, with kinds, defaults and required fields. `Content.spawn`, `Content.data`, and a
+  `ContentRef` component. Levels remember their content, so a monster killed there stays dead.
+- **Grid**: tile levels made of entities (`GridCell`): `Grid.set`, `fill`, `box`, `walkable`,
+  `opaque`, `los`, text maps with `Grid.load_map`, and generated dungeons with `Grid.generate` and
+  `Grid.build`.
+- **Inventory, Dialogue and Shop**: the rules for an inventory, branching dialogue with flags and
+  conditions, and a store, with no UI in them, plus **Widgets**: a window, an item grid, a scroll
+  list, a typed-out dialogue box, a tooltip and a shop screen.
+- **Path and AI**: A* (`Path.find`, `Path.reachable`) and state-machine AI that thinks in real time
+  or in turns, with the behaviours hunter, patrol, flee and ranged.
+- **Input**: `Input.SetMouseLocked` and `Input.MouseLocked`. The Third Person template locks the
+  mouse while playing; Tab frees it for the UI and a click takes it back.
+
+### Rendering
+
+- Up to **64 point, spot and area lights** at once (the nearest are used; was 16).
+- **Shadows for point and spot lights**, off by default and switched on per light with
+  `cast_shadows` (a shared atlas of depth maps: a spot light takes one tile, a point light six).
+
+### Editor
+
+- **Tile paint tool** for the game's Grid: a palette from the project's content files, paint, erase
+  and rectangle modes, rotation, floors, and a cell size kept in `project.json`. One undo step per
+  stroke.
+- **New project page**: pick Blank or Third Person; each template is a folder in
+  `editor/templates/projects`.
+- The Start page forgets recent projects whose folder no longer exists, and checks again while it
+  is open. It resizes with the window and scrolls.
+- **Export** builds the game program when it is missing, and exported games load their scene and
+  scripts from the `.pak`.
+
+### Source layout
+
+- `engine/src` and `editor/` are split into one folder per part (engine: core, ecs, assets, io,
+  graphics, physics, scripting, gui, gameplay, runtime, world; editor: app, undo, scene, assets,
+  viewport, script, ui). Each has a README listing its folders. Public headers stay in
+  `engine/include/engine/`, so games include them as before.
+
+### Fixed
+
+- Events stopped calling handlers after the first 256 of one event.
+- Loading a saved game in the start scene made duplicate content entities.
+- A level built by code kept the previous level's terrain.
+- `UI.pick` picked elements that ignore the mouse, so drag and drop never dropped; a drag ate the
+  next click. `UI.mouse` returns nil outside the game view.
+- `Grid.load_map` treated a one-line map as a file name.
+- Scroll lists passed the wrong row index, dialogue choices went to the newest dialogue box, and
+  item counts were hidden under their icons.
+- The editor could swap out, lose the undo of, or save the edited terrain during Play.
+- MSVC builds of `content.c` and `rng.c`.
+
+- Deleting in the Files panel no longer crashes the list, and Delete must be confirmed on the same
+  selection.
+- A character sliding or being pushed out of a collider no longer keeps that speed as running speed,
+  and the camera follows stair steps smoothly.
+- Exported Lua games failed to start because the packed scene was looked up on disk.
+- CMake: the embedded font is listed once as a configure input (Ninja error "defined as an output
+  multiple times").
+
+## 0.1.2
+
+- **One version number**: set once in `project(EndBullet VERSION ...)` and shown in the editor's
+  title, start screen and Help > About, logged at startup, and printed by `--version` (also in
+  exported games).
+- **Crash reports that are never silent** (`crash.h`): the editor and exported games write
+  `log.txt` and, on a crash, `crash-<date>.txt` (version, system, backtrace, end of the log) and
+  show a dialog saying where it is. A game also shows its first Lua error in a dialog.
+  `ebeditor --crash-test` crashes on purpose.
+- A larger message buffer in `crash.c` for GCC's Release truncation check.
+
+## 0.1.1
+
+Linux packages (`.deb`, Arch `PKGBUILD`, AppImage, tar.gz) in the tag release, and a local MSVC
+build script (`packaging/windows/build-msvc.sh`). See the
+[releases page](https://github.com/Greddode/EndBullet/releases) for earlier versions.

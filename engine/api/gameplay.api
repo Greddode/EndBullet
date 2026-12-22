@@ -1,0 +1,90 @@
+// gameplay/game_core.c: Random, Events, Stats, Clock
+
+module Random                                               // repeatable random numbers: the same seed gives the same ones everywhere
+seed(seed?: integer): integer                               // no seed: from the time; returns the one used
+int(low: integer, high?: integer): integer                  // low to high; with one number, 1 to it
+float(low?: number, high?: number): number                  // 0 to 1; with one number, 0 to it
+chance(probability: number): boolean                        // true that often (0 to 1)
+roll(count: integer, sides: integer, bonus?: integer): integer      // dice: roll(2, 6, 1) is 2d6+1
+pick(list: any[]): any
+shuffle(list: any[]): any[]                                 // the array, shuffled; Lua's own table is changed in place
+state(): integer[]
+set_state(state: integer[])
+new(seed?: integer): RandomStream                           // another stream, apart from the main one
+
+class RandomStream
+seed(seed?: integer): integer
+int(low: integer, high?: integer): integer
+float(low?: number, high?: number): number
+chance(probability: number): boolean
+roll(count: integer, sides: integer, bonus?: integer): integer
+pick(list: any[]): any
+shuffle(list: any[]): any[]
+state(): integer[]
+set_state(state: integer[])
+
+module Events                                               // a bus for game events; "door.*" and "*" match many names
+on(name: string, handler: function(...: any), owner?: entity): integer      // returns a handle for Events.off; with an owner it goes when that entity dies
+once(name: string, handler: function(...: any), owner?: entity): integer
+off(handle: integer): boolean
+emit(name: string, ...: any): integer                       // calls the handlers now; returns how many ran
+post(name: string, ...: any)                                // the same at the start of the next frame
+count(name?: string): integer
+clear(name?: string)
+
+module Stats                                                // named numbers with modifiers on an entity (stats.h)
+define(entity: entity, name: string, base?: number | StatDefinition): number
+get(entity: entity, name: string, default?: number): number?
+base(entity: entity, name: string): number
+has(entity: entity, name: string): boolean
+list(entity: entity): string[]
+set_base(entity: entity, name: string, value: number): number       // returns the new value
+change(entity: entity, name: string, delta: number): number         // adds to the base; returns the new value
+add_modifier(entity: entity, name: string, kind: "flat" | "percent" | "mult" | "set", value: number, options?: ModifierOptions): integer
+remove_modifier(entity: entity, id: integer): boolean
+remove_source(entity: entity, source: string): integer      // returns how many went
+modifiers(entity: entity, name?: string): StatModifier[]
+dump(entity: entity): table?                                // for save files
+restore(entity: entity, data: table)
+
+record StatDefinition
+field base?: number
+field min?: number
+field max?: number
+field max_stat?: string                                     // another stat whose value is the most this one can be
+
+record ModifierOptions
+field source?: string                                       // a name to remove it by: "ring"
+field duration?: integer                                    // clock ticks
+
+record StatModifier
+field id: integer
+field stat: string
+field kind: string
+field value: number
+field source: string
+field expires?: integer                                     // the clock tick it ends at
+
+module Clock                                                // game time in ticks, and jobs that run at a tick
+now(): integer
+time(): number                                              // seconds
+ticks(seconds: number): integer
+mode(): "realtime" | "turn"
+set_mode(mode: "realtime" | "turn")                         // turn: time moves only by Clock.advance
+advance(ticks: integer): integer                            // runs every job due in that span, in order
+rate(): number                                              // ticks a second
+set_rate(rate: number)
+scale(): number
+set_scale(scale: number)
+pause(on?: boolean)
+paused(): boolean
+pending(): integer                                          // jobs waiting
+schedule(delay: integer, job: string | function(tick: integer): any, data?: any): integer        // a function may return a delay to run again; a string emits that event with (data, tick)
+every(period: integer, job: string | function(tick: integer): any, data?: any): integer          // repeats; returning false stops it, a number changes the period
+cancel(id: integer): boolean
+state(): table                                              // for save files; jobs that run a function cannot be saved
+restore(state: table)
+
+events
+stat.changed(entity: entity, stat: string, value: number, old: number)
+frame(dt: number)                                           // every frame

@@ -1,0 +1,92 @@
+{
+	"format": 2,
+	"entities": [
+		{
+			"id": 1,
+			"components": {
+				"Name": {
+					"text": "Player"
+				},
+				"Transform": {
+					"position": [0, 0, 0],
+					"rotation": [0, 0, 0, 1],
+					"scale": [1, 1, 1]
+				},
+				"Model": {
+					"path": ""
+				},
+				"CharacterController": {
+					"player_input": false
+				},
+				"Collider": {
+					"shape": "Capsule",
+					"radius": 0.35,
+					"half_height": 0.55,
+					"offset": [0, 0.9, 0]
+				},
+				"NetworkEntity": {
+					"owner_moves": true,
+					"max_speed": 40
+				},
+				"Script": {
+					"path": "assets/scripts/player.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 2,
+			"components": {
+				"Name": {
+					"text": "Body"
+				},
+				"Transform": {
+					"position": [0, 0.65, 0],
+					"rotation": [0, 0, 0, 1],
+					"scale": [0.6, 1.3, 0.4]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj"
+				}
+			},
+			"parent": 1
+		},
+		{
+			"id": 3,
+			"components": {
+				"Name": {
+					"text": "Head"
+				},
+				"Transform": {
+					"position": [0, 1.55, 0],
+					"rotation": [0, 0, 0, 1],
+					"scale": [0.4, 0.4, 0.4]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [235, 200, 170, 255]
+				}
+			},
+			"parent": 1
+		},
+		{
+			"id": 4,
+			"components": {
+				"Name": {
+					"text": "Nose"
+				},
+				"Transform": {
+					"position": [0, 1.55, -0.24],
+					"rotation": [0, 0, 0, 1],
+					"scale": [0.1, 0.1, 0.1]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [200, 150, 120, 255]
+				}
+			},
+			"parent": 1
+		}
+	]
+}

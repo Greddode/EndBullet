@@ -1,0 +1,4 @@
+build/
+.ebcache/
+*.bak
+endbullet.d.ts

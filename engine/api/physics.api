@@ -1,0 +1,51 @@
+// runtime/game_runtime.c, nav/nav_lua.c
+
+module Physics
+raycast(origin: vector3, direction: vector3, max_distance?: number, options?: QueryOptions): RayHit?    // the first thing hit; max_distance is 1000 when left out
+sweep(shape: Shape, motion: vector3, options?: QueryOptions): RayHit?      // a sphere or capsule moved by motion: the first thing it hits
+overlap(shape: Shape, options?: QueryOptions): (entity[], boolean?)        // what the shape touches; with options.terrain, also whether it touches the ground
+inside(trigger: entity): entity[]                           // what is in a trigger collider now
+impulse(entity: entity, impulse: vector3)                   // adds impulse / mass to the RigidBody's velocity and wakes it
+wake(entity: entity)                                        // after setting a sleeping body's velocity yourself
+gravity(): vector3
+set_gravity(gravity: vector3)
+
+record QueryOptions
+field mask?: integer                                        // the layers to look at
+field ignore?: entity
+field triggers?: boolean                                    // also hit trigger colliders
+field terrain?: boolean                                     // false leaves the ground out
+
+record Shape                                                // in world space
+field type: "sphere" | "capsule" | "box"
+field center?: vector3                                      // sphere and box
+field radius?: number                                       // sphere and capsule
+field a?: vector3                                           // capsule: its ends
+field b?: vector3
+field half?: vector3                                        // box: half its size
+field rotation?: quaternion                                 // box
+
+record RayHit
+field entity?: entity                                       // nothing when the terrain was hit
+field point: vector3
+field normal: vector3
+field distance: number
+field fraction: number                                      // sweep: 0 to 1 along the motion
+field terrain: boolean
+
+module Navigation
+find(from: vector3, to: vector3, partial?: boolean): vector3[]?     // the way as points; partial: as near as it gets
+nearest(point: vector3, max_distance?: number): vector3?    // the closest walkable point
+walkable(from: vector3, to: vector3): boolean               // whether the straight line between them can be walked
+blocked(point: vector3): boolean                            // whether a NavObstacle blocks the mesh there
+ready(): boolean                                            // a mesh is loaded
+bake(): (boolean, integer?)                                 // bakes the colliders now; also the number of spans
+load(path: string): boolean                                 // a .navmesh file in the project
+save(path: string): boolean
+
+events
+collision(first: entity, second: entity?)                   // two bodies start touching
+trigger.enter(trigger: entity, other: entity)
+trigger.exit(trigger: entity, other: entity)
+nav.arrived(agent: entity)
+nav.failed(agent: entity)

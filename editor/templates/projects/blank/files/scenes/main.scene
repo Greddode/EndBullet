@@ -1,0 +1,259 @@
+{
+	"format": 2,
+	"entities": [
+		{
+			"id": 1,
+			"components": {
+				"Name": {
+					"text": "Main Camera"
+				},
+				"Transform": {
+					"position": [0, 2, 6],
+					"rotation": [0, 0, 0, 1],
+					"scale": [1, 1, 1]
+				},
+				"Camera": {
+					"fov": 60,
+					"main": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 2,
+			"components": {
+				"Name": {
+					"text": "Sun"
+				},
+				"Transform": {
+					"position": [0, 10, 0],
+					"rotation": [-0.40821789367673483, 0.23456971600980447, 0.109381654946615, 0.875426098065593],
+					"scale": [1, 1, 1]
+				},
+				"Light": {
+					"type": "Directional",
+					"intensity": 1.1
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 3,
+			"components": {
+				"Name": {
+					"text": "Sky"
+				},
+				"Transform": {
+					"position": [0, 0, 0],
+					"rotation": [0, 0, 0, 1],
+					"scale": [1, 1, 1]
+				},
+				"Sky": {}
+			},
+			"parent": 0
+		},
+		{
+			"id": 4,
+			"components": {
+				"Name": {
+					"text": "UI"
+				},
+				"Canvas": {
+					"size": [1280, 720],
+					"stretch": "Scale",
+					"layer": 0,
+					"visible": true
+				}
+			},
+			"parent": 0
+		},
+		{
+			"id": 5,
+			"components": {
+				"Name": {
+					"text": "Help"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 16,
+					"offset_top": 16,
+					"offset_right": 616,
+					"offset_bottom": 128,
+					"min_size": [0, 0],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Stop",
+					"modulate": [255, 255, 255, 255]
+				},
+				"Panel": {
+					"color": [20, 24, 32, 180],
+					"border_color": [255, 255, 255, 60],
+					"border": 1,
+					"radius": 8
+				},
+				"Container": {
+					"layout": "Margin",
+					"separation": 8,
+					"columns": 2,
+					"align": "Begin",
+					"padding_left": 12,
+					"padding_top": 12,
+					"padding_right": 12,
+					"padding_bottom": 12
+				}
+			},
+			"parent": 4
+		},
+		{
+			"id": 6,
+			"components": {
+				"Name": {
+					"text": "Rows"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [0, 0],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [255, 255, 255, 255]
+				},
+				"Container": {
+					"layout": "Column",
+					"separation": 6,
+					"columns": 2,
+					"align": "Begin",
+					"padding_left": 0,
+					"padding_top": 0,
+					"padding_right": 0,
+					"padding_bottom": 0
+				}
+			},
+			"parent": 5
+		},
+		{
+			"id": 7,
+			"components": {
+				"Name": {
+					"text": "Title"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [0, 30],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [255, 255, 255, 255]
+				},
+				"Label": {
+					"text": "Blank project",
+					"font": "",
+					"size": 26,
+					"color": [255, 255, 255, 255],
+					"align": "Left",
+					"valign": "Top",
+					"wrap": false,
+					"shadow": true
+				}
+			},
+			"parent": 6
+		},
+		{
+			"id": 8,
+			"components": {
+				"Name": {
+					"text": "Text"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [0, 26],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Ignore",
+					"modulate": [255, 255, 255, 255]
+				},
+				"Label": {
+					"text": "WASD: move    Q/E: down/up    right mouse: look    Shift: faster",
+					"font": "",
+					"size": 18,
+					"color": [255, 255, 255, 255],
+					"align": "Left",
+					"valign": "Top",
+					"wrap": false,
+					"shadow": true
+				}
+			},
+			"parent": 6
+		},
+		{
+			"id": 9,
+			"components": {
+				"Name": {
+					"text": "Hide"
+				},
+				"Control": {
+					"anchor_left": 0,
+					"anchor_top": 0,
+					"anchor_right": 0,
+					"anchor_bottom": 0,
+					"offset_left": 0,
+					"offset_top": 0,
+					"offset_right": 0,
+					"offset_bottom": 0,
+					"min_size": [0, 32],
+					"visible": true,
+					"expand": false,
+					"clip": false,
+					"mouse": "Stop",
+					"modulate": [255, 255, 255, 255]
+				},
+				"Button": {
+					"text": "Hide help",
+					"font": "",
+					"size": 18,
+					"text_color": [255, 255, 255, 255],
+					"color": [60, 70, 90, 220],
+					"hover_color": [80, 95, 125, 240],
+					"pressed_color": [40, 48, 66, 240],
+					"radius": 6,
+					"disabled": false,
+					"toggle": false,
+					"on": false
+				},
+				"Script": {
+					"path": "assets/scripts/help.lua",
+					"enabled": true
+				}
+			},
+			"parent": 6
+		}
+	]
+}

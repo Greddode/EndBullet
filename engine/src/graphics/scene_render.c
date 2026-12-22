@@ -1,0 +1,1491 @@
+#include "engine/sprite2d.h"
+#include "engine/profiler.h"
+#include "engine/jobs.h"
+#include "engine/scene_render.h"
+#include "engine/sky.h"
+#include "engine/postfx.h"
+#include "engine/assets.h"
+#include "engine/terrain.h"
+#include "engine/scene.h"
+#include "engine/anim_pose.h"
+#include "engine/render.h"
+#include "engine/water.h"
+#include "engine/log.h"
+#include "engine/vfs.h"
+#include "engine/editmesh.h"
+#include "assets/fbx_model.h"
+#include "assets/model_cook.h"
+#include "cJSON.h"
+#include <raymath.h>
+#include "graphics/model_draw.h"
+#include "engine/frustum.h"
+#include "engine/scatter.h"
+#include "assets/material_cache.h"
+#include "graphics/lighting_internal.h"
+#include "graphics/shadows_internal.h"
+#include "graphics/local_shadows.h"
+#include "engine/lighting.h"
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ---------- Boxes ----------
+
+static const BoundingBox UNIT_CUBE = { { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } };
+static const BoundingBox EMPTY_BOX = { { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+
+static bool box_empty(BoundingBox b) { return b.min.x > b.max.x; }
+
+static void box_add(BoundingBox *b, Vector3 p) {
+    b->min = Vector3Min(b->min, p);
+    b->max = Vector3Max(b->max, p);
+}
+
+// The AABB of a box put through m: the centre moves with m, and each half size is the sum of how
+// far the box's three half sizes reach along that axis (the same box as from its 8 corners)
+static BoundingBox box_transform(BoundingBox b, Matrix m) {
+    if (b.min.x > b.max.x) return b;
+    Vector3 c = Vector3Scale(Vector3Add(b.min, b.max), 0.5f), h = Vector3Scale(Vector3Subtract(b.max, b.min), 0.5f);
+    Vector3 at = Vector3Transform(c, m);
+    Vector3 r = { fabsf(m.m0) * h.x + fabsf(m.m4) * h.y + fabsf(m.m8) * h.z,
+                  fabsf(m.m1) * h.x + fabsf(m.m5) * h.y + fabsf(m.m9) * h.z,
+                  fabsf(m.m2) * h.x + fabsf(m.m6) * h.y + fabsf(m.m10) * h.z };
+    return (BoundingBox){ Vector3Subtract(at, r), Vector3Add(at, r) };
+}
+
+// ---------- Bounds from a file, without GL ----------
+
+static bool json_vec3(const cJSON *a, Vector3 *out) {
+    if (cJSON_GetArraySize(a) < 3) return false;
+    float v[3];
+    for (int i = 0; i < 3; i++) {
+        const cJSON *x = cJSON_GetArrayItem(a, i);
+        if (!cJSON_IsNumber(x)) return false;
+        v[i] = (float)x->valuedouble;
+    }
+    *out = (Vector3){ v[0], v[1], v[2] };
+    return true;
+}
+
+// A glTF node's own matrix: "matrix" (column-major, as raylib's), else T * R * S
+static Matrix gltf_local(const cJSON *node) {
+    const cJSON *mat = cJSON_GetObjectItemCaseSensitive(node, "matrix");
+    if (cJSON_GetArraySize(mat) == 16) {
+        float a[16];
+        for (int i = 0; i < 16; i++) a[i] = (float)cJSON_GetNumberValue(cJSON_GetArrayItem(mat, i));
+        return (Matrix){ a[0], a[4], a[8], a[12], a[1], a[5], a[9], a[13],
+                         a[2], a[6], a[10], a[14], a[3], a[7], a[11], a[15] };
+    }
+    Vector3 t = { 0, 0, 0 }, s = { 1, 1, 1 };
+    Quaternion r = { 0, 0, 0, 1 };
+    json_vec3(cJSON_GetObjectItemCaseSensitive(node, "translation"), &t);
+    json_vec3(cJSON_GetObjectItemCaseSensitive(node, "scale"), &s);
+    const cJSON *rot = cJSON_GetObjectItemCaseSensitive(node, "rotation");
+    if (cJSON_GetArraySize(rot) == 4) {
+        r = (Quaternion){ (float)cJSON_GetNumberValue(cJSON_GetArrayItem(rot, 0)),
+                          (float)cJSON_GetNumberValue(cJSON_GetArrayItem(rot, 1)),
+                          (float)cJSON_GetNumberValue(cJSON_GetArrayItem(rot, 2)),
+                          (float)cJSON_GetNumberValue(cJSON_GetArrayItem(rot, 3)) };
+    }
+    return MatrixMultiply(MatrixMultiply(MatrixScale(s.x, s.y, s.z), QuaternionToMatrix(QuaternionNormalize(r))),
+                          MatrixTranslate(t.x, t.y, t.z));
+}
+
+// A glTF mesh's bounds: its primitives' POSITION accessors' min/max (required by glTF)
+static BoundingBox gltf_mesh_box(const cJSON *gltf, int mesh) {
+    BoundingBox box = EMPTY_BOX;
+    const cJSON *accessors = cJSON_GetObjectItemCaseSensitive(gltf, "accessors");
+    const cJSON *m = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(gltf, "meshes"), mesh);
+    const cJSON *prim;
+    cJSON_ArrayForEach(prim, cJSON_GetObjectItemCaseSensitive(m, "primitives")) {
+        const cJSON *attrs = cJSON_GetObjectItemCaseSensitive(prim, "attributes");
+        const cJSON *pos = cJSON_GetObjectItemCaseSensitive(attrs, "POSITION");
+        if (!cJSON_IsNumber(pos)) continue;
+        const cJSON *acc = cJSON_GetArrayItem(accessors, pos->valueint);
+        Vector3 lo, hi;
+        if (json_vec3(cJSON_GetObjectItemCaseSensitive(acc, "min"), &lo) &&
+            json_vec3(cJSON_GetObjectItemCaseSensitive(acc, "max"), &hi)) {
+            box_add(&box, lo);
+            box_add(&box, hi);
+        }
+    }
+    return box;
+}
+
+// Like raylib's glTF loader: every node with a mesh, placed by its world matrix (meshes
+// no node uses are taken as they are when no node has a mesh)
+static BoundingBox gltf_bounds(const char *json, size_t len) {
+    BoundingBox box = EMPTY_BOX;
+    cJSON *gltf = cJSON_ParseWithLength(json, len);
+    if (!gltf) return box;
+    const cJSON *nodes = cJSON_GetObjectItemCaseSensitive(gltf, "nodes");
+    int n = cJSON_GetArraySize(nodes);
+    int *parent = n > 0 ? malloc(sizeof(int) * (size_t)n) : NULL;
+    bool any_node = false;
+    if (parent) {
+        for (int i = 0; i < n; i++) parent[i] = -1;
+        for (int i = 0; i < n; i++) {
+            const cJSON *ch;
+            cJSON_ArrayForEach(ch, cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(nodes, i), "children"))
+                if (cJSON_IsNumber(ch) && ch->valueint >= 0 && ch->valueint < n) parent[ch->valueint] = i;
+        }
+        for (int i = 0; i < n; i++) {
+            const cJSON *node = cJSON_GetArrayItem(nodes, i);
+            const cJSON *mesh = cJSON_GetObjectItemCaseSensitive(node, "mesh");
+            if (!cJSON_IsNumber(mesh)) continue;
+            any_node = true;
+            BoundingBox mb = gltf_mesh_box(gltf, mesh->valueint);
+            if (box_empty(mb)) continue;
+            Matrix world = gltf_local(node);
+            for (int p = parent[i], depth = 0; p >= 0 && depth < n; p = parent[p], depth++)
+                world = MatrixMultiply(world, gltf_local(cJSON_GetArrayItem(nodes, p)));
+            BoundingBox wb = box_transform(mb, world);
+            box_add(&box, wb.min);
+            box_add(&box, wb.max);
+        }
+        free(parent);
+    }
+    if (!any_node) {
+        int meshes = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(gltf, "meshes"));
+        for (int i = 0; i < meshes; i++) {
+            BoundingBox mb = gltf_mesh_box(gltf, i);
+            if (!box_empty(mb)) { box_add(&box, mb.min); box_add(&box, mb.max); }
+        }
+    }
+    cJSON_Delete(gltf);
+    return box;
+}
+
+static uint32_t read_u32(const unsigned char *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static BoundingBox obj_bounds(const char *text) {
+    BoundingBox box = EMPTY_BOX;
+    for (const char *line = text; line && *line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
+        Vector3 v;
+        if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t') &&
+            sscanf(line + 2, "%f %f %f", &v.x, &v.y, &v.z) == 3)
+            box_add(&box, v);
+    }
+    return box;
+}
+
+// ---------- Model loaders (scene_render.h) ----------
+
+#define MAX_LOADERS 16
+static ModelLoader loaders[MAX_LOADERS] = {
+    { EDITMESH_EXT, EditMesh_LoadModel, EditMesh_FileBounds },     // editable meshes (editmesh.h)
+};
+static int loader_count = 1;
+
+bool ModelCache_AddLoader(const ModelLoader *l) {
+    if (!l || !l->ext || !l->load || loader_count >= MAX_LOADERS) return false;
+    for (int i = 0; i < loader_count; i++)
+        if (strcmp(loaders[i].ext, l->ext) == 0) { loaders[i] = *l; return true; }
+    loaders[loader_count++] = *l;
+    return true;
+}
+
+static const ModelLoader *find_loader(const char *path) {
+    for (int i = loader_count - 1; i >= 0; i--) if (IsFileExtension(path, loaders[i].ext)) return &loaders[i];
+    return NULL;
+}
+
+// Empty if the file cannot be read or its format is not one we can read without GL
+static BoundingBox file_bounds(const char *full) {
+    size_t len = 0;
+    BoundingBox box = EMPTY_BOX;
+    const ModelLoader *loader = find_loader(full);
+    if (loader) { if (!loader->bounds || !loader->bounds(full, &box)) box = EMPTY_BOX; return box; }
+    if (!IsFileExtension(full, ".gltf;.glb;.obj;.fbx")) return box;
+    char *data = (char *)VirtualFiles_ReadFile(full, &len);      // a mounted pack, or disk
+    if (!data) return box;
+    const unsigned char *u = (const unsigned char *)data;
+    if (IsFileExtension(full, ".fbx")) { if (!FbxModel_Bounds(u, len, &box)) box = EMPTY_BOX; }
+    else if (IsFileExtension(full, ".obj")) box = obj_bounds(data);
+    else if (len >= 20 && memcmp(data, "glTF", 4) == 0) {           // .glb: header, then the JSON chunk
+        uint32_t chunk = read_u32(u + 12);
+        if (read_u32(u + 16) == 0x4E4F534Au && chunk <= len - 20) box = gltf_bounds(data + 20, chunk);
+    } else box = gltf_bounds(data, len);
+    VirtualFiles_Free(data);
+    return box;
+}
+
+// ---------- The cache ----------
+
+#define MAX_LIVE_CACHES 8
+static ModelCache *live_caches[MAX_LIVE_CACHES];
+static bool bone_matrix(const World *world, Entity me, const char *bone, Matrix *out, void *user);
+
+typedef struct {
+    char       *path;          // our own copy
+    Model       model;         // valid when loaded
+    bool        loaded;        // model is this path's own (else Get gives the placeholder)
+    bool        warned;        // already logged as missing/bad
+    BoundingBox bounds;        // local
+    long        mtime;         // of the file when last loaded, 0 if it did not exist
+    bool        cooked;        // loaded from a cooked file (model_cook.h)
+    Vector3    *tris;          // ModelCache_Triangles, made when first asked for
+    int         tri_count;
+    ModelAnimation *clips;     // loaded when an Animator first asks
+    int         clip_count;
+    bool        posed;         // the GPU holds an animated pose, not the rest pose
+    // Import settings (its .meta "settings": { "slots": [ { "material", "texture" } ] })
+    long        meta_mtime;
+    int         slot_n;
+    char        (*slot_mat)[128];
+    char        (*slot_tex)[128];
+} CacheEntry;
+
+struct ModelCache {
+    char        *root;
+    bool         gpu;
+    bool         cook;         // keep cooked models in <root>/.ebcache (model_cook.h)
+    CacheEntry **slots;        // open addressing, linear probing; entries never move
+    int          cap, count;   // cap is a power of two
+    Model        placeholder;
+    bool         has_placeholder;
+    Model        sheet;                 // a unit square lying flat: every Water is this, scaled
+    bool         has_sheet;
+};
+
+static uint32_t hash_str(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h;
+}
+
+static int find_slot(CacheEntry *const *slots, int cap, const char *path) {
+    int i = (int)(hash_str(path) & (uint32_t)(cap - 1));
+    while (slots[i] && strcmp(slots[i]->path, path) != 0) i = (i + 1) & (cap - 1);
+    return i;
+}
+
+static void grow(ModelCache *c) {
+    int cap = c->cap ? c->cap * 2 : 64;
+    CacheEntry **slots = calloc((size_t)cap, sizeof *slots);
+    if (!slots) return;
+    for (int i = 0; i < c->cap; i++)
+        if (c->slots[i]) slots[find_slot(slots, cap, c->slots[i]->path)] = c->slots[i];
+    free(c->slots);
+    c->slots = slots;
+    c->cap = cap;
+}
+
+void ModelCache_FullPath(const ModelCache *c, const char *path, char *out, size_t size) {
+    const char *resolved = Asset_IsRef(path) ? Assets_Resolve(c->root, path) : path;
+    if (resolved) path = resolved;                      // an unknown asset: reported missing
+    bool absolute = path[0] == '/' || path[0] == '\\' || (path[0] && path[1] == ':');
+    if (absolute || !c->root[0]) snprintf(out, size, "%s", path);
+    else snprintf(out, size, "%s/%s", c->root, path);
+}
+
+static BoundingBox model_bounds(Model m) {
+    BoundingBox box = EMPTY_BOX;
+    for (int i = 0; i < m.meshCount; i++) {
+        if (!m.meshes[i].vertices || m.meshes[i].vertexCount <= 0) continue;
+        BoundingBox mb = box_transform(GetMeshBoundingBox(m.meshes[i]), m.transform);
+        box_add(&box, mb.min);
+        box_add(&box, mb.max);
+    }
+    return box;
+}
+
+// A clip made for other bones would break the pose: drop them all
+static void check_clips(CacheEntry *e) {
+    for (int i = 0; i < e->clip_count; i++)
+        if (!IsModelAnimationValid(e->model, e->clips[i])) {
+            Log_Error("ModelCache: '%s': its clips do not fit its skeleton", e->path);
+            UnloadModelAnimations(e->clips, e->clip_count);
+            e->clips = NULL;
+            e->clip_count = 0;
+            return;
+        }
+}
+
+// The model (and its clips, into e) from its cooked file when that is current, else from
+// its source file, which is then cooked for next time (model_cook.h)
+static Model load_model(ModelCache *c, CacheEntry *e, const char *full) {
+    char cook[1100] = "";
+    uint64_t stamp = 0;
+    const char *rel = Asset_IsRef(e->path) ? Assets_Resolve(c->root, e->path) : e->path;
+    bool absolute = rel && (rel[0] == '/' || rel[0] == '\\' || (rel[0] && rel[1] == ':'));
+    Model m = { 0 };
+    e->cooked = false;
+    const ModelLoader *loader = find_loader(full);
+    if (loader) {                                       // a format of its own: not cooked
+        if (!loader->load(full, &m)) m = (Model){ 0 };
+        return m;
+    }
+    if (VirtualFiles_IsPacked(full)) {                           // an exported game: cooked next to it
+        snprintf(cook, sizeof cook, "%s%s", full, MODEL_COOK_EXT);
+        e->cooked = ModelCook_Read(cook, 0, &m, &e->clips, &e->clip_count);
+        cook[0] = '\0';
+    } else if (c->cook && rel && rel[0] && !absolute) {
+        ModelCook_CachePath(c->root, rel, cook, sizeof cook);
+        stamp = ModelCook_Stamp(c->root, rel, Assets_Current());
+        e->cooked = ModelCook_Read(cook, stamp, &m, &e->clips, &e->clip_count);
+    }
+    if (e->cooked) return m;
+    m = VirtualFiles_LoadModel(full);
+    e->clips = VirtualFiles_LoadModelAnimations(full, &e->clip_count);
+    if (!e->clips) e->clip_count = 0;
+    if (cook[0] && IsModelValid(m) && m.meshCount > 0 && !ModelCook_Write(cook, stamp, &m, e->clips, e->clip_count))
+        Log_Error("ModelCache: cannot write %s", cook);
+    return m;
+}
+
+// The slot materials and textures from the model's meta file (import settings)
+static void read_slots(ModelCache *c, CacheEntry *e) {
+    char full[1024], meta[1100];
+    ModelCache_FullPath(c, e->path, full, sizeof full);
+    snprintf(meta, sizeof meta, "%s.meta", full);
+    free(e->slot_mat); free(e->slot_tex);
+    e->slot_mat = NULL; e->slot_tex = NULL; e->slot_n = 0;
+    e->meta_mtime = VirtualFiles_ModTime(meta);
+    if (!e->meta_mtime) return;
+    cJSON *doc = VirtualFiles_LoadJSON(meta);
+    const cJSON *slots = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(doc, "settings"), "slots");
+    int n = cJSON_IsArray(slots) ? cJSON_GetArraySize(slots) : 0;
+    if (n > 0 && (e->slot_mat = calloc((size_t)n, sizeof *e->slot_mat)) && (e->slot_tex = calloc((size_t)n, sizeof *e->slot_tex))) {
+        e->slot_n = n;
+        for (int i = 0; i < n; i++) {
+            const cJSON *it = cJSON_GetArrayItem(slots, i);
+            const char *m = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "material"));
+            const char *t = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(it, "texture"));
+            snprintf(e->slot_mat[i], sizeof e->slot_mat[i], "%s", m ? m : "");
+            snprintf(e->slot_tex[i], sizeof e->slot_tex[i], "%s", t ? t : "");
+        }
+    }
+    cJSON_Delete(doc);
+}
+
+// (Re)loads an entry from its file
+static void load_entry(ModelCache *c, CacheEntry *e) {
+    char full[1024];
+    ModelCache_FullPath(c, e->path, full, sizeof full);
+    if (e->loaded) { UnloadModel(e->model); e->loaded = false; }
+    free(e->tris);
+    e->tris = NULL;
+    e->tri_count = 0;
+    if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+    e->clips = NULL;
+    e->clip_count = 0;
+    e->posed = false;
+    bool live = EditMesh_Live(full) != NULL;               // a mesh being made in memory (editor, scripts)
+    bool exists = live || VirtualFiles_Exists(full);
+    e->mtime = exists && !live ? VirtualFiles_ModTime(full) : 0;
+    e->bounds = EMPTY_BOX;
+    read_slots(c, e);
+    if (exists && c->gpu) {
+        Model m = load_model(c, e, full);
+        if (IsModelValid(m) && m.meshCount > 0) {
+            for (int i = 0; i < m.meshCount; i++) {        // skinned meshes are posed on the CPU
+                Mesh *mesh = &m.meshes[i];
+                size_t bytes = sizeof(float) * 3 * (size_t)mesh->vertexCount;
+                if (!mesh->boneWeights || !mesh->vertices) continue;
+                if (!mesh->animVertices && (mesh->animVertices = MemAlloc((unsigned)bytes))) memcpy(mesh->animVertices, mesh->vertices, bytes);
+                if (mesh->normals && !mesh->animNormals && (mesh->animNormals = MemAlloc((unsigned)bytes))) memcpy(mesh->animNormals, mesh->normals, bytes);
+            }
+            e->model = m;
+            e->loaded = true;
+            e->bounds = model_bounds(m);
+            check_clips(e);
+        } else {
+            if (m.meshCount > 0 || m.materialCount > 0) UnloadModel(m);
+            if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+            e->clips = NULL;
+            e->clip_count = 0;
+        }
+    } else if (exists) {
+        e->bounds = file_bounds(full);
+    }
+    bool bad = !exists || (c->gpu && !e->loaded);
+    if (bad && !e->warned) {
+        const char *why = exists ? "cannot load it" : Assets_Problem(c->root, e->path);
+        Log_Error("Missing model: %s: %s; drawing a magenta checker cube in its place", e->path, why ? why : "no such file");
+        e->warned = true;
+    }
+    if (!bad) e->warned = false;
+    if (box_empty(e->bounds)) e->bounds = UNIT_CUBE;       // missing, bad, or unknown without GL
+}
+
+static CacheEntry *entry_of(ModelCache *c, const char *path) {
+    if (!c || !path || !path[0]) return NULL;
+    if (c->cap) {
+        CacheEntry *e = c->slots[find_slot(c->slots, c->cap, path)];
+        if (e) return e;
+    }
+    if ((c->count + 1) * 4 > c->cap * 3) grow(c);       // at most 3/4 full
+    if ((c->count + 1) * 4 > c->cap * 3) return NULL;   // out of memory
+    CacheEntry *e = calloc(1, sizeof *e);
+    if (!e || !(e->path = malloc(strlen(path) + 1))) { free(e); return NULL; }
+    strcpy(e->path, path);
+    load_entry(c, e);
+    c->slots[find_slot(c->slots, c->cap, path)] = e;
+    c->count++;
+    return e;
+}
+
+ModelCache *ModelCache_Create(const char *root, bool gpu) {
+    ModelCache *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    if (!root) root = "";
+    c->root = malloc(strlen(root) + 1);
+    if (!c->root) { free(c); return NULL; }
+    strcpy(c->root, root);
+    size_t n = strlen(c->root);
+    while (n > 1 && (c->root[n - 1] == '/' || c->root[n - 1] == '\\')) c->root[--n] = 0;
+    c->gpu = gpu;
+    c->cook = gpu && c->root[0] && !VirtualFiles_IsPacked(c->root);
+    for (int i = 0; i < MAX_LIVE_CACHES; i++)
+        if (!live_caches[i]) { live_caches[i] = c; break; }
+    Scene_SetBoneResolver(bone_matrix, NULL);
+    return c;
+}
+
+void ModelCache_Destroy(ModelCache *c) {
+    if (!c) return;
+    for (int i = 0; i < MAX_LIVE_CACHES; i++) if (live_caches[i] == c) live_caches[i] = NULL;
+    for (int i = 0; i < c->cap; i++) {
+        CacheEntry *e = c->slots[i];
+        if (!e) continue;
+        if (e->loaded) UnloadModel(e->model);
+        free(e->tris);
+        if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+        free(e->slot_mat);
+        free(e->slot_tex);
+        free(e->path);
+        free(e);
+    }
+    if (c->has_placeholder) UnloadModel(c->placeholder);
+    if (c->has_sheet) UnloadModel(c->sheet);
+    if (c->gpu) { MatCache_Clear(); Sprites_Clear(); }   // loaded again as they are drawn
+    free(c->slots);
+    free(c->root);
+    free(c);
+}
+
+const Model *ModelCache_Get(ModelCache *c, const char *path) {
+    if (!c || !c->gpu) return NULL;
+    CacheEntry *e = entry_of(c, path);
+    if (!e) return NULL;
+    if (e->loaded) return &e->model;
+    if (!c->has_placeholder) {
+        // Magenta and black checks: unmistakably not a real model
+        c->placeholder = LoadModelFromMesh(GenMeshCube(1, 1, 1));
+        Image img = GenImageChecked(8, 8, 2, 2, (Color){ 255, 0, 220, 255 }, (Color){ 20, 0, 20, 255 });
+        Texture2D tex = LoadTextureFromImage(img);
+        UnloadImage(img);
+        if (c->placeholder.materialCount > 0 && IsTextureValid(tex))
+            c->placeholder.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = tex;
+        c->has_placeholder = true;
+    }
+    return &c->placeholder;
+}
+
+BoundingBox ModelCache_Bounds(ModelCache *c, const char *path) {
+    CacheEntry *e = entry_of(c, path);
+    return e ? e->bounds : UNIT_CUBE;
+}
+
+void ModelCache_ReloadChanged(ModelCache *c) {
+    if (!c) return;
+    char full[1024];
+    for (int i = 0; i < c->cap; i++) {
+        CacheEntry *e = c->slots[i];
+        if (!e) continue;
+        ModelCache_FullPath(c, e->path, full, sizeof full);
+        long mtime = VirtualFiles_ModTime(full);
+        if (mtime != e->mtime) {
+            if (mtime) Log_Info("ModelCache: reloading '%s'", e->path);
+            load_entry(c, e);
+            continue;
+        }
+        char meta[1100];
+        snprintf(meta, sizeof meta, "%s.meta", full);
+        if (VirtualFiles_ModTime(meta) != e->meta_mtime) read_slots(c, e);    // import settings changed
+    }
+    if (c->gpu) { MatCache_ReloadChanged(); Sprites_ReloadChanged(); }
+}
+
+int ModelCache_Slots(ModelCache *c, const char *path) {
+    const Model *m = ModelCache_Get(c, path);
+    CacheEntry *e = entry_of(c, path);
+    return m && e && e->loaded ? m->materialCount : 0;
+}
+
+void ModelCache_Reload(ModelCache *c, const char *path) {
+    if (!c || !path) return;
+    for (int i = 0; i < c->cap; i++) {
+        CacheEntry *e = c->slots[i];
+        if (!e || strcmp(e->path, path) != 0) continue;
+        Log_Info("ModelCache: reloading '%s'", e->path);
+        load_entry(c, e);
+    }
+}
+
+void ModelCache_Refresh(ModelCache *c, const char *path) {
+    if (!c || !path) return;
+    for (int i = 0; i < c->cap; i++) {
+        CacheEntry *e = c->slots[i];
+        if (e && strcmp(e->path, path) == 0) load_entry(c, e);
+    }
+}
+
+int ModelCache_Count(const ModelCache *c) { return c ? c->count : 0; }
+
+// ---------- Animation ----------
+
+#define ANIM_FRAME_TIME (1.0f / ANIM_FRAMES_PER_SECOND)
+
+
+int ModelCache_Clips(ModelCache *c, const char *path, const ModelAnimation **clips) {
+    *clips = NULL;
+    if (!c || !c->gpu) return 0;
+    CacheEntry *e = entry_of(c, path);
+    if (!e) return 0;
+    *clips = e->clips;
+    return e->clip_count;
+}
+
+float ModelCache_ClipLength(const ModelAnimation *clip) {
+    return clip && clip->keyframeCount > 1 ? (float)(clip->keyframeCount - 1) * ANIM_FRAME_TIME : 0.0f;
+}
+
+static void rest_pose(CacheEntry *e) {
+    for (int k = 0; k < e->model.meshCount; k++) {
+        Mesh *mesh = &e->model.meshes[k];
+        if (!mesh->animVertices) continue;
+        Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_POSITION] }, mesh->vertices, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+        if (mesh->normals) Render_UpdateBuffer((RenderBuffer){ mesh->vboId[RENDER_ATTR_NORMAL] }, mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+    }
+    e->posed = false;
+}
+
+// Poses e's model for the animator (every entity shares the cache's mesh, so this runs just
+// before each one is drawn), or puts the rest pose back
+static int find_clip(const CacheEntry *e, const char *name) {
+    for (int i = 0; i < e->clip_count; i++)
+        if (!name[0] || strcmp(e->clips[i].name, name) == 0) return i;
+    return -1;
+}
+
+static void pose(CacheEntry *e, const CAnimator *a) {
+    int clip = a ? find_clip(e, a->clip) : -1;
+    if (clip < 0 || e->clips[clip].keyframeCount <= 0) {
+        if (e->posed) rest_pose(e);
+        return;
+    }
+    const ModelAnimation *anim = &e->clips[clip];
+    float at = Anim_Frame(anim, a->time, a->loop);
+    int from = a->fade > 0 && a->from[0] ? find_clip(e, a->from) : -1;
+    if (from >= 0 && from != clip && e->clips[from].keyframeCount > 0) {          // crossfading
+        const ModelAnimation *out = &e->clips[from];
+        UpdateModelAnimationEx(e->model, *out, Anim_Frame(out, a->from_time, a->loop), *anim, at,
+                               Anim_Ease(a->fade_time / a->fade));
+    } else {
+        UpdateModelAnimation(e->model, *anim, at);
+    }
+    e->posed = true;
+}
+
+// ---------- Sockets ----------
+// Where a bone is, in its model's space, for Scene_UpdateTransforms to pin Socket entities:
+// found in whichever cache holds the model (more than one can exist: the editor's and the
+// one a game being played in it makes)
+
+static bool bone_matrix(const World *world, Entity me, const char *bone, Matrix *out, void *user) {
+    (void)user;
+    const CModel *m = World_GetRaw(world, me, World_FindComponent(world, "Model"));
+    if (!m || !m->path[0]) return false;
+    for (int i = 0; i < MAX_LIVE_CACHES; i++) {
+        ModelCache *c = live_caches[i];
+        if (!c || !c->gpu) continue;
+        CacheEntry *e = entry_of(c, m->path);
+        if (!e || !e->loaded) continue;
+        int b = Anim_FindBone(&e->model, bone);
+        if (b < 0) return false;
+        Transform t = e->model.skeleton.bindPose ? e->model.skeleton.bindPose[b] : (Transform){ { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
+        const CAnimator *a = World_GetRaw(world, me, World_FindComponent(world, "Animator"));
+        int clip = a ? find_clip(e, a->clip) : -1;
+        if (clip >= 0 && e->clips[clip].keyframeCount > 0) {
+            t = Anim_SampleBone(&e->clips[clip], Anim_Frame(&e->clips[clip], a->time, a->loop), b);
+            int from = a->fade > 0 && a->from[0] ? find_clip(e, a->from) : -1;
+            if (from >= 0 && from != clip && e->clips[from].keyframeCount > 0)
+                t = Anim_BlendTransform(Anim_SampleBone(&e->clips[from], Anim_Frame(&e->clips[from], a->from_time, a->loop), b), t,
+                                        Anim_Ease(a->fade_time / a->fade));
+        }
+        *out = Anim_TransformMatrix(t);
+        return true;
+    }
+    return false;
+}
+
+static void make_triangles(CacheEntry *e) {
+    const Model *m = &e->model;
+    int total = 0;
+    for (int i = 0; i < m->meshCount; i++)
+        if (m->meshes[i].vertices) total += m->meshes[i].indices ? m->meshes[i].triangleCount : m->meshes[i].vertexCount / 3;
+    if (total <= 0 || !(e->tris = malloc((size_t)total * 3 * sizeof(Vector3)))) return;
+    int n = 0;
+    for (int i = 0; i < m->meshCount; i++) {
+        const Mesh *mesh = &m->meshes[i];
+        if (!mesh->vertices) continue;
+        int count = mesh->indices ? mesh->triangleCount : mesh->vertexCount / 3;
+        for (int t = 0; t < count; t++)
+            for (int k = 0; k < 3; k++) {
+                int vi = mesh->indices ? mesh->indices[3 * t + k] : 3 * t + k;
+                if (vi >= mesh->vertexCount) vi = 0;
+                const float *v = &mesh->vertices[3 * vi];
+                e->tris[3 * (n + t) + k] = Vector3Transform((Vector3){ v[0], v[1], v[2] }, m->transform);
+            }
+        n += count;
+    }
+    e->tri_count = n;
+}
+
+int ModelCache_Triangles(ModelCache *c, const char *path, const Vector3 **tris) {
+    *tris = NULL;
+    if (!c || !c->gpu) return 0;
+    CacheEntry *e = entry_of(c, path);
+    if (!e || !e->loaded) return 0;
+    if (!e->tris) make_triangles(e);
+    *tris = e->tris;
+    return e->tri_count;
+}
+
+bool ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, void *cache) {
+    *count = ModelCache_Triangles(cache, path, tris);
+    return *count > 0;
+}
+
+// ---------- Drawing ----------
+
+// Models are shaded by their materials (material.h) under the scene's lights (lighting.h)
+// and the sun's shadows (shadows.h). A mesh's material is, first of all: the entity's
+// Model.material; else its slot's material in the model's import settings; else the
+// model file's own (its colour and texture, or the slot's texture from the settings).
+// Transparent materials are drawn after the rest, farthest first, without writing depth.
+#if defined(RLC_HLSL)
+static const char *MODEL_VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matModel; float4x4 matNormal; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
+    "    o.normal = mul(matNormal, float4(i.vertexNormal, 0.0)).xyz;\n"
+    "    o.world = mul(matModel, float4(i.vertexPosition, 1.0)).xyz;\n"
+    "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
+    "    return o;\n"
+    "}\n";
+static const char *MODEL_FS_HEAD =
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; };\n";
+static const char *MODEL_FS_MAIN =
+    "float4 main(ps_in i) : SV_Target0 {\n"
+    "    float2 uv = i.uv * matTiling.xy;\n"
+    "    float4 c = texture0.Sample(texture0_smp, uv) * colDiffuse * i.color;\n"
+    "    if (c.a < matParams.z) discard;\n"
+    "    float rough = matParams.y * (matParams.w > 0.5 ? texture1.Sample(texture1_smp, uv).r : 1.0);\n"
+    "    float3 lit;\n"
+    "    if (dot(i.normal, i.normal) > 1e-6) {\n"
+    "        float3 N = normalize(i.normal);\n"
+    "        if (matTiling.z > 0.5 && dot(N, ebView.xyz - i.world) < 0.0) N = -N;\n"
+    "        lit = eb_lit(c.rgb, matParams.x, rough, N, i.world);\n"
+    "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
+    "    return float4(eb_fog(lit + matEmission.rgb, i.world), c.a);\n"
+    "}\n";
+#else
+static const char *MODEL_VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
+    "uniform mat4 mvp; uniform mat4 matModel; uniform mat4 matNormal;\n"
+    "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
+    "void main() {\n"
+    "    uv = vertexTexCoord; color = vertexColor;\n"
+    "    normal = (matNormal * vec4(vertexNormal, 0.0)).xyz;\n"
+    "    world = (matModel * vec4(vertexPosition, 1.0)).xyz;\n"
+    "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
+    "}\n";
+static const char *MODEL_FS_HEAD =
+    "#version 330\n"
+    "in vec2 uv; in vec3 normal; in vec4 color; in vec3 world;\n"
+    "uniform sampler2D texture0;\n"
+    "uniform sampler2D texture1;\n"
+    "uniform vec4 colDiffuse;\n"
+    "uniform vec4 matParams;\n"
+    "uniform vec4 matTiling;\n"
+    "uniform vec4 matEmission;\n"
+    "out vec4 finalColor;\n";
+static const char *MODEL_FS_MAIN =
+    "void main() {\n"
+    "    vec2 t = uv * matTiling.xy;\n"
+    "    vec4 c = texture(texture0, t) * colDiffuse * color;\n"
+    "    if (c.a < matParams.z) discard;\n"
+    "    float rough = matParams.y * (matParams.w > 0.5 ? texture(texture1, t).r : 1.0);\n"
+    "    vec3 lit;\n"
+    "    if (dot(normal, normal) > 1e-6) {\n"
+    "        vec3 N = normalize(normal);\n"
+    "        if (matTiling.z > 0.5 && dot(N, ebView.xyz - world) < 0.0) N = -N;\n"
+    "        lit = eb_lit(c.rgb, matParams.x, rough, N, world);\n"
+    "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
+    "    finalColor = vec4(eb_fog(lit + matEmission.rgb, world), c.a);\n"
+    "}\n";
+#endif
+
+
+// The same lit shader for many copies of a mesh (Scatter): each copy's matrix comes from an array,
+// picked by the instance number. Draws are made with an identity model matrix, so 'mvp' is the
+// view and projection alone.
+#define INSTANCES 128
+#if defined(RLC_HLSL)
+static const char *INST_VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; uint iid : SV_InstanceID; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    float4x4 m = instModel[i.iid];\n"
+    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
+    "    o.normal = mul(m, float4(i.vertexNormal, 0.0)).xyz;\n"
+    "    float4 w = mul(m, float4(i.vertexPosition, 1.0));\n"
+    "    o.world = w.xyz;\n"
+    "    o.pos = mul(mvp, w);\n"
+    "    return o;\n"
+    "}\n";
+#else
+static const char *INST_VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
+    "uniform mat4 mvp; uniform mat4 instModel[128];\n"
+    "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
+    "void main() {\n"
+    "    mat4 m = instModel[gl_InstanceID];\n"
+    "    uv = vertexTexCoord; color = vertexColor;\n"
+    "    normal = (m * vec4(vertexNormal, 0.0)).xyz;\n"          /* right for even scaling, which foliage has */
+    "    vec4 w = m * vec4(vertexPosition, 1.0);\n"
+    "    world = w.xyz;\n"
+    "    gl_Position = mvp * w;\n"
+    "}\n";
+#endif
+
+static RenderShader model_shader;
+static bool         model_shader_failed;
+static LightingLocs model_locs;
+static int          loc_params, loc_tiling, loc_emission, tex_albedo, tex_rough;
+static bool         lighting_ready;          // Scene_Lighting ran for this frame
+
+static bool model_shader_ready(void) {
+    if (!model_shader.id && !model_shader_failed) {
+        size_t n = strlen(MODEL_FS_HEAD) + strlen(LIGHTING_FS) + strlen(MODEL_FS_MAIN) + 1;
+        char *fs = malloc(n);
+        if (fs) {
+            snprintf(fs, n, "%s%s%s", MODEL_FS_HEAD, LIGHTING_FS, MODEL_FS_MAIN);
+            model_shader = Render_LoadShader(MODEL_VS, fs);
+            free(fs);
+        }
+        model_shader_failed = !model_shader.id;
+        Lighting_Locate(model_shader, &model_locs);
+        loc_params = Render_ShaderLocation(model_shader, "matParams");
+        loc_tiling = Render_ShaderLocation(model_shader, "matTiling");
+        loc_emission = Render_ShaderLocation(model_shader, "matEmission");
+        tex_albedo = Render_ShaderLocation(model_shader, "texture0") - RENDER_IMAGE_LOC;
+        tex_rough = Render_ShaderLocation(model_shader, "texture1") - RENDER_IMAGE_LOC;
+    }
+    return Render_ShaderValid(model_shader);
+}
+
+static RenderShader inst_shader;
+static bool         inst_shader_failed;
+static LightingLocs inst_locs;
+static int          inst_loc_params, inst_loc_tiling, inst_loc_emission, inst_loc_models, inst_tex_albedo, inst_tex_rough;
+
+static bool inst_shader_ready(void) {
+    if (!inst_shader.id && !inst_shader_failed) {
+        size_t n = strlen(MODEL_FS_HEAD) + strlen(LIGHTING_FS) + strlen(MODEL_FS_MAIN) + 1;
+        char *fs = malloc(n);
+        if (fs) {
+            snprintf(fs, n, "%s%s%s", MODEL_FS_HEAD, LIGHTING_FS, MODEL_FS_MAIN);
+            inst_shader = Render_LoadShader(INST_VS, fs);
+            free(fs);
+        }
+        inst_shader_failed = !inst_shader.id;
+        Lighting_Locate(inst_shader, &inst_locs);
+        inst_loc_params = Render_ShaderLocation(inst_shader, "matParams");
+        inst_loc_tiling = Render_ShaderLocation(inst_shader, "matTiling");
+        inst_loc_emission = Render_ShaderLocation(inst_shader, "matEmission");
+        inst_loc_models = Render_ShaderLocation(inst_shader, "instModel");
+        inst_tex_albedo = Render_ShaderLocation(inst_shader, "texture0") - RENDER_IMAGE_LOC;
+        inst_tex_rough = Render_ShaderLocation(inst_shader, "texture1") - RENDER_IMAGE_LOC;
+    }
+    return Render_ShaderValid(inst_shader);
+}
+
+static Vector3 view_eye(void) {
+    Matrix inv = MatrixInvert(Render_View());
+    return (Vector3){ inv.m12, inv.m13, inv.m14 };
+}
+
+void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye) {
+    PROFILE_ZONE(z_light, "Lights");
+    PROFILE_ZONE(z_shadow, "Shadow passes");
+    Profiler_Begin(z_light);
+    Lighting_Collect(world, eye);
+    Profiler_End(z_light);
+    for (int i = 0; terrain && c && c->gpu && i < TERRAIN_LAYERS; i++) {     // layer textures (cached)
+        const char *tex = Terrain_LayerTexture(terrain, i);
+        if (tex[0]) Terrain_SetLayer(terrain, i, MatCache_Texture(c->root, tex), Terrain_LayerTint(terrain, i), Terrain_LayerTiling(terrain, i));
+    }
+    if (c && c->gpu) {
+        Profiler_Begin(z_shadow);
+        Shadows_Render(world, c, terrain, eye);
+        LocalShadows_Render(world, c, terrain, eye);
+        Profiler_End(z_shadow);
+    }
+    else { Shadows_Off(); LocalShadows_Off(); }
+    Sky_Draw(world, c ? c->root : NULL, eye);                             // the background, first
+    PostFx_ApplyFog(world);                                               // (a PostFx's fog, over the sky's colour)
+    lighting_ready = true;
+}
+
+// What one mesh is drawn with
+typedef struct {
+    float color[4], params[4], tiling[4], emission[4];
+    unsigned albedo, rough;
+    int blend;
+} Shade;
+
+static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
+    int mi = model->meshMaterial ? model->meshMaterial[mesh] : 0;
+    const Material *own = model->materials && mi >= 0 && mi < model->materialCount ? &model->materials[mi] : NULL;
+    const char *mat_path = cm->material[0] ? cm->material : (e && mi >= 0 && mi < e->slot_n ? e->slot_mat[mi] : "");
+    const LoadedMaterial *lm = mat_path[0] ? MatCache_Material(c->root, mat_path) : NULL;
+    float tint[4] = { cm->tint.r / 255.0f, cm->tint.g / 255.0f, cm->tint.b / 255.0f, cm->tint.a / 255.0f };
+    if (lm) {
+        const SurfaceMaterial *m = &lm->m;
+        s->color[0] = tint[0] * m->albedo.r / 255.0f; s->color[1] = tint[1] * m->albedo.g / 255.0f;
+        s->color[2] = tint[2] * m->albedo.b / 255.0f; s->color[3] = tint[3] * Clamp(m->opacity, 0, 1);
+        s->params[0] = Clamp(m->metallic, 0, 1);
+        s->params[1] = Clamp(m->roughness, 0.02f, 1);
+        s->params[2] = m->blend == MATERIAL_CUTOUT ? 0.5f : m->blend == MATERIAL_TRANSPARENT ? 0.0f : 0.02f;
+        s->params[3] = lm->rough.id ? 1.0f : 0.0f;
+        s->tiling[0] = m->tiling.x; s->tiling[1] = m->tiling.y; s->tiling[2] = m->double_sided ? 1.0f : 0.0f; s->tiling[3] = 0;
+        float k = m->emission_strength / 255.0f;
+        s->emission[0] = m->emission.r * k; s->emission[1] = m->emission.g * k; s->emission[2] = m->emission.b * k; s->emission[3] = 0;
+        s->albedo = lm->albedo.id;
+        s->rough = lm->rough.id;
+        s->blend = m->blend;
+        return;
+    }
+    Color oc = own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
+    s->color[0] = tint[0] * oc.r / 255.0f; s->color[1] = tint[1] * oc.g / 255.0f;
+    s->color[2] = tint[2] * oc.b / 255.0f; s->color[3] = tint[3] * oc.a / 255.0f;
+    float metal = own && own->maps ? own->maps[MATERIAL_MAP_METALNESS].value : 0;
+    float rough = own && own->maps ? own->maps[MATERIAL_MAP_ROUGHNESS].value : 0;
+    s->params[0] = Clamp(metal, 0, 1);
+    s->params[1] = rough > 0 ? Clamp(rough, 0.02f, 1) : 0.8f;
+    s->params[2] = 0.02f;
+    s->params[3] = 0;
+    s->tiling[0] = s->tiling[1] = 1; s->tiling[2] = s->tiling[3] = 0;
+    memset(s->emission, 0, sizeof s->emission);
+    const char *tex = e && mi >= 0 && mi < e->slot_n ? e->slot_tex[mi] : "";
+    Texture2D slot = tex[0] ? MatCache_Texture(c->root, tex) : (Texture2D){ 0 };
+    s->albedo = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
+    s->rough = 0;
+    s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
+}
+
+static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId) return;
+    RenderDraw d = { .shader = model_shader, .model = MatrixMultiply(model->transform, world) };
+    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    d.diffuse = s->color;
+    if (tex_albedo >= 0 && tex_albedo < RENDER_MAX_IMAGES) d.images[tex_albedo].id = s->albedo;
+    if (tex_rough >= 0 && tex_rough < RENDER_MAX_IMAGES) d.images[tex_rough].id = s->rough;
+    Render_SetUniform(model_shader, loc_params, s->params, 16);
+    Render_SetUniform(model_shader, loc_tiling, s->tiling, 16);
+    Render_SetUniform(model_shader, loc_emission, s->emission, 16);
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+}
+
+// n copies of a mesh at once; mats are their full model matrices (the model's own node transform included)
+static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, int n, const Shade *s) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
+    RenderDraw d = { .shader = inst_shader, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    d.diffuse = s->color;
+    if (inst_tex_albedo >= 0 && inst_tex_albedo < RENDER_MAX_IMAGES) d.images[inst_tex_albedo].id = s->albedo;
+    if (inst_tex_rough >= 0 && inst_tex_rough < RENDER_MAX_IMAGES) d.images[inst_tex_rough].id = s->rough;
+    float packed[INSTANCES * 16];
+    for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
+    Render_SetUniform(inst_shader, inst_loc_models, packed, n * 64);
+    Render_SetUniform(inst_shader, inst_loc_params, s->params, 16);
+    Render_SetUniform(inst_shader, inst_loc_tiling, s->tiling, 16);
+    Render_SetUniform(inst_shader, inst_loc_emission, s->emission, 16);
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+}
+
+// The shadow passes' depth shaders for scatter copies: the same depth the plain ones write
+// (shadows.c: the sun's, local_shadows.c: point and spot lights'), with each copy's matrix
+// picked by the instance number.
+#if defined(RLC_HLSL)
+#define DEPTH_VS(DEPTH) \
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n" \
+    "struct vs_in { float3 vertexPosition : POSITION; uint iid : SV_InstanceID; };\n" \
+    "struct vs_out { float depth : TEXCOORD0; float4 pos : SV_Position; };\n" \
+    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, mul(instModel[i.iid], float4(i.vertexPosition, 1.0))); o.depth = " DEPTH "; return o; }\n"
+static const char *DEPTH_FS =
+    "struct ps_in { float depth : TEXCOORD0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { return float4(i.depth, 0.0, 0.0, 1.0); }\n";
+static const char *DEPTH_VS_SUN = DEPTH_VS("o.pos.z / o.pos.w * 0.5 + 0.5");
+static const char *DEPTH_VS_LOCAL = DEPTH_VS("o.pos.w * 0.01");
+#else
+#define DEPTH_VS(DEPTH) \
+    "#version 330\n" \
+    "in vec3 vertexPosition; uniform mat4 mvp; uniform mat4 instModel[128]; out float depth;\n" \
+    "void main() { gl_Position = mvp * (instModel[gl_InstanceID] * vec4(vertexPosition, 1.0)); depth = " DEPTH "; }\n"
+static const char *DEPTH_FS =
+    "#version 330\n"
+    "in float depth; out vec4 finalColor;\n"
+    "void main() { finalColor = vec4(depth, 0.0, 0.0, 1.0); }\n";
+static const char *DEPTH_VS_SUN = DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 + 0.5");
+static const char *DEPTH_VS_LOCAL = DEPTH_VS("gl_Position.w * 0.01");
+#endif
+
+RenderShader Scene_LoadDepthInstanced(bool local) {
+    return Render_LoadShader(local ? DEPTH_VS_LOCAL : DEPTH_VS_SUN, DEPTH_FS);
+}
+
+static void draw_mesh_depth_instanced(const Model *model, int i, const Matrix *mats, int n, RenderShader sh, int loc_models) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
+    RenderDraw d = { .shader = sh, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    float packed[INSTANCES * 16];
+    for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
+    Render_SetUniform(sh, loc_models, packed, n * 64);
+    Render_Draw(&d);
+}
+
+static bool culling = true;
+static SceneCullStats stats, scatter_stats;
+
+// Every Scatter component: its copies, a chunk at a time, the chunks that are in view and in range
+// depth: a shadow pass, drawn with this shader (Scene_LoadDepthInstanced) and no materials
+static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vector3 eye, const RenderShader *depth) {
+    ComponentId id = World_FindComponent(w, CScatterType.name);
+    if (id == COMPONENT_NONE) return;
+    int depth_models = -1;
+    if (depth) depth_models = Render_ShaderLocation(*depth, "instModel");
+    else {
+        if (!inst_shader_ready()) return;
+        Lighting_Apply(inst_shader, &inst_locs, eye);
+    }
+    for (Query q = World_Query((World *)w, &id, 1); Query_Next(&q);) {
+        const CScatter *sc = q.data[0];
+        if (!sc->model[0]) continue;
+        const Model *model = ModelCache_Get(c, sc->model);
+        ScatterSet *set = Scatter_Get(c->root, sc->data);
+        if (!model || !set) continue;
+        const ScatterChunk *chunks;
+        int nch = ScatterSet_Chunks(set, &chunks);
+        const ScatterInstance *items = ScatterSet_Sorted(set);
+        if (!nch || !items) continue;
+        BoundingBox mb = ModelCache_Bounds(c, sc->model);
+        float reach = box_empty(mb) ? 1.0f : fmaxf(Vector3Length(mb.min), Vector3Length(mb.max));
+        float max_scale = 1;
+        for (int i = 0; i < ScatterSet_Count(set); i++) if (items[i].scale > max_scale) max_scale = items[i].scale;
+        reach *= max_scale;
+        CModel cm = { .tint = WHITE };
+        snprintf(cm.path, sizeof cm.path, "%s", sc->model);
+        snprintf(cm.material, sizeof cm.material, "%s", sc->material);
+        CacheEntry *e = entry_of(c, sc->model);
+        Shade shades[64];
+        int ms = model->meshCount < 64 ? model->meshCount : 64;
+        if (!depth) for (int m = 0; m < ms; m++) shade_of(c, e && e->loaded ? e : NULL, model, &cm, m, &shades[m]);
+        for (int ci = 0; ci < nch; ci++) {
+            const ScatterChunk *ch = &chunks[ci];
+            BoundingBox box = { { ch->min_x - reach, ch->min_y - reach, ch->min_z - reach }, { ch->max_x + reach, ch->max_y + reach, ch->max_z + reach } };
+            if (sc->cull_distance > 0 && eye.x == eye.x) {                 // the nearest point of the box, flat
+                float dx = fmaxf(fmaxf(box.min.x - eye.x, eye.x - box.max.x), 0), dz = fmaxf(fmaxf(box.min.z - eye.z, eye.z - box.max.z), 0);
+                if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) { if (!depth) scatter_stats.culled += ch->count; continue; }
+            }
+            if (culling && !Frustum_SeesBox(view, box)) { if (!depth) scatter_stats.culled += ch->count; continue; }
+            for (int first = 0; first < ch->count; first += INSTANCES) {
+                int n = ch->count - first < INSTANCES ? ch->count - first : INSTANCES;
+                Matrix mats[INSTANCES];
+                int kept = 0;
+                for (int k = 0; k < n; k++) {
+                    const ScatterInstance *in = &items[ch->first + first + k];
+                    if (sc->cull_distance > 0 && eye.x == eye.x) {
+                        float dx = in->x - eye.x, dz = in->z - eye.z;
+                        if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) continue;
+                    }
+                    Matrix world = MatrixMultiply(MatrixMultiply(MatrixScale(in->scale, in->scale, in->scale), MatrixRotateY(in->yaw)),
+                                                  MatrixTranslate(in->x, in->y, in->z));
+                    mats[kept++] = MatrixMultiply(model->transform, world);
+                }
+                if (depth) {
+                    for (int m = 0; m < ms; m++) draw_mesh_depth_instanced(model, m, mats, kept, *depth, depth_models);
+                    continue;
+                }
+                scatter_stats.drawn += kept;
+                scatter_stats.culled += n - kept;
+                for (int m = 0; m < ms; m++) draw_mesh_instanced(model, m, mats, kept, &shades[m]);
+            }
+        }
+    }
+}
+
+typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; float dist; } Later;
+
+static int farthest_first(const void *a, const void *b) {
+    float x = ((const Later *)a)->dist, y = ((const Later *)b)->dist;
+    return (x < y) - (x > y);
+}
+
+// Water: every sheet drawn see-through after the solid things
+static void draw_water(const World *world, ModelCache *c, bool lit) {
+    if (!lit) return;
+    ComponentId ids[] = { World_FindComponent(world, "Water"), World_FindComponent(world, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    if (!c->has_sheet) {
+        c->sheet = LoadModelFromMesh(GenMeshPlane(1, 1, 1, 1));
+        c->has_sheet = true;
+    }
+    Lighting_Apply(model_shader, &model_locs, view_eye());
+    RenderState saved = Render_GetState(), st = saved;
+    st.depth_write = false;
+    st.cull = RENDER_CULL_NONE;                 // seen from underneath too
+    Render_SetState(st);
+    for (Query q = World_Query((World *)world, ids, 2); Query_Next(&q);) {
+        const CWater *wt = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        Matrix at = MatrixMultiply(MatrixScale(wt->size.x, 1, wt->size.y), MatrixTranslate(m.m12, m.m13, m.m14));
+        Shade s = { 0 };
+        s.color[0] = wt->color.r / 255.0f; s.color[1] = wt->color.g / 255.0f; s.color[2] = wt->color.b / 255.0f;
+        s.color[3] = Clamp(wt->opacity, 0, 1) * wt->color.a / 255.0f;
+        s.params[0] = 0.0f; s.params[1] = 0.04f; s.params[2] = 0.0f;        // smooth, see-through
+        s.tiling[0] = s.tiling[1] = 1.0f; s.tiling[2] = 1.0f;               // (double sided)
+        draw_mesh(&c->sheet, 0, at, &s);
+    }
+    Render_SetState(saved);
+}
+
+// ---------- Culling ----------
+// A model whose world box is wholly outside the view is not drawn. An animated one gets a
+// generous box (its pose can reach beyond the rest pose's), and a model with no known bounds
+// is always drawn.
+
+void Scene_SetCulling(bool on) { culling = on; }
+bool Scene_Culling(void) { return culling; }
+SceneCullStats Scene_CullStats(void) { return stats; }
+
+// A model's box in the world (empty: its bounds are not known)
+static BoundingBox world_box(BoundingBox b, Matrix world, bool animated) {
+    if (box_empty(b)) return b;
+    BoundingBox wb = box_transform(b, world);
+    if (animated) {
+        Vector3 pad = Vector3Scale(Vector3Subtract(wb.max, wb.min), 0.5f);
+        wb.min = Vector3Subtract(wb.min, pad);
+        wb.max = Vector3Add(wb.max, pad);
+    }
+    return wb;
+}
+
+// ---------- Distance ----------
+
+static float draw_distance_default;          // Scene_SetDrawDistance; 0 = no limit
+
+void  Scene_SetDrawDistance(float metres) { draw_distance_default = metres > 0 ? metres : 0; }
+float Scene_DrawDistance(void) { return draw_distance_default; }
+
+// The file an entity's model is drawn from when seen from 'eye' (the model's own, or one of its
+// ModelLod's simpler ones), or NULL when it is beyond its draw distance. Distances are to the
+// nearest point of the model's box, so a big model does not vanish while you stand by it.
+static const char *path_from(const World *w, ComponentId lod_id, Entity entity, const CModel *m, BoundingBox wb,
+                             Matrix world, Vector3 eye) {
+    const CModelLod *lod = lod_id != COMPONENT_NONE ? World_GetRaw(w, entity, lod_id) : NULL;
+    float limit = m->draw_distance != 0 ? m->draw_distance : draw_distance_default;
+    if (limit <= 0 && !lod) return m->path;
+    Vector3 nearest = box_empty(wb) ? (Vector3){ world.m12, world.m13, world.m14 } : Vector3Max(wb.min, Vector3Min(eye, wb.max));
+    float d = Vector3DistanceSqr(eye, nearest);
+    if (limit > 0 && d > limit * limit) return NULL;
+    if (lod && lod->mesh2[0] && lod->distance2 > 0 && d >= lod->distance2 * lod->distance2) return lod->mesh2;
+    if (lod && lod->mesh1[0] && lod->distance1 > 0 && d >= lod->distance1 * lod->distance1) return lod->mesh1;
+    return m->path;
+}
+
+// An entity with a ViewModel, or under one: drawn by Scene_DrawViewModels, not with the world
+static bool in_view_model(const World *world, Entity entity, ComponentId vm_id, float *fov, const CViewModel **found) {
+    if (vm_id == COMPONENT_NONE) return false;
+    for (int depth = 0; entity && depth < 4096; depth++, entity = Scene_Parent(world, entity)) {
+        const CViewModel *v = World_GetRaw(world, entity, vm_id);
+        if (v) { if (fov) *fov = v->fov; if (found) *found = v; return true; }
+    }
+    return false;
+}
+
+// Every Model is gathered, then tested on the job threads. A thread only reads: a model the cache
+// has not met yet (which means loading it) is left for the main thread.
+enum { CULL_NEW, CULL_SEEN, CULL_OUT, CULL_SKIP };
+typedef struct { Entity entity; const CModel *m; const CWorldTransform *wt; CacheEntry *entry; uint8_t state;
+                 const char *path; } Candidate;     // path: the file to draw it from
+
+typedef struct {
+    const World   *world;
+    ModelCache    *cache;
+    const Frustum *view;             // NULL: everything is seen
+    ComponentId    anim_id, vm_id, lod_id;
+    bool           view_models;
+    Vector3        eye;              // where distances are measured from
+    Candidate     *items;
+} CullPass;
+
+static CacheEntry *cached_entry(const ModelCache *c, const char *path) {
+    return c->cap && path[0] ? c->slots[find_slot(c->slots, c->cap, path)] : NULL;
+}
+
+// Decides what becomes of one. With 'load' false it gives up (CULL_NEW) on a model not yet in the cache.
+static void test_candidate(const CullPass *p, Candidate *it, bool load) {
+    it->state = CULL_NEW;
+    CacheEntry *base = load ? entry_of(p->cache, it->m->path) : cached_entry(p->cache, it->m->path);
+    if (!base && !load) return;
+    it->entry = base;
+    it->path = it->m->path;
+    Matrix world = it->wt->matrix;
+    bool animated = p->anim_id != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->anim_id);
+    BoundingBox wb = world_box(base ? base->bounds : UNIT_CUBE, world, animated);
+    if (p->view && !box_empty(wb) && !Frustum_SeesBox(p->view, wb)) { it->state = CULL_OUT; return; }
+    if (!p->view_models) {                     // (what is held in first person is never far)
+        const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye);
+        if (!path) { it->state = CULL_OUT; return; }
+        if (path != it->m->path) {
+            CacheEntry *far = load ? entry_of(p->cache, path) : cached_entry(p->cache, path);
+            if (!far && !load) return;
+            it->entry = far;
+            it->path = path;
+        }
+    }
+    it->state = CULL_SEEN;
+}
+
+static void cull_range(void *data, int begin, int end, int thread) {
+    (void)thread;
+    const CullPass *p = data;
+    for (int i = begin; i < end; i++) {
+        Candidate *it = &p->items[i];
+        if (p->vm_id != COMPONENT_NONE && in_view_model(p->world, it->entity, p->vm_id, NULL, NULL) != p->view_models) {
+            it->state = CULL_SKIP;
+            continue;
+        }
+        test_candidate(p, it, false);
+    }
+}
+
+// The tested models, in query order; valid until the next call
+static Candidate *cull_models(CullPass *p, int *count) {
+    static Candidate *items;            // kept between frames (main thread only)
+    static int cap;
+    int n = 0;
+    ComponentId ids[] = { World_FindComponent(p->world, "Model"), World_FindComponent(p->world, "WorldTransform") };
+    *count = 0;
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return NULL;
+    for (Query q = World_Query((World *)p->world, ids, 2); Query_Next(&q);) {
+        if (n == cap) {
+            int next = cap ? cap * 2 : 256;
+            Candidate *grown = realloc(items, sizeof *items * (size_t)next);
+            if (!grown) break;
+            items = grown; cap = next;
+        }
+        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL };
+    }
+    p->items = items;
+    Jobs_ParallelFor(n, 2048, cull_range, p);
+    for (int i = 0; i < n; i++) {
+        if (items[i].state == CULL_NEW) test_candidate(p, &items[i], true);
+    }
+    *count = n;
+    return items;
+}
+
+SceneCullStats Scene_Cull(const World *w, ModelCache *c, const Frustum *view, Vector3 eye) {
+    SceneCullStats out = { 0, 0 };
+    if (!c) return out;
+    PROFILE_ZONE(z_cull, "Cull");
+    Profiler_Begin(z_cull);
+    CullPass p = { w, c, view, World_FindComponent(w, "Animator"), COMPONENT_NONE, World_FindComponent(w, "ModelLod"),
+                   false, eye, NULL };
+    int n;
+    const Candidate *it = cull_models(&p, &n);
+    for (int i = 0; i < n; i++) {
+        if (it[i].state == CULL_SEEN) out.drawn++;
+        else out.culled++;
+    }
+    Profiler_End(z_cull);
+    return out;
+}
+
+// view_models: draws only what is in first person (and counts it), else only what is not
+static int draw_models(const World *w, ModelCache *c, bool view_models) {
+    if (!c || !c->gpu) return 0;
+    Vector3 eye = view_eye();
+    if (!view_models) {       // (the first-person pass keeps the lights the world was drawn with)
+        if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); }
+        lighting_ready = false;
+    }
+    ComponentId vm_id = World_FindComponent(w, "ViewModel");
+    int drawn = 0;
+    ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return 0;
+    bool lit = model_shader_ready();
+    if (lit) Lighting_Apply(model_shader, &model_locs, eye);
+    ComponentId anim_id = World_FindComponent(w, "Animator");
+    Frustum view = Frustum_Current();
+    if (!view_models) stats.drawn = stats.culled = 0;
+    Later *later = NULL;
+    int later_n = 0, later_cap = 0;
+    PROFILE_ZONE(z_cull, "Cull");
+    PROFILE_ZONE(z_anim, "Animation");
+    Profiler_Begin(z_cull);
+    CullPass pass = { w, c, culling ? &view : NULL, anim_id, vm_id, World_FindComponent(w, "ModelLod"),
+                      view_models, eye, NULL };
+    int seen_n;
+    const Candidate *seen = cull_models(&pass, &seen_n);
+    Profiler_End(z_cull);
+    for (int k = 0; k < seen_n; k++) {
+        if (seen[k].state == CULL_SKIP) continue;
+        Entity entity = seen[k].entity;
+        const CModel *m = seen[k].m;
+        CacheEntry *e = seen[k].entry;
+        const Model *model = e && e->loaded ? &e->model : ModelCache_Get(c, seen[k].path ? seen[k].path : m->path);
+        if (!model) continue;
+        drawn++;
+        if (seen[k].state == CULL_OUT) { stats.culled++; continue; }
+        stats.drawn++;
+        Matrix world = seen[k].wt->matrix;
+        if (e && e->loaded) {
+            const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, entity, anim_id) : NULL;
+            if (a) Profiler_Begin(z_anim);
+            pose(e, a);
+            if (a) Profiler_End(z_anim);
+        }
+        if (!lit) { ModelDraw(model, world, m->tint, (RenderShader){ 0 }); continue; }
+        for (int i = 0; i < model->meshCount; i++) {
+            Shade s;
+            shade_of(c, e && e->loaded ? e : NULL, model, m, i, &s);
+            if (s.blend != MATERIAL_TRANSPARENT) { draw_mesh(model, i, world, &s); continue; }
+            if (later_n == later_cap) {
+                int cap = later_cap ? later_cap * 2 : 32;
+                Later *grown = realloc(later, sizeof *later * (size_t)cap);
+                if (!grown) continue;
+                later = grown; later_cap = cap;
+            }
+            Vector3 at = { world.m12, world.m13, world.m14 };
+            later[later_n++] = (Later){ entity, model, i, world, s, Vector3DistanceSqr(at, eye) };
+        }
+    }
+    if (!view_models) {
+        scatter_stats = (SceneCullStats){ 0, 0 };
+        if (lit) draw_scatter(w, c, &view, eye, NULL);
+        stats.drawn += scatter_stats.drawn;
+        stats.culled += scatter_stats.culled;
+    }
+    if (later_n) {
+        qsort(later, (size_t)later_n, sizeof *later, farthest_first);
+        RenderState saved = Render_GetState(), st = saved;
+        st.depth_write = false;
+        Render_SetState(st);
+        for (int i = 0; i < later_n; i++) draw_mesh(later[i].model, later[i].mesh, later[i].world, &later[i].shade);
+        Render_SetState(saved);
+    }
+    free(later);
+    return drawn;
+}
+
+void Scene_Draw(const World *world, ModelCache *c) {
+    if (!c || !c->gpu) return;
+    PROFILE_ZONE(z_models, "Models");
+    PROFILE_ZONE(z_water, "Water");
+    Profiler_Begin(z_models);
+    draw_models(world, c, false);
+    Profiler_End(z_models);
+    Profiler_Begin(z_water);
+    draw_water(world, c, model_shader_ready());
+    Profiler_End(z_water);
+    Sprites_Draw(world, c->root);
+}
+
+int Scene_DrawViewModels(const World *world, ModelCache *c) {
+    if (!c || !c->gpu) return 0;
+    ComponentId vm_id = World_FindComponent(world, "ViewModel");
+    if (vm_id == COMPONENT_NONE) return 0;
+    float fov = 0;
+    ComponentId ids[] = { World_FindComponent(world, "Model"), World_FindComponent(world, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return 0;
+    bool any = false;
+    for (Query q = World_Query((World *)world, ids, 2); Query_Next(&q) && !any;)
+        any = in_view_model(world, q.entity, vm_id, &fov, NULL);
+    if (!any) return 0;
+    int tw, th;
+    Render_TargetSize(&tw, &th);
+    Matrix saved = Render_Projection();
+    Render_ClearDepth();
+    Render_SetProjection(MatrixPerspective(Clamp(fov, 20, 120) * DEG2RAD, (double)tw / (double)(th > 0 ? th : 1), 0.01, 20.0));
+    int n = draw_models(world, c, true);
+    Render_Flush();
+    Render_SetProjection(saved);
+    return n;
+}
+
+// Every model with shader s (the shadow map's depth pass): no materials, no animation pose
+// change (the pose last drawn is used)
+// inst: the same for scatter copies (Scene_LoadDepthInstanced; id 0 skips them); eye is the
+// camera's, which the copies' cull_distance is measured from.
+void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader inst, Vector3 eye) {
+    if (!c || !c->gpu) return;
+    ComponentId vm_id = World_FindComponent(w, "ViewModel");
+    ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    ComponentId anim_id = World_FindComponent(w, "Animator");
+    Frustum view = Frustum_Current();              // the light's view in a shadow pass
+    ComponentId lod_id = World_FindComponent(w, "ModelLod");
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
+        const CModel *m = q.data[0];
+        const CViewModel *vm = NULL;
+        if (in_view_model(w, q.entity, vm_id, NULL, &vm) && vm && !vm->shadows) continue;
+        Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
+        bool animated = anim_id != COMPONENT_NONE && World_GetRaw(w, q.entity, anim_id);
+        BoundingBox wb = world_box(ModelCache_Bounds(c, m->path), world, animated);
+        if (culling && !box_empty(wb) && !Frustum_SeesBox(&view, wb)) continue;
+        const char *path = vm ? m->path : path_from(w, lod_id, q.entity, m, wb, world, eye);
+        const Model *model = path ? ModelCache_Get(c, path) : NULL;
+        if (!model) continue;
+        ModelDraw(model, world, WHITE, s);
+    }
+    if (inst.id) draw_scatter(w, c, &view, eye, &inst);
+}
+
+// ---------- Bounds and picking ----------
+
+static Matrix world_of(const World *world, Entity entity, ComponentId wt_id) {
+    const CWorldTransform *wt = World_GetRaw(world, entity, wt_id);
+    return wt ? wt->matrix : Scene_WorldMatrix(world, entity);
+}
+
+static BoundingBox bounds_with(const World *w, ModelCache *c, Entity entity, Matrix world, ComponentId model_id) {
+    const CModel *m = World_GetRaw(w, entity, model_id);
+    if (!m) {
+        SpriteQuad quad;
+        if (c && Sprite_EntityQuad(w, entity, c->root, c->gpu, &quad)) {
+            BoundingBox b = { quad.pos[0], quad.pos[0] };
+            for (int i = 1; i < 4; i++) { b.min = Vector3Min(b.min, quad.pos[i]); b.max = Vector3Max(b.max, quad.pos[i]); }
+            b.min.z -= 0.005f; b.max.z += 0.005f;
+            return b;
+        }
+        Vector3 p = { world.m12, world.m13, world.m14 }, h = { 0.25f, 0.25f, 0.25f };
+        return (BoundingBox){ Vector3Subtract(p, h), Vector3Add(p, h) };
+    }
+    return box_transform(ModelCache_Bounds(c, m->path), world);
+}
+
+BoundingBox Scene_EntityBounds(const World *w, ModelCache *c, Entity entity) {
+    Matrix world = world_of(w, entity, World_FindComponent(w, "WorldTransform"));
+    return bounds_with(w, c, entity, world, World_FindComponent(w, "Model"));
+}
+
+// Slab test. Returns where the ray enters the box, or where it leaves if it starts
+// inside; -1 if it misses. *enter gets the entry distance clamped to 0.
+static float ray_box(Ray r, BoundingBox b, float *enter) {
+    float tmin = -FLT_MAX, tmax = FLT_MAX;
+    const float o[3] = { r.position.x, r.position.y, r.position.z };
+    const float d[3] = { r.direction.x, r.direction.y, r.direction.z };
+    const float lo[3] = { b.min.x, b.min.y, b.min.z }, hi[3] = { b.max.x, b.max.y, b.max.z };
+    for (int i = 0; i < 3; i++) {
+        if (fabsf(d[i]) < 1e-12f) {
+            if (o[i] < lo[i] || o[i] > hi[i]) return -1;
+            continue;
+        }
+        float t1 = (lo[i] - o[i]) / d[i], t2 = (hi[i] - o[i]) / d[i];
+        if (t1 > t2) { float t = t1; t1 = t2; t2 = t; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return -1;
+    }
+    if (tmax < 0) return -1;
+    *enter = tmin > 0 ? tmin : 0;
+    return tmin >= 0 ? tmin : tmax;
+}
+
+Entity Scene_Pick(const World *w, ModelCache *c, Ray ray, float *out_dist) {
+    Entity best = ENTITY_NULL;
+    float best_t = FLT_MAX;
+    ComponentId model_id = World_FindComponent(w, "Model");
+    ComponentId ids[] = { World_FindComponent(w, "WorldTransform") };
+    ComponentId sprite_id = World_FindComponent(w, "Sprite"), camera2d_id = World_FindComponent(w, "Camera2D");
+    Entity sprite = ENTITY_NULL;                       // the topmost sprite under the ray, as they are drawn
+    SpriteSortKey sprite_key = { 0 };
+    float sprite_t = FLT_MAX;
+    if (ids[0] != COMPONENT_NONE && Vector3LengthSqr(ray.direction) > 0) {
+        ray.direction = Vector3Normalize(ray.direction);
+        for (Query q = World_Query((World *)w, ids, 1); Query_Next(&q);) {
+            Matrix world = ((const CWorldTransform *)q.data[0])->matrix;
+            BoundingBox box = bounds_with(w, c, q.entity, world, model_id);
+            float enter, t = ray_box(ray, box, &enter);
+            if (t < 0) continue;
+            const CModel *m = World_GetRaw(w, q.entity, model_id);
+            const CSprite *s = m || sprite_id == COMPONENT_NONE ? NULL : World_GetRaw(w, q.entity, sprite_id);
+            if (s && s->texture[0]) {
+                SpriteSortKey key = Sprite_SortKey(s, world, q.entity);
+                if (!sprite || Sprite_Compare(&sprite_key, &key) < 0) { sprite = q.entity; sprite_key = key; sprite_t = t; }
+                continue;
+            }
+            if (enter >= best_t) continue;
+            const Model *model = m ? ModelCache_Get(c, m->path) : NULL;
+            if (model) {                                  // refine against the triangles
+                Matrix mt = MatrixMultiply(model->transform, world);
+                float mesh_t = FLT_MAX;
+                bool have_triangles = false;
+                for (int i = 0; i < model->meshCount; i++) {
+                    if (!model->meshes[i].vertices) continue;
+                    have_triangles = true;
+                    RayCollision hit = GetRayCollisionMesh(ray, model->meshes[i], mt);
+                    if (hit.hit && hit.distance >= 0 && hit.distance < mesh_t) mesh_t = hit.distance;
+                }
+                if (have_triangles) {
+                    if (mesh_t == FLT_MAX) continue;      // through the box, past the model
+                    t = mesh_t;
+                }
+            }
+            if (t < best_t) { best_t = t; best = q.entity; }
+        }
+    }
+    // a sprite in front of what was hit wins; so does one over a 2D camera, which sits among them
+    if (sprite && (!best || sprite_t <= best_t || (camera2d_id != COMPONENT_NONE && World_Has(w, best, camera2d_id)))) {
+        best = sprite; best_t = sprite_t;
+    }
+    if (out_dist) *out_dist = best ? best_t : 0;
+    return best;
+}

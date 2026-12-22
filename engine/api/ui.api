@@ -1,0 +1,40 @@
+// gui/gui_lua.c
+
+module UI
+find(path: string): entity?                                 // an element by name, or a path from a root: "HUD/Score"
+text(element: entity): string
+set_text(element: entity, text: string)
+show(element: entity, on?: boolean)
+hide(element: entity)
+visible(element: entity): boolean
+rect(element: entity): UIRect                               // in canvas units
+focus(element?: entity)                                     // gives a TextBox the keyboard; nothing: takes it back
+focused(): entity?
+wants_mouse(): boolean                                      // the UI took the mouse
+wants_keyboard(): boolean                                   // something is being typed in
+pressed(element: entity?): boolean                          // the Button was pressed this frame
+create(kind: string, name?: string, parent?: entity): entity        // "Canvas", "Label", "Button", "TextBox", "Image", "Panel", "CheckBox", "Slider", "ProgressBar", "Column", "Row", "Grid" ...
+connect(element: entity, event: string, handler: function(element: entity, value: any))      // "pressed", "toggled", "text_changed", "value_changed" ...
+mouse(element: entity): (number?, number?)                  // the mouse in the element's own space
+pick(): entity?                                             // the element under the mouse
+mouse_down(button?: integer): boolean                       // even over the UI
+wheel(): number                                             // wheel turns this frame, when over the UI
+tween(element: entity, property: string, to: number, seconds?: number, ease?: string, delay?: number): entity?      // tween(e, "Control.modulate.a", 0, 0.3)
+stop_tweens(element: entity)
+translate(key: string): string
+set_language(name: string): boolean
+language(): string
+languages(): string[]
+load_strings(path: string): boolean
+navigation_focus(element?: entity): entity?                 // the element keys and gamepads are on; sets it when given
+open(dropdown: entity, on?: boolean)
+selected(element: entity): integer                          // a ListBox's, Dropdown's or Tabs' picked line, from 0; -1: none
+select(element: entity, index: integer)
+items(element: entity): string[]
+set_items(element: entity, items: string[])
+
+record UIRect
+field x: number
+field y: number
+field w: number
+field h: number

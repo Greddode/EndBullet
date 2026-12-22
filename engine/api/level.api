@@ -1,0 +1,16 @@
+// runtime/game_runtime.c
+
+module Prefab
+spawn(path: string, position?: vector3, parent?: entity): entity            // places a prefab and returns its root
+
+module Level
+load(path: string, options?: LevelOptions)                  // next frame: the scene replaces everything but the kept entities
+add(path: string): entity[]                                 // adds a scene now and returns its roots
+current(): string                                           // the path given to the last Level.load
+
+record LevelOptions
+field keep?: entity[]                                       // stays, with what is under it (the player, a HUD)
+field build?: function(name: string)                        // makes the level in code instead of from a scene file
+
+events
+level.loaded(path: string)

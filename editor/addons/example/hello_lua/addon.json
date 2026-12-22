@@ -1,0 +1,3 @@
+{ "id": "hello_lua", "name": "Hello (Lua)", "version": "1.0",
+  "description": "A small Lua add-on: a menu item, a panel and a note file. Copy it to <project>/addons/hello_lua/.",
+  "script": "main.lua" }

@@ -1,0 +1,26 @@
+// scripting/save_lua.c; whole-game saves are in lua/content.lua
+
+module Save
+write(slot: string, data: table): (boolean, string?)        // false and why; slots are letters, digits, _ and -
+read(slot: string): table?
+exists(slot: string): boolean
+delete(slot: string): boolean
+list(): string[]                                            // the slots, sorted
+folder(): string                                            // where they live
+game(slot: string, meta?: table): (boolean, string?)        // everything: level, content entities, Random, Clock and registered sections
+load_game(slot: string, options?: LevelOptions): boolean    // takes effect next frame, then "game.loaded"
+info(slot: string): SaveInfo?
+register(name: string, section: SaveSection)                // your own part of a saved game
+
+record SaveInfo
+field meta?: table
+field saved_at?: integer
+field level?: string
+
+record SaveSection
+field save: function(): table
+field load: function(data: table)
+
+events
+game.saved(slot: string)
+game.loaded(slot: string, meta?: table)

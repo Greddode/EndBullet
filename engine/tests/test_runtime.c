@@ -1,0 +1,1352 @@
+// The game runtime (game_runtime.h): scripts and physics together, as a host runs them.
+// A scripted ball falls onto a static box, hears on_collision, hops once with
+// Physics.impulse and sees the ground with Physics.raycast. Runs without a window.
+#include "test.h"
+#include "test_files.h"
+#include "engine/game_runtime.h"
+#include "engine/physics.h"
+#include "engine/scene.h"
+#include "engine/water.h"
+#include "engine/vfs.h"
+#include "engine/terrain.h"
+#include "engine/gui.h"
+#include "engine/navmesh.h"
+#include <raylib.h>
+#include <stdio.h>
+#include <string.h>
+
+#define DIR "test_runtime_tmp"
+
+static const char *BALL =
+    "local Ball = {}\n"
+    "function Ball.start(self) self.hits = 0 end\n"
+    "function Ball.on_collision(self, other)\n"
+    "    self.hits = self.hits + 1\n"
+    "    hits = self.hits; hit_other = other\n"
+    "    if self.hits == 1 then Physics.impulse(self.entity, vector3(0, 6, 0)) end\n"
+    "    local h = Physics.raycast(vector3(5, 10, 5), vector3(0, -1, 0))\n"
+    "    ground_y = h and h.point.y or -1\n"
+    "end\n"
+    "return Ball\n";
+
+TEST(ball_bounces_and_hears_it) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/ball.lua", BALL);
+    World *world = World_Create();
+    SceneIds ids = Scene_Register(world);
+    PhysicsIds pids = Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity ground = Scene_Create(world, "ground", ENTITY_NULL);
+    *(CCollider *)World_AddRaw(world, ground, pids.collider) =
+        (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 10, 0.5f, 10 }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    Entity ball = Scene_Create(world, "ball", ENTITY_NULL);
+    Scene_SetWorldPosition(world, ball, (Vector3){ 0, 3, 0 });
+    *(CCollider *)World_AddRaw(world, ball, pids.collider) =
+        (CCollider){ .shape = PHYS_SHAPE_SPHERE, .radius = 0.5f, .layer = 1, .mask = PHYS_LAYER_ALL };
+    *(CRigidBody *)World_AddRaw(world, ball, pids.rigid_body) = (CRigidBody){ .mass = 1, .friction = 0.5f, .gravity_scale = 1 };
+    CScript *s = World_AddRaw(world, ball, Script_Register(world));
+    strcpy(s->path, "ball.lua");
+    s->enabled = true;
+
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    CHECK(h.scripts && h.physics && h.models);
+    float top_after_landing = 0;
+    bool landed = false;
+    for (int i = 0; i < 240; i++) {
+        GameRuntime_PreUpdate(&h, 1.0f / 60);
+        GameRuntime_PostUpdate(&h, 1.0f / 60);
+        float y = ((CTransform *)World_GetRaw(world, ball, ids.transform))->position.y;
+        if (y < 1.1f) landed = true;
+        if (landed && y > top_after_landing) top_after_landing = y;
+    }
+    double hits = 0, ground_y = 0, other = 0;
+    CHECK(ScriptVM_RunString(h.scripts, "function q() return hits, ground_y, hit_other end", "q"));
+    CHECK(ScriptVM_Call(h.scripts, "q", ">nnn", &hits, &ground_y, &other));
+    CHECK(hits >= 2);                                   // landed, hopped, landed again
+    CHECK_NEAR(ground_y, 0.5, 1e-3);                    // the box's top
+    CHECK(other == (double)ground);
+    CHECK(top_after_landing > 1.5f);                    // the hop
+    CHECK_NEAR(((CTransform *)World_GetRaw(world, ball, ids.transform))->position.y, 1.0, 0.05);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+
+// ---- helpers ----
+static double run_num(GameHost *h, const char *code) {       // runs code defining q(), returns its number
+    double r = 0;
+    CHECK(ScriptVM_RunString(h->scripts, code, "q"));
+    CHECK(ScriptVM_Call(h->scripts, "q", ">n", &r));
+    return r;
+}
+
+static void frames(GameHost *h, int n) {
+    for (int i = 0; i < n; i++) { GameRuntime_PreUpdate(h, 1.0f / 60); GameRuntime_PostUpdate(h, 1.0f / 60); }
+}
+
+TEST(queries_and_triggers) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/zone.lua",
+        "local Z = {}\n"
+        "function Z.on_trigger_enter(self, other) enters = (enters or 0) + 1; who = other end\n"
+        "function Z.on_trigger_exit(self, other) exits = (exits or 0) + 1 end\n"
+        "return Z\n");
+    World *world = World_Create();
+    Scene_Register(world);
+    PhysicsIds pids = Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity zone = Scene_Create(world, "zone", ENTITY_NULL);
+    *(CCollider *)World_AddRaw(world, zone, pids.collider) = (CCollider){
+        .shape = PHYS_SHAPE_BOX, .half_extents = { 1, 1, 1 }, .is_trigger = true, .layer = 1, .mask = PHYS_LAYER_ALL };
+    CScript *s = World_AddRaw(world, zone, Script_Register(world));
+    strcpy(s->path, "zone.lua"); s->enabled = true;
+    Entity wall = Scene_Create(world, "wall", ENTITY_NULL);
+    Scene_SetWorldPosition(world, wall, (Vector3){ 0, 0, 5 });
+    *(CCollider *)World_AddRaw(world, wall, pids.collider) = (CCollider){
+        .shape = PHYS_SHAPE_BOX, .half_extents = { 2, 2, 0.5f }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    Entity mover = Scene_Create(world, "mover", ENTITY_NULL);
+    Scene_SetWorldPosition(world, mover, (Vector3){ 5, 0, 0 });
+    *(CCollider *)World_AddRaw(world, mover, pids.collider) = (CCollider){
+        .shape = PHYS_SHAPE_SPHERE, .radius = 0.4f, .layer = 1, .mask = PHYS_LAYER_ALL };
+
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    frames(&h, 2);
+    CHECK_NEAR(run_num(&h, "function q() return enters or 0 end"), 0, 0);
+    Scene_SetWorldPosition(world, mover, (Vector3){ 0, 0, 0 });          // walks in
+    frames(&h, 2);
+    CHECK_NEAR(run_num(&h, "function q() return enters or 0 end"), 1, 0);
+    CHECK_NEAR(run_num(&h, "function q() return who end"), (double)mover, 0);
+    frames(&h, 3);
+    CHECK_NEAR(run_num(&h, "function q() return enters or 0 end"), 1, 0);   // not again while inside
+    Scene_SetWorldPosition(world, mover, (Vector3){ 5, 0, 0 });          // walks out
+    frames(&h, 2);
+    CHECK_NEAR(run_num(&h, "function q() return exits or 0 end"), 1, 0);
+
+    // Lua queries: the ray stops at the wall (a trigger does not stop it), the overlap lists it,
+    // the sweep reports a fraction
+    CHECK_NEAR(run_num(&h, "function q() local h = Physics.raycast(vector3(0,0,-5), vector3(0,0,1)) return h.distance end"), 9.5, 1e-3);
+    CHECK_NEAR(run_num(&h, "function q() local h = Physics.raycast(vector3(0,0,-5), vector3(0,0,1), 100, {triggers = true}) return h.distance end"), 4.0, 1e-3);
+    CHECK_NEAR(run_num(&h, "function q() return #(Physics.overlap({type='sphere', center=vector3(0,0,4.6), radius=0.5})) end"), 1, 0);
+    CHECK_NEAR(run_num(&h, "function q() return #(Physics.overlap({type='box', center=vector3(0,0,0), half=vector3(1,1,1)})) end"), 0, 0);
+    CHECK_NEAR(run_num(&h, "function q() local h = Physics.sweep({type='sphere', center=vector3(0,0,0), radius=0.5}, vector3(0,0,10)) return h.fraction end"), 0.4, 0.02);
+    CHECK_NEAR(run_num(&h, "function q() return Physics.sweep({type='capsule', a=vector3(0,0,0), b=vector3(0,1,0), radius=0.5}, vector3(0,10,0)) and 1 or 0 end"), 0, 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(levels_swap_scenes_and_keep_entities) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *a = World_Create(); Scene_Register(a);
+    Scene_Create(a, "room_a", ENTITY_NULL);
+    CHECK(Scene_Save(a, DIR "/a.scene"));
+    World *b = World_Create(); Scene_Register(b);
+    Scene_Create(b, "room_b1", ENTITY_NULL); Scene_Create(b, "room_b2", ENTITY_NULL);
+    CHECK(Scene_Save(b, DIR "/b.scene"));
+    World_Destroy(a); World_Destroy(b);
+
+    World *world = World_Create();
+    Scene_Register(world);
+    Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity player = Scene_Create(world, "player", ENTITY_NULL);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    char code[200];
+    snprintf(code, sizeof code, "function q() Level.load('a.scene', {keep = {%u}}) return 0 end", (unsigned)player);
+    run_num(&h, code);
+    frames(&h, 1);
+    CHECK(World_IsAlive(world, player));
+    int roots = 0;
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) roots++;
+    CHECK(roots == 2);                                          // player + room_a
+    run_num(&h, "function q() Level.load('b.scene') return 0 end");
+    frames(&h, 1);
+    roots = 0;
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) roots++;
+    CHECK(roots == 2);                                          // room_b1 + room_b2; the player went
+    CHECK(!World_IsAlive(world, player));
+    CHECK_NEAR(run_num(&h, "function q() return Level.current() == 'b.scene' and 1 or 0 end"), 1, 0);   // the path as given
+    CHECK_NEAR(run_num(&h, "function q() return #Level.add('a.scene') end"), 1, 0);
+    CHECK(strstr(Scene_Name(world, Scene_FirstRoot(world)), "room_b") != NULL);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(save_roundtrip_in_lua) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *world = World_Create();
+    Scene_Register(world);
+    Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world, .in_editor = true };
+    GameRuntime_Start(&h, NULL);
+    CHECK_NEAR(run_num(&h,
+        "function q()\n"
+        "  local ok = Save.write('slot_1', { gold = 12, name = 'Ana', pos = vector3(1, 2, 3.5), bag = { 'a', 'b', n = 2 }, flag = true, big = 2^40 })\n"
+        "  local t = Save.read('slot_1')\n"
+        "  if not (ok and t and t.gold == 12 and t.name == 'Ana' and t.pos.z == 3.5 and t.bag[2] == 'b' and t.bag.n == 2 and t.flag and t.big == 2^40) then return 0 end\n"
+        "  if math.type(t.gold) ~= 'integer' then return -1 end\n"
+        "  if not Save.exists('slot_1') or Save.exists('nope') then return -2 end\n"
+        "  if Save.read('nope') ~= nil then return -3 end\n"
+        "  Save.write('slot_2', {})\n"
+        "  local l = Save.list()\n"
+        "  if #l ~= 2 or l[1] ~= 'slot_1' then return -4 end\n"
+        "  if Save.write('x', { f = print }) then return -5 end\n"
+        "  if pcall(Save.write, '../evil', {}) then return -6 end\n"
+        "  Save.delete('slot_1')\n"
+        "  return Save.exists('slot_1') and -7 or 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+static GameHost *core_start(World **out_w, Project *pr) {
+    static GameHost h;
+    World *world = World_Create();
+    Scene_Register(world);
+    Physics_Register(world);
+    h = (GameHost){ .api_version = GAME_API_VERSION, .project = pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    *out_w = world;
+    return &h;
+}
+
+TEST(lua_rng_is_seeded_and_streams_are_independent) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Random.seed(77); local a = {}; for i = 1, 5 do a[i] = Random.int(1, 1000) end\n"
+        "  local st = Random.state(); local nxt = Random.int(1, 1000)\n"
+        "  Random.seed(77); for i = 1, 5 do if Random.int(1, 1000) ~= a[i] then return 0 end end\n"
+        "  Random.set_state(st); if Random.int(1, 1000) ~= nxt then return -1 end\n"
+        "  local r1, r2 = Random.new(5), Random.new(5)\n"
+        "  if r1:int(1, 100) ~= r2:int(1, 100) then return -2 end\n"
+        "  Random.int(1, 10)\n"                       /* the main stream does not move r1 */
+        "  if r1:int(1, 100) ~= r2:int(1, 100) then return -3 end\n"
+        "  local t = {1, 2, 3, 4, 5, 6}; Random.shuffle(t); table.sort(t)\n"
+        "  for i = 1, 6 do if t[i] ~= i then return -4 end end\n"
+        "  if Random.pick({}) ~= nil or Random.pick({9}) ~= 9 then return -5 end\n"
+        "  local d = Random.roll(3, 6, 2); if d < 5 or d > 20 then return -6 end\n"
+        "  local f = Random.float(2, 3); if f < 2 or f >= 3 then return -7 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(lua_clock_turn_mode_and_realtime) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('turn')\n"
+        "  order = {}\n"
+        "  Clock.schedule(5, function(t) order[#order + 1] = 'a' .. t end)\n"
+        "  Clock.schedule(3, function(t) order[#order + 1] = 'b' .. t; if t == 3 then return 4 end end)\n"      /* runs at 3 and 7 */
+        "  local n = 0\n"
+        "  local id = Clock.every(2, function(t) n = n + 1; if n == 3 then return false end end)\n"
+        "  Clock.advance(10)\n"
+        "  if table.concat(order, ',') ~= 'b3,a5,b7' then return 0 end\n"
+        "  if n ~= 3 or Clock.now() ~= 10 then return -1 end\n"
+        "  if Clock.pending() ~= 0 then return -2 end\n"
+        "  local c = Clock.schedule(1, function() error('x') end); Clock.cancel(c)\n"
+        "  Clock.advance(5); if Clock.now() ~= 15 then return -3 end\n"
+        "  local k = 0; local me; me = Clock.every(1, function() k = k + 1; if k == 2 then Clock.cancel(me) end end)\n"
+        "  Clock.advance(10); if k ~= 2 then return -4 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    CHECK_NEAR(run_num(h, "function q() Clock.restore({ mode = 'realtime' }); ticks = 0; Clock.every(1, function() ticks = ticks + 1 end); return Clock.now() end"), 0, 0);
+    frames(h, 30);                                              // half a second at 60 ticks a second
+    CHECK_NEAR(run_num(h, "function q() return ticks end"), 30, 1);
+    CHECK_NEAR(run_num(h, "function q() Clock.pause(true); local a = ticks; return a end"), 30, 1);
+    frames(h, 30);
+    CHECK_NEAR(run_num(h, "function q() return ticks end"), 30, 1);                 // paused: no more
+    CHECK_NEAR(run_num(h, "function q() Clock.pause(false); Clock.set_scale(2); return Clock.ticks(1.5) end"), 90, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(lua_events_bus) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  log = {}\n"
+        "  local function add(s) log[#log + 1] = s end\n"
+        "  local h1 = Events.on('door.open', function(a, b) add('open' .. a .. b) end)\n"
+        "  Events.on('door.*', function(a) add('any' .. a) end)\n"
+        "  Events.once('door.open', function() add('once') end)\n"
+        "  if Events.emit('door.open', 1, 2) ~= 3 then return 0 end\n"
+        "  if Events.emit('door.open', 3, 4) ~= 2 then return -1 end\n"        /* the once handler is gone */
+        "  Events.off(h1)\n"
+        "  Events.emit('door.close', 5)\n"
+        "  if table.concat(log, ',') ~= 'open12,any1,once,open34,any3,any5' then return -2, table.concat(log, ',') end\n"
+        "  local e = world:create()\n"
+        "  local n = 0\n"
+        "  Events.on('ping', function() n = n + 1 end, e)\n"
+        "  Events.emit('ping'); world:destroy(e); Events.emit('ping')\n"
+        "  if n ~= 1 or Events.count('ping') ~= 0 then return -3 end\n"            /* an owner's handlers go with it */
+        "  Events.on('later', function(x, y) got = x .. y end); got = nil\n"
+        "  Events.post('later', 'a', 'b'); if got then return -4 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return got == 'ab' and 1 or 0 end"), 1, 0);          // posted events arrive next frame
+    CHECK_NEAR(run_num(h, "function q() Events.on('bad', function() error('boom') end); Events.on('bad', function() fine = true end); Events.emit('bad'); return fine and 1 or 0 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(lua_stats_modifiers_events_and_clock_expiry) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('turn')\n"
+        "  local e = world:create()\n"
+        "  Stats.define(e, 'max_hp', 20)\n"
+        "  Stats.define(e, 'hp', { base = 20, min = 0, max_stat = 'max_hp' })\n"
+        "  Stats.define(e, 'str', 10)\n"
+        "  changes = {}\n"
+        "  Events.on('stat.changed', function(ent, name, new, old) changes[#changes + 1] = name .. ':' .. old .. '>' .. new end)\n"
+        "  if Stats.change(e, 'hp', -7) ~= 13 then return 0 end\n"
+        "  if Stats.change(e, 'hp', 100) ~= 20 then return -1 end\n"              /* healing stops at max_hp */
+        "  local ring = Stats.add_modifier(e, 'str', 'flat', 5, { source = 'ring' })\n"
+        "  Stats.add_modifier(e, 'str', 'percent', 0.5, { source = 'potion', duration = 10 })\n"
+        "  if Stats.get(e, 'str') ~= 22.5 then return -2 end\n"                   /* (10 + 5) * 1.5 */
+        "  Clock.advance(9); if Stats.get(e, 'str') ~= 22.5 then return -3 end\n"
+        "  Clock.advance(1); if Stats.get(e, 'str') ~= 15 then return -4 end\n"   /* the potion ran out at tick 10 */
+        "  if Stats.remove_source(e, 'ring') ~= 1 or Stats.get(e, 'str') ~= 10 then return -5 end\n"
+        "  Stats.add_modifier(e, 'max_hp', 'flat', 10, { source = 'amulet' })\n"
+        "  if Stats.change(e, 'hp', 50) ~= 30 then return -6 end\n"
+        "  Stats.remove_source(e, 'amulet')\n"
+        "  if Stats.get(e, 'hp') ~= 20 then return -7 end\n"                      /* the cap fell and so did hp's value */
+        "  if Stats.get(e, 'nope') ~= nil or Stats.get(e, 'nope', 3) ~= 3 or Stats.has(e, 'hp') ~= true then return -8 end\n"
+        "  if pcall(Stats.add_modifier, e, 'str', 'bogus', 1) then return -9 end\n"
+        "  local d = Stats.dump(e)\n"
+        "  Stats.add_modifier(e, 'str', 'mult', 2, { source = 'x', duration = 100 })\n"
+        "  local d2 = Stats.dump(e); local f = world:create(); Stats.restore(f, d2)\n"
+        "  if Stats.get(f, 'str') ~= 20 or Stats.get(f, 'hp') ~= 20 or #d.mods ~= 0 then return -10 end\n"
+        "  local saw = false; for _, c in ipairs(changes) do if c == 'hp:20.0>13.0' then saw = true end end\n"
+        "  if not saw then return -11, table.concat(changes, ' ') end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(lua_clock_event_jobs_survive_save_state) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('turn')\n"
+        "  fired = {}\n"
+        "  Events.on('poison', function(data, tick) fired[#fired + 1] = data.dmg .. '@' .. tick end)\n"
+        "  Clock.schedule(5, 'poison', { dmg = 3 })\n"
+        "  Clock.every(4, 'poison', { dmg = 1 })\n"
+        "  Clock.schedule(2, function() end)\n"
+        "  Clock.advance(1)\n"
+        "  local s = Clock.state()\n"
+        "  if #s.jobs ~= 2 or s.skipped ~= 1 or s.tick ~= 1 then return 0 end\n"
+        "  Clock.restore({ tick = 100, mode = 'turn', jobs = s.jobs })\n"            /* an old state, replayed later: jobs keep their due ticks */
+        "  if Clock.pending() ~= 2 then return -1 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.restore({ tick = 0, mode = 'turn', jobs = { { id = 1, due = 5, period = 0, event = 'poison', data = { dmg = 3 } },\n"
+        "                                                  { id = 2, due = 4, period = 4, event = 'poison', data = { dmg = 1 } } } })\n"
+        "  fired = {}\n"
+        "  Clock.advance(9)\n"
+        "  return table.concat(fired, ',') == '1@4,3@5,1@8' and 1 or 0\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+typedef struct { char kind[24]; char id[48]; bool applied; } RefMirror;      // content.h's CContentRef
+
+static void put_content_files(void) {
+    put_text(DIR "/items.json",
+        "{ \"_kinds\": { \"item\": { \"defaults\": { \"weight\": 1 }, \"required\": [\"name\"] } },\n"
+        "  \"item\": { \"sword\": { \"name\": \"Sword\", \"damage\": 7, \"tags\": [\"melee\", \"iron\"] }, \"bad\": { \"damage\": 1 } } }");
+    put_text(DIR "/monsters.lua",
+        "return { monster = {\n"
+        "  goblin = { name = 'Goblin', stats = { hp = 30, max_hp = 30, speed = { base = 4, min = 0 } } },\n"
+        "  player = { name = 'Hero', stats = { hp = 50, max_hp = 50 } },\n"
+        "} }\n");
+}
+
+static void put_level(const char *file, const char *name, bool with_goblin) {
+    World *a = World_Create();
+    Scene_Register(a);
+    Scene_Create(a, name, ENTITY_NULL);
+    if (with_goblin) {
+        Entity g = Scene_Create(a, "goblin1", ENTITY_NULL);
+        RefMirror *r = World_AddRaw(a, g, World_FindComponent(a, "ContentRef"));
+        strcpy(r->kind, "monster"); strcpy(r->id, "goblin");
+    }
+    Scene_Save(a, file);
+    World_Destroy(a);
+}
+
+TEST(content_registry_definitions_and_spawn) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    World *world;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Content.load('items.json') ~= 1 then return 0 end\n"                         /* 'bad' lacks a name: refused */
+        "  if Content.load('monsters.lua') ~= 2 then return -1 end\n"
+        "  if Content.load('nope.json') ~= 0 then return -2 end\n"
+        "  local s = Content.get('item', 'sword')\n"
+        "  if s.damage ~= 7 or s.weight ~= 1 or s.tags[2] ~= 'iron' or s.id ~= 'sword' then return -3 end\n"   /* defaults filled in */
+        "  if #Content.ids('monster') ~= 2 or Content.ids('monster')[1] ~= 'goblin' then return -4 end\n"
+        "  if table.concat(Content.kinds(), ',') ~= 'item,monster' then return -5 end\n"
+        "  local c = Content.copy('item', 'sword'); c.damage = 99\n"
+        "  if Content.get('item', 'sword').damage ~= 7 then return -6 end\n"
+        "  local g = Content.spawn('monster', 'goblin', vector3(1, 2, 3))\n"
+        "  if world:name(g) ~= 'Goblin' or Stats.get(g, 'hp') ~= 30 or Stats.get(g, 'speed') ~= 4 then return -7 end\n"
+        "  local p = world:position(g); if p.x ~= 1 or p.y ~= 2 or p.z ~= 3 then return -8 end\n"
+        "  local k, id, def = Content.of(g); if k ~= 'monster' or id ~= 'goblin' or def.name ~= 'Goblin' then return -9 end\n"
+        "  if Content.find('monster', 'goblin') ~= g or #Content.entities('monster') ~= 1 then return -10 end\n"
+        "  if pcall(Content.spawn, 'monster', 'dragon') then return -11 end\n"
+        "  Content.data(g).looted = true; if Content.data(g).looted ~= true then return -12 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(content_levels_remember_their_monsters) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    put_level(DIR "/hall.scene", "hall", false);
+    World *world;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h, "function q() Content.load('monsters.lua'); Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                                  /* a scene's content gets its stats */
+        "function q() g = Content.find('monster', 'goblin'); if not g or Stats.get(g, 'hp') ~= 30 then return 0 end\n"
+        "  Stats.change(g, 'hp', -25); Content.data(g).mood = 'angry'; Level.load('hall.scene'); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 0, 0);       // the cellar is gone
+    CHECK_NEAR(run_num(h, "function q() Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                                  /* the goblin is as it was left */
+        "function q() local e = Content.entities('monster'); if #e ~= 1 then return -#e end\n"
+        "  if Stats.get(e[1], 'hp') ~= 5 or Content.data(e[1]).mood ~= 'angry' then return -9 end\n"
+        "  world:destroy(e[1]); Level.load('hall.scene'); return 1 end"), 1, 0);                /* killed */
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 0, 0);       // and it stays dead
+    CHECK_NEAR(run_num(h, "function q() Content.forget(); Level.load('hall.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 1, 0);       // a new game: it is back
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(game_save_and_load_restores_everything) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    put_level(DIR "/hall.scene", "hall", false);
+    World *world;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Content.load('monsters.lua'); Clock.set_mode('turn')\n"
+        "  Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local p = Content.spawn('monster', 'player', vector3(4, 0, 5))\n"
+        "  Stats.change(p, 'hp', -20); Stats.add_modifier(p, 'hp', 'flat', 0, { source = 'ring' })\n"
+        "  Content.data(p).gold = 12\n"
+        "  Save.register('quests', { save = function() return { done = { 'rats' } } end, load = function(t) quests = t end })\n"
+        "  Clock.advance(40); Random.seed(5); Random.int(1, 100); next_roll = Random.state()\n"
+        "  local ok = Save.game('slot1', { title = 'Cellar' })\n"
+        "  local g = Content.find('monster', 'goblin'); Stats.change(g, 'hp', -30)\n"           /* everything changes after the save */
+        "  Stats.change(p, 'hp', -10); Content.data(p).gold = 0; world:set_position(p, vector3(0, 0, 0))\n"
+        "  Clock.advance(100); Random.int(1, 100); Random.int(1, 100)\n"
+        "  local info = Save.info('slot1')\n"
+        "  if not ok or info.meta.title ~= 'Cellar' or info.level ~= 'cellar.scene' then return -1 end\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h, "function q() return Save.load_game('slot1') and 1 or 0 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local p = Content.find('monster', 'player'); local g = Content.find('monster', 'goblin')\n"
+        "  if not p or not g then return -1 end\n"
+        "  if Stats.get(p, 'hp') ~= 30 or Content.data(p).gold ~= 12 then return -2 end\n"
+        "  if world:position(p).x ~= 4 or world:position(p).z ~= 5 then return -3 end\n"
+        "  if Stats.get(g, 'hp') ~= 30 then return -4 end\n"
+        "  if #Stats.modifiers(p, 'hp') ~= 1 then return -5 end\n"
+        "  if Clock.now() ~= 40 then return -6 end\n"
+        "  local s = Random.state(); if s[1] ~= next_roll[1] then return -7 end\n"
+        "  if not quests or quests.done[1] ~= 'rats' then return -8 end\n"
+        "  if #Content.entities('monster') ~= 2 then return -9 end\n"
+        "  if Save.info('nope') ~= nil or Save.load_game('nope') ~= false then return -10 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+static void define_tiles(GameHost *h) {
+    CHECK(ScriptVM_RunString(h->scripts,
+        "Content.define('tile', 'floor', { name = 'Floor' })\n"
+        "Content.define('tile', 'wall', { name = 'Wall', solid = true })\n"
+        "Content.define('tile', 'rubble', { name = 'Rubble', cost = 3 })\n"
+        "Content.define('tile', 'window', { name = 'Window', solid = true, opaque = false })\n"
+        "Content.define('monster', 'rat', { name = 'Rat', stats = { hp = 4 } })\n", "tiles"));
+}
+
+TEST(grid_tiles_cells_and_queries) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 4 }\n"
+        "  Grid.fill(0, 0, 4, 3, 'floor'); Grid.box(-1, -1, 5, 4, 'wall')\n"
+        "  if Grid.get(2, 2) ~= 'floor' or Grid.get(-1, -1) ~= 'wall' or Grid.get(9, 9) ~= nil then return 0 end\n"
+        "  local p = world:position(Grid.entity(3, 2))\n"
+        "  if p.x ~= 12 or p.z ~= 8 then return -1 end\n"                                   /* cell size 4 */
+        "  local cx, cy = Grid.to_cell(vector3(11.5, 0, 8.4)); if cx ~= 3 or cy ~= 2 then return -2 end\n"
+        "  if not Grid.walkable(1, 1) or Grid.walkable(-1, 0) or Grid.walkable(50, 50) then return -3 end\n"
+        "  Grid.set(2, 2, 'rubble'); if Grid.get(2, 2) ~= 'rubble' or Grid.cost(2, 2) ~= 3 or Grid.cost(1, 1) ~= 1 then return -4 end\n"
+        "  if Grid.cost(-1, -1) ~= nil then return -5 end\n"
+        "  if #Grid.neighbors(1, 1) ~= 4 or #Grid.neighbors(0, 0, true, true) ~= 3 then return -6 end\n"   /* corner: 2 ortho + 1 diagonal floor */
+        "  if not Grid.line_of_sight(0, 0, 4, 3) then return -7 end\n"
+        "  Grid.set(2, 1, 'wall'); if Grid.line_of_sight(0, 1, 4, 1) then return -8 end\n"              /* a wall blocks sight */
+        "  Grid.set(2, 1, 'window'); if not Grid.line_of_sight(0, 1, 4, 1) then return -9 end\n"        /* a window does not */
+        "  Grid.set(1, 0, 'floor', { rot = 1 })\n"
+        "  local r = world:get(Grid.entity(1, 0), 'Transform').rotation; if math.abs(r.y - math.sin(math.pi / 4)) > 1e-4 then return -10 end\n"
+        "  local x1, y1, x2, y2 = Grid.bounds(); if x1 ~= -1 or y2 ~= 4 or x2 ~= 5 then return -11 end\n"
+        "  local n = #Grid.cells(); Grid.clear(1, 1); if #Grid.cells() ~= n - 1 or Grid.get(1, 1) ~= nil then return -12 end\n"
+        "  world:destroy(Grid.entity(0, 0)); if Grid.get(0, 0) ~= nil then return -13 end\n"  /* destroyed from outside */
+        "  Grid.clear_all(); if #Grid.cells() ~= 0 then return -14 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(grid_text_maps_and_generated_dungeons) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/cellar.map", "\n#####\n#@.r#\n#####\n");
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local m = Grid.load_map('cellar.map', { ['#'] = 'wall', ['.'] = 'floor', ['@'] = { tile = 'floor', mark = 'start' },\n"
+        "                                          r = { tile = 'floor', spawn = { 'monster', 'rat' } } })\n"
+        "  if m.w ~= 5 or m.h ~= 3 or m.marks.start[1].x ~= 1 or m.marks.start[1].y ~= 1 then return 0 end\n"
+        "  if #m.spawned ~= 1 or Stats.get(m.spawned[1], 'hp') ~= 4 then return -1 end\n"
+        "  local p = world:position(m.spawned[1]); if p.x ~= 6 or p.z ~= 2 then return -2 end\n"      /* cell 3,1 at 2 m */
+        "  if Grid.get(3, 1) ~= 'floor' or Grid.get(0, 0) ~= 'wall' then return -3 end\n"
+        "  Grid.clear_all()\n"
+        "  local a = Grid.generate{ seed = 9, rooms = 6 }; local b = Grid.generate{ seed = 9, rooms = 6 }\n"
+        "  for y = 0, a.h - 1 do for x = 0, a.w - 1 do if a.floor[y][x] ~= b.floor[y][x] then return -4 end end end\n"   /* same seed, same dungeon */
+        "  if #a.rooms < 3 or not a.start or not a.exit then return -5 end\n"
+        "  Grid.build(a, { floor = 'floor', wall = 'wall' })\n"
+        "  local seen, stack, count = {}, { { a.start.x, a.start.y } }, 0\n"                       /* flood fill from the start */
+        "  while #stack > 0 do\n"
+        "    local c = table.remove(stack); local k = c[1] * 1000 + c[2]\n"
+        "    if not seen[k] and Grid.walkable(c[1], c[2]) then\n"
+        "      seen[k] = true; count = count + 1\n"
+        "      for _, n in ipairs(Grid.neighbors(c[1], c[2], false, true)) do stack[#stack + 1] = { n.x, n.y } end\n"
+        "    end\n"
+        "  end\n"
+        "  local floors = 0; for y = 0, a.h - 1 do for x = 0, a.w - 1 do if a.floor[y][x] then floors = floors + 1 end end end\n"
+        "  if count ~= floors then return -6 end\n"                                               /* every floor cell reachable */
+        "  if not seen[a.exit.x * 1000 + a.exit.y] then return -7 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+// Hand-made pieces: loaded from a .piece file, turned and stamped, and joined by the generator
+TEST(pieces_stamp_turn_and_generate) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/vault.piece",
+        "{ \"rows\": [ \"#####\", \"#@..#\", \"##.##\" ],\n"
+        "  \"legend\": { \"#\": { \"tile\": \"wall\", \"solid\": true }, \".\": \"floor\", \"@\": { \"tile\": \"floor\", \"mark\": \"chest\" } },\n"
+        "  \"tags\": [\"vault\"], \"max\": 1 }\n");
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Pieces.load('vault.piece') ~= 'vault' then return 0 end\n"
+        "  local v = Pieces.get('vault')\n"
+        "  if v.w ~= 5 or v.h ~= 3 or #v.connectors ~= 1 or v.connectors[1].side ~= 'S' then return -1 end\n"   /* only the door is on the edge */
+        "  local r = Grid.stamp('vault', 10, 10)\n"
+        "  if r.w ~= 5 or r.h ~= 3 or Grid.get(11, 11) ~= 'floor' or Grid.get(10, 10) ~= 'wall' then return -2 end\n"
+        "  if r.marks.chest[1].x ~= 11 or r.marks.chest[1].y ~= 11 then return -3 end\n"
+        "  if r.connectors[1].x ~= 12 or r.connectors[1].y ~= 12 or r.connectors[1].side ~= 'S' then return -4 end\n"
+        "  Grid.clear_all()\n"
+        "  local t = Grid.stamp('vault', 0, 0, 1)\n"                  /* a quarter turn: 3 wide, 5 tall, the door faces E */
+        "  if t.w ~= 3 or t.h ~= 5 or t.connectors[1].side ~= 'E' then return -5 end\n"
+        "  local c = t.connectors[1]; if Grid.get(c.x, c.y) ~= 'floor' or c.x ~= 2 then return -6 end\n"
+        "  for rot = 0, 3 do\n"                                        /* four turns come home */
+        "    local tr = Pieces.turned(v, rot); local back = Pieces.turned({ w = tr.w, h = tr.h, cells = tr.cells, connectors = tr.connectors }, 4 - rot)\n"
+        "    if back.w ~= 5 or back.h ~= 3 then return -7 end\n"
+        "  end\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.clear_all()\n"
+        "  Pieces.define('hall', { rows = { '#.#', '...', '#.#' }, legend = { ['#'] = { tile = 'wall', solid = true }, ['.'] = 'floor' }, tags = { 'room' } })\n"
+        "  Pieces.define('room', { rows = { '#####', '.....', '.....', '.....', '#####' }, legend = { ['#'] = { tile = 'wall', solid = true }, ['.'] = 'floor' }, tags = { 'room' } })\n"
+        "  local a = Grid.generate{ seed = 5, w = 60, h = 40, pieces = { 'hall', 'room', 'vault' }, count = 8, required = { 'vault' } }\n"
+        "  local b = Grid.generate{ seed = 5, w = 60, h = 40, pieces = { 'hall', 'room', 'vault' }, count = 8, required = { 'vault' } }\n"
+        "  if #a.pieces ~= #b.pieces then return -1 end\n"
+        "  for i, p in ipairs(a.pieces) do if p.x ~= b.pieces[i].x or p.y ~= b.pieces[i].y or p.rot ~= b.pieces[i].rot then return -2 end end\n"
+        "  if #a.pieces < 5 then return -3 end\n"
+        "  local vaults = 0; for _, p in ipairs(a.pieces) do if p.piece == 'vault' then vaults = vaults + 1 end end\n"
+        "  if vaults ~= 1 then return -4 end\n"                       /* required once, and max = 1 */
+        "  if not a.marks.chest then return -5 end\n"
+        "  for i = 1, #a.pieces do for j = i + 1, #a.pieces do\n"      /* no two pieces overlap */
+        "    local p, o = a.pieces[i], a.pieces[j]\n"
+        "    if p.x < o.x + o.w and o.x < p.x + p.w and p.y < o.y + o.h and o.y < p.y + p.h then return -6 end\n"
+        "  end end\n"
+        "  Grid.build(a, { floor = 'floor', wall = 'wall' })\n"
+        "  local seen, stack, count = {}, { { a.start.x, a.start.y } }, 0\n"
+        "  while #stack > 0 do\n"
+        "    local c = table.remove(stack); local k = c[1] * 1000 + c[2]\n"
+        "    if not seen[k] and Grid.walkable(c[1], c[2]) then\n"
+        "      seen[k] = true; count = count + 1\n"
+        "      for _, n in ipairs(Grid.neighbors(c[1], c[2], false, true)) do stack[#stack + 1] = { n.x, n.y } end\n"
+        "    end\n"
+        "  end\n"
+        "  local floors = 0; for y = 0, a.h - 1 do for x = 0, a.w - 1 do if a.floor[y][x] then floors = floors + 1 end end end\n"
+        "  if count ~= floors then return -7 end\n"                   /* everything the generator made is reachable */
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(audio_from_lua) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Audio.BusVolume('music') ~= 1 then return 0 end\n"
+        "  Audio.SetBusVolume('music', 0.3); if math.abs(Audio.BusVolume('music') - 0.3) > 1e-6 then return -1 end\n"
+        "  Audio.SetBusMuted('sfx', true); if not Audio.BusMuted('sfx') then return -2 end\n"
+        "  Audio.SetBusMuted('sfx', false); Audio.SetBusVolume('music', 1)\n"
+        "  if Audio.Play('nothing.wav', 'sfx', 1) ~= 0 then return -3 end\n"
+        "  if Audio.IsPlaying(0) or Audio.VoiceCount() ~= 0 or Audio.MusicPlaying() then return -4 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(generated_levels_are_remembered_and_saved) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  builds = 0\n"
+        "  function build(name) builds = builds + 1; Grid.fill(0, 0, 2, 2, 'floor'); Content.spawn('monster', 'rat', Grid.to_world(1, 1)) end\n"
+        "  Level.load('floor_1', { build = build }); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if builds ~= 1 or Level.current() ~= 'floor_1' or #Grid.cells() ~= 9 then return -1 end\n"
+        "  local rat = Content.find('monster', 'rat'); Stats.change(rat, 'hp', -3)\n"
+        "  Level.load('floor_2', { build = function() Grid.fill(0, 0, 0, 0, 'wall') end }); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Grid.cells() == 1 and Grid.get(0, 0) == 'wall' and 1 or 0 end"), 1, 0);
+    CHECK_NEAR(run_num(h, "function q() Level.load('floor_1', { build = build }); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                            /* back: not built again, tiles and rat as left */
+        "function q()\n"
+        "  if builds ~= 1 or #Grid.cells() ~= 9 or Grid.get(2, 2) ~= 'floor' then return -1 end\n"
+        "  if Stats.get(Content.find('monster', 'rat'), 'hp') ~= 1 then return -2 end\n"
+        "  Save.game('g'); Grid.clear(2, 2); Level.load('floor_2', { build = build }); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return Save.load_game('g') and 1 or 0 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,                                                            /* a saved generated level comes back whole */
+        "function q()\n"
+        "  if Level.current() ~= 'floor_1' or #Grid.cells() ~= 9 or Grid.get(2, 2) ~= 'floor' then return -1 end\n"
+        "  if Stats.get(Content.find('monster', 'rat'), 'hp') ~= 1 then return -2 end\n"
+        "  if not Grid.walkable(1, 1) then return -3 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+static void click(GameHost *h, Entity entity) {          // a press on a UI element, handled once
+    Gui_Update(h->world, h->width, h->height, 0);   // starts a fresh event list
+    Gui_Emit(GUI_EVENT_PRESSED, entity, 0);
+    Gui_DispatchLua(h->scripts);
+}
+
+static void define_items(GameHost *h) {
+    CHECK(ScriptVM_RunString(h->scripts,
+        "Content.define('item', 'potion', { name = 'Potion', stack = 5, value = 20, description = 'Heals', icon = 'potion.png' })\n"
+        "Content.define('item', 'sword', { name = 'Sword', value = 100 })\n"
+        "Content.define('item', 'relic', { name = 'Relic', sellable = false, value = 9 })\n", "items"));
+}
+
+TEST(inventory_stacks_transfers_and_saves) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_items(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local inv = Inventory.new(3)\n"
+        "  if inv:add('potion', 7) ~= 0 or inv:count('potion') ~= 7 or inv:get(1).n ~= 5 or inv:get(2).n ~= 2 then return 0 end\n"
+        "  if inv:add('sword', 1) ~= 0 or inv:free() ~= 0 then return -1 end\n"
+        "  if inv:add('sword', 1) ~= 1 then return -2 end\n"                          /* full: one did not fit */
+        "  if inv:room_for('potion', 3) ~= true or inv:room_for('potion', 4) then return -3 end\n"
+        "  if inv:remove('potion', 6) ~= 6 or inv:count('potion') ~= 1 then return -4 end\n"
+        "  local other = Inventory.new(2)\n"
+        "  if not Inventory.transfer(inv, 3, other, 2) or inv:get(3) or other:get(2).item ~= 'sword' then return -5 end\n"
+        "  other:add('potion', 1)\n"                                                   /* other: potion, sword */
+        "  if not Inventory.transfer(other, 1, other, 2) then return -6 end\n"         /* swap */
+        "  if other:get(1).item ~= 'sword' or other:get(2).item ~= 'potion' then return -7 end\n"
+        "  local t = other:to_table(); other.money = 5; local copy = Inventory.new(1); copy:load_table(t)\n"
+        "  if copy.size ~= 2 or copy:count('sword') ~= 1 then return -8 end\n"
+        "  local n = 0; Events.on('inventory.changed', function() n = n + 1 end); inv:add('potion', 1)\n"
+        "  if n ~= 1 then return -9 end\n"
+        "  local locked = Inventory.new(2, { accept = function(i, slot, item) return item ~= 'sword' end })\n"
+        "  if locked:add('sword', 1) ~= 1 or locked:add('potion', 1) ~= 0 then return -10 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(dialogue_runner_and_shop_rules) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_items(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local log = {}\n"
+        "  Dialogue.condition('rich', function(ctx) return ctx.gold >= 10 end)\n"
+        "  Dialogue.action('give', function(ctx) ctx.gold = ctx.gold - 10; Dialogue.set_flag('paid', true) end)\n"
+        "  Dialogue.define('inn', { start = 'a', nodes = {\n"
+        "    a = { speaker = 'Host', text = 'Hello {ctx.name}, a room is 10g.', choices = {\n"
+        "      { text = 'Pay', ['if'] = 'rich', ['do'] = 'give', ['goto'] = 'b' },\n"
+        "      { text = 'Haggle', once = true, ['goto'] = 'a' },\n"
+        "      { text = 'Leave' } } },\n"
+        "    b = { text = 'Sleep well. Paid: {paid}', next = 'c' },\n"
+        "    c = { text = 'Morning.' } } })\n"
+        "  Events.on('dialogue.ended', function() log[#log + 1] = 'end' end)\n"
+        "  local r = Dialogue.start('inn', { name = 'Ada', gold = 5 })\n"
+        "  if r.text ~= 'Hello Ada, a room is 10g.' or #r.choices ~= 2 then return 0 end\n"   /* Pay hidden: too poor */
+        "  r:choose(1)\n"                                                                      /* Haggle (once) -> back to a */
+        "  if #r.choices ~= 1 or r.choices[1].text ~= 'Leave' then return -1 end\n"
+        "  r:choose(1); if not r.done or log[1] ~= 'end' then return -2 end\n"
+        "  local r2 = Dialogue.start('inn', { name = 'Bo', gold = 50 })\n"
+        "  r2:choose(1)\n"                                                                      /* Pay */
+        "  if r2.text ~= 'Sleep well. Paid: true' or r2.ctx.gold ~= 40 then return -3 end\n"
+        "  r2:advance(); if r2.text ~= 'Morning.' or r2.done then return -4 end\n"
+        "  r2:advance(); if not r2.done then return -5 end\n"
+        "  local shop = Shop.new{ stock = { { item = 'potion', qty = 2 }, { item = 'sword', price = 80 } }, buy_rate = 1, sell_rate = 0.5 }\n"
+        "  local inv = Inventory.new(2); inv.money = 45\n"
+        "  if shop:price('potion') ~= 20 or shop:price('sword') ~= 80 or shop:price('nope') ~= nil then return -6 end\n"
+        "  local ok, why = shop:buy(inv, 'sword'); if ok or why ~= 'no_money' then return -7 end\n"
+        "  if not shop:buy(inv, 'potion', 2) or inv.money ~= 5 or inv:count('potion') ~= 2 then return -8 end\n"
+        "  ok, why = shop:buy(inv, 'potion'); if ok or why ~= 'out_of_stock' then return -9 end\n"
+        "  if shop:sell_price('potion') ~= 10 or shop:sell_price('relic') ~= nil then return -10 end\n"
+        "  if not shop:sell(inv, 1, 1) or inv.money ~= 15 or inv:count('potion') ~= 1 or shop:entry('potion').qty ~= 1 then return -11 end\n"
+        "  inv:add('relic', 1); ok, why = shop:sell(inv, 2); if ok or why ~= 'not_wanted' then return -12 end\n"
+        "  local sv = Shop.new{ stock = { { item = 'potion', qty = 9 } } }; sv:load_table(shop:to_table())\n"
+        "  if sv:entry('potion').qty ~= 1 then return -13 end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(widgets_inventory_dialogue_and_shop_screens) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_items(h);
+    h->width = 1280; h->height = 720;
+    CHECK(ScriptVM_RunString(h->scripts,
+        "canvas = UI.create('Canvas', 'HUD')\n"
+        "inv = Inventory.new(4); inv:add('potion', 2); inv:add('sword', 1); inv.money = 50\n"
+        "tip = Widgets.tooltip(canvas)\n"
+        "grid = Widgets.item_grid(canvas, inv, { columns = 2, tooltip = tip })\n"
+        "box = Widgets.dialogue_box(canvas, { speed = 0 })\n"
+        "Dialogue.define('t', { start = 'a', nodes = { a = { speaker = 'Sam', text = 'Hi', choices = { { text = 'Bye' } } } } })\n"
+        "shop = Shop.new{ stock = { { item = 'potion', qty = 3 } } }\n"
+        "screen = Widgets.shop_screen(canvas, shop, inv, tip)\n", "setup"));
+    frames(h, 2);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if UI.text(grid.counts[1]) ~= 'x2' or UI.text(grid.buttons[1]) ~= '' or world:get(grid.icons[1], 'Image').path ~= 'potion.png' or not UI.visible(grid.icons[1]) or UI.visible(grid.icons[3]) or UI.text(grid.buttons[3]) ~= '' then return 0 end\n"
+        "  return 1 end"), 1, 0);
+    // click slot 1 then slot 4: the stack moves, and the labels follow
+    Entity b1 = 0, b4 = 0;
+    CHECK(ScriptVM_RunString(h->scripts, "b1, b4 = grid.buttons[1], grid.buttons[4]", "b"));
+    b1 = (Entity)run_num(h, "function q() return b1 end");
+    b4 = (Entity)run_num(h, "function q() return b4 end");
+    click(h, b1);
+    click(h, b4);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if inv:get(1) or inv:get(4).item ~= 'potion' then return 0 end\n"
+        "  if UI.text(grid.counts[4]) ~= 'x2' or UI.text(grid.counts[1]) ~= '' or UI.text(b1) ~= '' then return -1 end\n"
+        "  return 1 end"), 1, 0);
+    // dialogue box: shows the node, its choice button ends it
+    CHECK(ScriptVM_RunString(h->scripts, "box:show(Dialogue.start('t')); cb = box.choices[1]", "d"));
+    CHECK_NEAR(run_num(h, "function q() if not UI.visible(box.root) or UI.text(box.speaker) ~= 'Sam' or not UI.visible(cb) then return 0 end return 1 end"), 1, 0);
+    Entity cb = (Entity)run_num(h, "function q() return cb end");
+    click(h, cb);
+    CHECK_NEAR(run_num(h, "function q() if UI.visible(box.root) then return 0 end return 1 end"), 1, 0);
+    // shop screen: buying a potion costs its value, selling a stack slot pays half
+    CHECK(ScriptVM_RunString(h->scripts, "sb, sg = screen.buttons[1], screen.grid.buttons[4]", "s"));
+    Entity sb = (Entity)run_num(h, "function q() return sb end");
+    Entity sg = (Entity)run_num(h, "function q() return sg end");
+    click(h, sb);
+    CHECK_NEAR(run_num(h, "function q() return inv.money end"), 30, 1e-9);
+    click(h, sg);
+    CHECK_NEAR(run_num(h, "function q() return inv.money end"), 40, 1e-9);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(widgets_typewriter_scroll_and_tooltip) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_items(h);
+    h->width = 1280; h->height = 720;
+    CHECK(ScriptVM_RunString(h->scripts,
+        "canvas = UI.create('Canvas', 'HUD')\n"
+        "box = Widgets.dialogue_box(canvas, { speed = 60 })\n"
+        "Dialogue.define('t', { start = 'a', nodes = { a = { speaker = 'Sam', text = 'Hello there', choices = { { text = 'Bye' } } } } })\n"
+        "box:show(Dialogue.start('t'))\n"
+        "list = Widgets.scroll_list(canvas, 10, 10, 200, 90, 30)\n"
+        "for i = 1, 6 do list:add('Row ' .. i, function() picked = i end) end\n"
+        "tip = Widgets.tooltip(canvas); tip.show('Hi')\n"
+        "inv = Inventory.new(2); inv:add('sword', 1)\n"
+        "grid = Widgets.item_grid(canvas, inv, { tooltip = tip })\n", "setup"));
+    CHECK_NEAR(run_num(h, "function q() if UI.text(box.text) ~= '' or UI.visible(box.choices[1]) then return 0 end return 1 end"), 1, 0);
+    frames(h, 3);                                          // 60 chars a second: 3 frames = 3 characters
+    CHECK_NEAR(run_num(h, "function q() local t = UI.text(box.text); if #t < 2 or #t > 4 or UI.visible(box.choices[1]) then return -#t end return 1 end"), 1, 0);
+    Entity text = (Entity)run_num(h, "function q() return box.text end");
+    click(h, text);                                        // a click completes the line, and the choices appear
+    CHECK_NEAR(run_num(h, "function q() if UI.text(box.text) ~= 'Hello there' or not UI.visible(box.choices[1]) then return 0 end return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if #list.rows ~= 6 then return 0 end\n"
+        "  list:scroll_to(5); frames_done = true\n"
+        "  local c = world:get(list.content, 'Control')\n"
+        "  if c.offset_top ~= -90 then return -1 end\n"               /* 6 rows of 30 in 90: the most it can scroll is 90 */
+        "  list:scroll_to(2); if world:get(list.content, 'Control').offset_top ~= -30 then return -2 end\n"
+        "  list:clear(); if #list.rows ~= 0 or world:get(list.content, 'Control').offset_top ~= 0 then return -3 end\n"
+        "  return 1 end"), 1, 0);
+    frames(h, 2);                                          // the frame event runs without a mouse
+    CHECK_NEAR(run_num(h, "function q() tip.hide(); if UI.visible(tip.panel) then return 0 end return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(path_finding_and_reachable_cells) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 1 }\n"
+        "  Grid.fill(0, 0, 5, 4, 'floor')\n"
+        "  for y = 0, 3 do Grid.set(3, y, 'wall') end\n"                       /* a wall with a gap at y = 4 */
+        "  local p, cost = Path.find(0, 0, 5, 0)\n"
+        "  if not p or #p ~= 13 or cost ~= 13 or p[#p].x ~= 5 or p[#p].y ~= 0 then return 0 end\n"   /* round the wall: 4 down, 5 across, 4 up */
+        "  local p2 = Path.find(0, 0, 5, 0, { diagonals = true })\n"
+        "  if not p2 or #p2 >= #p then return -1 end\n"
+        "  if Path.find(0, 0, 3, 1) ~= nil then return -2 end\n"               /* the goal is a wall */
+        "  local pa = Path.find(0, 0, 3, 1, { adjacent = true }); if not pa or pa[#pa].x ~= 2 then return -3 end\n"
+        "  Grid.set(3, 4, 'wall'); if Path.find(0, 0, 5, 0) ~= nil then return -4 end\n"   /* sealed off */
+        "  Grid.set(3, 4, 'floor')\n"
+        "  Grid.set(1, 0, 'rubble'); Grid.set(1, 1, 'rubble')\n"               /* cost 3: the path avoids them */
+        "  local p3, c3 = Path.find(0, 0, 2, 0); if c3 ~= 4 or p3[1].y ~= 0 and p3[1].x ~= 0 then return -5 end\n"
+        "  local blocked = Path.find(0, 0, 0, 2, { blocked = function(x, y) return x == 0 and y == 1 end })\n"
+        "  if not blocked or #blocked ~= 4 then return -6 end\n"               /* round the blocked cell */
+        "  local cells = Path.reachable(0, 0, 2); if #cells ~= 3 or cells[1].cost ~= 0 or cells[3].cost ~= 2 then return -7 end\n"   /* (0,0) (1,0 costs 3: out) (0,1) (0,2) (1,2?) ... */
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(ai_hunter_chases_and_attacks_in_turns_and_real_time) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 1 }\n"
+        "  Grid.fill(0, 0, 10, 2, 'floor')\n"
+        "  Clock.set_mode('turn')\n"
+        "  local hero = Content.spawn('monster', 'rat', Grid.to_world(9, 1))\n"
+        "  local rat = Content.spawn('monster', 'rat', Grid.to_world(1, 1))\n"
+        "  local brain = AI.attach(rat, 'hunter', { target = hero, sight = 12, wander = false })\n"
+        "  local attacks = 0; Events.on('ai.attack', function(who, target) if who == rat and target == hero then attacks = attacks + 1 end end)\n"
+        "  AI.take_turns(); if brain.state ~= 'chase' then return 0 end\n"
+        "  for i = 1, 7 do AI.take_turns() end\n"                               /* 8 cells apart: seven steps to be next to it */
+        "  local x = Grid.to_cell(world:position(rat)); if x ~= 8 then return -x end\n"
+        "  AI.take_turns(); if brain.state ~= 'attack' then return -20 end\n"
+        "  AI.take_turns(); if attacks ~= 1 then return -21 end\n"
+        "  Content.forget(); return 1 end"), 1, 0);
+    // real time: the brain thinks every 0.25 s and walks 2 cells a second
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Clock.set_mode('realtime')\n"
+        "  for _, e in ipairs(AI.order) do AI.detach(e) end\n"
+        "  local hero = Content.spawn('monster', 'rat', Grid.to_world(7, 1))\n"
+        "  local rat = Content.spawn('monster', 'rat', Grid.to_world(1, 1))\n"
+        "  rt = AI.attach(rat, 'hunter', { target = hero, sight = 12, wander = false, speed = 4 })\n"
+        "  rat_e = rat; return 1 end"), 1, 0);
+    frames(h, 130);                                    /* ~2.2 s: 4 cells a second covers the 5 steps needed */
+    CHECK_NEAR(run_num(h, "function q() local x = Grid.to_cell(world:position(rat_e)); if x ~= 6 then return -x end if rt.state ~= 'attack' then return -30 end return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(ai_patrol_flee_and_ranged_behaviours) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    define_tiles(h);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  Grid.setup{ cell = 1 }\n"
+        "  Grid.fill(0, 0, 12, 4, 'floor')\n"
+        "  Clock.set_mode('turn')\n"
+        "  local hero = Content.spawn('monster', 'rat', Grid.to_world(12, 4))\n"
+        "  -- patrol: two stops, waits one think at each\n"
+        "  local g = Content.spawn('monster', 'rat', Grid.to_world(0, 0))\n"
+        "  local pb = AI.attach(g, 'patrol', { route = { {x = 0, y = 0}, {x = 3, y = 0} }, pause = 1 })\n"
+        "  local seen = {}\n"
+        "  for i = 1, 12 do AI.take_turns(); local x = Grid.to_cell(world:position(g)); seen[#seen + 1] = x end\n"
+        "  local top = 0; for _, x in ipairs(seen) do top = math.max(top, x) end\n"
+        "  if top ~= 3 then return -top - 1 end\n"                              /* it reached the far stop */
+        "  if seen[#seen] == nil then return -50 end\n"
+        "  AI.detach(g); world:destroy(g)\n"
+        "  -- flee: from the hero at (12,4) a rat at (9,2) ends up farther away\n"
+        "  local r = Content.spawn('monster', 'rat', Grid.to_world(10, 3))\n"
+        "  local fb = AI.attach(r, 'flee', { target = hero, fear = 8 })\n"
+        "  local x0, y0 = fb:cell(); local d0 = math.max(math.abs(x0 - 12), math.abs(y0 - 4))\n"
+        "  for i = 1, 4 do AI.take_turns() end\n"
+        "  local x1, y1 = fb:cell(); local d1 = math.max(math.abs(x1 - 12), math.abs(y1 - 4))\n"
+        "  if fb.state ~= 'run' or d1 <= d0 then return -60 end\n"
+        "  AI.detach(r); world:destroy(r)\n"
+        "  -- ranged: an archer far away comes into range and shoots\n"
+        "  local a = Content.spawn('monster', 'rat', Grid.to_world(0, 4))\n"
+        "  local ab = AI.attach(a, 'ranged', { target = hero, range = 6, min_range = 2, sight = 14, flee_steps = 8 })\n"
+        "  local shots = 0; Events.on('ai.shoot', function(who) if who == a then shots = shots + 1 end end)\n"
+        "  for i = 1, 8 do AI.take_turns() end\n"
+        "  local ax, ay = ab:cell(); local dist = math.max(math.abs(ax - 12), math.abs(ay - 4))\n"
+        "  if shots < 1 or dist > 6 or dist < 2 then return -70 - shots end\n"
+        "  return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+TEST(levels_can_have_their_own_terrain) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    Terrain *ta = Terrain_Create(8, 1.0f);
+    Terrain *tb = Terrain_Create(8, 1.0f);
+    for (int z = 0; z <= 8; z++)
+        for (int x = 0; x <= 8; x++) Terrain_SetSample(tb, x, z, 5.0f);          // level b: a plateau
+    CHECK(Terrain_Save(ta, DIR "/a.terrain"));
+    CHECK(Terrain_Save(tb, DIR "/b.terrain"));
+    Terrain_Free(ta); Terrain_Free(tb);
+    const char *names[2] = { "a", "b" };
+    for (int i = 0; i < 2; i++) {
+        World *s = World_Create(); Scene_Register(s);
+        Entity entity = Scene_Create(s, "ground", ENTITY_NULL);
+        CTerrain *t = World_AddRaw(s, entity, World_FindComponent(s, "Terrain"));
+        snprintf(t->path, sizeof t->path, "%s.terrain", names[i]);
+        char path[128]; snprintf(path, sizeof path, DIR "/%s.scene", names[i]);
+        CHECK(Scene_Save(s, path));
+        World_Destroy(s);
+    }
+    World *world = World_Create();
+    Scene_Register(world);
+    Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    CHECK(h.terrain == NULL);
+    run_num(&h, "function q() Level.load('a.scene') return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain != NULL);
+    CHECK_NEAR(Terrain_HeightAt(h.terrain, 4, 4), 0, 1e-4);
+    run_num(&h, "function q() Level.load('b.scene') return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain != NULL);
+    CHECK_NEAR(Terrain_HeightAt(h.terrain, 4, 4), 5, 1e-3);
+    CHECK(Physics_Terrain(h.physics) == h.terrain);                              // collisions follow it
+    run_num(&h, "function q() Level.load('dungeon', { build = function() end }) return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain == NULL);                                                    // a level made by code has no ground
+    CHECK(Physics_Terrain(h.physics) == NULL);
+    run_num(&h, "function q() Level.load('b.scene') return 0 end");
+    frames(&h, 1);
+    CHECK(h.terrain != NULL);
+    GameRuntime_Stop(&h);
+    Terrain_Free(h.terrain);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+// Bugs found by the feature test (bug pass, 2026-12-17)
+TEST(bug_pass_regressions) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    World *world;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h,                                                        /* more than 256 handlers of one event */
+        "function q()\n"
+        "  local n = 0\n"
+        "  for i = 1, 300 do Events.on('many', function() n = n + 1 end) end\n"
+        "  if Events.emit('many') ~= 300 then return 0 end\n"
+        "  return n end"), 300, 0);
+    CHECK_NEAR(run_num(h,                                                        /* a game saved and loaded in the start scene */
+        "function q()\n"
+        "  Content.load('monsters.lua')\n"
+        "  local g = Content.spawn('monster', 'goblin'); Stats.change(g, 'hp', -5)\n"
+        "  if not Save.game('bp_start') then return 0 end\n"
+        "  world:destroy(g); Content.spawn('monster', 'player')\n"
+        "  if not Save.load_game('bp_start') then return -1 end\n"
+        "  if #Content.entities('monster') ~= 1 then return -2 end\n"            /* no duplicates, the later player gone */
+        "  local g2 = Content.find('monster', 'goblin'); if not g2 or Stats.get(g2, 'hp') ~= 25 then return -3 end\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,                                                        /* kept content entities do not come twice */
+        "function q()\n"
+        "  hero = Content.spawn('monster', 'player')\n"
+        "  Level.load('cellar.scene', { keep = { hero } }) return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if not Save.game('bp_cellar') then return 0 end\n"
+        "  Save.load_game('bp_cellar', { keep = { hero } }) return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if #Content.entities('monster', 'player') ~= 1 then return -1 end\n"
+        "  if #Content.entities('monster', 'goblin') ~= 1 then return -2 end\n"
+        "  Save.delete('bp_start'); Save.delete('bp_cellar')\n"
+        "  return 1 end"), 1, 0);
+    CHECK_NEAR(run_num(h,                                                        /* one-line map text is text, not a file */
+        "function q()\n"
+        "  Content.define('tile', 'floor', { name = 'Floor' })\n"
+        "  local ok, r = pcall(Grid.load_map, '..', { ['.'] = 'floor' })\n"
+        "  if not ok or r.w ~= 2 or Grid.get(1, 0) ~= 'floor' then return 0 end\n"
+        "  Grid.clear_all() return 1 end"), 1, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(animation_from_lua) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *world = World_Create();
+    Scene_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity hero = Scene_Create(world, "hero", ENTITY_NULL);
+    CAnimator *a = World_AddRaw(world, hero, World_FindComponent(world, "Animator"));
+    Reflect_SetDefaults(&CAnimatorType, a);
+    strcpy(a->clip, "idle");
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    char code[256];
+    snprintf(code, sizeof code, "function q()\n  local e = %u\n  if not Animator.Play(e, 'walk', 0.5) then return -1 end\n"
+                                "  if Animator.Clip(e) ~= 'walk' then return -2 end\n"
+                                "  if not Animator.Fading(e) then return -3 end\n  return 1 end", (unsigned)hero);
+    CHECK_NEAR(run_num(&h, code), 1, 0);
+    CHECK(strcmp(((CAnimator *)World_GetRaw(world, hero, World_FindComponent(world, "Animator")))->from, "idle") == 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(water_from_lua) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *world = World_Create();
+    Scene_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity lake = Scene_Create(world, "lake", ENTITY_NULL);
+    CWater *wt = World_AddRaw(world, lake, World_FindComponent(world, "Water"));
+    Reflect_SetDefaults(&CWaterType, wt);
+    wt->size = (Vector2){ 50, 50 };
+    Scene_SetWorldPosition(world, lake, (Vector3){ 25, 4, 25 });
+    Scene_UpdateTransforms(world);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    CHECK_NEAR(run_num(&h, "function q() return Water.LevelAt(10, 10) end"), 4, 1e-5);
+    CHECK_NEAR(run_num(&h, "function q() return Water.Depth(vector3(10, 1.5, 10)) end"), 2.5, 1e-5);
+    CHECK_NEAR(run_num(&h, "function q() return Water.Contains(vector3(10, 5, 10)) and 1 or 0 end"), 0, 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(lua_navigation) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    PhysicsIds pids = Physics_Register(world);
+    float boxes[2][6] = { { 0, -0.5f, 0, 10, 0.5f, 10 }, { -1, 1, 0, 8.5f, 1, 0.3f } };    // a floor, and a wall with a gap at +x
+    for (int i = 0; i < 2; i++) {
+        Entity entity = Scene_Create(world, "b", ENTITY_NULL);
+        CTransform *t = World_GetRaw(world, entity, World_FindComponent(world, "Transform"));
+        t->position = (Vector3){ boxes[i][0], boxes[i][1], boxes[i][2] };
+        *(CCollider *)World_AddRaw(world, entity, pids.collider) =
+            (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { boxes[i][3], boxes[i][4], boxes[i][5] }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    }
+    Entity surf = Scene_Create(world, "nav", ENTITY_NULL);
+    CNavSurface *ns = World_AddRaw(world, surf, World_FindComponent(world, "NavSurface"));
+    *ns = *(const CNavSurface *)CNavSurfaceType.defaults;
+    ns->size = (Vector3){ 20, 8, 20 };
+    ns->center = (Vector3){ 0, 1.5f, 0 };
+    Entity ag = Scene_Create(world, "agent", ENTITY_NULL);
+    ((CTransform *)World_GetRaw(world, ag, World_FindComponent(world, "Transform")))->position = (Vector3){ -5, 0, -5 };
+    CNavAgent *na = World_AddRaw(world, ag, World_FindComponent(world, "NavAgent"));
+    *na = *(const CNavAgent *)CNavAgentType.defaults;
+    na->speed = 8;
+    char code[1024];
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Navigation.ready() then return -1 end\n"
+        "  local ok, n = Navigation.bake()\n"
+        "  if not ok or n < 500 or not Navigation.ready() then return -2 end\n"
+        "  local p = Navigation.find(vector3(-5, 0, -5), vector3(-5, 0, 5))\n"
+        "  if not p or #p < 3 then return -3 end\n"
+        "  if Navigation.walkable(vector3(-5, 0, -5), vector3(-5, 0, 5)) then return -4 end\n"
+        "  if not Navigation.walkable(vector3(-5, 0, -5), vector3(-5, 0, -3)) then return -5 end\n"
+        "  local c = Navigation.nearest(vector3(2, 0.7, 2))\n"
+        "  if not c or math.abs(c.y) > 0.05 then return -6 end\n"
+        "  if Navigation.nearest(vector3(90, 0, 90)) ~= nil then return -7 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    snprintf(code, sizeof code,
+        "function q() return Navigation.SetTarget(%d, vector3(-5, 0, 5)) and 1 or 0 end", (int)ag);
+    CHECK_NEAR(run_num(h, code), 1, 0);
+    frames(h, 60 * 12);
+    snprintf(code, sizeof code, "function q() return Navigation.State(%d) end", (int)ag);
+    CHECK_NEAR(run_num(h, code), NAV_ARRIVED, 0);
+    CTransform *at = World_GetRaw(world, ag, World_FindComponent(world, "Transform"));
+    CHECK_NEAR(at->position.z, 5, 0.4);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+// Many targets at once: the searching is spread over frames, and every agent still gets its path
+TEST(paths_are_spread_over_frames) {
+    World *world = World_Create();
+    Scene_Register(world);
+    PhysicsIds pids = Physics_Register(world);
+    Entity ground = Scene_Create(world, "ground", ENTITY_NULL);
+    *(CCollider *)World_AddRaw(world, ground, pids.collider) =
+        (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 10, 0.5f, 10 }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    CNavSurface *ns = World_AddRaw(world, ground, World_FindComponent(world, "NavSurface"));
+    *ns = *(const CNavSurface *)CNavSurfaceType.defaults;
+    ns->size = (Vector3){ 20, 8, 20 };
+    PhysicsWorld *physics = Physics_Create(world);
+    Scene_UpdateTransforms(world);
+    Physics_Sync(physics);
+    NavigationMesh *mesh = NULL;
+    CHECK(Navigation_BakeScene(world, physics, &mesh));
+    Navigation_SetActive(mesh);
+    Entity agents[5];
+    for (int i = 0; i < 5; i++) {
+        agents[i] = Scene_Create(world, "agent", ENTITY_NULL);
+        ((CTransform *)World_GetRaw(world, agents[i], World_FindComponent(world, "Transform")))->position = (Vector3){ -5, 0.5f, (float)i };
+        CNavAgent *a = World_AddRaw(world, agents[i], World_FindComponent(world, "NavAgent"));
+        *a = *(const CNavAgent *)CNavAgentType.defaults;
+        CHECK(Navigation_SetTarget(world, agents[i], (Vector3){ 5, 0.5f, (float)i }));
+    }
+    Navigation_SetPathBudget(1);                            // one search a frame
+    for (int frame = 1; frame <= 5; frame++) {
+        Navigation_Update(world, 1.0f / 60, NULL);
+        int with_path = 0;
+        for (int i = 0; i < 5; i++)
+            with_path += ((CNavAgent *)World_GetRaw(world, agents[i], World_FindComponent(world, "NavAgent")))->path_count > 0;
+        CHECK_EQ_INT(with_path, frame);
+    }
+    Navigation_SetPathBudget(15000);
+    Navigation_SetActive(NULL);
+    Physics_Destroy(physics);
+    World_Destroy(world);
+}
+
+TEST(nav_obstacles_block_and_unblock) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = core_start(&world, &pr);
+    PhysicsIds pids = Physics_Register(world);
+    float boxes[2][6] = { { 0, -0.5f, 0, 10, 0.5f, 10 }, { -1, 1, 0, 8.5f, 1, 0.3f } };    // a floor, and a wall with a gap at +x
+    for (int i = 0; i < 2; i++) {
+        Entity entity = Scene_Create(world, "b", ENTITY_NULL);
+        CTransform *t = World_GetRaw(world, entity, World_FindComponent(world, "Transform"));
+        t->position = (Vector3){ boxes[i][0], boxes[i][1], boxes[i][2] };
+        *(CCollider *)World_AddRaw(world, entity, pids.collider) =
+            (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { boxes[i][3], boxes[i][4], boxes[i][5] }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    }
+    Entity surf = Scene_Create(world, "nav", ENTITY_NULL);
+    CNavSurface *ns = World_AddRaw(world, surf, World_FindComponent(world, "NavSurface"));
+    *ns = *(const CNavSurface *)CNavSurfaceType.defaults;
+    ns->size = (Vector3){ 20, 8, 20 };
+    ns->center = (Vector3){ 0, 1.5f, 0 };
+    ns->mask = 1;
+    // A crate in the gap (x 7.5..10 is open: the wall covers -9.5..7.5)
+    Entity crate = Scene_Create(world, "crate", ENTITY_NULL);
+    CTransform *ct = World_GetRaw(world, crate, World_FindComponent(world, "Transform"));
+    ct->position = (Vector3){ 8.8f, 1, 0 };
+    CNavObstacle *no = World_AddRaw(world, crate, World_FindComponent(world, "NavObstacle"));
+    *no = *(const CNavObstacle *)CNavObstacleType.defaults;
+    no->size = (Vector3){ 2.6f, 2, 1 };
+    Entity ag = Scene_Create(world, "agent", ENTITY_NULL);
+    ((CTransform *)World_GetRaw(world, ag, World_FindComponent(world, "Transform")))->position = (Vector3){ -5, 0, -5 };
+    CNavAgent *na = World_AddRaw(world, ag, World_FindComponent(world, "NavAgent"));
+    *na = *(const CNavAgent *)CNavAgentType.defaults;
+    na->speed = 8;
+    na->state = NAV_IDLE;
+    char code[1024];
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  local ok = Navigation.bake()\n"
+        "  if not ok then return -1 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    frames(h, 2);                                 // the first update builds the blocked layer
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if not Navigation.blocked(vector3(8.8, 0, 0)) then return -1 end\n"
+        "  if Navigation.blocked(vector3(-5, 0, -5)) then return -2 end\n"
+        "  if Navigation.find(vector3(-5, 0, -5), vector3(-5, 0, 5)) then return -3 end\n"      // the only gap is plugged
+        "  return 1\n"
+        "end"), 1, 0);
+    snprintf(code, sizeof code, "function q() return Navigation.SetObstacle(%d, false) and 1 or 0 end", (int)crate);
+    CHECK_NEAR(run_num(h, code), 1, 0);
+    frames(h, 2);
+    CHECK_NEAR(run_num(h,
+        "function q()\n"
+        "  if Navigation.blocked(vector3(8.8, 0, 0)) then return -1 end\n"
+        "  if not Navigation.find(vector3(-5, 0, -5), vector3(-5, 0, 5)) then return -2 end\n"
+        "  return 1\n"
+        "end"), 1, 0);
+    // Walking: the agent is under way when the crate moves back into the gap, so it fails instead of walking through it
+    snprintf(code, sizeof code, "function q() return Navigation.SetTarget(%d, vector3(-5, 0, 5)) and 1 or 0 end", (int)ag);
+    CHECK_NEAR(run_num(h, code), 1, 0);
+    frames(h, 20);
+    snprintf(code, sizeof code, "function q() return Navigation.SetObstacle(%d, true) and 1 or 0 end", (int)crate);
+    CHECK_NEAR(run_num(h, code), 1, 0);
+    frames(h, 60 * 4);
+    snprintf(code, sizeof code, "function q() return Navigation.State(%d) end", (int)ag);
+    CHECK_NEAR(run_num(h, code), NAV_FAILED, 0);
+    CTransform *at = World_GetRaw(world, ag, World_FindComponent(world, "Transform"));
+    CHECK(at->position.z < 0.2f);                 // it never crossed the wall line
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
+int main(void) {
+    RUN(ball_bounces_and_hears_it);
+    RUN(queries_and_triggers);
+    RUN(levels_swap_scenes_and_keep_entities);
+    RUN(levels_can_have_their_own_terrain);
+    RUN(save_roundtrip_in_lua);
+    RUN(lua_rng_is_seeded_and_streams_are_independent);
+    RUN(lua_clock_turn_mode_and_realtime);
+    RUN(lua_events_bus);
+    RUN(lua_stats_modifiers_events_and_clock_expiry);
+    RUN(lua_clock_event_jobs_survive_save_state);
+    RUN(content_registry_definitions_and_spawn);
+    RUN(content_levels_remember_their_monsters);
+    RUN(game_save_and_load_restores_everything);
+    RUN(grid_tiles_cells_and_queries);
+    RUN(grid_text_maps_and_generated_dungeons);
+    RUN(pieces_stamp_turn_and_generate);
+    RUN(audio_from_lua);
+    RUN(generated_levels_are_remembered_and_saved);
+    RUN(inventory_stacks_transfers_and_saves);
+    RUN(dialogue_runner_and_shop_rules);
+    RUN(widgets_inventory_dialogue_and_shop_screens);
+    RUN(widgets_typewriter_scroll_and_tooltip);
+    RUN(path_finding_and_reachable_cells);
+    RUN(ai_hunter_chases_and_attacks_in_turns_and_real_time);
+    RUN(ai_patrol_flee_and_ranged_behaviours);
+    RUN(bug_pass_regressions);
+    RUN(animation_from_lua);
+    RUN(water_from_lua);
+    RUN(lua_navigation);
+    RUN(paths_are_spread_over_frames);
+    RUN(nav_obstacles_block_and_unblock);
+    return TEST_RESULT();
+}

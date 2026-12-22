@@ -1,0 +1,36 @@
+{
+	"format": 2,
+	"entities": [
+		{
+			"id": 1,
+			"components": {
+				"Name": {
+					"text": "Ball"
+				},
+				"Transform": {
+					"position": [0, 0, 0],
+					"rotation": [0, 0, 0, 1],
+					"scale": [0.3, 0.3, 0.3]
+				},
+				"Model": {
+					"path": "assets/models/cube.obj",
+					"tint": [240, 240, 240, 255]
+				},
+				"Collider": {
+					"shape": "Box",
+					"half_extents": [0.5, 0.5, 0.5]
+				},
+				"RigidBody": {
+					"mass": 1,
+					"restitution": 0.5
+				},
+				"NetworkEntity": {},
+				"Script": {
+					"path": "assets/scripts/ball.lua",
+					"enabled": true
+				}
+			},
+			"parent": 0
+		}
+	]
+}

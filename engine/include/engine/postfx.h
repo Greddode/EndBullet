@@ -1,0 +1,102 @@
+#ifndef ENGINE_POSTFX_H
+#define ENGINE_POSTFX_H
+// Post-processing: a PostFx component on any entity (the main camera's, else the first found)
+// sets how the finished picture is treated: exposure, tone mapping, bloom, vignette, and
+// the distance fog the lit shaders apply. That fixed set is the built-in part.
+//
+// On top of it, a PostEffect component (any entity) adds one more pass to a chain that runs on
+// the finished picture, in order (its `order`, then creation): colour grading, blur, sharpen,
+// pixelate, chromatic aberration, film grain, or a Custom shader of your own (a text file; see
+// PostEffect_ShaderHelp). The chain needs no PostFx: with only effects, the picture is
+// not tone mapped.
+//
+// The scene is drawn into a high-range (16-bit float) image, then PostFx_End runs the
+// passes and writes the result to the target PostFx_Begin was called on. Fog is not a
+// pass: Scene_Lighting hands it to the lit shaders (terrain, models), so it needs no
+// extra image and works the same with every backend.
+#include "engine/ecs.h"
+#include "engine/reflect.h"
+#include <raylib.h>
+
+typedef enum { TONEMAP_NONE, TONEMAP_REINHARD, TONEMAP_ACES, TONEMAP_FILMIC } Tonemap;
+
+typedef struct {
+    bool    enabled;              // off: as if the component were not there
+    float   exposure;             // multiplies the picture before bloom and tone mapping
+    int32_t tonemap;              // Tonemap
+    bool    bloom;
+    float   bloom_threshold;      // how bright (0..) a pixel must be to glow
+    float   bloom_softness;       // 0..1: how gently the threshold fades in
+    float   bloom_intensity;
+    int32_t bloom_levels;         // 1..6: more levels, a wider glow
+    bool    vignette;
+    float   vignette_intensity;   // 0..1: how dark the corners get
+    float   vignette_smoothness;  // 0..1: how far in the darkening reaches
+    bool    fog;
+    bool    fog_sky_color;        // the Sky's colour; else fog_color
+    Color   fog_color;
+    float   fog_density;          // exponential: 0.001 is a light haze over a kilometre
+    float   fog_start;            // metres before the fog begins
+} CPostFx;
+
+extern EB_DATA const TypeInfo CPostFxType;
+
+typedef enum {
+    POSTEFFECT_GRADE,        // saturation, contrast, brightness, tint
+    POSTEFFECT_BLUR,         // radius in pixels
+    POSTEFFECT_SHARPEN,      // amount of edge contrast
+    POSTEFFECT_PIXELATE,     // radius = the size of a block in pixels
+    POSTEFFECT_CHROMATIC,    // radius = the colour fringe in pixels, growing to the corners
+    POSTEFFECT_GRAIN,        // film grain; radius = grain size in pixels
+    POSTEFFECT_CUSTOM,       // `shader`: a file with `float4 effect(float2 uv)`
+    POSTEFFECT_KINDS
+} PostEffectKind;
+
+// One pass of the chain. An entity with this (and no PostFx) is enough.
+typedef struct {
+    bool    enabled;
+    int32_t kind;            // PostEffectKind
+    int32_t order;           // lower runs first; equal: the older entity first
+    float   amount;          // 0..1: how much of the effect replaces the picture (1: all of it)
+    float   radius;          // pixels (meaning depends on kind)
+    float   saturation;      // Grade: 1 = unchanged
+    float   contrast;        // Grade
+    float   brightness;      // Grade: added, -1..1
+    Color   tint;            // Grade: multiplies the colour
+    char    shader[256];     // Custom: path of the shader file in the project
+    float   params[4];       // Custom: the file's p.x p.y p.z p.w
+} CPostEffect;
+
+extern EB_DATA const TypeInfo CPostEffectType;
+
+// The PostEffects that apply, in the order they run (at most max; returns how many).
+// Entities with the component switched off are left out.
+int PostFx_Chain(const World *world, Entity *out, int max);
+// Where Custom shader paths are relative to (the project folder). Set it before PostFx_Begin.
+void PostFx_SetRoot(const char *root);
+// What a Custom shader file is written as (for the editor's help and the docs)
+const char *PostEffect_ShaderHelp(void);
+
+// The PostFx in w that applies (NULL if none, or it is switched off)
+const CPostFx *PostFx_Find(const World *world);
+// Whether p changes the picture itself (tone mapping, exposure, bloom, vignette): the
+// image-space passes. Fog alone needs none.
+bool PostFx_NeedsPasses(const CPostFx *p);
+
+// Hands the fog (colour, density, start) to the shaders; with no PostFx, or its fog off,
+// leaves what the caller set. Scene_Lighting calls this after the sky.
+void PostFx_ApplyFog(const World *world);
+
+// Around a frame's 3D drawing. Begin first, before the target is cleared or anything is
+// drawn: it sends the scene to a high-range image (returns true), or does nothing and
+// returns false when w has no passes to run (no PostFx that changes the picture, and no PostEffect). End (only if Begin returned true) runs the
+// passes and draws the result into the target Begin was called on, whose depth is then
+// clear: what is drawn after (tool gizmos, a HUD) lands over the processed picture.
+bool PostFx_Begin(const World *world);
+void PostFx_End(void);
+// Frees the images and shaders (the GPU is about to go)
+void PostFx_Unload(void);
+
+// The tone curves, on the CPU (the shader's twin; tests and tools use them)
+float PostFx_Tonemap(int32_t kind, float x);
+#endif

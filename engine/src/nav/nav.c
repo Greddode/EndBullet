@@ -1,0 +1,337 @@
+// Navigation components (NavSurface, NavAgent), the active mesh, and the agent system.
+#include "engine/profiler.h"
+#include "engine/navmesh.h"
+#include "engine/character.h"
+#include "engine/scene.h"
+#include "engine/network.h"
+#include "engine/script.h"
+#include "engine/log.h"
+#include "engine/vfs.h"
+#include "gameplay/game_core.h"
+#include <raymath.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+// ---------- Components ----------
+
+static const FieldInfo surface_fields[] = {
+    REFLECT_FIELD(CNavSurface, data, FIELD_ASSET, .tooltip = "The baked .navmesh file (written by Bake)"),
+    REFLECT_FIELD(CNavSurface, center, FIELD_VEC3, .tooltip = "Middle of the box that is baked (world space)"),
+    REFLECT_FIELD(CNavSurface, size, FIELD_VEC3, .tooltip = "Size of the box that is baked"),
+    REFLECT_FIELD(CNavSurface, cell, FIELD_F32, .min = 0.1f, .max = 4, .step = 0.05f, .tooltip = "Metres per cell: smaller finds narrower gaps and takes longer"),
+    REFLECT_FIELD(CNavSurface, agent_radius, FIELD_F32, .min = 0.05f, .max = 3, .step = 0.05f, .tooltip = "Radius of the agent that walks it"),
+    REFLECT_FIELD(CNavSurface, agent_height, FIELD_F32, .min = 0.2f, .max = 8, .step = 0.05f, .tooltip = "Height of the agent: lower ceilings are not walkable"),
+    REFLECT_FIELD(CNavSurface, step_height, FIELD_F32, .min = 0, .max = 2, .step = 0.05f, .tooltip = "The highest step an agent climbs"),
+    REFLECT_FIELD(CNavSurface, max_slope, FIELD_F32, .min = 5, .max = 85, .step = 1, .tooltip = "Steepest ground in degrees"),
+    REFLECT_FIELD(CNavSurface, mask, FIELD_U32, .drawer = "layers", .tooltip = "The physics layers that count as ground and obstacles"),
+    REFLECT_FIELD(CNavSurface, show, FIELD_BOOL, .tooltip = "Draw the baked mesh in the editor"),
+};
+static const CNavSurface surface_defaults = { .data = "navmesh/navmesh.navmesh", .size = { 40, 40, 40 }, .cell = 0.5f,
+    .agent_radius = 0.4f, .agent_height = 1.8f, .step_height = 0.4f, .max_slope = 46, .mask = PHYS_LAYER_ALL, .show = true };
+const TypeInfo CNavSurfaceType = REFLECT_NAMED_TYPE(CNavSurface, "NavSurface", surface_fields, &surface_defaults,
+    .tooltip = "Where agents can walk: the box and agent size to bake, and the baked file");
+
+static const FieldInfo agent_fields[] = {
+    REFLECT_FIELD(CNavAgent, speed, FIELD_F32, .min = 0, .max = 50, .step = 0.1f, .tooltip = "Walking speed in m/s"),
+    REFLECT_FIELD(CNavAgent, stopping_distance, FIELD_F32, .min = 0, .max = 20, .step = 0.05f, .tooltip = "Arrives when this close to the target"),
+    REFLECT_FIELD(CNavAgent, turn_speed, FIELD_F32, .min = 0, .max = 2000, .step = 10, .tooltip = "Degrees per second it turns to face its way (0: at once)"),
+    REFLECT_FIELD(CNavAgent, face_move, FIELD_BOOL, .tooltip = "Turn to face the way it walks"),
+    REFLECT_FIELD(CNavAgent, partial, FIELD_BOOL, .tooltip = "A target that cannot be reached: walk to the nearest point instead of failing"),
+};
+static const CNavAgent agent_defaults = { .speed = 3.5f, .stopping_distance = 0.2f, .turn_speed = 540, .face_move = true };
+const TypeInfo CNavAgentType = REFLECT_NAMED_TYPE(CNavAgent, "NavAgent", agent_fields, &agent_defaults,
+    .tooltip = "Walks its entity to a target along the navigation mesh");
+
+static const char *const block_names[] = { "Box", "Cylinder" };
+static const FieldInfo obstacle_fields[] = {
+    REFLECT_FIELD(CNavObstacle, shape, FIELD_ENUM, .enum_names = block_names, .enum_count = 2, .tooltip = "Box or upright cylinder"),
+    REFLECT_FIELD(CNavObstacle, size, FIELD_VEC3, .tooltip = "Box: full extents. Cylinder: x is the diameter, y the height"),
+    REFLECT_FIELD(CNavObstacle, offset, FIELD_VEC3, .tooltip = "Centre of the shape, in the entity's own space"),
+    REFLECT_FIELD(CNavObstacle, margin, FIELD_F32, .min = 0, .max = 10, .step = 0.05f, .tooltip = "Extra clearance around it"),
+    REFLECT_FIELD(CNavObstacle, enabled, FIELD_BOOL, .tooltip = "Off: it stops blocking (an open door)"),
+    REFLECT_FIELD(CNavObstacle, show, FIELD_BOOL, .tooltip = "Draw its shape in the editor"),
+};
+static const CNavObstacle obstacle_defaults = { .shape = NAV_BLOCK_BOX, .size = { 1, 1, 1 }, .enabled = true, .show = true };
+const TypeInfo CNavObstacleType = REFLECT_NAMED_TYPE(CNavObstacle, "NavObstacle", obstacle_fields, &obstacle_defaults,
+    .tooltip = "Blocks the navigation mesh where it stands: agents walk around it, even when it moves");
+
+void Navigation_Register(World *world) {
+    World_RegisterComponent(world, &CNavObstacleType);
+    World_RegisterComponent(world, &CNavSurfaceType);
+    World_RegisterComponent(world, &CNavAgentType);
+}
+
+// ---------- The active mesh ----------
+
+static NavigationMesh *active;
+
+void Navigation_SetActive(NavigationMesh *navigation_mesh) {
+    if (active == navigation_mesh) return;
+    NavigationMesh_Free(active);
+    active = navigation_mesh;
+}
+const NavigationMesh *Navigation_Active(void) { return active; }
+
+static const CNavSurface *first_surface(World *world, Entity *owner) {
+    ComponentId id = World_FindComponent(world, "NavSurface");
+    if (id == COMPONENT_NONE) return NULL;
+    ComponentId ids[1] = { id };
+    for (Query q = World_Query(world, ids, 1); Query_Next(&q);) {
+        if (owner) *owner = q.entity;
+        return q.data[0];
+    }
+    return NULL;
+}
+
+bool Navigation_LoadScene(World *world, const char *root) {
+    const CNavSurface *s = first_surface(world, NULL);
+    if (!s || !s->data[0]) return false;
+    char path[1100];
+    snprintf(path, sizeof path, "%s%s%s", root ? root : "", root && root[0] ? "/" : "", s->data);
+    if (!VirtualFiles_Exists(path)) { Log_Info("NavSurface: %s is not baked yet (Bake it in the editor, or Navigation.bake() in a script)", s->data); return false; }
+    NavigationMesh *navigation_mesh = NavigationMesh_Load(path);
+    if (!navigation_mesh) return false;
+    Navigation_SetActive(navigation_mesh);
+    return true;
+}
+
+bool Navigation_BakeScene(World *world, PhysicsWorld *physics, NavigationMesh **out) {
+    Entity owner = ENTITY_NULL;
+    const CNavSurface *s = first_surface(world, &owner);
+    NavigationBakeSettings b = NavBakeSettings_Default();
+    if (s) {
+        Vector3 c = s->center;
+        b.min = (Vector3){ c.x - s->size.x * 0.5f, c.y - s->size.y * 0.5f, c.z - s->size.z * 0.5f };
+        b.max = (Vector3){ c.x + s->size.x * 0.5f, c.y + s->size.y * 0.5f, c.z + s->size.z * 0.5f };
+        b.cell = s->cell; b.agent_radius = s->agent_radius; b.agent_height = s->agent_height;
+        b.step_height = s->step_height; b.max_slope = s->max_slope * 0.01745329252f; b.mask = s->mask;
+    }
+    Scene_UpdateTransforms(world);
+    Physics_Sync(physics);
+    NavigationMesh *navigation_mesh = NavigationMesh_Bake(physics, &b);
+    if (!navigation_mesh) return false;
+    if (out) *out = navigation_mesh; else Navigation_SetActive(navigation_mesh);
+    return true;
+}
+
+// ---------- Obstacles ----------
+
+static uint64_t fnv(uint64_t h, const void *data, size_t n) {
+    const unsigned char *p = data;
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+// The world-space shape of an obstacle entity; false if it cannot be placed
+static bool obstacle_block(World *world, Entity entity, const CNavObstacle *o, ComponentId wt_id, NavBlock *out) {
+    const CWorldTransform *wt = wt_id == COMPONENT_NONE ? NULL : World_GetRaw(world, entity, wt_id);
+    if (!wt) return false;
+    Matrix m = wt->matrix;
+    Vector3 sc = { Vector3Length((Vector3){ m.m0, m.m1, m.m2 }), Vector3Length((Vector3){ m.m4, m.m5, m.m6 }),
+                   Vector3Length((Vector3){ m.m8, m.m9, m.m10 }) };
+    if (sc.x < 1e-6f || sc.y < 1e-6f || sc.z < 1e-6f) return false;
+    Matrix r = m;                                  // strip the scale to get the rotation
+    r.m0 /= sc.x; r.m1 /= sc.x; r.m2 /= sc.x; r.m4 /= sc.y; r.m5 /= sc.y; r.m6 /= sc.y; r.m8 /= sc.z; r.m9 /= sc.z; r.m10 /= sc.z;
+    Vector3 off = { o->offset.x * sc.x, o->offset.y * sc.y, o->offset.z * sc.z };
+    Quaternion q = QuaternionNormalize(QuaternionFromMatrix(r));
+    Vector3 c = Vector3Add((Vector3){ m.m12, m.m13, m.m14 }, Vector3RotateByQuaternion(off, q));
+    out->shape = o->shape == NAV_BLOCK_CYLINDER ? NAV_BLOCK_CYLINDER : NAV_BLOCK_BOX;
+    out->center = c;
+    out->rotation = q;
+    out->margin = o->margin;
+    if (out->shape == NAV_BLOCK_CYLINDER) out->half = (Vector3){ fabsf(o->size.x * 0.5f * fmaxf(sc.x, sc.z)), fabsf(o->size.y * 0.5f * sc.y), 0 };
+    else out->half = (Vector3){ fabsf(o->size.x * 0.5f * sc.x), fabsf(o->size.y * 0.5f * sc.y), fabsf(o->size.z * 0.5f * sc.z) };
+    return true;
+}
+
+bool Navigation_ApplyObstacles(World *world, NavigationMesh *navigation_mesh) {
+    if (!world || !navigation_mesh) return false;
+    ComponentId oid = World_FindComponent(world, "NavObstacle"), wt = World_FindComponent(world, "WorldTransform");
+    NavBlock list[NAV_MAX_OBSTACLES];
+    int n = 0;
+    uint64_t sig = 14695981039346656037ull;
+    if (oid != COMPONENT_NONE) {
+        ComponentId ids[1] = { oid };
+        for (Query q = World_Query(world, ids, 1); Query_Next(&q) && n < NAV_MAX_OBSTACLES;) {
+            const CNavObstacle *o = q.data[0];
+            if (!o->enabled || !World_IsAlive(world, q.entity)) continue;
+            if (!obstacle_block(world, q.entity, o, wt, &list[n])) continue;
+            // Positions are rounded to a centimetre so a resting body does not flicker the signature
+            float key[11] = { roundf(list[n].center.x * 100), roundf(list[n].center.y * 100), roundf(list[n].center.z * 100),
+                              roundf(list[n].rotation.x * 1000), roundf(list[n].rotation.y * 1000), roundf(list[n].rotation.z * 1000),
+                              roundf(list[n].half.x * 100), roundf(list[n].half.y * 100), roundf(list[n].half.z * 100),
+                              roundf(list[n].margin * 100), (float)list[n].shape };
+            sig = fnv(sig, key, sizeof key);
+            n++;
+        }
+    }
+    sig = fnv(sig, &n, sizeof n);
+    if (sig == 0) sig = 1;
+    if (NavigationMesh_BlockSignature(navigation_mesh) == sig) return false;
+    NavigationMesh_ClearBlocked(navigation_mesh);
+    for (int i = 0; i < n; i++) NavigationMesh_Block(navigation_mesh, &list[i]);
+    NavigationMesh_SetBlockSignature(navigation_mesh, sig);
+    return true;
+}
+
+bool Navigation_SetObstacle(World *world, Entity entity, bool enabled) {
+    ComponentId id = World_FindComponent(world, "NavObstacle");
+    CNavObstacle *o = id == COMPONENT_NONE || !World_IsAlive(world, entity) ? NULL : World_GetRaw(world, entity, id);
+    if (!o) return false;
+    o->enabled = enabled;
+    return true;
+}
+
+// ---------- Agents ----------
+
+static CNavAgent *agent_of(World *world, Entity entity) {
+    ComponentId id = World_FindComponent(world, "NavAgent");
+    return id == COMPONENT_NONE || !World_IsAlive(world, entity) ? NULL : World_GetRaw(world, entity, id);
+}
+
+bool Navigation_SetTarget(World *world, Entity entity, Vector3 target) {
+    CNavAgent *a = agent_of(world, entity);
+    if (!a) return false;
+    a->target = target;
+    a->has_target = true;
+    a->state = NAV_MOVING;
+    a->path_count = a->path_index = 0;
+    a->stuck_time = 0;
+    return true;
+}
+
+void Navigation_Stop(World *world, Entity entity) {
+    CNavAgent *a = agent_of(world, entity);
+    if (!a) return;
+    a->has_target = false;
+    a->state = NAV_IDLE;
+    a->path_count = a->path_index = 0;
+}
+
+NavigationState Navigation_State(const World *world, Entity entity) {
+    ComponentId id = World_FindComponent(world, "NavAgent");
+    if (id == COMPONENT_NONE || !World_IsAlive(world, entity)) return NAV_IDLE;
+    const CNavAgent *a = World_GetRaw((World *)world, entity, id);
+    return a ? (NavigationState)a->state : NAV_IDLE;
+}
+
+static float flat_dist(Vector3 a, Vector3 b) { return hypotf(a.x - b.x, a.z - b.z); }
+
+static void finish(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, NavigationState st) {
+    a->state = st;
+    a->has_target = false;
+    a->path_count = a->path_index = 0;
+    CCharacter *cc = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
+    if (cc) cc->move = (Vector3){ 0 };
+    const char *method = st == NAV_ARRIVED ? "on_nav_arrived" : "on_nav_failed";
+    GameCore_EmitEntities(st == NAV_ARRIVED ? "nav.arrived" : "nav.failed", entity, ENTITY_NULL);
+    if (vm) ScriptVM_CallMethod(vm, entity, method, ENTITY_NULL);
+}
+
+static int path_budget = 15000, path_spent;
+static bool path_waiting;               // an agent was turned away this frame
+
+void Navigation_SetPathBudget(int spans) { path_budget = spans; }
+
+static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, float dt) {
+    CTransform *t = World_GetRaw(world, entity, World_FindComponent(world, "Transform"));
+    if (!t || !a->has_target) return;
+    Vector3 pos = t->position;
+    if (!active) { finish(world, vm, entity, a, NAV_FAILED); return; }
+    float cell = NavigationMesh_Settings(active).cell;
+    if (flat_dist(pos, a->target) <= a->stopping_distance && fabsf(pos.y - a->target.y) < 2.0f) { finish(world, vm, entity, a, NAV_ARRIVED); return; }
+    bool fresh = false;
+    if (a->path_count > 0 && a->block_version != NavigationMesh_BlockVersion(active)) a->path_count = a->path_index = 0;   // an obstacle moved: look again
+    if (a->path_index >= a->path_count) {         // no path yet, or the walked one ran out
+        if (path_budget > 0 && path_spent >= path_budget) {      // this frame's searching is used up
+            CCharacter *wait = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
+            if (wait) wait->move = (Vector3){ 0 };
+            path_waiting = true;
+            return;
+        }
+        int n = NavigationMesh_FindPath(active, pos, a->target, a->partial, a->path, NAV_AGENT_PATH);
+        path_spent += NavigationMesh_LastSearchSize(active) + 1;
+        if (n < 1) { finish(world, vm, entity, a, NAV_FAILED); return; }
+        a->path_count = n;
+        a->path_index = 0;
+        a->block_version = NavigationMesh_BlockVersion(active);
+        a->best_dist = 1e9f;
+        a->stuck_time = 0;
+        fresh = true;
+    }
+    float reach = fmaxf(0.12f, a->speed * dt);
+    while (a->path_index < a->path_count && flat_dist(pos, a->path[a->path_index]) <= reach) { a->path_index++; a->best_dist = 1e9f; }
+    if (a->path_index >= a->path_count) {
+        if (!fresh) { a->path_count = a->path_index = 0; return; }       // the path was cut short: look again next frame
+        // The path ends where the mesh does: the agent is as near as it can get
+        Vector3 end = a->path[a->path_count - 1];
+        bool close = flat_dist(end, a->target) <= a->stopping_distance + 2 * cell;
+        finish(world, vm, entity, a, close || a->partial ? NAV_ARRIVED : NAV_FAILED);
+        return;
+    }
+    Vector3 wp = a->path[a->path_index];
+    float dx = wp.x - pos.x, dz = wp.z - pos.z, dist = hypotf(dx, dz);
+    if (dist < a->best_dist - 0.02f) { a->best_dist = dist; a->stuck_time = 0; }
+    else if ((a->stuck_time += dt) > 1.0f) {      // not getting closer: look for another way, then give up
+        if (a->stuck_time > 3.0f) { finish(world, vm, entity, a, NAV_FAILED); return; }
+        a->path_count = a->path_index = 0;
+        return;
+    }
+    if (dist < 1e-5f) return;
+    dx /= dist; dz /= dist;
+    CCharacter *cc = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
+    if (cc) {                                     // the controller does the walking
+        float f = cc->walk_speed > 0 ? fminf(1.0f, a->speed / cc->walk_speed) : 1.0f;
+        cc->move = (Vector3){ dx * f, 0, dz * f };
+        cc->run = false;
+        return;
+    }
+    float step = fminf(a->speed * dt, dist);
+    float k = dist > 1e-5f ? step / dist : 1.0f;
+    t->position.x += dx * step;
+    t->position.z += dz * step;
+    t->position.y += (wp.y - pos.y) * k;
+    if (a->face_move) {
+        Quaternion to = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, atan2f(-dx, -dz));
+        if (a->turn_speed <= 0) t->rotation = to;
+        else {
+            float ang = 2.0f * acosf(fminf(1.0f, fabsf(t->rotation.x * to.x + t->rotation.y * to.y + t->rotation.z * to.z + t->rotation.w * to.w)));
+            float max_turn = a->turn_speed * 0.01745329252f * dt;
+            t->rotation = ang <= max_turn ? to : QuaternionSlerp(t->rotation, to, max_turn / ang);
+        }
+    }
+}
+
+#define MAX_AGENTS 2048
+
+static void update_agents(World *world, float dt, struct ScriptVM *vm) {
+    ComponentId id = World_FindComponent(world, "NavAgent");
+    if (active) Navigation_ApplyObstacles(world, active);
+    if (id == COMPONENT_NONE || dt <= 0) return;
+    static Entity list[MAX_AGENTS];
+    int n = 0;
+    ComponentId ids[1] = { id };
+    for (Query q = World_Query(world, ids, 1); Query_Next(&q) && n < MAX_AGENTS;)
+        if (((const CNavAgent *)q.data[0])->has_target) list[n++] = q.entity;
+    static int first;                             // where the last frame ran out of searching
+    path_spent = 0;
+    path_waiting = false;
+    int start = n ? first % n : 0, next = 0;
+    for (int k = 0; k < n; k++) {                 // scripts may destroy entities, so look each one up again
+        int i = (start + k) % n;
+        CNavAgent *a = agent_of(world, list[i]);
+        if (!a || Network_IsRemote(world, list[i])) continue;
+        bool waited = path_waiting;
+        update_agent(world, vm, list[i], a, dt);
+        if (path_waiting && !waited) next = i;    // that one goes first next frame
+    }
+    first = next;
+}
+
+void Navigation_Update(World *world, float dt, struct ScriptVM *vm) {
+    PROFILE_ZONE(z, "Nav");
+    Profiler_Begin(z);
+    update_agents(world, dt, vm);
+    Profiler_End(z);
+}

@@ -1,0 +1,505 @@
+#include "engine/ecs.h"
+#include "cJSON.h"
+#include "engine/jobs.h"
+#include "engine/log.h"
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ECS v2: one sparse set per component type (see ecs.h).
+//
+//   sparse   paged index: entity slot -> position + 1 in the packed arrays (0 = none).
+//            Pages of 4096 slots are made only when an entity in that range gets this
+//            component, so a type few entities have costs little memory.
+//   dense    the entities that have it, packed
+//   data     their components, packed in the same order
+//
+// Removing swaps the last element into the hole, so the arrays stay packed.
+
+#define PAGE_BITS   12
+#define PAGE_SIZE   (1u << PAGE_BITS)
+#define PAGE_MASK   (PAGE_SIZE - 1)
+#define PAGE_COUNT  ((ENTITY_MAX >> PAGE_BITS) + 1)
+#define GEN_MASK    ((1u << (32 - ENTITY_INDEX_BITS)) - 1)
+
+typedef struct {
+    const TypeInfo *type;
+    uint32_t        hash;             // of the type's name (World_FindComponent)
+    uint32_t        size;             // bytes per component (at least 1)
+    uint32_t      **pages;            // PAGE_COUNT pointers, made on first use
+    Entity         *dense;
+    unsigned char  *data;
+    uint32_t        count, cap;
+} Pool;
+
+struct World {
+    Entity   *slots;                  // the live handle in each slot, 0 when free
+    uint16_t *gens;                   // generation the slot's next occupant gets
+    uint32_t  slot_count, slot_cap;   // slot 0 is never used: handle 0 is ENTITY_NULL
+    uint32_t *free_slots;
+    uint32_t  free_count, free_cap;
+    uint32_t  alive;
+
+    Pool     *pools;
+    int       pool_count, pool_cap;
+
+    Entity     *pending;              // World_QueueDestroy
+    uint32_t    pending_count, pending_cap;
+    atomic_flag pending_lock;
+};
+
+static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem) {
+    if (need <= *cap) return true;
+    uint32_t n = *cap ? *cap : 64;
+    while (n < need) n *= 2;
+    void *q = realloc(*p, (size_t)n * elem);
+    if (!q) return false;
+    *p = q;
+    *cap = n;
+    return true;
+}
+
+// ---------- Pools ----------
+
+static uint32_t *sparse_slot(const Pool *p, uint32_t index) {
+    uint32_t *page = p->pages ? p->pages[index >> PAGE_BITS] : NULL;
+    return page ? &page[index & PAGE_MASK] : NULL;
+}
+
+static uint32_t *sparse_slot_make(Pool *p, uint32_t index) {
+    if (!p->pages) {
+        p->pages = calloc(PAGE_COUNT, sizeof *p->pages);
+        if (!p->pages) return NULL;
+    }
+    uint32_t **page = &p->pages[index >> PAGE_BITS];
+    if (!*page) {
+        *page = calloc(PAGE_SIZE, sizeof **page);
+        if (!*page) return NULL;
+    }
+    return &(*page)[index & PAGE_MASK];
+}
+
+// Position + 1 of e in the pool, 0 if it has none (a stale handle has none either)
+static uint32_t pool_find(const Pool *p, Entity entity) {
+    uint32_t *s = sparse_slot(p, Entity_Index(entity));
+    if (!s || !*s) return 0;
+    return p->dense[*s - 1] == entity ? *s : 0;
+}
+
+static void *pool_add(Pool *p, Entity entity) {
+    uint32_t at = pool_find(p, entity);
+    if (at) return p->data + (size_t)(at - 1) * p->size;
+    uint32_t *s = sparse_slot_make(p, Entity_Index(entity));
+    if (!s) return NULL;
+    uint32_t dcap = p->cap;
+    if (!grow((void **)&p->dense, &dcap, p->count + 1, sizeof *p->dense)) return NULL;
+    uint32_t ccap = p->cap;
+    if (!grow((void **)&p->data, &ccap, p->count + 1, p->size)) return NULL;
+    p->cap = dcap < ccap ? dcap : ccap;
+    uint32_t i = p->count++;
+    p->dense[i] = entity;
+    *s = i + 1;
+    void *c = p->data + (size_t)i * p->size;
+    if (p->type->size) Reflect_SetDefaults(p->type, c);
+    else memset(c, 0, p->size);
+    return c;
+}
+
+static void pool_remove(Pool *p, Entity entity) {
+    uint32_t at = pool_find(p, entity);
+    if (!at) return;
+    uint32_t i = at - 1, last = p->count - 1;
+    if (i != last) {
+        Entity moved = p->dense[last];
+        p->dense[i] = moved;
+        memcpy(p->data + (size_t)i * p->size, p->data + (size_t)last * p->size, p->size);
+        *sparse_slot(p, Entity_Index(moved)) = i + 1;
+    }
+    *sparse_slot(p, Entity_Index(entity)) = 0;
+    p->count--;
+}
+
+static void pool_clear(Pool *p) {
+    if (p->pages) for (uint32_t i = 0; i < PAGE_COUNT; i++) { free(p->pages[i]); p->pages[i] = NULL; }
+    p->count = 0;
+}
+
+static void pool_free(Pool *p) {
+    pool_clear(p);
+    free(p->pages);
+    free(p->dense);
+    free(p->data);
+    memset(p, 0, sizeof *p);
+}
+
+static bool pool_copy(Pool *dst, const Pool *src) {
+    *dst = (Pool){ .type = src->type, .size = src->size, .hash = src->hash };
+    if (src->count == 0) return true;
+    dst->cap = src->count;
+    dst->count = src->count;
+    dst->dense = malloc((size_t)dst->cap * sizeof *dst->dense);
+    dst->data  = malloc((size_t)dst->cap * dst->size);
+    dst->pages = calloc(PAGE_COUNT, sizeof *dst->pages);
+    if (!dst->dense || !dst->data || !dst->pages) return false;
+    memcpy(dst->dense, src->dense, (size_t)src->count * sizeof *src->dense);
+    memcpy(dst->data, src->data, (size_t)src->count * src->size);
+    for (uint32_t i = 0; i < PAGE_COUNT; i++) {
+        if (!src->pages[i]) continue;
+        dst->pages[i] = malloc(PAGE_SIZE * sizeof **dst->pages);
+        if (!dst->pages[i]) return false;
+        memcpy(dst->pages[i], src->pages[i], PAGE_SIZE * sizeof **dst->pages);
+    }
+    return true;
+}
+
+static Pool *pool_of(const World *world, ComponentId id) {
+    return id < world->pool_count ? &world->pools[id] : NULL;
+}
+
+// ---------- Worlds ----------
+
+World *World_Create(void) {
+    World *world = calloc(1, sizeof *world);
+    if (!world) return NULL;
+    atomic_flag_clear(&world->pending_lock);
+    world->slot_count = 1;                       // slot 0 is reserved for ENTITY_NULL
+    if (!grow((void **)&world->slots, &world->slot_cap, 1, sizeof *world->slots)) { free(world); return NULL; }
+    uint32_t gcap = 0;
+    if (!grow((void **)&world->gens, &gcap, world->slot_cap, sizeof *world->gens)) { free(world->slots); free(world); return NULL; }
+    world->slots[0] = ENTITY_NULL;
+    world->gens[0] = 0;
+    return world;
+}
+
+void World_Destroy(World *world) {
+    if (!world) return;
+    for (int i = 0; i < world->pool_count; i++) pool_free(&world->pools[i]);
+    free(world->pools);
+    free(world->slots);
+    free(world->gens);
+    free(world->free_slots);
+    free(world->pending);
+    free(world);
+}
+
+void World_Clear(World *world) {
+    for (int i = 0; i < world->pool_count; i++) pool_clear(&world->pools[i]);
+    // Generations carry on, so handles from before the clear never come back to life
+    world->free_count = 0;
+    for (uint32_t i = world->slot_count; i-- > 1;) {
+        if (world->slots[i]) world->gens[i] = (uint16_t)((world->gens[i] + 1) & GEN_MASK);
+        world->slots[i] = ENTITY_NULL;
+        if (!grow((void **)&world->free_slots, &world->free_cap, world->free_count + 1, sizeof *world->free_slots)) break;
+        world->free_slots[world->free_count++] = i;
+    }
+    world->alive = 0;
+    world->pending_count = 0;
+}
+
+World *World_Clone(const World *src) {
+    World *world = calloc(1, sizeof *world);
+    if (!world) return NULL;
+    atomic_flag_clear(&world->pending_lock);
+    world->slot_count = world->slot_cap = src->slot_count;
+    world->free_count = world->free_cap = src->free_count;
+    world->alive = src->alive;
+    world->slots = malloc((size_t)world->slot_cap * sizeof *world->slots);
+    world->gens  = malloc((size_t)world->slot_cap * sizeof *world->gens);
+    world->free_slots = malloc((size_t)(world->free_cap ? world->free_cap : 1) * sizeof *world->free_slots);
+    world->pools = calloc((size_t)(src->pool_count ? src->pool_count : 1), sizeof *world->pools);
+    if (!world->slots || !world->gens || !world->free_slots || !world->pools) { World_Destroy(world); return NULL; }
+    memcpy(world->slots, src->slots, (size_t)src->slot_count * sizeof *world->slots);
+    memcpy(world->gens, src->gens, (size_t)src->slot_count * sizeof *world->gens);
+    if (src->free_count) memcpy(world->free_slots, src->free_slots, (size_t)src->free_count * sizeof *world->free_slots);
+    world->pool_cap = src->pool_count ? src->pool_count : 1;
+    for (int i = 0; i < src->pool_count; i++) {
+        world->pool_count = i + 1;
+        if (!pool_copy(&world->pools[i], &src->pools[i])) { World_Destroy(world); return NULL; }
+    }
+    return world;
+}
+
+// ---------- Entities ----------
+
+Entity World_CreateEntity(World *world) {
+    uint32_t index;
+    if (world->free_count > 0) {
+        index = world->free_slots[--world->free_count];
+    } else {
+        if (world->slot_count > ENTITY_MAX) {
+            Log_Error("World full (%u entities)", ENTITY_MAX);
+            return ENTITY_NULL;
+        }
+        uint32_t cap = world->slot_cap;
+        if (!grow((void **)&world->slots, &cap, world->slot_count + 1, sizeof *world->slots)) return ENTITY_NULL;
+        uint32_t gcap = world->slot_cap;
+        if (!grow((void **)&world->gens, &gcap, cap, sizeof *world->gens)) return ENTITY_NULL;
+        world->slot_cap = cap;
+        index = world->slot_count++;
+        world->gens[index] = 0;
+    }
+    Entity entity = ((uint32_t)world->gens[index] << ENTITY_INDEX_BITS) | index;
+    world->slots[index] = entity;
+    world->alive++;
+    return entity;
+}
+
+// Brings back an entity under a handle it had before (undo of a delete): its slot must be
+// free. Slots past the end are added, the ones skipped over become free.
+bool World_CreateEntityAt(World *world, Entity entity) {
+    uint32_t index = Entity_Index(entity);
+    if (entity == ENTITY_NULL || index == 0) return false;
+    if (index >= world->slot_count) {
+        uint32_t cap = world->slot_cap;
+        if (!grow((void **)&world->slots, &cap, index + 1, sizeof *world->slots)) return false;
+        uint32_t gcap = world->slot_cap;
+        if (!grow((void **)&world->gens, &gcap, cap, sizeof *world->gens)) return false;
+        world->slot_cap = cap;
+        if (!grow((void **)&world->free_slots, &world->free_cap, world->free_count + (index - world->slot_count), sizeof *world->free_slots))
+            return false;
+        for (uint32_t i = world->slot_count; i < index; i++) {
+            world->slots[i] = ENTITY_NULL;
+            world->gens[i] = 0;
+            world->free_slots[world->free_count++] = i;
+        }
+        world->slot_count = index + 1;
+    } else {
+        if (world->slots[index] != ENTITY_NULL) return false;
+        uint32_t k = 0;
+        while (k < world->free_count && world->free_slots[k] != index) k++;
+        if (k < world->free_count) {             // (not there if growing the free list once failed)
+            memmove(world->free_slots + k, world->free_slots + k + 1, (world->free_count - k - 1) * sizeof *world->free_slots);
+            world->free_count--;
+        }
+    }
+    world->gens[index] = (uint16_t)Entity_Generation(entity);
+    world->slots[index] = entity;
+    world->alive++;
+    return true;
+}
+
+bool World_IsAlive(const World *world, Entity entity) {
+    uint32_t i = Entity_Index(entity);
+    return entity != ENTITY_NULL && i < world->slot_count && world->slots[i] == entity;
+}
+
+void World_DestroyEntity(World *world, Entity entity) {
+    if (!World_IsAlive(world, entity)) return;
+    for (int i = 0; i < world->pool_count; i++) pool_remove(&world->pools[i], entity);
+    uint32_t index = Entity_Index(entity);
+    world->slots[index] = ENTITY_NULL;
+    world->gens[index] = (uint16_t)((world->gens[index] + 1) & GEN_MASK);
+    if (grow((void **)&world->free_slots, &world->free_cap, world->free_count + 1, sizeof *world->free_slots))
+        world->free_slots[world->free_count++] = index;           // (if this fails the slot is just never reused)
+    world->alive--;
+}
+
+uint32_t World_EntityCount(const World *world) { return world->alive; }
+uint32_t World_SlotCount(const World *world)   { return world->slot_count; }
+
+Entity World_EntityInSlot(const World *world, uint32_t slot) {
+    return slot < world->slot_count ? world->slots[slot] : ENTITY_NULL;
+}
+
+// ---------- Component types ----------
+
+// Components are looked up by name in hot places: compare a hash first, not every string
+static uint32_t name_hash(const char *s) {
+    uint32_t h = 2166136261u;
+    while (*s) h = (h ^ (unsigned char)*s++) * 16777619u;
+    return h;
+}
+
+ComponentId World_FindComponent(const World *world, const char *name) {
+    if (!name) return COMPONENT_NONE;
+    uint32_t hash = name_hash(name);
+    for (int i = 0; i < world->pool_count; i++)
+        if (world->pools[i].hash == hash && strcmp(world->pools[i].type->name, name) == 0) return (ComponentId)i;
+    return COMPONENT_NONE;
+}
+
+ComponentId World_RegisterComponent(World *world, const TypeInfo *type) {
+    if (!type || !type->name) { Log_Error("World_RegisterComponent: no type"); return COMPONENT_NONE; }
+    ComponentId found = World_FindComponent(world, type->name);
+    if (found != COMPONENT_NONE) {
+        if (world->pools[found].type->size != type->size)
+            Log_Error("Component %s registered twice with different sizes", type->name);
+        return found;
+    }
+    if (world->pool_count >= COMPONENT_MAX) { Log_Error("Too many component types (%d)", COMPONENT_MAX); return COMPONENT_NONE; }
+    if (world->pool_count == world->pool_cap) {
+        int n = world->pool_cap ? world->pool_cap * 2 : 32;
+        Pool *p = realloc(world->pools, (size_t)n * sizeof *p);
+        if (!p) return COMPONENT_NONE;
+        world->pools = p;
+        world->pool_cap = n;
+    }
+    Reflect_Register(type);                  // so the editor and bindings can find it by name
+    world->pools[world->pool_count] = (Pool){ .type = type, .size = type->size ? type->size : 1, .hash = name_hash(type->name) };
+    return (ComponentId)world->pool_count++;
+}
+
+bool World_RetypeComponent(World *world, ComponentId id, const TypeInfo *type) {
+    Pool *p = pool_of(world, id);
+    if (!p || !type) return false;
+    if (p->type == type) return true;
+    if (Reflect_SameLayout(p->type, type)) { p->type = type; return true; }
+    // A new layout: each component goes through its fields by name (kept where the name
+    // and kind still match; new fields start from the defaults)
+    uint32_t size = type->size ? type->size : 1;
+    unsigned char *data = malloc((size_t)(p->cap ? p->cap : 1) * size);
+    if (!data) return false;
+    for (uint32_t i = 0; i < p->count; i++) {
+        void *dst = data + (size_t)i * size;
+        Reflect_SetDefaults(type, dst);
+        cJSON *json = Reflect_ToJSON(p->type, p->data + (size_t)i * p->size, NULL, NULL);
+        if (json) Reflect_FromJSON(type, dst, json, NULL, NULL);
+        cJSON_Delete(json);
+    }
+    free(p->data);
+    p->data = data;
+    p->size = size;
+    p->type = type;
+    return true;
+}
+
+void World_UpdateTypes(World *world) {
+    for (int i = 0; i < world->pool_count; i++) {
+        const TypeInfo *newest = Reflect_Find(world->pools[i].type->name);
+        if (newest && newest != world->pools[i].type) World_RetypeComponent(world, (ComponentId)i, newest);
+    }
+}
+
+const TypeInfo *World_ComponentType(const World *world, ComponentId id) {
+    const Pool *p = pool_of(world, id);
+    return p ? p->type : NULL;
+}
+
+int World_ComponentTypeCount(const World *world) { return world->pool_count; }
+
+// ---------- Components ----------
+
+void *World_AddRaw(World *world, Entity entity, ComponentId id) {
+    Pool *p = pool_of(world, id);
+    if (!p || !World_IsAlive(world, entity)) {
+        Log_Error("World_Add: %s entity or unknown component %u", World_IsAlive(world, entity) ? "live" : "dead", (unsigned)id);
+        return NULL;
+    }
+    return pool_add(p, entity);
+}
+
+void *World_GetRaw(const World *world, Entity entity, ComponentId id) {
+    const Pool *p = pool_of(world, id);
+    if (!p) return NULL;
+    uint32_t at = pool_find(p, entity);
+    return at ? p->data + (size_t)(at - 1) * p->size : NULL;
+}
+
+bool World_Has(const World *world, Entity entity, ComponentId id) {
+    const Pool *p = pool_of(world, id);
+    return p && pool_find(p, entity) != 0;
+}
+
+void World_Remove(World *world, Entity entity, ComponentId id) {
+    Pool *p = pool_of(world, id);
+    if (p) pool_remove(p, entity);
+}
+
+uint32_t World_ComponentCount(const World *world, ComponentId id) {
+    const Pool *p = pool_of(world, id);
+    return p ? p->count : 0;
+}
+
+int World_EntityComponents(const World *world, Entity entity, ComponentId *out, int max) {
+    int n = 0;
+    if (!World_IsAlive(world, entity)) return 0;
+    for (int i = 0; i < world->pool_count; i++) {
+        if (!pool_find(&world->pools[i], entity)) continue;
+        if (n < max && out) out[n] = (ComponentId)i;
+        n++;
+    }
+    return n;
+}
+
+// ---------- Queries ----------
+
+Query World_Query(World *world, const ComponentId *ids, int count) {
+    Query q = { .world = world, .count = count, .pos = 0, .driver = -1 };
+    if (count < 1 || count > QUERY_MAX_TERMS) { q.count = 0; return q; }
+    uint32_t best = UINT32_MAX;
+    for (int i = 0; i < count; i++) {
+        q.ids[i] = ids[i];
+        const Pool *p = pool_of(world, ids[i]);
+        if (!p) { q.driver = -1; q.count = 0; return q; }     // an unknown type: nothing matches
+        if (p->count < best) { best = p->count; q.driver = i; }
+    }
+    q.pos = best;                                              // Query_Next steps down first
+    return q;
+}
+
+// Fills q->data for the entity at 'pos' in the driver's set; false if it lacks a component
+static bool gather(const World *world, const ComponentId *ids, int count, int driver, uint32_t pos,
+                   Entity *out_e, void **data) {
+    const Pool *d = &world->pools[ids[driver]];
+    Entity entity = d->dense[pos];
+    for (int i = 0; i < count; i++) {
+        if (i == driver) { data[i] = d->data + (size_t)pos * d->size; continue; }
+        const Pool *p = &world->pools[ids[i]];
+        uint32_t at = pool_find(p, entity);
+        if (!at) return false;
+        data[i] = p->data + (size_t)(at - 1) * p->size;
+    }
+    *out_e = entity;
+    return true;
+}
+
+bool Query_Next(Query *q) {
+    if (q->count == 0 || q->driver < 0) return false;
+    const Pool *d = &q->world->pools[q->ids[q->driver]];
+    // Removals during the loop can shrink the set below where we are
+    if (q->pos > (int64_t)d->count) q->pos = d->count;
+    while (--q->pos >= 0) {
+        if (gather(q->world, q->ids, q->count, q->driver, (uint32_t)q->pos, &q->entity, q->data)) return true;
+    }
+    q->entity = ENTITY_NULL;
+    return false;
+}
+
+typedef struct {
+    const World *w;
+    const ComponentId *ids;
+    int count, driver;
+    QueryFn fn;
+    void *user;
+} ParallelQuery;
+
+static void parallel_batch(void *data, int begin, int end, int thread) {
+    const ParallelQuery *pq = data;
+    void *comps[QUERY_MAX_TERMS];
+    Entity entity;
+    for (int i = begin; i < end; i++)
+        if (gather(pq->w, pq->ids, pq->count, pq->driver, (uint32_t)i, &entity, comps)) pq->fn(entity, comps, pq->user, thread);
+}
+
+void World_QueryParallel(World *world, const ComponentId *ids, int count, QueryFn fn, void *user) {
+    Query q = World_Query(world, ids, count);
+    if (q.count == 0 || q.driver < 0 || q.pos == 0) return;
+    ParallelQuery pq = { world, q.ids, q.count, q.driver, fn, user };
+    Jobs_ParallelFor((int)q.pos, 256, parallel_batch, &pq);
+}
+
+// ---------- Deferred changes ----------
+
+void World_QueueDestroy(World *world, Entity entity) {
+    while (atomic_flag_test_and_set_explicit(&world->pending_lock, memory_order_acquire)) { /* spin: held for a moment */ }
+    if (grow((void **)&world->pending, &world->pending_cap, world->pending_count + 1, sizeof *world->pending))
+        world->pending[world->pending_count++] = entity;
+    else
+        Log_Error("World_QueueDestroy: out of memory");
+    atomic_flag_clear_explicit(&world->pending_lock, memory_order_release);
+}
+
+void World_Flush(World *world) {
+    for (uint32_t i = 0; i < world->pending_count; i++) World_DestroyEntity(world, world->pending[i]);
+    world->pending_count = 0;
+}

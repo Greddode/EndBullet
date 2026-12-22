@@ -1,0 +1,303 @@
+#ifndef ENGINE_TERRAIN_H
+#define ENGINE_TERRAIN_H
+#include "engine/script_bind.h"
+#include <stdbool.h>
+#include <raylib.h>
+#include "engine/savefile.h"
+
+// Heightmap terrain: a square grid of heights, for big open landscapes.
+//
+// The grid has (cells + 1) x (cells + 1) height samples, 'spacing' metres apart. The terrain
+// starts at world (0, 0) and runs to (cells * spacing) along +X and +Z. Every sample also
+// has four layer weights (the "splat map"), which blend up to four ground looks: grass where
+// layer 0 is strong, rock where layer 2 is, and so on.
+//
+// It is drawn in tiles of TERRAIN_TILE cells. Far tiles use fewer triangles (level of
+// detail), and each tile has a short skirt hanging below its edges, so the seams between
+// a near tile and a coarser far one never show gaps.
+//
+//   Terrain_Create        a flat terrain (every height 0, all layer 0)
+//   Terrain_HeightAt      the ground height under a world point (smooth between samples)
+//   Terrain_Raycast       where a ray first meets the ground (mouse picking, line of sight)
+//   Terrain_ApplyBrush    raise, lower, smooth, flatten, roughen or paint a round area
+//   Terrain_BeginEdit/EndEdit   wrap a brush stroke; EndEdit returns an undo record
+//   Terrain_Save/Load     its own file (JSON + raw data), or a section inside any SaveFile
+//
+// Edits mark the tiles they touch; Terrain_Draw rebuilds those before drawing.
+// Everything except Terrain_Draw (and the mesh work it does) runs without a window, so a
+// server or a tool can load a terrain and ask it for heights.
+
+#define TERRAIN_TILE       32     // cells per tile side
+#define TERRAIN_FORMAT     2      // the JSON file's "format"; the old binary files count as 1 (migrate.h)
+#define TERRAIN_LAYERS     4
+#define TERRAIN_PATH_MAX   128   // a layer texture path
+#define TERRAIN_SURFACE_MAX 32   // a layer's surface name
+#define TERRAIN_MIN_CELLS  64
+#define TERRAIN_MAX_CELLS  2048    // one map, or one region of a streamed world
+#define TERRAIN_WORLD_FORMAT 3     // the JSON "format" of a streamed world's index
+#define TERRAIN_MAX_REGIONS 64     // regions per side of a streamed world
+
+typedef struct Terrain Terrain;          // opaque: the engine owns it
+
+// ---------- Life ----------
+
+// 'cells' is rounded up to a multiple of TERRAIN_TILE and kept within the limits above.
+Terrain *Terrain_Create(int cells, float spacing);
+void     Terrain_Free(Terrain *terrain);
+Terrain *Terrain_Clone(const Terrain *terrain);       // heights, splat and layer settings (not meshes)
+
+EB_SCRIPT int      Terrain_Cells(const Terrain *terrain);
+EB_SCRIPT float    Terrain_Spacing(const Terrain *terrain);
+EB_SCRIPT float    Terrain_Size(const Terrain *terrain);                 // metres per side
+EB_SCRIPT Vector3  Terrain_Center(const Terrain *terrain);               // middle of the grid, on the ground
+
+// ---------- Asking about the ground ----------
+
+EB_SCRIPT float    Terrain_HeightAt(const Terrain *terrain, float x, float z);   // outside: the nearest edge
+EB_SCRIPT Vector3  Terrain_NormalAt(const Terrain *terrain, float x, float z);   // the ground's up direction
+EB_SCRIPT bool     Terrain_Contains(const Terrain *terrain, float x, float z);
+// First point where the ray meets the ground within max_dist metres; false if none.
+EB_SCRIPT bool     Terrain_Raycast(const Terrain *terrain, Ray ray, float max_dist, Vector3 *hit);
+
+// ---------- Samples (for tools and generators) ----------
+
+EB_SCRIPT float    Terrain_GetSample(const Terrain *terrain, int ix, int iz);    // 0 outside the grid
+void     Terrain_SetSample(Terrain *terrain, int ix, int iz, float h);
+// Layer weights 0..255 for layers 0..3 in r, g, b, a. They always add up to 255.
+EB_SCRIPT Color    Terrain_GetSplat(const Terrain *terrain, int ix, int iz);
+void     Terrain_SetSplat(Terrain *terrain, int ix, int iz, Color weights);   // rescaled to 255
+
+// ---------- What the ground is ----------
+// Every layer has a surface name ("grass", "dirt", "rock", "sand" at first; yours to rename
+// in the editor's Layer look): the one of the layer that is strongest under a point, for
+// footsteps, foliage, AI and the like. "" over a hole or outside the terrain.
+EB_SCRIPT const char *Terrain_SurfaceAt(const Terrain *terrain, float x, float z);
+EB_SCRIPT int      Terrain_LayerAt(const Terrain *terrain, float x, float z);      // 0..3, -1 over a hole or outside
+void     Terrain_SplatAt(const Terrain *terrain, float x, float z, float weights[TERRAIN_LAYERS]);   // smooth, adds up to 1
+EB_SCRIPT const char *Terrain_LayerSurface(const Terrain *terrain, int layer);
+void     Terrain_SetLayerSurface(Terrain *terrain, int layer, const char *name);
+
+// ---------- Holes ----------
+// A hole is a whole cell with no ground: nothing is drawn there, rays and physics pass
+// through it, and stairs can lead down into a space below. HeightAt still answers with the height the
+// ground would have (so a hole's edge can be matched); use IsHole to tell. Holes are saved
+// with the terrain (a ".holes.raw" next to it, only when there are any) and are part of undo.
+EB_SCRIPT bool     Terrain_IsHole(const Terrain *terrain, float x, float z);        // the cell under the point
+bool     Terrain_GetHole(const Terrain *terrain, int ix, int iz);                  // cell ix, iz (0..cells-1)
+void     Terrain_SetHole(Terrain *terrain, int ix, int iz, bool hole);
+EB_SCRIPT int      Terrain_HoleCount(const Terrain *terrain);
+
+// Heights from a picture: black = min_h, white = max_h, stretched over the whole terrain.
+void     Terrain_ImportHeights(Terrain *terrain, Image heightmap, float min_h, float max_h);
+// The same from a file, at full precision: a PNG (8 or 16 bits a channel; 16 gives 65536 steps, so
+// slopes stay smooth where 8 bits would show terraces), or a square ".r16"/".raw" (16-bit
+// little-endian, what World Machine, Gaea and the like export). false (and logged) if unreadable.
+bool     Terrain_ImportHeightFile(Terrain *terrain, const char *path, float min_h, float max_h);
+
+// ---------- Brushes ----------
+
+typedef enum {
+    TERRAIN_BRUSH_RAISE,
+    TERRAIN_BRUSH_LOWER,
+    TERRAIN_BRUSH_SMOOTH,
+    TERRAIN_BRUSH_FLATTEN,     // pulls toward target_height
+    TERRAIN_BRUSH_NOISE,       // roughens with deterministic noise
+    TERRAIN_BRUSH_PAINT,       // adds 'layer' to the splat map
+    TERRAIN_BRUSH_HOLE,        // cuts holes: every cell whose centre is in the brush (hard edge)
+    TERRAIN_BRUSH_FILL,        // closes holes again
+    TERRAIN_BRUSH_LEVEL,       // a flat plateau: target_height inside the brush, blending out by falloff
+    TERRAIN_BRUSH_COUNT
+} TerrainBrushOp;
+
+typedef struct {
+    TerrainBrushOp op;
+    Vector2 center;            // world x, z
+    float   radius;            // metres
+    float   strength;          // raise/lower: metres per second at the centre; others: 0..~10
+    float   falloff;           // 0 = hard edge, 1 = fades all the way from the centre
+    float   target_height;     // FLATTEN
+    int     layer;             // PAINT: 0..TERRAIN_LAYERS-1
+} TerrainBrush;
+
+// One frame of brushing; dt scales the strength, so a held brush works the same at any FPS.
+void     Terrain_ApplyBrush(Terrain *terrain, const TerrainBrush *b, float dt);
+// How strongly a brush reaches a point 'dist' metres from its centre (0..1).
+float    Terrain_BrushWeight(const TerrainBrush *b, float dist);
+
+// ---------- Roads and paths ----------
+
+// A road along a polyline of world points (their y is the road's height where 'level' is on):
+// the ground under it is levelled to that line, blending back into the land over 'shoulder'
+// metres on each side, and the layer is painted on the road itself (width wide, with a soft edge
+// one cell wide). Corners are straight; use more points for curves. One call = one edit
+// (wrap it in Terrain_BeginEdit/EndEdit for undo).
+typedef struct {
+    float width;               // metres, the surface
+    float shoulder;            // metres each side that blend the ground into the road (0 = a cut edge)
+    int   layer;               // painted layer, or -1 to leave the paint alone
+    bool  level;               // also shape the ground (else only paint)
+} TerrainRoad;
+void     Terrain_ApplyRoad(Terrain *terrain, const Vector3 *points, int count, const TerrainRoad *road);
+
+// ---------- Undo ----------
+
+// Everything changed between BeginEdit and EndEdit becomes one undo record: a delta that
+// keeps, for each 16 x 16 block of samples that changed, its samples before and after.
+// BeginEdit copies nothing; a block is saved the first time an edit writes to it.
+// EndEdit returns NULL if nothing changed (writes that put back the same values count as none).
+typedef struct TerrainUndo TerrainUndo;
+
+void         Terrain_BeginEdit(Terrain *terrain);
+TerrainUndo *Terrain_EndEdit(Terrain *terrain);
+void         Terrain_Undo(Terrain *terrain, const TerrainUndo *u);   // back to before the edit
+void         Terrain_Redo(Terrain *terrain, const TerrainUndo *u);   // forward to after it
+int          Terrain_UndoBytes(const TerrainUndo *u);          // memory it holds
+int          Terrain_UndoBlocks(const TerrainUndo *u);         // changed blocks it keeps
+void         Terrain_FreeUndo(TerrainUndo *u);
+
+// ---------- Look ----------
+
+// A layer's look: a texture repeated every 1/tiling metres, times a tint. With no texture
+// (id 0) the layer is a plain colour. The terrain does not own the texture: unload it
+// yourself after Terrain_Free.
+void     Terrain_SetLayer(Terrain *terrain, int layer, Texture2D tex, Color tint, float tiling);
+Color    Terrain_LayerTint(const Terrain *terrain, int layer);
+float    Terrain_LayerTiling(const Terrain *terrain, int layer);
+void     Terrain_SetLayerTint(Terrain *terrain, int layer, Color tint);
+void     Terrain_SetLayerTiling(Terrain *terrain, int layer, float tiling);
+// A layer's texture file (relative to the project, or an asset reference; "" = none). It is
+// saved with the terrain; Scene_Lighting loads it and hands it to Terrain_SetLayer.
+const char *Terrain_LayerTexture(const Terrain *terrain, int layer);
+void     Terrain_SetLayerTexture(Terrain *terrain, int layer, const char *path);
+
+// Sun direction (the way the light travels), sun and ambient colours, and distance fog
+// (density 0 = none). Shared by every terrain.
+void     Terrain_SetLighting(Vector3 sun_dir, Color sun, Color ambient);
+// The same light, as 0..1 colors (Scene_Draw lights models with it).
+void     Terrain_GetLighting(Vector3 *sun_dir, Vector3 *sun, Vector3 *ambient);
+void     Terrain_SetFog(Color color, float density);
+void     Terrain_GetFog(Vector3 *color, float *density);   // 0..1 colour
+void     Terrain_SetFogStart(float metres);                // the distance before the fog begins (0: at the eye)
+float    Terrain_FogStart(void);
+
+// ---------- Drawing ----------
+
+// Draw inside BeginMode3D. 'eye' picks each tile's level of detail.
+void     Terrain_Draw(Terrain *terrain, Vector3 eye);
+void     Terrain_SetWireframe(bool on);
+int      Terrain_TilesDrawn(void);          // by the last Terrain_Draw
+void     Terrain_UnloadShared(void);        // the shader; call before CloseWindow
+
+// ---------- Streaming: terrain bigger than memory ----------
+//
+// A streamed world is a Terrain too (every function above works on it, across region borders
+// included), but its ground is a square grid of regions, each its own file. Only the ones
+// around a point (the camera or the player) stay in memory.
+//
+//   regions x regions        a grid of equal squares; 16 x 16 regions of 512 m at 1 m spacing is 8 x 8 km
+//   region file              "<name>.regions/r<x>_<z>.terrain": an ordinary terrain file of region_cells cells
+//   index file               "<name>.terrain": JSON, "format" 3 (see below); a region without a file is flat
+//   shared edges             neighbouring regions both hold the samples on their border, and edits keep them equal
+//   window                   (2 * radius + 1)^2 regions around the focus stay loaded: 3 x 3 by default
+//   far mesh                 a coarse mesh of the whole world (every 16 m) is drawn wherever the detailed
+//                            terrain is not (yet), so the horizon is always there and fades into the fog
+//
+// Loading runs on the job system (Jobs_Init), a few regions at a time, and the meshes are built a few
+// tiles a frame, so nothing hitches. Without Jobs_Init the loads run on the calling thread.
+// Colliders exist only for loaded regions: over ground that is not loaded, a query finds nothing,
+// and a character or body stands still instead of falling (see Physics).
+//
+//   Terrain_CreateWorld   a new, flat, empty world (no files until it is saved)
+//   Terrain_MakeWorld     an old single map as one or more regions of a world
+//   Terrain_Stream        move the loaded window to a point, start loads, drop far regions
+//   Terrain_Draw          also streams, around its 'eye', unless Terrain_Stream was called by the game
+//
+// The index file:
+//   { "format": 3, "kind": "world", "regions": 16, "region_cells": 512, "spacing": 1,
+//     "layers": [ ... as in a map ... ], "region_dir": "main.regions", "far": "main.far",
+//     "far_step": 16, "present": [ 0, 1, 17, ... ] }        regions that have a file (z * regions + x)
+//   far: raw, little-endian: heights (float32) then splat (rgba8) of (far_cells + 1)^2 samples.
+// Saving a world to another path (autosave) writes only the changed regions and a "base_regions"
+// folder where the others are found.
+
+typedef enum {
+    TERRAIN_REGION_EMPTY,      // no file: flat ground
+    TERRAIN_REGION_ON_DISK,    // has a file, not in memory
+    TERRAIN_REGION_LOADING,
+    TERRAIN_REGION_LOADED,
+    TERRAIN_REGION_DIRTY,      // in memory, changed since it was saved
+    TERRAIN_REGION_FAILED,     // its file would not read: left alone, never overwritten
+} TerrainRegionState;
+
+// What a query does over a region that is not loaded: nothing (no ground there), or load it now.
+typedef enum { TERRAIN_QUERY_SKIP, TERRAIN_QUERY_LOAD } TerrainQueryMode;
+
+typedef struct {
+    int    loaded, loading, dirty;       // regions in memory, being read, changed and unsaved
+    size_t bytes;                        // memory held by the loaded regions and the far data
+    int    tiles_pending;                // tile meshes still to build (last Terrain_Draw)
+} TerrainStreamInfo;
+
+Terrain *Terrain_CreateWorld(int regions, int region_cells, float spacing);
+// A copy of 'map' placed at region (at_x, at_z) of a new world. Its edge samples repeat past the map's
+// edge, to fill the regions it covers. The new world is in memory and every region it holds is unsaved.
+Terrain *Terrain_MakeWorld(const Terrain *map, int regions, int region_cells, int at_x, int at_z);
+
+bool     Terrain_IsStreamed(const Terrain *terrain);
+bool     Terrain_IsDirty(const Terrain *terrain);      // edited since it was loaded or saved (a world: any region)
+
+// Settings. radius: regions each way kept loaded (default 1); installs: regions put in place per
+// Terrain_Stream call (default 1, so a frame never takes more); tile_builds: tile meshes built per
+// Terrain_Draw (default 8); far: draw the far mesh (default on).
+void     Terrain_StreamSettings(Terrain *terrain, int radius, int installs, int tile_builds, bool far);
+void     Terrain_SetQueryMode(Terrain *terrain, TerrainQueryMode mode);
+// Moves the window to (x, z): starts loading the regions it needs, puts finished ones in place and
+// frees unchanged ones that are out of it. Call it every frame with the player. Once called, Terrain_Draw leaves
+// the window to you.
+void     Terrain_Stream(Terrain *terrain, float x, float z);
+// Blocks until every region the window needs is in place (a loading screen, a test).
+void     Terrain_StreamWait(Terrain *terrain);
+// Loads a region now, on this thread. false if it cannot be read.
+bool     Terrain_LoadRegion(Terrain *terrain, int rx, int rz);
+bool     Terrain_UnloadRegion(Terrain *terrain, int rx, int rz);       // false if changed and unsaved, or not loaded
+EB_SCRIPT bool Terrain_IsLoadedAt(const Terrain *terrain, float x, float z);     // true if the ground under the point is in memory (a map: always)
+EB_SCRIPT int  Terrain_Regions(const Terrain *terrain);                          // per side; 1 for a map
+EB_SCRIPT int  Terrain_RegionCells(const Terrain *terrain);                      // cells per region side; a map: its cells
+void     Terrain_RegionAt(const Terrain *terrain, float x, float z, int *rx, int *rz);   // the region holding a point (clamped)
+TerrainRegionState Terrain_RegionState(const Terrain *terrain, int rx, int rz);
+Terrain *Terrain_Region(Terrain *terrain, int rx, int rz);                     // a loaded region's own map (for tools); NULL if not loaded
+TerrainStreamInfo Terrain_StreamInfo(const Terrain *terrain);
+
+// ---------- Saving ----------
+
+// Inside any SaveFile: sections "TRRN" (heights), "TSPL" (splat map) and "TLAY" (layer
+// tints and tiling).
+bool     Terrain_Write(const Terrain *terrain, SaveFile *sf);
+Terrain *Terrain_Read(const SaveFile *sf);                  // NULL if missing or damaged
+
+// Its own file: Terrain_Save writes 'path' (e.g. "terrain/main.terrain") as a JSON
+// description, and the two big arrays as raw files next to it, named after the file without
+// its extension:
+//
+//   {
+//     "format": 2,
+//     "cells": 512,                       samples per side = cells + 1
+//     "spacing": 1,                       metres between samples
+//     "layers": [ { "tint": [96, 140, 70, 255], "tiling": 0.25 }, ... ],   layers 0..3
+//     "heights": "main.heights.raw",      file name, in the same folder as the JSON
+//     "heights_type": "f32le",
+//     "splat": "main.splat.raw",
+//     "splat_type": "rgba8"
+//   }
+//
+//   heights: (cells+1)^2 little-endian float32 heights, row by row (index = iz * n + ix).
+//   splat:   (cells+1)^2 samples of 4 bytes, layer 0..3 weights, same order.
+//
+// The raw files are written first and the JSON last, each through "<file>.tmp" and a rename.
+// Terrain_Load reads that JSON form (checking every size against the files), and also the
+// older binary form (a SaveFile holding the sections above), so old .terrain files still
+// open; the next Terrain_Save turns them into JSON.
+bool     Terrain_Save(const Terrain *terrain, const char *path);
+Terrain *Terrain_Load(const char *path);                    // NULL if missing or damaged
+
+#endif

@@ -1,0 +1,651 @@
+// Post-processing (postfx.h): the PostFx component, the scene's high-range image, and the
+// passes: bright-pass and downsample, upsample (bloom), then one composite (exposure, bloom,
+// tone mapping, vignette) into the real target. Every pass is a full-target quad through the
+// batch with one shader, `mode` choosing the pass.
+#include "engine/postfx.h"
+#include "engine/render.h"
+#include "engine/scene.h"
+#include "engine/sky.h"
+#include "engine/terrain.h"
+#include "engine/log.h"
+#include "engine/vfs.h"
+#include "engine/voxel.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+
+// ---------- The component ----------
+
+static const char *tonemap_names[] = { "None", "Reinhard", "ACES", "Filmic" };
+
+static const FieldInfo fields[] = {
+    REFLECT_FIELD(CPostFx, enabled, FIELD_BOOL, .tooltip = "Off: as if this component were not here"),
+    REFLECT_FIELD(CPostFx, exposure, FIELD_F32, .min = 0.05f, .max = 8, .step = 0.05f, .tooltip = "Brightness, before bloom and tone mapping"),
+    REFLECT_FIELD(CPostFx, tonemap, FIELD_ENUM, .enum_names = tonemap_names, .enum_count = 4,
+                  .tooltip = "How bright values are squeezed into the screen's range"),
+    REFLECT_FIELD(CPostFx, bloom, FIELD_BOOL, .tooltip = "Bright things glow"),
+    REFLECT_FIELD(CPostFx, bloom_threshold, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .visible_if = "bloom",
+                  .tooltip = "How bright a pixel must be to glow"),
+    REFLECT_FIELD(CPostFx, bloom_softness, FIELD_F32, .min = 0, .max = 1, .step = 0.05f, .visible_if = "bloom",
+                  .tooltip = "How gently the glow fades in around the threshold"),
+    REFLECT_FIELD(CPostFx, bloom_intensity, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .visible_if = "bloom"),
+    REFLECT_FIELD(CPostFx, bloom_levels, FIELD_I32, .min = 1, .max = 6, .visible_if = "bloom",
+                  .tooltip = "More levels, a wider glow"),
+    REFLECT_FIELD(CPostFx, vignette, FIELD_BOOL, .tooltip = "Darker corners"),
+    REFLECT_FIELD(CPostFx, vignette_intensity, FIELD_F32, .min = 0, .max = 1, .step = 0.02f, .visible_if = "vignette"),
+    REFLECT_FIELD(CPostFx, vignette_smoothness, FIELD_F32, .min = 0, .max = 1, .step = 0.02f, .visible_if = "vignette",
+                  .tooltip = "How far in the darkening reaches"),
+    REFLECT_FIELD(CPostFx, fog, FIELD_BOOL, .tooltip = "Distance fog on terrain and models"),
+    REFLECT_FIELD(CPostFx, fog_sky_color, FIELD_BOOL, .visible_if = "fog", .tooltip = "Use the Sky's colour"),
+    REFLECT_FIELD(CPostFx, fog_color, FIELD_COLOR, .visible_if = "fog"),
+    REFLECT_FIELD(CPostFx, fog_density, FIELD_F32, .min = 0, .max = 0.2f, .step = 0.0002f, .visible_if = "fog",
+                  .tooltip = "Exponential: 0.001 is a light haze over a kilometre"),
+    REFLECT_FIELD(CPostFx, fog_start, FIELD_F32, .min = 0, .max = 5000, .step = 1, .visible_if = "fog",
+                  .tooltip = "Metres from the camera before the fog begins"),
+};
+
+static const CPostFx defaults = {
+    .enabled = true, .exposure = 1.0f, .tonemap = TONEMAP_ACES,
+    .bloom = true, .bloom_threshold = 0.9f, .bloom_softness = 0.5f, .bloom_intensity = 0.4f, .bloom_levels = 5,
+    .vignette = false, .vignette_intensity = 0.35f, .vignette_smoothness = 0.5f,
+    .fog = false, .fog_sky_color = true, .fog_color = { 160, 180, 200, 255 }, .fog_density = 0.0012f, .fog_start = 0,
+};
+
+const TypeInfo CPostFxType = REFLECT_NAMED_TYPE(CPostFx, "PostFx", fields, &defaults,
+                                                .tooltip = "Post-processing: exposure, tone mapping, bloom, vignette and fog");
+
+const CPostFx *PostFx_Find(const World *world) {
+    if (!world) return NULL;
+    ComponentId id = World_FindComponent(world, CPostFxType.name);
+    if (id == COMPONENT_NONE) return NULL;
+    // The main camera's own, else the first that is on
+    Camera3D cam;
+    Entity main = Scene_MainCamera(world, &cam);
+    if (main != ENTITY_NULL && World_Has(world, main, id)) {
+        const CPostFx *p = World_GetRaw((World *)world, main, id);
+        if (p && p->enabled) return p;
+    }
+    for (Query q = World_Query((World *)world, &id, 1); Query_Next(&q);) {
+        const CPostFx *p = q.data[0];
+        if (p->enabled) return p;
+    }
+    return NULL;
+}
+
+// ---------- The chain's component ----------
+
+static const char *effect_names[] = { "Grade", "Blur", "Sharpen", "Pixelate", "Chromatic aberration", "Film grain", "Custom" };
+
+static const FieldInfo effect_fields[] = {
+    REFLECT_FIELD(CPostEffect, enabled, FIELD_BOOL, .tooltip = "Off: this pass is skipped"),
+    REFLECT_FIELD(CPostEffect, kind, FIELD_ENUM, .enum_names = effect_names, .enum_count = POSTEFFECT_KINDS),
+    REFLECT_FIELD(CPostEffect, order, FIELD_I32, .min = -100, .max = 100, .tooltip = "Lower runs first"),
+    REFLECT_FIELD(CPostEffect, amount, FIELD_F32, .min = 0, .max = 1, .step = 0.02f, .tooltip = "How much of the effect replaces the picture"),
+    REFLECT_FIELD(CPostEffect, radius, FIELD_F32, .min = 0, .max = 64, .step = 0.25f,
+                  .tooltip = "Pixels: blur radius, pixel block, colour fringe or grain size"),
+    REFLECT_FIELD(CPostEffect, saturation, FIELD_F32, .min = 0, .max = 3, .step = 0.02f, .visible_if = "kind==Grade"),
+    REFLECT_FIELD(CPostEffect, contrast, FIELD_F32, .min = 0, .max = 3, .step = 0.02f, .visible_if = "kind==Grade"),
+    REFLECT_FIELD(CPostEffect, brightness, FIELD_F32, .min = -1, .max = 1, .step = 0.02f, .visible_if = "kind==Grade"),
+    REFLECT_FIELD(CPostEffect, tint, FIELD_COLOR, .visible_if = "kind==Grade"),
+    REFLECT_FIELD(CPostEffect, shader, FIELD_ASSET, .visible_if = "kind==Custom",
+                  .tooltip = "A shader file: float4 effect(float2 uv). Reloads when saved"),
+    REFLECT_FIELD(CPostEffect, params, FIELD_VEC4, .visible_if = "kind==Custom", .tooltip = "p.x p.y p.z p.w in the shader"),
+};
+
+static const CPostEffect effect_defaults = {
+    .enabled = true, .kind = POSTEFFECT_GRADE, .order = 0, .amount = 1.0f, .radius = 2.0f,
+    .saturation = 1.0f, .contrast = 1.0f, .brightness = 0.0f, .tint = { 255, 255, 255, 255 },
+    .params = { 0, 0, 0, 0 },
+};
+
+const TypeInfo CPostEffectType = REFLECT_NAMED_TYPE(CPostEffect, "PostEffect", effect_fields, &effect_defaults,
+                                                    .tooltip = "One pass of the post-processing chain: grade, blur, sharpen, pixelate, chromatic aberration, grain or your own shader");
+
+#define CHAIN_MAX 16
+
+int PostFx_Chain(const World *world, Entity *out, int max) {
+    if (!world || max <= 0) return 0;
+    ComponentId id = World_FindComponent(world, CPostEffectType.name);
+    if (id == COMPONENT_NONE) return 0;
+    int n = 0;
+    int order[CHAIN_MAX];
+    if (max > CHAIN_MAX) max = CHAIN_MAX;
+    for (Query q = World_Query((World *)world, &id, 1); Query_Next(&q);) {
+        const CPostEffect *e = q.data[0];
+        if (!e->enabled) continue;
+        int at = n < max ? n : max;                 // (past max, the last ones in order win a place)
+        while (at > 0 && (order[at - 1] > e->order || (order[at - 1] == e->order && out[at - 1] > q.entity))) at--;
+        if (n >= max && at >= max) continue;
+        int last = n < max ? n : max - 1;
+        for (int i = last; i > at; i--) { out[i] = out[i - 1]; order[i] = order[i - 1]; }
+        out[at] = q.entity;
+        order[at] = e->order;
+        if (n < max) n++;
+    }
+    return n;
+}
+
+bool PostFx_NeedsPasses(const CPostFx *p) {
+    return p && (p->tonemap != TONEMAP_NONE || p->bloom || p->vignette || fabsf(p->exposure - 1.0f) > 1e-4f);
+}
+
+void PostFx_ApplyFog(const World *world) {
+    const CPostFx *p = PostFx_Find(world);
+    if (!p || !p->fog) { Terrain_SetFogStart(0); Voxel_SetFogExp(BLACK, 0, 0); return; }
+    Color c = p->fog_color;
+    const CSky *sky = Sky_Find(world);
+    if (p->fog_sky_color && sky) c = sky->color;
+    Terrain_SetFog(c, p->fog_density);
+    Terrain_SetFogStart(p->fog_start);
+    Voxel_SetFogExp(c, p->fog_density, p->fog_start);
+}
+
+// The tone curves, one channel
+float PostFx_Tonemap(int32_t kind, float x) {
+    if (x < 0) x = 0;
+    switch (kind) {
+    case TONEMAP_REINHARD: return x * (1.0f + x / 16.0f) / (1.0f + x);        // white point 4
+    case TONEMAP_ACES: {
+        float v = (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+    case TONEMAP_FILMIC: {
+#define HABLE(t) ((((t) * (0.15f * (t) + 0.05f) + 0.004f) / ((t) * (0.15f * (t) + 0.5f) + 0.06f)) - 0.02f / 0.3f)
+        float v = HABLE(x * 2.0f) / HABLE(11.2f);
+#undef HABLE
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+    default: return x;
+    }
+}
+
+// ---------- Shaders ----------
+// One fragment shader, written once in HLSL's words; the GLSL build maps them. mode (texel.z):
+// 0 bright-pass + downsample, 1 downsample, 2 upsample (tent), 3 composite.
+
+#define BODY \
+    "float3 tap(float2 uv, float2 o) { return S0(uv + o * texel.xy).rgb; }\n" \
+    "float3 hable(float3 x) { return ((x * (0.15 * x + 0.05) + 0.004) / (x * (0.15 * x + 0.5) + 0.06)) - 0.02 / 0.3; }\n" \
+    "float3 tonemap(float3 c, float k) {\n" \
+    "    if (k < 0.5) return c;\n" \
+    "    if (k < 1.5) return c * (1.0 + c / 16.0) / (1.0 + c);\n" \
+    "    if (k < 2.5) return saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));\n" \
+    "    return saturate(hable(c * 2.0) / hable(float3(11.2, 11.2, 11.2)));\n" \
+    "}\n" \
+    "float4 frag(float2 uv) {\n" \
+    "    float mode = texel.z;\n" \
+    "    if (mode < 1.5) {\n" \
+    "        float3 c = (tap(uv, float2(-1.0, -1.0)) + tap(uv, float2(1.0, -1.0)) + tap(uv, float2(-1.0, 1.0)) + tap(uv, float2(1.0, 1.0))) * 0.25;\n" \
+    "        if (mode < 0.5) {\n" \
+    "            c = min(c, float3(20.0, 20.0, 20.0));\n" \
+    "            float br = max(c.r, max(c.g, c.b));\n" \
+    "            float knee = pA.x * pA.y + 0.0001;\n" \
+    "            float soft = clamp(br - pA.x + knee, 0.0, 2.0 * knee);\n" \
+    "            soft = soft * soft / (4.0 * knee + 0.0001);\n" \
+    "            c = c * (max(soft, br - pA.x) / max(br, 0.0001));\n" \
+    "        }\n" \
+    "        return float4(c, 1.0);\n" \
+    "    }\n" \
+    "    if (mode < 2.5) {\n" \
+    "        float3 c = tap(uv, float2(0.0, 0.0)) * 4.0\n" \
+    "                 + (tap(uv, float2(-1.0, 0.0)) + tap(uv, float2(1.0, 0.0)) + tap(uv, float2(0.0, -1.0)) + tap(uv, float2(0.0, 1.0))) * 2.0\n" \
+    "                 + tap(uv, float2(-1.0, -1.0)) + tap(uv, float2(1.0, -1.0)) + tap(uv, float2(-1.0, 1.0)) + tap(uv, float2(1.0, 1.0));\n" \
+    "        return float4(c / 16.0, 0.0);\n" \
+    "    }\n" \
+    "    float3 c = S0(uv).rgb * pA.w + S1(uv).rgb * (pA.z * pB.w);\n" \
+    "    c = tonemap(c, pB.x);\n" \
+    "    float d = length((uv - float2(0.5, 0.5)) * 2.0) * 0.70710678;\n" \
+    "    c = c * (1.0 - pB.y * smoothstep(1.0 - max(pB.z, 0.01), 1.0, d));\n" \
+    "    return float4(saturate(c), 1.0);\n" \
+    "}\n"
+
+#if defined(RLC_HLSL)
+static const char *VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float4 vertexColor : COLOR0; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float4 color : COLOR0; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) { vs_out o; o.uv = i.vertexTexCoord; o.color = i.vertexColor; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); return o; }\n";
+static const char *FS =
+    "cbuffer fs_params : register(b0) { float4 texel; float4 pA; float4 pB; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "Texture2D bloomTex : register(t1); SamplerState bloomTex_smp : register(s1);\n"
+    "float4 S0(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0); }\n"
+    "float4 S1(float2 uv) { return bloomTex.SampleLevel(bloomTex_smp, uv, 0); }\n"
+    BODY
+    "struct ps_in { float2 uv : TEXCOORD0; float4 color : COLOR0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { return frag(i.uv) * i.color; }\n";
+#else
+static const char *VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec4 vertexColor;\n"
+    "uniform mat4 mvp;\n"
+    "out vec2 fragTexCoord; out vec4 fragColor;\n"
+    "void main() { fragTexCoord = vertexTexCoord; fragColor = vertexColor; gl_Position = mvp * vec4(vertexPosition, 1.0); }\n";
+static const char *FS =
+    "#version 330\n"
+    "in vec2 fragTexCoord; in vec4 fragColor;\n"
+    "uniform sampler2D texture0; uniform sampler2D bloomTex;\n"
+    "uniform vec4 texel; uniform vec4 pA; uniform vec4 pB;\n"
+    "out vec4 finalColor;\n"
+    "#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define saturate(x) clamp(x, 0.0, 1.0)\n"
+    "vec4 S0(vec2 uv) { return textureLod(texture0, uv, 0.0); }\n"
+    "vec4 S1(vec2 uv) { return textureLod(bloomTex, uv, 0.0); }\n"
+    BODY
+    "void main() { finalColor = frag(fragTexCoord) * fragColor; }\n";
+#endif
+
+
+// ---------- The chain: shaders ----------
+// Every effect is one pass of one shader written in the same HLSL-words as above. The built-in
+// kinds share one shader (texel.z = the kind); a Custom effect is the file's own `effect`
+// function between this header and tail, so it runs unchanged on OpenGL and Direct3D.
+//   texel.xy = one pixel in uv, texel.w = seconds; amount = pA.x; params = pC; S0(uv) = the picture
+
+#define CH_HELPERS \
+    "float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }\n" \
+    "float hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }\n" \
+    "float4 S0c(float2 uv) { return S0(saturate(uv)); }\n"
+
+#define CH_BUILTIN \
+    "float4 effect(float2 uv) {\n" \
+    "    float4 src = S0(uv);\n" \
+    "    float3 c = src.rgb, o = c;\n" \
+    "    float k = texel.z, r = pA.y;\n" \
+    "    float2 px = texel.xy;\n" \
+    "    if (k < 0.5) {\n" \
+    "        float l = luma(c);\n" \
+    "        o = lerp(float3(l, l, l), c, pA.z);\n" \
+    "        o = (o - 0.5) * pA.w + 0.5;\n" \
+    "        o = o * pB.yzw + pB.x;\n" \
+    "    } else if (k < 1.5) {\n" \
+    "        float3 sum = c; float wsum = 1.0;\n" \
+    "        for (float i = 0.0; i < 24.0; i += 1.0) {\n" \
+    "            float a = i * 2.39996323, d = sqrt((i + 0.5) / 24.0) * r;\n" \
+    "            float wt = 1.0 - 0.5 * (d / max(r, 0.001));\n" \
+    "            sum += S0c(uv + float2(cos(a), sin(a)) * d * px).rgb * wt; wsum += wt;\n" \
+    "        }\n" \
+    "        o = sum / wsum;\n" \
+    "    } else if (k < 2.5) {\n" \
+    "        float3 avg = (S0c(uv + float2(r, 0.0) * px).rgb + S0c(uv - float2(r, 0.0) * px).rgb\n" \
+    "                    + S0c(uv + float2(0.0, r) * px).rgb + S0c(uv - float2(0.0, r) * px).rgb) * 0.25;\n" \
+    "        o = c + (c - avg) * 2.0;\n" \
+    "    } else if (k < 3.5) {\n" \
+    "        float2 cell = px * max(r, 1.0);\n" \
+    "        o = S0c((floor(uv / cell) + 0.5) * cell).rgb;\n" \
+    "    } else if (k < 4.5) {\n" \
+    "        float2 off = (uv - float2(0.5, 0.5)) * 2.0 * r * px;\n" \
+    "        o = float3(S0c(uv + off).r, c.g, S0c(uv - off).b);\n" \
+    "    } else {\n" \
+    "        float2 cell = px * max(r, 1.0);\n" \
+    "        float n = hash(floor(uv / cell) + float2(frac(texel.w), frac(texel.w * 1.7)));\n" \
+    "        o = c + (n - 0.5) * 0.5;\n" \
+    "    }\n" \
+    "    return float4(lerp(c, o, pA.x), src.a);\n" \
+    "}\n"
+
+#if defined(RLC_HLSL)
+static const char *CH_HEAD =
+    "cbuffer fs_params : register(b0) { float4 texel; float4 pA; float4 pB; float4 pC; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "float4 S0(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0); }\n"
+    "#define amount pA.x\n#define params pC\n"
+    CH_HELPERS;
+static const char *CH_TAIL =
+    "struct ps_in { float2 uv : TEXCOORD0; float4 color : COLOR0; };\n"
+    "float4 main(ps_in i) : SV_Target0 {\n"
+    "    float4 o = effect(i.uv) * i.color;\n"
+    "    if (pA.x + pB.x + pC.x + texel.x < -1e30) o = float4(0.0, 0.0, 0.0, 0.0);   // keeps every uniform alive\n"
+    "    return o;\n"
+    "}\n";
+#else
+static const char *CH_HEAD =
+    "#version 330\n"
+    "in vec2 fragTexCoord; in vec4 fragColor;\n"
+    "uniform sampler2D texture0;\n"
+    "uniform vec4 texel; uniform vec4 pA; uniform vec4 pB; uniform vec4 pC;\n"
+    "out vec4 finalColor;\n"
+    "#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define saturate(x) clamp(x, 0.0, 1.0)\n"
+    "#define frac fract\n#define lerp mix\n"
+    "vec4 S0(vec2 uv) { return textureLod(texture0, uv, 0.0); }\n"
+    "#define amount pA.x\n#define params pC\n"
+    CH_HELPERS;
+static const char *CH_TAIL =
+    "void main() {\n"
+    "    finalColor = effect(fragTexCoord) * fragColor;\n"
+    "    if (pA.x + pB.x + pC.x + texel.x < -1e30) finalColor = vec4(0.0);   // keeps every uniform alive\n"
+    "}\n";
+#endif
+
+static const char *chain_vs(void) { return VS; }
+
+const char *PostEffect_ShaderHelp(void) {
+    return "A Custom effect is a text file (.postfx) that defines\n"
+           "    float4 effect(float2 uv)\n"
+           "and returns the new colour for the pixel at uv (0..1). Available:\n"
+           "    S0(uv)       the picture so far (S0c clamps uv to the edges)\n"
+           "    texel.xy     the size of one pixel in uv;  texel.w  seconds\n"
+           "    amount       the component's Amount;  params  its four numbers (float4)\n"
+           "    luma(c), hash(uv), float2/float3/float4, lerp, frac, saturate\n"
+           "Write it once: it is used as-is on OpenGL and Direct3D. Example:\n"
+           "    float4 effect(float2 uv) { float4 c = S0(uv); float l = luma(c.rgb);\n"
+           "        return float4(lerp(c.rgb, float3(l, l, l), amount), c.a); }\n";
+}
+
+typedef struct { RenderShader sh; int texel, pa, pb, pc; } ChainShader;
+typedef struct {
+    char path[768];
+    ChainShader cs;
+    long mtime;
+    double checked;
+    bool failed;
+    bool used;
+} CustomShader;
+
+#define CUSTOM_MAX 8
+static ChainShader builtin_cs;
+static bool builtin_failed;
+static CustomShader custom[CUSTOM_MAX];
+static char root_dir[512];
+
+void PostFx_SetRoot(const char *root) {
+    snprintf(root_dir, sizeof root_dir, "%s", root ? root : "");
+}
+
+static bool build(ChainShader *cs, const char *effect_src) {
+    size_t n = strlen(CH_HEAD) + strlen(effect_src) + strlen(CH_TAIL) + 8;
+    char *fs = malloc(n);
+    if (!fs) return false;
+    snprintf(fs, n, "%s%s\n%s", CH_HEAD, effect_src, CH_TAIL);
+    cs->sh = Render_LoadShader(chain_vs(), fs);
+    free(fs);
+    if (!cs->sh.id) return false;
+    cs->texel = Render_ShaderLocation(cs->sh, "texel");
+    cs->pa = Render_ShaderLocation(cs->sh, "pA");
+    cs->pb = Render_ShaderLocation(cs->sh, "pB");
+    cs->pc = Render_ShaderLocation(cs->sh, "pC");
+    return true;
+}
+
+static ChainShader *builtin_shader(void) {
+    if (!builtin_cs.sh.id && !builtin_failed) {
+        if (!build(&builtin_cs, CH_BUILTIN)) { builtin_failed = true; Log_Error("PostFx: the effect shader did not build"); }
+    }
+    return builtin_cs.sh.id ? &builtin_cs : NULL;
+}
+
+// The Custom shader for a path, (re)built when the file is new or has changed
+static ChainShader *custom_shader(const char *rel) {
+    if (!rel[0]) return NULL;
+    char full[768];
+    snprintf(full, sizeof full, "%s%s%s", root_dir, root_dir[0] ? "/" : "", rel);
+    CustomShader *slot = NULL, *free_slot = NULL;
+    for (int i = 0; i < CUSTOM_MAX; i++) {
+        if (custom[i].used && strcmp(custom[i].path, full) == 0) slot = &custom[i];
+        else if (!custom[i].used && !free_slot) free_slot = &custom[i];
+    }
+    if (!slot) {
+        if (!free_slot) {                                   // all taken: recycle the first
+            free_slot = &custom[0];
+            if (free_slot->cs.sh.id) Render_FreeShader(free_slot->cs.sh);
+        }
+        slot = free_slot;
+        memset(slot, 0, sizeof *slot);
+        snprintf(slot->path, sizeof slot->path, "%s", full);
+        slot->used = true;
+        slot->mtime = -1;
+    }
+    double now = GetTime();
+    if (slot->mtime >= 0 && now - slot->checked < 0.5) return slot->cs.sh.id ? &slot->cs : NULL;
+    slot->checked = now;
+    long mt = VirtualFiles_ModTime(full);
+    if (mt == slot->mtime) return slot->cs.sh.id ? &slot->cs : NULL;
+    slot->mtime = mt;
+    ChainShader fresh = { 0 };
+    char *text = VirtualFiles_ReadText(full);
+    bool ok = text && build(&fresh, text);
+    if (!text) Log_Warning("PostEffect: cannot read the shader %s", rel);
+    else if (!ok) Log_Error("PostEffect: the shader %s did not build (a Custom shader defines float4 effect(float2 uv))", rel);
+    VirtualFiles_Free(text);
+    if (ok) {                                               // (a broken edit keeps the last good one)
+        if (slot->cs.sh.id) Render_FreeShader(slot->cs.sh);
+        slot->cs = fresh;
+    }
+    return slot->cs.sh.id ? &slot->cs : NULL;
+}
+
+// ---------- State ----------
+
+#define MAX_LEVELS 6
+
+static struct {
+    RenderShader shader;
+    bool failed;
+    int loc_texel, loc_pa, loc_pb, loc_bloom;
+    RenderImage scene;                  // the high-range image the 3D scene is drawn into
+    int w, h;
+    bool scene_hdr;
+    RenderImage level[MAX_LEVELS];      // bloom: half size, quarter...
+    int level_w[MAX_LEVELS], level_h[MAX_LEVELS];
+    uint8_t blend_off, blend_add;
+    // the frame in progress
+    bool active;
+    CPostFx fx;
+    const World *world;
+    RenderImage dest;
+    RenderImage ping[2];               // the chain's two images (display range)
+    int pw, ph;
+    Entity chain[CHAIN_MAX];
+    int chain_n;
+    Matrix view, projection;
+    RenderState state;
+} P;
+
+static bool ready(void) {
+    if (!P.shader.id && !P.failed) {
+        P.shader = Render_LoadShader(VS, FS);
+        if (!P.shader.id) {
+            P.failed = true;
+            Log_Error("PostFx: the shader did not build; no post-processing");
+        } else {
+            P.loc_texel = Render_ShaderLocation(P.shader, "texel");
+            P.loc_pa = Render_ShaderLocation(P.shader, "pA");
+            P.loc_pb = Render_ShaderLocation(P.shader, "pB");
+            P.loc_bloom = Render_ShaderLocation(P.shader, "bloomTex");
+            P.blend_off = Render_Blend((RenderBlend){ 0 });
+            P.blend_add = Render_Blend((RenderBlend){ true, RENDER_ONE, RENDER_ONE, RENDER_ADD, RENDER_ONE, RENDER_ONE, RENDER_ADD });
+        }
+    }
+    return P.shader.id != 0;
+}
+
+static void free_images(void) {
+    Render_FreeImage(P.scene);
+    P.scene = (RenderImage){ 0 };
+    for (int i = 0; i < MAX_LEVELS; i++) {
+        Render_FreeImage(P.level[i]);
+        P.level[i] = (RenderImage){ 0 };
+    }
+    for (int i = 0; i < 2; i++) { Render_FreeImage(P.ping[i]); P.ping[i] = (RenderImage){ 0 }; }
+    P.w = P.h = P.pw = P.ph = 0;
+}
+
+static RenderImage make_target(int w, int h, RenderFormat f) {
+    RenderImage t = Render_MakeTarget(w, h, f);
+    if (t.id) {
+        RenderSampling s = Render_GetSampling(t);
+        s.min = s.mag = s.mip = RENDER_FILTER_LINEAR;
+        Render_SetSampling(t, s);
+    }
+    return t;
+}
+
+// The scene image and bloom chain for a w x h target
+static bool images(int w, int h) {
+    if (P.scene.id && P.w == w && P.h == h) return true;
+    free_images();
+    bool hdr = Render_TargetFormatOk(RENDER_FORMAT_RGBA16F);
+    RenderFormat f = hdr ? RENDER_FORMAT_RGBA16F : RENDER_FORMAT_RGBA8;
+    P.scene = make_target(w, h, f);
+    P.scene_hdr = hdr;
+    if (!P.scene.id) return false;
+    for (int i = 0; i < MAX_LEVELS; i++) {
+        int lw = w >> (i + 1), lh = h >> (i + 1);
+        if (lw < 2 || lh < 2) break;
+        P.level[i] = make_target(lw, lh, f);
+        P.level_w[i] = lw;
+        P.level_h[i] = lh;
+    }
+    P.w = w;
+    P.h = h;
+    return true;
+}
+
+// ---------- Passes ----------
+
+// A full-target quad of src through shader sh, with the state a pass needs
+static void quad(RenderShader sh, RenderImage src, uint8_t blend) {
+    int w, h;
+    Render_TargetSize(&w, &h);
+    RenderState st = Render_GetState();
+    st.depth_test = st.depth_write = st.scissor = false;
+    st.cull = RENDER_CULL_NONE;
+    st.blend = blend;
+    Render_SetState(st);
+    Render_SetBatchShader(sh);
+    // Rows lie as they do in memory (a target is upside down in the image): v runs up
+    RenderVertex v[6] = {
+        { 0, 0, 0, 0, 1, 255, 255, 255, 255 }, { 0, (float)h, 0, 0, 0, 255, 255, 255, 255 }, { (float)w, (float)h, 0, 1, 0, 255, 255, 255, 255 },
+        { 0, 0, 0, 0, 1, 255, 255, 255, 255 }, { (float)w, (float)h, 0, 1, 0, 255, 255, 255, 255 }, { (float)w, 0, 0, 1, 1, 255, 255, 255, 255 },
+    };
+    Render_Vertices(RENDER_TRIANGLES, src, v, 6);
+    Render_Flush();
+    Render_SetBatchShader((RenderShader){ 0 });
+}
+
+// Fills the current target with src (and bloom: composite only), through mode
+static void pass(RenderImage src, int src_w, int src_h, int mode, RenderImage bloom, uint8_t blend) {
+    float texel[4] = { 1.0f / (float)src_w, 1.0f / (float)src_h, (float)mode, 0 };
+    float pa[4] = { P.fx.bloom_threshold, P.fx.bloom_softness, P.fx.bloom_intensity, P.fx.exposure };
+    float pb[4] = { (float)P.fx.tonemap, P.fx.vignette ? P.fx.vignette_intensity : 0.0f, P.fx.vignette_smoothness, P.fx.bloom ? 1.0f : 0.0f };
+    Render_SetUniform(P.shader, P.loc_texel, texel, 16);
+    Render_SetUniform(P.shader, P.loc_pa, pa, 16);
+    Render_SetUniform(P.shader, P.loc_pb, pb, 16);
+    if (P.loc_bloom >= 0) Render_SetUniformImage(P.shader, P.loc_bloom, bloom.id ? bloom : Render_WhiteImage());
+    quad(P.shader, src, blend);
+}
+
+static const CPostFx neutral = { .enabled = true, .exposure = 1.0f, .tonemap = TONEMAP_NONE };
+
+static bool ping_images(int w, int h) {
+    if (P.ping[0].id && P.ping[1].id && P.pw == w && P.ph == h) return true;
+    for (int i = 0; i < 2; i++) { Render_FreeImage(P.ping[i]); P.ping[i] = make_target(w, h, RENDER_FORMAT_RGBA8); }
+    P.pw = w; P.ph = h;
+    return P.ping[0].id && P.ping[1].id;
+}
+
+bool PostFx_Begin(const World *world) {
+    P.active = false;
+    const CPostFx *p = PostFx_Find(world);
+    P.chain_n = PostFx_Chain(world, P.chain, CHAIN_MAX);
+    bool passes = PostFx_NeedsPasses(p);
+    if (!passes && !P.chain_n) return false;
+    if (!ready()) return false;
+    P.dest = Render_Target();
+    int tw, th;
+    Render_TargetSize(&tw, &th);
+    if (tw < 4 || th < 4 || !images(tw, th)) return false;
+    if (P.chain_n && !ping_images(tw, th)) P.chain_n = 0;
+    P.fx = p ? *p : neutral;
+    if (!passes) { P.fx.exposure = 1.0f; P.fx.tonemap = TONEMAP_NONE; P.fx.bloom = false; P.fx.vignette = false; }
+    if (P.fx.bloom_levels < 1) P.fx.bloom_levels = 1;
+    if (P.fx.bloom_levels > MAX_LEVELS) P.fx.bloom_levels = MAX_LEVELS;
+    P.view = Render_View();
+    P.projection = Render_Projection();
+    P.state = Render_GetState();
+    P.world = world;
+    Render_SetTarget(P.scene);
+    Render_Clear(BLACK);
+    P.active = true;
+    return true;
+}
+
+// src into the current target unchanged
+static void copy_pass(RenderImage src) {
+    CPostFx saved = P.fx;
+    P.fx = neutral;
+    pass(src, P.w, P.h, 3, (RenderImage){ 0 }, P.blend_off);
+    P.fx = saved;
+}
+
+// One effect: src into the current target
+static void effect_pass(RenderImage src, const CPostEffect *e) {
+    ChainShader *cs = e->kind == POSTEFFECT_CUSTOM ? custom_shader(e->shader) : builtin_shader();
+    if (!cs) {                                         // no shader: the picture passes through
+        copy_pass(src);
+        return;
+    }
+    float texel[4] = { 1.0f / (float)P.w, 1.0f / (float)P.h, (float)e->kind, (float)fmod(GetTime(), 1000.0) };
+    float amount = e->amount < 0 ? 0 : e->amount > 1 ? 1 : e->amount;
+    float pa[4] = { amount, e->radius, e->saturation, e->contrast };
+    float pb[4] = { e->brightness, e->tint.r / 255.0f, e->tint.g / 255.0f, e->tint.b / 255.0f };
+    float pc[4] = { e->params[0], e->params[1], e->params[2], e->params[3] };
+    Render_SetUniform(cs->sh, cs->texel, texel, 16);
+    Render_SetUniform(cs->sh, cs->pa, pa, 16);
+    Render_SetUniform(cs->sh, cs->pb, pb, 16);
+    Render_SetUniform(cs->sh, cs->pc, pc, 16);
+    quad(cs->sh, src, P.blend_off);
+}
+
+void PostFx_End(void) {
+    if (!P.active) return;
+    P.active = false;
+    Render_Flush();
+    int levels = 0;
+    while (levels < P.fx.bloom_levels && P.level[levels].id) levels++;
+    RenderImage bloom = { 0 };
+    if (P.fx.bloom && levels > 0) {
+        for (int i = 0; i < levels; i++) {                      // down: bright-pass first
+            Render_SetTarget(P.level[i]);
+            if (i == 0) pass(P.scene, P.w, P.h, 0, (RenderImage){ 0 }, P.blend_off);
+            else pass(P.level[i - 1], P.level_w[i - 1], P.level_h[i - 1], 1, (RenderImage){ 0 }, P.blend_off);
+        }
+        for (int i = levels - 1; i > 0; i--) {                  // up: each level adds to the one above
+            Render_SetTarget(P.level[i - 1]);
+            pass(P.level[i], P.level_w[i], P.level_h[i], 2, (RenderImage){ 0 }, P.blend_add);
+        }
+        bloom = P.level[0];
+    }
+    // The composite goes to the real target, or into the chain's first image
+    ComponentId eid = World_FindComponent(P.world, CPostEffectType.name);
+    int n = eid == COMPONENT_NONE ? 0 : P.chain_n;
+    Render_SetTarget(n ? P.ping[0] : P.dest);
+    Render_ClearDepth();
+    pass(P.scene, P.w, P.h, 3, bloom, P.blend_off);
+    for (int i = 0; i < n; i++) {
+        const CPostEffect *e = World_GetRaw((World *)P.world, P.chain[i], eid);
+        bool last = i == n - 1;
+        Render_SetTarget(last ? P.dest : P.ping[(i + 1) & 1]);
+        if (last) Render_ClearDepth();
+        if (e) effect_pass(P.ping[i & 1], e);
+        else copy_pass(P.ping[i & 1]);
+    }
+    Render_SetView(P.view);
+    Render_SetProjection(P.projection);
+    Render_SetState(P.state);
+}
+
+void PostFx_Unload(void) {
+    P.active = false;
+    free_images();
+    if (P.shader.id) Render_FreeShader(P.shader);
+    P.shader = (RenderShader){ 0 };
+    P.failed = false;
+    if (builtin_cs.sh.id) Render_FreeShader(builtin_cs.sh);
+    builtin_cs = (ChainShader){ 0 };
+    builtin_failed = false;
+    for (int i = 0; i < CUSTOM_MAX; i++) {
+        if (custom[i].cs.sh.id) Render_FreeShader(custom[i].cs.sh);
+        custom[i] = (CustomShader){ 0 };
+    }
+}

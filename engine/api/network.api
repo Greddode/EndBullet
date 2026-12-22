@@ -1,0 +1,47 @@
+// network/network.c; the functions with plain parameters are in engine/network.h
+
+module Network
+Spawn(prefab: string, position?: vector3, options?: NetworkSpawnOptions): entity      // host: places a prefab for every player, those who join later too
+Players(): NetworkPlayer[]                                  // everyone in the game, the host (0) first; when playing alone, just you
+Set(entity: entity?, name: string, value: any)              // host: a named value every player can Get, on a shared entity or (no entity) on the game; plain data up to 4 KB; nothing removes it
+Get(entity: entity?, name: string, default?: any): any      // the value the host set
+On(name: string, handler: function(sender: integer, ...: any)?)   // what to do with a message of that name; one handler each, a new one replaces it
+SendHost(name: string, ...: any): boolean                   // a message to the host; the host's own come straight back. Plain data, up to 64 KB, always arrives and in order
+SendAll(name: string, ...: any): boolean                    // host: to every player, this one too
+SendTo(player: integer, name: string, ...: any): boolean    // host: to one player
+CallHost(entity: entity, name: string, ...: any): boolean   // runs net_<name>(self, sender, ...) of the entity's script on the host
+CallAll(entity: entity, name: string, ...: any): boolean    // host: runs it on every machine, this one too
+CallOwner(entity: entity, name: string, ...: any): boolean  // host: runs it on the machine of the entity's owner
+
+record NetworkSpawnOptions
+field owner?: integer                                       // the player it belongs to; the host when left out
+field rotation?: quaternion
+field parent?: entity                                       // a shared entity
+field values?: table                                        // named values it starts with, as Set gives
+
+record NetworkPlayer
+field id: integer                                           // 0 is the host
+field name: string
+field ping: number                                          // milliseconds; 0 where it is not known
+
+record NetworkFound
+field address: string
+field port: integer
+field title: string
+field players: integer
+field max_players: integer
+field password: boolean                                     // it asks for one
+
+hooks
+on_network_changed(name: string, value: any, old: any)      // the host set or changed a named value of this entity
+
+events
+network.connected()                                         // joined: the level and everything on it are here
+network.disconnected(reason: string)                        // could not join, left, was kicked, or the host is gone; playing alone again
+network.joined(player: integer, name: string)               // someone else came
+network.left(player: integer, name: string, reason: string) // before their entities go
+network.level(name: string)                                 // the host is on a level made by code: go there with Level.load(name, { build = ... })
+network.spawned(entity: entity, owner: integer)             // a prefab the host placed appeared here (not on the host)
+network.owner(entity: entity, owner: integer)               // it belongs to another player now
+network.changed(entity: entity?, name: string, value: any, old: any)     // a named value changed; no entity: one of the game's
+network.found(host: NetworkFound)                           // answers Network.Search, once for each host and search

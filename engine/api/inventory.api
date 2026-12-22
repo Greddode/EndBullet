@@ -1,0 +1,77 @@
+// lua/gameplay.lua
+
+module Inventory
+new(size: integer, options?: InventoryOptions): InventoryObject
+transfer(from: InventoryObject, from_slot: integer, to: InventoryObject, to_slot: integer, count?: integer): boolean
+
+record InventoryOptions
+field accept?: function(inventory: InventoryObject, slot: integer, item: string): boolean
+field name?: string
+
+class InventoryObject                                       // slots count from 1
+field size: integer
+field money: number
+field name: string
+get(slot: integer): ItemStack?
+set(slot: integer, item?: string, count?: integer)          // no item: empties it
+add(item: string, count?: integer): integer                 // returns how many did not fit
+remove(item: string, count?: integer): integer              // returns how many went
+count(item: string): integer
+has(item: string, count?: integer): boolean
+free(): integer                                             // empty slots
+room_for(item: string, count?: integer): boolean
+can_hold(slot: integer, item: string): boolean
+to_table(): table                                           // for save files
+load_table(data: table)
+
+record ItemStack
+field item: string
+field n: integer
+
+module Dialogue
+define(id: string, tree: table)
+condition(name: string, test: function(context: any): any)
+action(name: string, run: function(context: any))
+start(dialogue: string | table, context?: table): DialogueRunner
+set_flag(name: string, value: any)
+flag(name: string): any
+
+class DialogueRunner
+field speaker?: string
+field text?: string
+field choices: DialogueChoice[]
+field done: boolean
+choose(index: integer): any
+advance(): any                                              // on to the next line when there are no choices
+enter(node: string)
+finish()
+
+record DialogueChoice
+field text: string
+field index: integer
+
+module Shop
+new(options: ShopOptions): ShopObject
+
+record ShopOptions
+field stock?: table[]                                       // { item, price, qty } each
+field buy_rate?: number
+field sell_rate?: number
+
+class ShopObject
+price(item: string): number?                                // what the player pays for one
+sell_price(item: string): number?                           // what the shop pays for one; nothing: it does not buy it
+buy(inventory: InventoryObject, item: string, count?: integer): (boolean, string?)       // false and why
+sell(inventory: InventoryObject, slot: integer, count?: integer): (boolean, string?)
+entry(item: string): any
+to_table(): table
+load_table(data: table)
+
+events
+inventory.changed(inventory: InventoryObject)
+dialogue.started(runner: DialogueRunner)
+dialogue.node(runner: DialogueRunner)
+dialogue.ended(runner: DialogueRunner)
+shop.bought(shop: ShopObject, item: string, count: integer, gold: number)
+shop.sold(shop: ShopObject, item: string, count: integer, gold: number)
+shop.refused(shop: ShopObject, reason: string)

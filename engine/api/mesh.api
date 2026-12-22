@@ -1,0 +1,57 @@
+// scripting/mesh_lua.c. Vertex and face numbers count from 1.
+
+module Mesh
+New(): EditableMesh                                         // empty
+Shape(name: string, parameters?: table): EditableMesh       // parameters by position or by name: { Radius = 2 }
+Shapes(): string[]
+FromOutline(points: vector2[], height?: number): EditableMesh       // a solid raised from an outline on the ground
+Load(path: string): (EditableMesh?, string?)                // a .emesh file; nothing and why if it cannot be read
+
+class EditableMesh
+VertexCount(): integer
+FaceCount(): integer
+AddVertex(position: vector3): integer
+Vertex(index: integer): vector3
+SetVertex(index: integer, position: vector3)
+AddFace(vertices: integer[]): integer?                      // counter-clockwise seen from the front
+Face(face: integer): integer[]
+FaceNormal(face: integer): vector3
+FaceCenter(face: integer): vector3
+Bounds(): (vector3, vector3)
+Copy(): EditableMesh
+SetColor(faces: integer | integer[] | nil, color: color)      // faces: one, several, or nothing for all
+SetMaterial(faces: integer | integer[] | nil, slot: integer)
+SetSmooth(faces: integer | integer[] | nil, group?: integer)
+SetVertexColor(index: integer, color: color)
+VertexColor(index: integer): color
+Unwrap(faces: integer | integer[] | nil, mode?: "planar" | "box")
+UV(face: integer, corner: integer): vector2
+SetUV(face: integer, corner: integer, uv: vector2)
+Extrude(faces: integer | integer[] | nil, distance?: number): boolean
+Inset(faces: integer | integer[] | nil, distance?: number): boolean
+Subdivide(faces?: integer | integer[]): boolean
+Flip(faces?: integer | integer[]): boolean
+DeleteFaces(faces?: integer | integer[]): boolean
+Detach(faces?: integer | integer[]): boolean
+Bevel(edges: integer[][], distance?: number): boolean           // edges as pairs of vertices
+Weld(distance?: number): integer
+Move(offset: vector3): EditableMesh
+Scale(scale: number | vector3): EditableMesh
+Rotate(axis: vector3, degrees: number): EditableMesh
+Union(other: EditableMesh, offset?: vector3): EditableMesh          // a new mesh; other is moved by offset first
+Subtract(other: EditableMesh, offset?: vector3): EditableMesh
+Intersect(other: EditableMesh, offset?: vector3): EditableMesh
+Append(other: EditableMesh, offset?: vector3): EditableMesh         // adds its faces to this one
+Brush(brush: MeshBrush): integer                            // one dab; returns the vertices it changed
+Raycast(ray: ray): (integer?, number?, vector3?)            // the first face hit, the distance and the point
+Save(path: string): boolean                                 // a .emesh inside the project
+Show(entity: entity)                                        // the entity draws the mesh as it is now
+
+record MeshBrush
+field mode?: "raise" | "lower" | "smooth" | "flatten" | "pinch" | "paint"
+field center: vector3
+field normal?: vector3
+field radius?: number
+field strength?: number
+field hardness?: number
+field color?: color

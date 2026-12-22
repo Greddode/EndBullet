@@ -1,0 +1,23 @@
+// lua/content.lua: definitions of items, monsters, anything a game describes by data
+
+module Content
+kind(kind: string, spec: ContentKind)
+define(kind: string, id: string, definition: table): boolean
+load(path: string): integer?                                // a .json or .lua file of definitions; returns how many
+reload()                                                    // every file again
+has(kind: string, id: string): boolean
+get(kind: string, id: string): any                          // shared: do not change it (Content.copy)
+copy(kind: string, id: string): any
+ids(kind: string): string[]
+kinds(): string[]
+spawn(kind: string, id: string, position?: vector3, parent?: entity): entity?
+of(entity: entity): (string?, string?, any)                 // the kind, id and definition an entity was made from
+entities(kind?: string, id?: string): entity[]
+find(kind?: string, id?: string): entity?
+data(entity: entity): object                                 // a table that belongs to the entity and is saved with it
+apply_pending()                                             // gives new ContentRef entities their definitions now; the engine does it every frame
+forget(level?: string)                                      // what a level remembers of its content; no level: all of them
+
+record ContentKind
+field defaults?: table
+field required?: string[]

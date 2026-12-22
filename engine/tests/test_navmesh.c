@@ -1,0 +1,245 @@
+// Navigation: baking from colliders, paths, files, and the agent system. Runs without a window.
+#include "test.h"
+#include "engine/navmesh.h"
+#include "engine/physics.h"
+#include "engine/character.h"
+#include "engine/scene.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef struct { World *w; PhysicsWorld *p; PhysicsIds ids; } Rig;
+
+static Entity add_box(Rig *r, Vector3 pos, Vector3 half, uint32_t layer) {
+    Entity entity = Scene_Create(r->w, "box", ENTITY_NULL);
+    CTransform *t = World_GetRaw(r->w, entity, World_FindComponent(r->w, "Transform"));
+    t->position = pos;
+    CCollider *c = World_AddRaw(r->w, entity, r->ids.collider);
+    *c = (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = half, .layer = layer, .mask = PHYS_LAYER_ALL };
+    return entity;
+}
+
+// A 20 x 20 m floor with its top at y = 0
+static Rig make(void) {
+    Rig r = { .w = World_Create() };
+    r.p = Physics_Create(r.w);
+    r.ids = Physics_Register(r.w);
+    add_box(&r, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 10, 0.5f, 10 }, 1);
+    return r;
+}
+
+static NavigationMesh *bake(Rig *r, uint32_t mask) {
+    Scene_UpdateTransforms(r->w);
+    Physics_Sync(r->p);
+    NavigationBakeSettings s = NavBakeSettings_Default();
+    s.min = (Vector3){ -10, -2, -10 };
+    s.max = (Vector3){ 10, 5, 10 };
+    s.mask = mask;
+    return NavigationMesh_Bake(r->p, &s);
+}
+
+static float path_length(const Vector3 *p, int n) {
+    float len = 0;
+    for (int i = 1; i < n; i++) len += hypotf(p[i].x - p[i - 1].x, p[i].z - p[i - 1].z);
+    return len;
+}
+
+TEST(open_floor) {
+    Rig r = make();
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    CHECK(NavigationMesh_SpanCount(navigation_mesh) > 1000);                  // 40 x 40 cells, less the border the agent cannot stand on
+    CHECK(NavigationMesh_LinkCount(navigation_mesh) > NavigationMesh_SpanCount(navigation_mesh) * 6);
+    Vector3 pts[64];
+    int n = NavigationMesh_FindPath(navigation_mesh, (Vector3){ -8, 0, -8 }, (Vector3){ 8, 0, 5 }, false, pts, 64);
+    CHECK_EQ_INT(n, 2);                                   // straightened to one segment
+    CHECK_NEAR(pts[n - 1].x, 8, 0.5);
+    CHECK_NEAR(pts[n - 1].y, 0, 0.05);
+    CHECK(NavigationMesh_Walkable(navigation_mesh, (Vector3){ -8, 0, -8 }, (Vector3){ 8, 0, 5 }));
+    Vector3 q;
+    CHECK(NavigationMesh_Nearest(navigation_mesh, (Vector3){ 3, 0.8f, 3 }, 0, &q));
+    CHECK_NEAR(q.y, 0, 0.05);
+    CHECK(!NavigationMesh_Nearest(navigation_mesh, (Vector3){ 50, 0, 50 }, 0, &q));      // off the map
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(walls_and_gaps) {
+    Rig r = make();
+    // A wall across the middle with a gap near x = +8
+    add_box(&r, (Vector3){ -1, 1, 0 }, (Vector3){ 8.5f, 1, 0.3f }, 1);
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Vector3 a = { -5, 0, -5 }, b = { -5, 0, 5 }, pts[64];
+    CHECK(!NavigationMesh_Walkable(navigation_mesh, a, b));
+    int n = NavigationMesh_FindPath(navigation_mesh, a, b, false, pts, 64);
+    CHECK(n >= 3);
+    CHECK(path_length(pts, n) > 20);                      // around by the gap, not the 10 m through the wall
+    for (int i = 1; i < n; i++) CHECK(NavigationMesh_Walkable(navigation_mesh, pts[i - 1], pts[i]));
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(closed_off_and_partial) {
+    Rig r = make();
+    add_box(&r, (Vector3){ 0, 1, 0 }, (Vector3){ 10, 1, 0.3f }, 1);       // a wall from edge to edge
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Vector3 a = { 0, 0, -6 }, b = { 0, 0, 6 }, pts[64];
+    CHECK_EQ_INT(NavigationMesh_FindPath(navigation_mesh, a, b, false, pts, 64), 0);
+    int n = NavigationMesh_FindPath(navigation_mesh, a, b, true, pts, 64);    // as close as it gets: this side of the wall
+    CHECK(n >= 1);
+    CHECK(pts[n - 1].z < -0.3f && pts[n - 1].z > -1.8f);
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(steps_slopes_and_ceilings) {
+    Rig r = make();
+    add_box(&r, (Vector3){ -6, 0.15f, 0 }, (Vector3){ 1, 0.15f, 1 }, 1);   // a 0.3 m step: walkable
+    add_box(&r, (Vector3){ 6, 0.5f, 0 }, (Vector3){ 1, 0.5f, 1 }, 1);      // a 1 m block: its top is not reachable
+    add_box(&r, (Vector3){ 0, 1.5f, 6 }, (Vector3){ 2, 0.1f, 2 }, 1);      // a low ceiling (1.4 m up): under it is too low
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Vector3 q, pts_unused[4];
+    CHECK(NavigationMesh_Nearest(navigation_mesh, (Vector3){ -6, 0.3f, 0 }, 0.6f, &q));        // on top of the step
+    CHECK_NEAR(q.y, 0.3, 0.05);
+    CHECK_EQ_INT(NavigationMesh_FindPath(navigation_mesh, (Vector3){ -9, 0, 3 }, (Vector3){ 6, 1.0f, 0 }, false, pts_unused, 4), 0);   // its top is an island
+    CHECK(!NavigationMesh_Nearest(navigation_mesh, (Vector3){ 0, 0, 6 }, 0.6f, &q));           // not under the low ceiling
+    Vector3 pts[64];
+    CHECK(NavigationMesh_FindPath(navigation_mesh, (Vector3){ -9, 0, 0 }, (Vector3){ -6, 0.3f, 0 }, false, pts, 64) > 0);
+    CHECK_NEAR(pts[1].y > 0 ? pts[1].y : 0.3, 0.3, 0.05);
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(layers_are_left_out) {
+    Rig r = make();
+    add_box(&r, (Vector3){ 0, 1, 0 }, (Vector3){ 10, 1, 0.3f }, 2);       // a full wall, but on layer 2 (a character)
+    NavigationMesh *all = bake(&r, PHYS_LAYER_ALL), *only1 = bake(&r, 1u);
+    CHECK(all && only1);
+    if (all && only1) {
+        Vector3 pts[8];
+        CHECK_EQ_INT(NavigationMesh_FindPath(all, (Vector3){ 0, 0, -6 }, (Vector3){ 0, 0, 6 }, false, pts, 8), 0);
+        CHECK(NavigationMesh_FindPath(only1, (Vector3){ 0, 0, -6 }, (Vector3){ 0, 0, 6 }, false, pts, 8) > 0);
+    }
+    NavigationMesh_Free(all);
+    NavigationMesh_Free(only1);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(file_round_trip) {
+    Rig r = make();
+    add_box(&r, (Vector3){ -1, 1, 0 }, (Vector3){ 8.5f, 1, 0.3f }, 1);
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    char path[256];
+    snprintf(path, sizeof path, "%s/eb_test_nav.navmesh", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    CHECK(NavigationMesh_Save(navigation_mesh, path));
+    NavigationMesh *back = NavigationMesh_Load(path);
+    CHECK(back != NULL);
+    if (back) {
+        CHECK_EQ_INT(NavigationMesh_SpanCount(back), NavigationMesh_SpanCount(navigation_mesh));
+        CHECK_EQ_INT(NavigationMesh_LinkCount(back), NavigationMesh_LinkCount(navigation_mesh));
+        Vector3 p1[64], p2[64];
+        int n1 = NavigationMesh_FindPath(navigation_mesh, (Vector3){ -5, 0, -5 }, (Vector3){ -5, 0, 5 }, false, p1, 64);
+        int n2 = NavigationMesh_FindPath(back, (Vector3){ -5, 0, -5 }, (Vector3){ -5, 0, 5 }, false, p2, 64);
+        CHECK(n1 > 0 && n1 == n2);
+        NavigationMesh_Free(back);
+    }
+    remove(path);
+    CHECK(NavigationMesh_Load(path) == NULL);                      // gone
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(agent_walks_the_path) {
+    Rig r = make();
+    add_box(&r, (Vector3){ -1, 1, 0 }, (Vector3){ 8.5f, 1, 0.3f }, 1);
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Navigation_SetActive(navigation_mesh);
+    Entity entity = Scene_Create(r.w, "agent", ENTITY_NULL);
+    CTransform *t = World_GetRaw(r.w, entity, World_FindComponent(r.w, "Transform"));
+    t->position = (Vector3){ -5, 0, -5 };
+    CNavAgent *a = World_AddRaw(r.w, entity, World_FindComponent(r.w, "NavAgent"));
+    *a = CNavAgentType.defaults ? *(const CNavAgent *)CNavAgentType.defaults : *a;
+    a->speed = 6;
+    CHECK(Navigation_SetTarget(r.w, entity, (Vector3){ -5, 0, 5 }));
+    CHECK_EQ_INT(Navigation_State(r.w, entity), NAV_MOVING);
+    float max_x = -99;
+    for (int i = 0; i < 60 * 20 && Navigation_State(r.w, entity) == NAV_MOVING; i++) {
+        Navigation_Update(r.w, 1.0f / 60, NULL);
+        if (t->position.x > max_x) max_x = t->position.x;
+        CHECK(!(fabsf(t->position.z) < 0.2f && t->position.x < 6.9f));   // never through the wall
+    }
+    CHECK_EQ_INT(Navigation_State(r.w, entity), NAV_ARRIVED);
+    CHECK(max_x > 6.5f);                                    // went round by the gap
+    CHECK_NEAR(t->position.z, 5, 0.3);
+    CHECK_NEAR(t->position.y, 0, 0.1);
+    // A target off the map fails
+    CHECK(Navigation_SetTarget(r.w, entity, (Vector3){ 80, 0, 80 }));
+    Navigation_Update(r.w, 1.0f / 60, NULL);
+    CHECK_EQ_INT(Navigation_State(r.w, entity), NAV_FAILED);
+    Navigation_Stop(r.w, entity);
+    CHECK_EQ_INT(Navigation_State(r.w, entity), NAV_IDLE);
+    Navigation_SetActive(NULL);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(agent_steers_a_character_controller) {
+    Rig r = make();
+    add_box(&r, (Vector3){ -1, 1, 0 }, (Vector3){ 8.5f, 1, 0.3f }, 1);
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Navigation_SetActive(navigation_mesh);
+    Entity entity = Scene_Create(r.w, "npc", ENTITY_NULL);
+    CTransform *t = World_GetRaw(r.w, entity, World_FindComponent(r.w, "Transform"));
+    t->position = (Vector3){ -5, 0.05f, -5 };
+    CCharacter *cc = World_AddRaw(r.w, entity, World_FindComponent(r.w, "CharacterController"));
+    *cc = *(const CCharacter *)CCharacterType.defaults;
+    cc->player_input = false;
+    CNavAgent *a = World_AddRaw(r.w, entity, World_FindComponent(r.w, "NavAgent"));
+    *a = *(const CNavAgent *)CNavAgentType.defaults;
+    a->speed = 4;
+    CHECK(Navigation_SetTarget(r.w, entity, (Vector3){ -5, 0, 5 }));
+    for (int i = 0; i < 60 * 30 && Navigation_State(r.w, entity) == NAV_MOVING; i++) {
+        Navigation_Update(r.w, 1.0f / 60, NULL);
+        Character_Update(r.w, r.p, 1.0f / 60);
+        Scene_UpdateTransforms(r.w);
+        Physics_Sync(r.p);
+        CHECK(!(fabsf(t->position.z) < 0.25f && t->position.x < 6.5f));    // the controller never goes through the wall
+    }
+    CHECK_EQ_INT(Navigation_State(r.w, entity), NAV_ARRIVED);
+    CHECK_NEAR(t->position.z, 5, 0.5);
+    CHECK_NEAR(cc->move.x, 0, 1e-6);                       // stopped steering on arrival
+    Navigation_SetActive(NULL);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+int main(void) {
+    RUN(open_floor);
+    RUN(walls_and_gaps);
+    RUN(closed_off_and_partial);
+    RUN(steps_slopes_and_ceilings);
+    RUN(layers_are_left_out);
+    RUN(file_round_trip);
+    RUN(agent_walks_the_path);
+    RUN(agent_steers_a_character_controller);
+    return TEST_RESULT();
+}

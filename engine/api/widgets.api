@@ -1,0 +1,32 @@
+// lua/widgets.lua: ready-made UI
+
+module Widgets
+tooltip(canvas: entity): Tooltip
+window(parent: entity, title: string, x: number, y: number, w: number, h: number): WidgetWindow
+item_grid(parent: entity, inventory: InventoryObject, options?: table): any         // shows an Inventory's slots; stacks can be dragged
+scroll_list(parent: entity, x: number, y: number, w: number, h: number, row_height?: number): ScrollList
+dialogue_box(parent: entity, options?: table): DialogueBox
+shop_screen(parent: entity, shop: ShopObject, inventory: InventoryObject, tooltip?: Tooltip): any
+
+class Tooltip
+show(text: string, rect?: UIRect)                           // follows the mouse unless given a rect
+hide()
+
+record WidgetWindow
+field root: entity
+field body: entity                                          // put your own elements under it
+field close: entity
+field title: entity
+
+class ScrollList
+add(text: string, on_press?: function()): entity
+clear()
+scroll_to(row: integer)
+
+class DialogueBox
+show(runner: DialogueRunner)
+
+events
+slot.clicked(grid: any, slot: integer)
+slot.dropped(grid: any, slot: integer, to_grid: any, to_slot: integer)
+window.closed(window: entity)

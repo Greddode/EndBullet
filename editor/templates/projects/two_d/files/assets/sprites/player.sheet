@@ -1,0 +1,26 @@
+{
+	"texture": "assets/sprites/player.png",
+	"columns": 4,
+	"rows": 1,
+	"clips": [
+		{
+			"name": "idle",
+			"frames": [
+				0
+			],
+			"fps": 1,
+			"loop": true
+		},
+		{
+			"name": "walk",
+			"frames": [
+				1,
+				0,
+				3,
+				0
+			],
+			"fps": 8,
+			"loop": true
+		}
+	]
+}

@@ -1,0 +1,53 @@
+// lua/grid.lua and lua/pieces.lua: tile levels
+
+module Grid
+setup(options: GridOptions)
+config(): GridOptions
+to_world(x: integer, y: integer, floor?: integer): vector3  // the cell's centre
+to_cell(position: vector3): (integer, integer, integer)     // x, y, floor
+set(x: integer, y: integer, tile: string, options?: TileOptions): entity?
+get(x: integer, y: integer, floor?: integer): string?       // the tile's id
+entity(x: integer, y: integer, floor?: integer): entity?
+definition(x: integer, y: integer, floor?: integer): any
+clear(x: integer, y: integer, floor?: integer): boolean
+clear_all()
+cells(): GridCell[]
+bounds(): (integer?, integer?, integer?, integer?)          // x1, y1, x2, y2
+fill(x1: integer, y1: integer, x2: integer, y2: integer, tile: string, options?: TileOptions)
+box(x1: integer, y1: integer, x2: integer, y2: integer, tile: string, options?: TileOptions)     // just the outline
+walkable(x: integer, y: integer, floor?: integer): boolean
+opaque(x: integer, y: integer, floor?: integer): boolean    // blocks sight
+cost(x: integer, y: integer, floor?: integer): number?      // nothing: not walkable
+neighbors(x: integer, y: integer, diagonals?: boolean, only_walkable?: boolean, floor?: integer): any[]
+line_of_sight(x0: integer, y0: integer, x1: integer, y1: integer, floor?: integer): boolean
+load_map(source: string, legend: table, options?: TileOptions): any         // a map drawn in text, or a file of it
+generate(options: table): any                               // rooms and corridors, or pieces joined door to door; the same seed gives the same layout
+build(layout: any, tiles: table, options?: TileOptions): integer    // makes the tile entities of a layout
+stamp(piece: string | table, x: integer, y: integer, rotation?: integer, options?: TileOptions): any
+
+record GridOptions
+field cell?: number                                         // metres
+field floor_height?: number
+field origin?: vector3
+field kind?: string                                         // the kind of content tiles are
+
+record TileOptions
+field floor?: integer
+field rot?: integer                                         // quarter turns
+
+record GridCell
+field x: integer
+field y: integer
+field floor: integer
+field tile?: string
+field entity: entity
+
+module Pieces                                               // hand-made rooms and corridors in .piece files
+load(path: string, id?: string): string?
+define(id: string, definition: table): (boolean, string?)
+get(id: string): any
+has(id: string): boolean
+ids(tag?: string): string[]
+clear()
+turned(piece: any, rotation: integer): any                  // a piece as it is after quarter turns
+generate(options: table): any

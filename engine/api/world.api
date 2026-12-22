@@ -1,0 +1,58 @@
+// The world, its entities and components, and the value constructors (scripting/script_world.c)
+
+global
+field world: World                                          // the game's world (also self.world in entity scripts)
+vector2(x?: number | vector2, y?: number): vector2          // also copies: vector2(v)
+vector3(x?: number | vector3, y?: number, z?: number): vector3                    // also copies: vector3(transform.position)
+vector4(x?: number | vector4, y?: number, z?: number, w?: number): vector4        // also copies
+quaternion(x?: number | quaternion, y?: number, z?: number, w?: number): quaternion   // also copies; no arguments: no rotation
+color(r?: number | color, g?: number, b?: number, a?: number): color              // each 0 to 255; a is 255 when left out; also copies
+print(...: any)                                             // writes to the log, with tabs between the values
+
+class World
+create(): entity                                            // a bare entity
+spawn(name?: string, parent?: entity): entity               // a scene entity, with Name, Transform and Hierarchy
+destroy(entity: entity?)                                    // a scene entity goes with everything under it
+alive(entity: entity?): boolean
+add(entity: entity, type: string, fields?: table): any      // adds the component (or keeps the one it has), sets the given fields, returns its view
+get(entity: entity?, type: string): any                     // a live view of the component, or nothing if the entity has none
+has(entity: entity?, type: string): boolean
+remove(entity: entity?, type: string)
+count(type: string): integer                                // how many entities have it
+each(...: string): function                                 // loops over the entities that have every type named, giving the entity and its views
+name(entity: entity?): string
+set_name(entity: entity, name: string)
+parent(entity: entity?): entity?
+children(entity?: entity): entity[]                         // no entity: the roots
+set_parent(entity: entity, parent?: entity, keep_world_position?: boolean): boolean
+position(entity: entity): vector3                           // in the world
+set_position(entity: entity, position: vector3)             // moves it there, wherever its parent is
+
+constants Mouse: LEFT RIGHT MIDDLE                          // button codes for Input
+constants Key: SPACE ESCAPE ENTER TAB BACKSPACE LEFT_SHIFT RIGHT_SHIFT LEFT_CONTROL RIGHT_CONTROL LEFT_ALT RIGHT_ALT UP DOWN LEFT RIGHT F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9   // key codes for Input
+constants Bind: MOUSE_LEFT MOUSE_RIGHT MOUSE_MIDDLE PAD_UP PAD_RIGHT PAD_DOWN PAD_LEFT PAD_Y PAD_B PAD_A PAD_X PAD_LB PAD_LT PAD_RB PAD_RT PAD_BACK PAD_GUIDE PAD_START PAD_LSTICK PAD_RSTICK LEFT_STICK_LEFT LEFT_STICK_RIGHT LEFT_STICK_UP LEFT_STICK_DOWN RIGHT_STICK_LEFT RIGHT_STICK_RIGHT RIGHT_STICK_UP RIGHT_STICK_DOWN   // codes for Input.AddAction and Input.Rebind; keys are Key.W as they are
+
+// What an entity's script may have. Every one is optional.
+hooks
+start()                                                     // once, before the first update
+update(dt: number)                                          // every frame; dt is in seconds
+stop()                                                      // the entity went, or its script was removed or turned off
+reload()                                                    // the file was edited while the game runs
+on_collision(other: entity?)                                // its body starts touching something; nothing: the terrain
+on_trigger_enter(other: entity)                             // on the trigger's script and on the script of what entered it
+on_trigger_exit(other: entity)
+on_animation_event(name: string)                            // its SpriteAnimator's clip reached an event
+on_animation_end(clip: string)                              // a clip that does not loop finished
+on_nav_arrived()                                            // its NavAgent arrived
+on_nav_failed()                                             // its NavAgent found no way
+on_pressed()                                                // UI: a button was pressed
+on_toggled(on: boolean)
+on_text_changed(text: string)
+on_text_submitted(text: string)
+on_value_changed(value: number)
+on_mouse_entered()
+on_mouse_exited()
+on_selected(index: integer)                                 // a ListBox, Dropdown or Tabs; from 0
+on_tween_finished(value: number)
+on_focus_entered()
+on_focus_exited()
