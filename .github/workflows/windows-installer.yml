@@ -41,7 +41,7 @@ jobs:
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "setup returned $($p.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\EndBullet"
-          foreach ($f in 'ebeditor.exe', 'tools\get-tools.ps1', 'runtimes\ebscript_js.dll', 'runtimes\ebscript_py.dll') {
+          foreach ($f in 'ebeditor.exe', 'tools\get-tools.ps1', 'runtimes\ebscript_js.dll', 'runtimes\ebscript_py.dll', 'runtimes\cpp\endbullet.hpp') {
             if (-not (Test-Path "$app\$f")) { throw "not installed: $f" }
           }
           if (Test-Path "$env:LOCALAPPDATA\EndBullet\toolchains") { throw "tools were downloaded without being asked for" }
@@ -86,6 +86,18 @@ jobs:
           foreach ($dll in "$app\libebengine.dll", "$PWD\build\game\cgame_game.dll") {
             if ([Win.Dll]::LoadLibrary($dll) -eq [System.IntPtr]::Zero) { throw "cannot load $dll (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
           }
+      - name: Export a project with a C++ script, built with only those tools
+        run: |
+          New-Item -ItemType Directory -Force cppgame\assets\scripts | Out-Null
+          Set-Content -Encoding ascii cppgame\project.json '{"format": 1, "name": "Cpp Game", "game_module": "builtin", "game_program": "builtin"}'
+          Set-Content -Encoding ascii cppgame\assets\scripts\hello.cpp "#include <endbullet.hpp>`nusing namespace eb;`nstruct Hello : EntityScript { void start() override { print(world.name(entity)); } };`nEB_ENTITY_SCRIPT(Hello)"
+          $env:PATH = "C:\Windows\System32"
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\EndBullet\ebeditor.exe" -ArgumentList '--export', "`"$PWD\cppgame`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "export returned $($p.ExitCode)" }
+          $dll = "$PWD\cppgame\export\ebnative_cpp.dll"
+          if (-not (Test-Path $dll)) { throw 'no C++ scripts in the export' }
+          Add-Type -Name Dll2 -Namespace Win -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern System.IntPtr LoadLibrary(string path);'
+          if ([Win.Dll2]::LoadLibrary($dll) -eq [System.IntPtr]::Zero) { throw "cannot load $dll (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
       - name: Uninstall
         run: |
           $app = "$env:LOCALAPPDATA\Programs\EndBullet"

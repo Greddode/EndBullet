@@ -35,9 +35,14 @@ static struct {
 
 // The project's folder in full and with "/", as CMake writes it
 static const char *full_path(const char *root) {
-    static char full[2100];
-    bool absolute = root[0] == '/' || root[0] == '\\' || (root[0] && root[1] == ':');
-    snprintf(full, sizeof full, "%s%s%s", absolute ? "" : GetWorkingDirectory(), absolute ? "" : "/", root);
+    static char full[1100];
+#ifdef _WIN32
+    char *real = _fullpath(NULL, root, 0);
+#else
+    char *real = realpath(root, NULL);
+#endif
+    snprintf(full, sizeof full, "%s", real ? real : root);
+    free(real);
     for (char *c = full; *c; c++) if (*c == '\\') *c = '/';
     return full;
 }

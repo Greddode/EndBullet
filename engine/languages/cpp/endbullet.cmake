@@ -21,6 +21,7 @@ function(endbullet_scripts)
     target_precompile_headers(ebnative_cpp PRIVATE ${EB_CPP}/endbullet.hpp)
     if (MSVC)
         target_compile_options(ebnative_cpp PRIVATE /W3 /utf-8 /EHsc)
+        set_property(TARGET ebnative_cpp PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)          # nothing to install beside it
     else()
         target_compile_options(ebnative_cpp PRIVATE -Wall -Wextra)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

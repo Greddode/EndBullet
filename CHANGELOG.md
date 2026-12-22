@@ -74,6 +74,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   (`t.position += direction * speed * dt`), and `import` works between files. The editor makes, highlights and checks them, and writes
   `endbullet.pyi` into projects that have some, for completion in VS Code. The runtime (pocketpy, under 1 MB on Linux) is a small
   Python 3 without pip packages; Export adds it only to games with `.py` files.
+- **C++ scripts.** `.cpp` files are scripts as well: `struct Door : EntityScript { void update(double dt) override { ... } };
+  EB_ENTITY_SCRIPT(Door)`. Every engine function has its types, components are structs in the game's own memory
+  (`world.get<Transform>(entity)->position`), and Lua and the other languages can call them and be called. Saving a file
+  builds it, a running game takes up the new code and keeps the fields listed in `EB_KEEP`, and compile errors open at their
+  line. A project with C++ scripts plays in a window and a process of its own, so a crash does not take the editor along.
+  It needs a C++ 20 compiler and CMake (Editor settings > Build tools, or the Windows installer's downloads).
 - **Player key rebinding.** Named actions (`Input.AddAction("fire", ...)`, `Input.ActionPressed("fire")`) with two keyboard or
   mouse bindings and a gamepad one, a "press a key" mode (`Input.StartRebind`), hold-or-toggle, look sensitivity and inverted
   look, saved in `controls.cfg`. The CharacterController uses the `move_*`, `run` and `jump` actions, so it now also walks with

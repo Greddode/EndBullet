@@ -58,6 +58,7 @@ stage() {   # stage <gfx> <destination folder>
     cp "$b/editor/player/ebplayer.exe" "$2/player/"
     mkdir -p "$2/runtimes"                            # the script languages besides Lua, for Play and Export
     cp "$b"/runtimes/*.dll "$b"/runtimes/*.txt "$b"/runtimes/*.ts "$b"/runtimes/*.pyi "$2/runtimes/"
+    cp -r "$b/runtimes/cpp" "$2/runtimes/"            # what a project's C++ scripts are built with
     cp "$ROOT"/editor/templates/*.in "$2/templates/"
     cp -r "$ROOT"/editor/templates/projects "$2/templates/"
     for f in "$2"/*.exe "$2"/*.dll "$2"/player/*.exe "$2"/runtimes/*.dll; do check_imports "$f"; done

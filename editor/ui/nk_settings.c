@@ -33,7 +33,7 @@ static void heading(struct nk_context *ctx, const char *text) {
 }
 
 static void build_tools(struct nk_context *ctx) {
-    heading(ctx, "Build tools (only for games with their own C code)");
+    heading(ctx, "Build tools (for C++ scripts and games with their own C code)");
     for (int i = 0; i < TOOL_COUNT; i++) {
         row_label(ctx, Toolchains_Name((Tool)i));
         nk_label(ctx, !tools[i].found ? "not found" : tools[i].ours ? "installed by EndBullet" : tools[i].path, NK_TEXT_LEFT);
