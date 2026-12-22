@@ -55,6 +55,15 @@ TEST(text) {
 TEST(random_numbers) {
     SetRandomSeed(7);
     for (int i = 0; i < 100; i++) { int v = GetRandomValue(-3, 3); CHECK(v >= -3 && v <= 3); }
+    int high = 0, low = 0;                       // more than rand() gives at once on Windows
+    for (int i = 0; i < 200; i++) {
+        int v = GetRandomValue(1, 1000000);
+        CHECK(v >= 1 && v <= 1000000);
+        high += v > 500000;
+        v = GetRandomValue(-2147483647 - 1, 2147483647);
+        low += v < 0;
+    }
+    CHECK(high > 50 && high < 150 && low > 50 && low < 150);
     int *seq = LoadRandomSequence(10, 0, 9);
     int seen = 0;
     for (int i = 0; i < 10; i++) seen |= 1 << seq[i];
