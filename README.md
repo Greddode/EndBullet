@@ -203,7 +203,7 @@ The engine's sources are in `engine/src/<part>/` and the editor's in `editor/<pa
 READMEs in those two folders say what each part holds.
 
 ## AI Usage
-Notice I used Claude to make a test on my machine for testing some things. No code published here was made by Claude.
+Please do not Vibe-code, Assistant is ok but generated code or assets is not allowed. If something breaks you better know why and how to fix it. 
 
 
 ## License
