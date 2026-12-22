@@ -232,7 +232,7 @@ static bool write_rust(const char *root, const char *runtime) {
     Growing mods = { 0 };
     char assets[1200];
     snprintf(assets, sizeof assets, "%s/assets", full_path(root));
-    append(&mods, "// Written by the editor before each build: do not edit\n#![allow(dead_code, unused_variables)]\nendbullet::module!(\"");
+    append(&mods, "// Written by the editor before each build: do not edit\n#![allow(dead_code, unused_variables, non_snake_case)]\nendbullet::module!(\"");
     append(&mods, full_path(root));
     append(&mods, "\");\n");
     write_mods(&mods, assets, 0);
