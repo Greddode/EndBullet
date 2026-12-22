@@ -165,6 +165,7 @@ void Play_ProjectOpened(void);
 void Play_ProjectClosed(void);
 void Play_Shutdown(void);
 bool Play_IsPlaying(void);
+bool Play_InWindow(void);                         // the game runs in a window of its own (compiled scripts), or is about to: Play stops it
 World *Play_EditedWorld(void);                    // the scene Stop puts back (ed.world when not playing)
 bool Play_EditedDirty(void);                      // whether that has unsaved changes
 bool Play_IsPaused(void);

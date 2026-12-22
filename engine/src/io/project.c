@@ -2,6 +2,7 @@
 #include "engine/savefile.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
+#include "engine/pack.h"
 #include "engine/migrate.h"
 #include "engine/asset_deps.h"
 #include "cJSON.h"
@@ -76,9 +77,18 @@ bool Project_Open(Project *project, const char *folder) {
     return true;
 }
 
+bool Project_PlayedByEditor(void) {
+    const char *play = getenv("EB_PLAY");
+    return play && play[0] == '1' && !Pack_MountedCount();
+}
+
 bool Project_Find(Project *project, const char *start_folder) {
     const char *given = getenv("EB_PROJECT");              // the editor runs the built-in game on a project
-    if (given && given[0] && Project_Open(project, given)) return true;
+    if (given && given[0] && Project_Open(project, given)) {
+        const char *scene = Project_PlayedByEditor() ? getenv("EB_SCENE") : NULL;     // as it is in the editor, not saved yet
+        if (scene && scene[0]) Project_SetString(project, "main_scene", scene);
+        return true;
+    }
     char dir[PROJECT_PATH_MAX];
     copy_str(dir, sizeof dir, start_folder);
     strip_trailing_slash(dir);

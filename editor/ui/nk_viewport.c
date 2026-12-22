@@ -230,7 +230,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     nk_layout_space_push(ctx, play);
     char label[48];
     const char *key = Actions_KeyText("play.toggle");             // labels show the current shortcuts
-    snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", playing ? "Stop" : "Play", key);
+    snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", playing || Play_InWindow() ? "Stop" : "Play", key);
     if (nk_button_label(ctx, label)) Play_Toggle();
     if (playing) {
         bool paused = Play_IsPaused();

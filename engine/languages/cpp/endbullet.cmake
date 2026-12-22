@@ -34,6 +34,11 @@ function(endbullet_scripts)
     endif()
     # In place only when it is whole: a running game loads it as soon as it is there
     set(library ebnative_cpp${CMAKE_SHARED_LIBRARY_SUFFIX})
+    if (CMAKE_STRIP AND NOT MSVC)                             # for Export: without what a debugger needs
+        file(MAKE_DIRECTORY ${EB_PROJECT}/build/native/ship)
+        add_custom_command(TARGET ebnative_cpp POST_BUILD
+            COMMAND ${CMAKE_STRIP} -o ${EB_PROJECT}/build/native/ship/${library} $<TARGET_FILE:ebnative_cpp> VERBATIM)
+    endif()
     add_custom_command(TARGET ebnative_cpp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:ebnative_cpp> ${EB_PROJECT}/build/native/${library}.new
         COMMAND ${CMAKE_COMMAND} -E rename ${EB_PROJECT}/build/native/${library}.new ${EB_PROJECT}/build/native/${library}

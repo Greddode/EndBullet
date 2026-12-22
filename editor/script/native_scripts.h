@@ -16,6 +16,8 @@ void NativeScripts_Frame(const char *root, bool automatic);
 NativeState NativeScripts_State(void);
 // Looks for changes now, and builds if there are any (or if again is set). False (reported) if it cannot start.
 bool NativeScripts_Build(const char *root, bool again);
+// Builds and waits for the end, for programs without a window. True if there is nothing to build, too.
+bool NativeScripts_BuildNow(const char *root);
 // The first compile error in a file of the project, NULL if there is none
 const char *NativeScripts_FileError(const char *rel);
 // Goes up with each build that ends

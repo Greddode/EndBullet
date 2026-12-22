@@ -3,6 +3,9 @@
 #include "engine/gui.h"
 #include "app/build_runner.h"
 #include "app/play_windows.h"
+#include "app/play_process.h"
+#include "engine/savefile.h"
+#include "script/native_scripts.h"
 #include "engine/network.h"
 #include "app/toolchains.h"
 #include "script/graph_edit.h"
@@ -29,6 +32,8 @@
 //   - watches the code folder: a saved change starts a build in the background (if Auto
 //     rebuild is on), and a library file that changed is loaded again, keeping the running
 //     game's state (see the rules in engine/game_api.h)
+// A project with compiled scripts (C++) is played in a program of its own (play_process.h), after its scripts
+// are built: the editor's scene stays as it is.
 // A project whose game_module is "builtin" (project_template.h) has no code to build: it
 // plays the built-in game, ebgame next to the editor.
 
@@ -41,8 +46,9 @@ static bool       mod_loaded;
 static long       mod_time;               // modification time of the library we loaded
 static long       seen_time;              // last time seen on disk (a write must settle first)
 
-static bool       playing, quit_asked, start_after_build, export_after_build, export_built;
+static bool       playing, quit_asked, start_after_build, export_after_build, export_built, export_after_scripts;
 static bool       paused, step_once, cursor_was_locked;
+static enum { WINDOW_NONE, WINDOW_SCRIPTS, WINDOW_PROGRAM, WINDOW_RUNS } in_window;       // what a game in its own window waits for
 static GameHost   host;
 static void      *state;
 static size_t     state_size;
@@ -91,15 +97,21 @@ static long source_signature(void) {
 
 static void quit_from_game(void) { quit_asked = true; }
 
-// More than one player: this game hosts, and the others join it from windows of their own
-static void open_player_windows(void) {
-    char program[PROJECT_PATH_MAX * 2];
+// The game as a program
+static const char *program_path(void) {
+    static char program[PROJECT_PATH_MAX * 2];
 #ifdef _WIN32
     if (builtin()) snprintf(program, sizeof program, "%splayer/ebplayer.exe", GetApplicationDirectory());
 #else
     if (builtin()) snprintf(program, sizeof program, "%splayer/ebplayer", GetApplicationDirectory());
 #endif
     else snprintf(program, sizeof program, "%s", Export_GameProgram(&ed.project));
+    return program;
+}
+
+// More than one player: this game hosts, and the others join it from windows of their own
+static void open_player_windows(void) {
+    const char *program = program_path();
     if (!FileExists(program) || DirectoryExists(program)) {
         Log_Error("Play: the other players need the game's program, which is not built yet (%s); Export builds it", program);
         return;
@@ -170,6 +182,81 @@ static void session_end(bool call_stop) {
     Log_Info("Stopped playing");
 }
 
+// ---------- In a window of its own ----------
+
+static void window_end(void) {
+    if (in_window == WINDOW_RUNS) { PlayProcess_Stop(); Log_Info("Stopped playing"); }
+    in_window = WINDOW_NONE;
+    snprintf(status, sizeof status, mod_loaded ? "Loaded: %s" : "Not playing", mod.name);
+}
+
+// Unsaved changes are played too: a copy of the scene and its terrain, under .editor/play
+static const char *unsaved_scene(void) {
+    static char file[PROJECT_PATH_MAX + 64];
+    if (!ed.dirty || !ed.world) return "";
+    const char *folder = ".editor/play";
+    World *copy = SaveFile_MakeFolder(Project_Path(&ed.project, folder)) ? World_Clone(ed.world) : NULL;
+    if (!copy) return "";
+    Entity holder;
+    char terrain[128] = "";
+    if (ed.terrain && Scene_TerrainPath(copy, &holder)[0]) {
+        CTerrain *t = World_Get(copy, holder, CTerrain, World_FindComponent(copy, "Terrain"));
+        snprintf(terrain, sizeof terrain, "%s/%s", folder, GetFileName(t->path));
+        if (Terrain_Save(ed.terrain, Project_Path(&ed.project, terrain))) snprintf(t->path, sizeof t->path, "%s", terrain);
+        else Log_Warning("Play: the terrain's unsaved changes could not be written; the saved one is played");
+    }
+    snprintf(file, sizeof file, "%s/scene.scene", folder);
+    bool ok = Scene_Save(copy, Project_Path(&ed.project, file));
+    World_Destroy(copy);
+    if (!ok) Log_Warning("Play: the unsaved changes could not be written; the saved scene is played");
+    return ok ? file : "";
+}
+
+static void window_run(void) {
+    const char *program = program_path();
+    if (!FileExists(program) || DirectoryExists(program)) {
+        Log_Error("Play: the game's program is missing (%s)", program);
+        in_window = WINDOW_NONE;
+        return;
+    }
+    in_window = PlayProcess_Start(program, ed.project.root, unsaved_scene(), players) ? WINDOW_RUNS : WINDOW_NONE;
+    if (in_window != WINDOW_RUNS) return;
+    snprintf(status, sizeof status, "Playing in its own window");
+    Log_Info("Playing in its own window, as the project has compiled scripts (F5 here to stop)");
+}
+
+static bool program_command(char *command, size_t size);
+
+// The scripts are built: now the game's own program, if it has one
+static void window_program(void) {
+    char command[1024];
+    if (builtin()) { window_run(); return; }
+    if (!program_command(command, sizeof command)) { Log_Error("Play: project.json names no game_program, which a game with compiled scripts needs"); in_window = WINDOW_NONE; return; }
+    Toolchains_UseInstalled();
+    in_window = Build_Start(command, ed.project.root) ? WINDOW_PROGRAM : WINDOW_NONE;
+    if (in_window == WINDOW_PROGRAM) snprintf(status, sizeof status, "Building the game's program...");
+}
+
+static void window_start(void) {
+    if (!NativeScripts_Build(ed.project.root, false)) return;
+    in_window = WINDOW_SCRIPTS;
+    snprintf(status, sizeof status, "Building the scripts...");
+}
+
+static void window_frame(void) {
+    if (in_window == WINDOW_RUNS && !PlayProcess_Poll()) window_end();
+    if (in_window != WINDOW_SCRIPTS) return;
+    NativeState scripts = NativeScripts_State();
+    if (scripts == NATIVE_READY) window_program();
+    else if (scripts != NATIVE_BUILDING) {
+        Log_Error("Play: the scripts have to build first");
+        window_end();
+        snprintf(status, sizeof status, "The scripts did not build (see log)");
+    }
+}
+
+bool Play_InWindow(void) { return in_window != WINDOW_NONE; }
+
 // ---------- Loading and reloading ----------
 
 static void load_module(void) {
@@ -234,6 +321,8 @@ void Play_ProjectOpened(void) {
 
 void Play_ProjectClosed(void) {
     session_end(true);
+    if (in_window) window_end();
+    NativeScripts_Stop();
     if (mod_loaded) GameModule_Unload(&mod);
     mod_loaded = false;
     start_after_build = false;
@@ -270,6 +359,9 @@ bool Play_EditedDirty(void) { return playing && scene_before ? dirty_before : ed
 
 void Play_Toggle(void) {
     if (playing) { session_end(true); return; }
+    if (in_window) { window_end(); return; }
+    NativeScripts_Frame(ed.project.root, false);              // (a project that was opened just now)
+    if (NativeScripts_State() != NATIVE_NONE) { window_start(); return; }
     if (!mod_loaded && builtin()) {
         load_module();                                    // logs why it cannot
         if (!mod_loaded) return;
@@ -284,6 +376,13 @@ void Play_Toggle(void) {
 
 void Play_Frame(float dt, int view_w, int view_h) {
     if (!ed.has_project) return;
+    NativeScripts_Frame(ed.project.root, auto_rebuild);
+    window_frame();
+    if (export_after_scripts && NativeScripts_State() != NATIVE_BUILDING) {
+        export_after_scripts = false;
+        if (NativeScripts_State() == NATIVE_READY) Editor_Export();
+        else Log_Error("Export: the scripts did not build (see the log above); nothing was exported");
+    }
 
     // Builds
     Build_Poll();
@@ -293,7 +392,9 @@ void Play_Frame(float dt, int view_w, int view_h) {
             if (!mod_loaded || GetFileModTime(module_path()) != mod_time) load_module();
             else snprintf(status, sizeof status, "Loaded: %s (up to date)", mod.name);
             if (start_after_build && mod_loaded && !playing) session_start();
+            if (in_window == WINDOW_PROGRAM) window_run();
         } else {
+            if (in_window == WINDOW_PROGRAM) window_end();
             snprintf(status, sizeof status, "Build failed (see log)");
         }
         start_after_build = false;
@@ -351,30 +452,43 @@ void Play_Draw(int view_w, int view_h) {
 const char *Play_Status(void) { return status; }
 int *Play_Players(void) { return &players; }
 bool *Play_AutoRebuild(void) { return &auto_rebuild; }
-bool Play_Building(void) { return Build_Poll() == BUILD_RUNNING; }
-void Play_Build(void) { start_build(); }
+bool Play_Building(void) { return Build_Poll() == BUILD_RUNNING || NativeScripts_State() == NATIVE_BUILDING; }
+void Play_Build(void) {
+    if (NativeScripts_State() != NATIVE_NONE) NativeScripts_Build(ed.project.root, true);
+    start_build();
+}
 
-// Export needs the game program (not only the module Play loads): when it is missing, builds
-// it (project.json: game_program_build, else cmake --build <its build folder> --target <its
-// name>) and exports when that ends. false: nothing to wait for.
+// What builds the game program: project.json's game_program_build, else cmake --build <its build folder>
+// --target <its name>. False if the project names no program.
+static bool program_command(char *cmd, size_t size) {
+    const char *custom = setting("game_program_build", "");
+    const char *rel = setting("game_program", "");
+    if (custom[0]) { snprintf(cmd, size, "%s", custom); return true; }
+    const char *slash = strchr(rel, '/');                              // build/game/name: the first folder is the build folder
+    if (!slash) return false;
+    char dir[256], target[256];
+    snprintf(dir, sizeof dir, "%.*s", (int)(slash - rel), rel);
+    snprintf(target, sizeof target, "%s", GetFileNameWithoutExt(rel));
+    bool configured = FileExists(Project_Path(&ed.project, TextFormat("%s/CMakeCache.txt", dir)));
+    snprintf(cmd, size, "%s" "cmake --build %s --target %s",
+             configured ? "" : TextFormat("cmake -S . -B %s -DCMAKE_BUILD_TYPE=Release && ", dir), dir, target);
+    return true;
+}
+
+// Export needs the game program (not only the module Play loads), and the library with the compiled
+// scripts: what is missing or changed is built, and Export goes on when that ends. false: nothing to wait for.
 bool Play_BuildProgramForExport(void) {
-    if (!ed.has_project || builtin() || export_built || Build_Poll() == BUILD_RUNNING) return false;
+    if (!ed.has_project) return false;
+    NativeScripts_Frame(ed.project.root, false);
+    if (NativeScripts_State() != NATIVE_NONE) {
+        bool started = NativeScripts_Build(ed.project.root, false);
+        if (NativeScripts_State() != NATIVE_READY) { export_after_scripts = started; return true; }
+    }
+    if (builtin() || export_built || Build_Poll() == BUILD_RUNNING) return false;
     const char *prog = Export_GameProgram(&ed.project);
     if (prog[0] && FileExists(prog) && !DirectoryExists(prog)) return false;
     char cmd[1024];
-    const char *custom = setting("game_program_build", "");
-    const char *rel = setting("game_program", "");
-    if (custom[0]) snprintf(cmd, sizeof cmd, "%s", custom);
-    else if (rel[0]) {
-        const char *slash = strchr(rel, '/');                          // build/game/name: the first folder is the build folder
-        if (!slash) return false;
-        char dir[256], target[256];
-        snprintf(dir, sizeof dir, "%.*s", (int)(slash - rel), rel);
-        snprintf(target, sizeof target, "%s", GetFileNameWithoutExt(rel));
-        bool configured = FileExists(Project_Path(&ed.project, TextFormat("%s/CMakeCache.txt", dir)));
-        snprintf(cmd, sizeof cmd, "%s" "cmake --build %s --target %s",
-                 configured ? "" : TextFormat("cmake -S . -B %s -DCMAKE_BUILD_TYPE=Release && ", dir), dir, target);
-    } else return false;
+    if (!program_command(cmd, sizeof cmd)) return false;
     Log_Info("Export: the game program is not built yet; building it first (%s)", cmd);
     Toolchains_UseInstalled();
     if (!Build_Start(cmd, ed.project.root)) return false;

@@ -149,6 +149,20 @@ TEST(runtimes_of_used_languages_only) {
     CHECK(opt.runtimes[0] == '\0');
     CHECK(!FileExists(library));
     CHECK(!FileExists(DIR "/out/ebscript_js-license.txt"));
+
+    // Compiled scripts: the library of the project's build goes in, and their source does not
+    put_text(DIR "/proj/assets/d.cpp", "int x;");
+    put_text(DIR "/proj/assets/d.hpp", "int y;");
+    CHECK(!Export_Project(&project, DIR "/out", NULL, &opt));
+    CHECK(strstr(opt.error, "not built") != NULL);
+    put_text(Script_NativeLibrary(Script_RuntimeOf("d.cpp"), DIR "/proj"), "a library");
+    CHECK(Export_Project(&project, DIR "/out", NULL, &opt));
+    CHECK(strcmp(opt.runtimes, "C++") == 0);
+    snprintf(library, sizeof library, "%s/%s", DIR "/out", Script_RuntimeFileName(Script_RuntimeOf("d.cpp")));
+    CHECK(FileExists(library));
+    Pack *pk = Pack_Open(opt.pak_path);
+    CHECK(pk && Pack_Find(pk, "assets/d.cpp") < 0 && Pack_Find(pk, "assets/d.hpp") < 0 && Pack_Find(pk, "assets/a.lua") >= 0);
+    if (pk) Pack_Close(pk);
     Project_Close(&project);
     remove_tree(DIR);
 }

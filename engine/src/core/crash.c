@@ -4,6 +4,7 @@
 #include "engine/version.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include "engine/project.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -287,7 +288,7 @@ void Crash_Fatal(const char *fmt, ...) {
 void Crash_ShowScriptErrors(bool on) { script_dialogs = on; script_dialog_shown = false; }
 
 void Crash_ScriptError(const char *text) {
-    if (!script_dialogs || script_dialog_shown) return;
+    if (!script_dialogs || script_dialog_shown || Project_PlayedByEditor()) return;       // (the editor shows them)
     script_dialog_shown = true;
     char msg[1536];
     const char *log = Log_FilePath();

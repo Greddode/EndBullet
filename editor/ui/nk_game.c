@@ -20,15 +20,15 @@ void NkGame_Panel(struct nk_context *ctx, void *user) {
     nk_layout_row_dynamic(ctx, ROW, 1);
     nk_label(ctx, Play_Status(), NK_TEXT_LEFT);
     nk_layout_row_dynamic(ctx, ROW + 4, 2);
-    if (nk_button_label(ctx, Play_IsPlaying() ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
+    if (nk_button_label(ctx, Play_IsPlaying() || Play_InWindow() ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
     bool building = Play_Building();
     if (building) nk_widget_disable_begin(ctx);
     if (nk_button_label(ctx, building ? "Building..." : "Build now")) Play_Build();
     if (building) nk_widget_disable_end(ctx);
     nk_layout_row_dynamic(ctx, ROW, 1);
-    if (Play_IsPlaying()) nk_widget_disable_begin(ctx);
+    if (Play_IsPlaying() || Play_InWindow()) nk_widget_disable_begin(ctx);
     nk_property_int(ctx, "#Players", 1, Play_Players(), PLAY_WINDOWS_MAX + 1, 1, 0.1f);     // multiplayer: the others get windows
-    if (Play_IsPlaying()) nk_widget_disable_end(ctx);
+    if (Play_IsPlaying() || Play_InWindow()) nk_widget_disable_end(ctx);
     NkCheckbox(ctx, "Rebuild when code is saved", Play_AutoRebuild());
     static const char *titles[] = { "Library", "Build command", "Code folder" };
     for (int i = 0; i < 3; i++) {

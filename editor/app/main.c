@@ -29,6 +29,7 @@
 #include "engine/version.h"
 #include "app/prefs.h"
 #include "app/play_windows.h"
+#include "script/native_scripts.h"
 #include "app/external_editor.h"
 #include "app/toolchains.h"
 #include "engine/character.h"
@@ -577,7 +578,17 @@ static void on_shutdown(World *world) {
 static int export_only(const char *folder) {
     Project project;
     if (!Project_Open(&project, folder)) { Log_Error("No project at %s (it needs a project.json)", folder); return 1; }
-    bool ok = export_project(&project);
+    ed.project = project;
+    ed.has_project = true;
+    ed.world = World_Create();
+    Scene_Register(ed.world);
+    Play_ProjectOpened();                                // compiled scripts need the game's component types
+    bool built = NativeScripts_BuildNow(project.root), ok = built && export_project(&project);
+    if (!built) Log_Error("Export failed: the scripts did not build");
+    Play_ProjectClosed();
+    ed.has_project = false;
+    World_Destroy(ed.world);
+    ed.world = NULL;
     Project_Close(&project);
     return ok ? 0 : 1;
 }

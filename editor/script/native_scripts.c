@@ -33,6 +33,15 @@ static struct {
 
 // ---------- Files ----------
 
+// The project's folder in full and with "/", as CMake writes it
+static const char *full_path(const char *root) {
+    static char full[2100];
+    bool absolute = root[0] == '/' || root[0] == '\\' || (root[0] && root[1] == ':');
+    snprintf(full, sizeof full, "%s%s%s", absolute ? "" : GetWorkingDirectory(), absolute ? "" : "/", root);
+    for (char *c = full; *c; c++) if (*c == '\\') *c = '/';
+    return full;
+}
+
 static long signature(const char *root, int *sources) {
     char dir[1100];
     long sum = 0;
@@ -85,7 +94,7 @@ static const char project_file[] =
     "# target_link_libraries(ebnative_cpp PRIVATE some_library)\n";
 
 static bool write_files(const char *root, const char *runtime) {
-    char path[1300], text[3600];
+    char path[1300], text[6000];
     snprintf(path, sizeof path, "%s/build/native/generated", root);
     if (!SaveFile_MakeFolder(path)) { Log_Error("Script: cannot make the folder %s", path); return false; }
     snprintf(path, sizeof path, "%s/endbullet_api.hpp", runtime);
@@ -95,9 +104,7 @@ static bool write_files(const char *root, const char *runtime) {
     snprintf(path, sizeof path, "%s/build/native/generated/endbullet_components.hpp", root);
     bool ok = write_changed(path, components);
     free(components);
-    char full[1024];
-    snprintf(full, sizeof full, "%s", root);
-    for (char *c = full; *c; c++) if (*c == '\\') *c = '/';
+    const char *full = full_path(root);
     snprintf(path, sizeof path, "%s/build/native/generated/engine.cmake", root);
     snprintf(text, sizeof text, "# Written by the editor before each build: do not edit\nset(EB_PROJECT \"%s\")\nset(EB_GENERATED \"%s/build/native/generated\")\ninclude(\"%s/endbullet.cmake\")\n", full, full, runtime);
     ok = write_changed(path, text) && ok;
@@ -116,12 +123,11 @@ static bool write_files(const char *root, const char *runtime) {
 
 // Whether CMake has set the folder up, for the project where it is now
 static bool configured(const char *root) {
-    char path[1200], home[1200];
+    char path[1200], home[2200];
     snprintf(path, sizeof path, "%s/build/native/cmake/CMakeCache.txt", root);
     if (!FileExists(path)) return false;
     char *cache = LoadFileText(path);
-    snprintf(home, sizeof home, "CMAKE_HOME_DIRECTORY:INTERNAL=%s/native", root);
-    for (char *c = home; *c; c++) if (*c == '\\') *c = '/';
+    snprintf(home, sizeof home, "CMAKE_HOME_DIRECTORY:INTERNAL=%s/native", full_path(root));
     bool ours = cache && strstr(cache, home), whole = cache && strstr(cache, "CMAKE_GENERATOR:INTERNAL=");
     if (cache) UnloadFileText(cache);
     if (!ours) remove(path);                                 // moved: CMake would refuse to go on
@@ -160,7 +166,7 @@ void NativeScripts_ShortLine(const char *root, const char *line, char *out, size
 static void take_line(void *user, const char *line) {
     (void)user;
     char text[1024];
-    NativeScripts_ShortLine(native.root, line, text, sizeof text);
+    NativeScripts_ShortLine(full_path(native.root), line, text, sizeof text);
     snprintf(native.last[native.last_count++ % 40], sizeof native.last[0], "%.290s", text);
     bool error = strstr(text, ": error") || strstr(text, "fatal error") || strstr(text, "undefined reference") || strstr(text, "undefined symbol");
     if (!error) {
@@ -214,7 +220,7 @@ bool NativeScripts_Build(const char *root, bool again) {
     if (!tools_there() || !write_files(root, runtime)) return false;
     char command[2600], build[128];
     snprintf(build, sizeof build, "cmake --build build/native/cmake --config RelWithDebInfo -j %d", Thread_CpuCount());
-    snprintf(command, sizeof command, "cmake -S \"%s/native\" -B build/native/cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo && %s", root, build);
+    snprintf(command, sizeof command, "cmake -S \"%s/native\" -B build/native/cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo && %s", full_path(root), build);
     if (configured(root)) snprintf(command, sizeof command, "%s", build);
     native.build = ChildProcess_Command(command, root, take_line, NULL);
     if (!native.build) return false;
@@ -260,6 +266,12 @@ void NativeScripts_Frame(const char *root, bool automatic) {
     native.changed = now;
     if (native.state != NATIVE_BUILDING) native.state = NATIVE_CHANGED;
     if (automatic) NativeScripts_Build(root, false);
+}
+
+bool NativeScripts_BuildNow(const char *root) {
+    if (!NativeScripts_Build(root, false)) return false;
+    while (native.state == NATIVE_BUILDING) { poll_build(); if (native.build) WaitTime(0.01); }
+    return native.state == NATIVE_READY || native.state == NATIVE_NONE;
 }
 
 NativeState NativeScripts_State(void) { return native.state; }

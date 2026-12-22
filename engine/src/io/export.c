@@ -23,6 +23,7 @@ typedef struct {
     char    *disk;         // where it is read from
     char     note[8];      // "bjson" when stored in binary form
     uint64_t size, stored;
+    bool     source;       // code that is in the game as a library, and not in the pack
 } Item;
 
 typedef struct {
@@ -99,6 +100,8 @@ const char *Export_GameProgram(const Project *project) {
 
 // ---------- Collecting the files ----------
 
+#define SOURCES ".cpp;.cc;.cxx;.h;.hh;.hpp;.hxx;.inl;.rs"
+
 static bool skipped_name(const char *rel) {
     for (const char *s = rel; *s;) {                 // any part starting with '.'
         if (*s == '.') return true;
@@ -141,6 +144,7 @@ static bool add_named(Job *j, const char *rel, const char *full) {
     Item it = { 0 };
     it.rel = dup_str(rel);
     it.disk = dup_str(full);
+    it.source = IsFileExtension(rel, SOURCES);
     if (!it.rel || !it.disk) { free(it.rel); free(it.disk); fail(j, "out of memory"); return false; }
     j->items[j->count++] = it;
     return true;
@@ -419,7 +423,7 @@ static bool copy_runtimes(Job *j, const char *out_dir) {
         for (int k = 0; k < j->count && !first; k++)
             if (Script_RuntimeOf(j->items[k].rel) == runtime) first = j->items[k].rel;
         char source[PATH_UTIL_MAX], license[PATH_UTIL_MAX], library[PATH_UTIL_MAX], notice[PATH_UTIL_MAX];
-        snprintf(source, sizeof source, "%s", Script_RuntimeLibrary(runtime));
+        snprintf(source, sizeof source, "%s", runtime->native ? Script_NativeLibrary(runtime, j->p->root) : Script_RuntimeLibrary(runtime));
         snprintf(library, sizeof library, "%s/%s", out_dir, Script_RuntimeFileName(runtime));
         snprintf(notice, sizeof notice, "%.*s-license.txt", (int)(strlen(library) - strlen(GetFileExtension(library))), library);
         if (!first) {
@@ -427,6 +431,12 @@ static bool copy_runtimes(Job *j, const char *out_dir) {
             if (FileExists(notice)) remove(notice);
             continue;
         }
+        if (runtime->native) {                       // the build leaves a smaller one too
+            char ship[PATH_UTIL_MAX];
+            snprintf(ship, sizeof ship, "%s/ship/%s", GetDirectoryPath(source), GetFileName(source));
+            if (FileExists(ship) && FileExists(source) && GetFileModTime(ship) + 10 >= GetFileModTime(source)) snprintf(source, sizeof source, "%s", ship);
+        }
+        if (runtime->native && !FileExists(source)) { fail(j, "the %s scripts are not built (%s, and there is no %s)", runtime->name, first, source); return false; }
         if (!source[0]) { fail(j, "%s needs the %s runtime, which is not installed (%s next to the editor, in runtimes)", first, runtime->name, Script_RuntimeFileName(runtime)); return false; }
         if (!copy_file(j, source, library, false)) return false;
         snprintf(license, sizeof license, "%.*s-license.txt", (int)(strlen(source) - strlen(GetFileExtension(source))), source);
@@ -481,7 +491,7 @@ bool Export_Project(const Project *project, const char *out_dir, const char *gam
         snprintf(opt->pak_path, sizeof opt->pak_path, "%s/%s.pak", out_dir, stem);
         PackWriter *w = PackWriter_Begin(opt->pak_path);
         if (!w) { fail(j, "cannot write %s", opt->pak_path); ok = false; }
-        for (int i = 0; ok && i < j->count; i++) ok = pack_item(j, w, &j->items[i]);
+        for (int i = 0; ok && i < j->count; i++) if (!j->items[i].source) ok = pack_item(j, w, &j->items[i]);
         if (ok) ok = pack_index(j, w);
         if (ok) {
             ok = PackWriter_Finish(w);

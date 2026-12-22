@@ -13,6 +13,9 @@
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -146,6 +149,9 @@ static ChildProcess *start(const char *command, const char *program, const char 
     pid_t pid = fork();
     if (pid < 0) { close(fds[0]); close(fds[1]); free(p); Log_Error("Could not start %s", command ? command : program); return NULL; }
     if (pid == 0) {                                  // the child: become the program
+#ifdef __linux__
+        prctl(PR_SET_PDEATHSIG, SIGTERM);            // the editor may end without closing it
+#endif
         setpgid(0, 0);                               // its own group, so Close ends make and cc too
         dup2(fds[1], STDOUT_FILENO);
         dup2(fds[1], STDERR_FILENO);

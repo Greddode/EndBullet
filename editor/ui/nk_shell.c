@@ -198,7 +198,7 @@ static void menu_bar(float width) {
         snprintf(redo, sizeof redo, "Redo %s", History_CanRedo() ? History_RedoLabel() : "");
         menu_action("edit.undo", undo);
         menu_action("edit.redo", redo);
-        menu_action("play.toggle", Play_IsPlaying() ? "Stop" : "Play");
+        menu_action("play.toggle", Play_IsPlaying() || Play_InWindow() ? "Stop" : "Play");
         menu_action("play.pause", Play_IsPaused() ? "Resume" : "Pause");
         menu_action("play.step", NULL);
         for (int i = 0; i < Actions_Count(); i++) {          // macros from shortcuts.cfg

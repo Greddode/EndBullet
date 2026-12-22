@@ -456,6 +456,9 @@ void GameRuntime_DrawUI(GameHost *h) {
     Profiler_End(z);
 }
 
+// The game is being made: played in the editor, or by it
+static bool in_project(const GameHost *h) { return h->in_editor || Project_PlayedByEditor(); }
+
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     memset(&touches, 0, sizeof touches);
     trig_old_n = trig_new_n = 0;
@@ -465,11 +468,11 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     const char *root = h->project ? h->project->root : "";
     Audio_SetRoot(root);
     {   // the player's volumes are kept where the saves are: the project's .saves folder in the editor, else the game's data folder
-        const char *base = h->in_editor ? root : Crash_Folder();
+        const char *base = in_project(h) ? root : Crash_Folder();
         char file[640];
-        snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", h->in_editor ? "/.saves/audio.cfg" : "/audio.cfg");
+        snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", in_project(h) ? "/.saves/audio.cfg" : "/audio.cfg");
         Audio_SetSettingsFile(file);
-        snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", h->in_editor ? "/.saves/controls.cfg" : "/controls.cfg");
+        snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", in_project(h) ? "/.saves/controls.cfg" : "/controls.cfg");
         Input_SetSettingsFile(file);
     }
     h->models = ModelCache_Create(root, true);
@@ -492,7 +495,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         level_keep_n = 0;
         level_build_ref = LUA_NOREF;                       // a reference of the last session's Lua state, now gone
         open_level(h->scripts);
-        Save_OpenLua(h->scripts, h->in_editor ? root : NULL);
+        Save_OpenLua(h->scripts, in_project(h) ? root : NULL);
         GameCore_Open(h);
         Content_Open(h);
         Gui_OpenLua(h->scripts);
@@ -535,7 +538,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     AnimationGraph_Update(h->world, h->project ? h->project->root : "", dt);   // animation graphs pick the clips Scene_Animate plays
     EditMesh_Sync(h->world, h->models);                    // editable meshes' models and colliders (editmesh.h)
     if (!h->scripts) { SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, NULL, NULL); return; }
-    if (h->in_editor && GetTime() >= next_reload) {        // hot reload of edited scripts
+    if (in_project(h) && GetTime() >= next_reload) {        // hot reload of edited scripts
         next_reload = GetTime() + 0.5;
         ScriptVM_ReloadChanged(h->scripts);
     }

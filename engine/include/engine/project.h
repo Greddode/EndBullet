@@ -42,6 +42,10 @@ void        Project_Close(Project *project);
 // Any other top-level text setting in project.json ("game_module", say). Get returns the
 // fallback if it is missing or not text; Set adds or replaces it (written by Project_Save).
 const char *Project_GetString(const Project *project, const char *key, const char *fallback);
+// Whether the editor plays this project in a program of its own (its environment has EB_PLAY=1, with the
+// project's folder in EB_PROJECT and maybe the scene to play in EB_SCENE): changed scripts are then taken up
+// while it runs, and saves go to the project. Never in an exported game.
+bool        Project_PlayedByEditor(void);
 void        Project_SetString(Project *project, const char *key, const char *value);
 // A file or folder moved (project-relative): each top-level text setting naming it, or a
 // file under it, names the new place (in memory: Project_Save writes it). Returns how many.

@@ -48,11 +48,7 @@ static void end(void) {
     World_Destroy(world);
 }
 
-static NativeState build(void) {
-    if (!NativeScripts_Build(root, false)) return NATIVE_FAILED;
-    for (int i = 0; i < 24000 && NativeScripts_State() == NATIVE_BUILDING; i++) { NativeScripts_Frame(root, false); WaitTime(0.01); }
-    return NativeScripts_State();
-}
+static NativeState build(void) { NativeScripts_BuildNow(root); return NativeScripts_State(); }
 
 static Entity scripted(const char *path) {
     Entity e = Scene_Create(world, path, ENTITY_NULL);
