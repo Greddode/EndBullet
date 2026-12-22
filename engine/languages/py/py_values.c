@@ -190,15 +190,16 @@ bool Py_FromHost(Py *py, const ScriptValue *v, bool table, py_OutRef out) { retu
 
 // A table that has the parts of a vector or color and nothing else is one
 static int vector_in(Py *py, int slot, double *parts) {
+    static const char places[] = "xyzw", tints[] = "rgba";
     int found = 0, cursor = 0, mark = H->mark(py->vm), kind = -1;
     ScriptValue key, value;
     unsigned have = 0, colors = 0;
     while (H->next(py->vm, slot, true, &cursor, &key, &value)) {
         if (++found > 4 || key.kind != SCRIPT_STRING || key.length != 1 || (value.kind != SCRIPT_NUMBER && value.kind != SCRIPT_INTEGER)) { have = colors = 0; break; }
-        const char *at = strchr("xyzw", key.as.string[0]), *color = strchr("rgba", key.as.string[0]);
+        const char *at = strchr(places, key.as.string[0]), *color = strchr(tints, key.as.string[0]);
         double x = value.kind == SCRIPT_NUMBER ? value.as.number : (double)value.as.integer;
-        if (at && *at) { have |= 1u << (at - "xyzw"); parts[at - "xyzw"] = x; }
-        else if (color && *color) { colors |= 1u << (color - "rgba"); parts[color - "rgba"] = x; }
+        if (at && *at) { have |= 1u << (at - places); parts[at - places] = x; }
+        else if (color && *color) { colors |= 1u << (color - tints); parts[color - tints] = x; }
         else { have = colors = 0; break; }
     }
     if (!colors) kind = have == 3 ? VECTOR2 : have == 7 ? VECTOR3 : have == 15 ? QUATERNION : -1;
