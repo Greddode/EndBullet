@@ -264,7 +264,7 @@ static bool call_engine(Py *py, const EngineFunction *f, Row *row) {
     ScriptValue values[MAX_RESULTS];
     int count = 0, mark = H->mark(py->vm), wanted = f->results;
     bool table = f->table;
-    py_TValue result;
+    py_TValue result = *py_None();
     bool ok = H->call(py->vm, f->function, row->values, row->count, f->object, values, MAX_RESULTS, &count);
     if (!ok) Py_ThrowHostError(py);
     else if (wanted ? wanted > 1 : count > 1) {
@@ -431,7 +431,7 @@ static int count_keys(const Live *live) {
 
 static bool live_read(const Live *live, const ScriptValue *key, py_OutRef out) {
     Py *py = live->py;
-    ScriptValue v;
+    ScriptValue v = { 0 };
     int mark = H->mark(py->vm);
     bool ok = H->get(py->vm, live->object, key, &v);
     if (!ok) Py_ThrowHostError(py);
@@ -742,7 +742,7 @@ bool Py_OpenValues(Py *py) {
     bool ok = true;
     for (int i = 0; ok && script_api_modules[i]; i++) ok = open_module(py, script_api_modules[i]);
     int mark = H->mark(py->vm);
-    ScriptValue v;
+    ScriptValue v = { 0 };
     py_TValue value;
     for (int i = 0; ok && script_api_globals[i]; i++) {
         if (strcmp(script_api_globals[i], "print") == 0) continue;               // Python's own, which goes to the log as well
