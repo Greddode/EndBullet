@@ -1,0 +1,279 @@
+// VoxelWorld: a voxel world as a scene component (voxelworld.h)
+#include "engine/voxelworld.h"
+#include "engine/chunkmap.h"
+#include "engine/log.h"
+#include "engine/render.h"
+#include <math.h>
+#include <stdio.h>
+#include <raymath.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const generator_names[VOXELGEN_COUNT] = { "Flat", "Noise", "Sphere", "Custom" };
+
+static const FieldInfo fields[] = {
+    REFLECT_FIELD(CVoxelWorld, generator, FIELD_ENUM, .enum_names = generator_names, .enum_count = VOXELGEN_COUNT,
+                  .tooltip = "How the ground is made. Custom: a generator your game registered"),
+    REFLECT_FIELD(CVoxelWorld, custom, FIELD_STRING, .visible_if = "generator==Custom", .tooltip = "The registered generator's name"),
+    REFLECT_FIELD(CVoxelWorld, seed, FIELD_I32, .visible_if = "generator!=Flat", .tooltip = "A different seed makes different hills"),
+    REFLECT_FIELD(CVoxelWorld, ground_height, FIELD_F32, .min = 0, .max = 100000, .step = 0.5f, .visible_if = "generator!=Custom",
+                  .tooltip = "Metres. For a Sphere: the radius"),
+    REFLECT_FIELD(CVoxelWorld, amplitude, FIELD_F32, .min = 0, .max = 1000, .step = 0.5f, .visible_if = "generator!=Flat",
+                  .tooltip = "How high the hills rise and how deep the valleys go, metres"),
+    REFLECT_FIELD(CVoxelWorld, wavelength, FIELD_F32, .min = 2, .max = 10000, .step = 1, .visible_if = "generator!=Flat",
+                  .tooltip = "Metres from one hill to the next"),
+    REFLECT_FIELD(CVoxelWorld, octaves, FIELD_I32, .min = 1, .max = 6, .visible_if = "generator!=Flat",
+                  .tooltip = "Layers of finer detail on the hills"),
+    REFLECT_FIELD(CVoxelWorld, water, FIELD_BOOL, .visible_if = "generator!=Custom", .tooltip = "Water fills the low ground up to the sea level"),
+    REFLECT_FIELD(CVoxelWorld, sea_level, FIELD_F32, .min = -100000, .max = 100000, .step = 0.5f, .visible_if = "water",
+                  .tooltip = "Height of the water. For a Sphere: its distance from the centre"),
+    REFLECT_FIELD(CVoxelWorld, view_chunks, FIELD_I32, .min = 1, .max = 40, .tooltip = "How far chunks load, in chunks of 16 m"),
+    REFLECT_FIELD(CVoxelWorld, depth_chunks, FIELD_I32, .min = 0, .max = 64, .visible_if = "generator!=Sphere",
+                  .tooltip = "How many chunks (16 m) down the world goes"),
+    REFLECT_FIELD(CVoxelWorld, height_chunks, FIELD_I32, .min = 0, .max = 64, .visible_if = "generator!=Sphere",
+                  .tooltip = "How many chunks (16 m) up"),
+    REFLECT_FIELD(CVoxelWorld, lod1, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, ground is drawn simpler (0: never)"),
+    REFLECT_FIELD(CVoxelWorld, lod2, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, simpler still (0: never)"),
+    REFLECT_FIELD(CVoxelWorld, background, FIELD_BOOL, .tooltip = "Build chunks on worker threads, so moving fast does not stall the frame"),
+    REFLECT_FIELD(CVoxelWorld, ground_top, FIELD_COLOR),
+    REFLECT_FIELD(CVoxelWorld, ground_side, FIELD_COLOR),
+    REFLECT_FIELD(CVoxelWorld, water_color, FIELD_COLOR),
+};
+
+static const CVoxelWorld defaults = {
+    .generator = VOXELGEN_NOISE, .seed = 1, .ground_height = 8, .amplitude = 10, .wavelength = 60, .octaves = 3,
+    .water = true, .sea_level = 5, .view_chunks = 8, .depth_chunks = 3, .height_chunks = 6, .lod1 = 4, .lod2 = 7,
+    .background = true,
+    .ground_top = { 96, 160, 72, 255 }, .ground_side = { 120, 96, 72, 255 }, .water_color = { 52, 110, 214, 150 },
+};
+
+const TypeInfo CVoxelWorldType = REFLECT_NAMED_TYPE(CVoxelWorld, "VoxelWorld", fields, &defaults,
+                                                    .tooltip = "A world of voxels around the camera: flat, hills, a planet, or your own generator");
+
+// ---------- Generators ----------
+
+// What a generator needs, copied out of the component so worker threads never read the scene
+typedef struct {
+    CVoxelWorld p;
+    DensityFn   custom;
+    void       *custom_user;
+} Gen;
+
+static float hash3(int x, int y, int z, uint32_t seed) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u + seed * 0x9E3779B1u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return (float)(h & 0xFFFFFF) / 16777215.0f * 2.0f - 1.0f;
+}
+
+static float noise3(float x, float y, float z, uint32_t seed) {
+    int xi = (int)floorf(x), yi = (int)floorf(y), zi = (int)floorf(z);
+    float fx = x - xi, fy = y - yi, fz = z - zi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    float c[8];
+    for (int k = 0; k < 8; k++) c[k] = hash3(xi + (k & 1), yi + ((k >> 1) & 1), zi + ((k >> 2) & 1), seed);
+    float x00 = c[0] + (c[1] - c[0]) * fx, x10 = c[2] + (c[3] - c[2]) * fx;
+    float x01 = c[4] + (c[5] - c[4]) * fx, x11 = c[6] + (c[7] - c[6]) * fx;
+    float y0 = x00 + (x10 - x00) * fy, y1 = x01 + (x11 - x01) * fy;
+    return y0 + (y1 - y0) * fz;
+}
+
+static float fractal(float x, float y, float z, int octaves, uint32_t seed) {
+    float sum = 0, amp = 1, total = 0;
+    for (int i = 0; i < octaves; i++) {
+        sum += noise3(x, y, z, seed + (uint32_t)i * 101u) * amp;
+        total += amp;
+        x *= 2; y *= 2; z *= 2; amp *= 0.5f;
+    }
+    return sum / total;
+}
+
+// Water: a liquid sample's density is its fill, -1 brim full to 0 empty (voxel.h). A sample is
+// brim full at 0.3 m below the sea level and the fill falls to 0.7 at the level itself, so the
+// surface sits exactly at sea_level and curves with it.
+static float water_density(float depth_below_sea, VoxelMaterial *mat) {
+    float fill = 0.7f + depth_below_sea;
+    if (fill <= 0.0f) { *mat = 0; return VOXEL_AIR; }
+    *mat = VOXELWORLD_MAT_WATER;
+    return -(fill > 1.0f ? 1.0f : fill);
+}
+
+static float generate(float x, float y, float z, void *user, VoxelMaterial *mat) {
+    const Gen *g = user;
+    const CVoxelWorld *p = &g->p;
+    uint32_t seed = (uint32_t)p->seed;
+    int oct = p->octaves < 1 ? 1 : p->octaves > 6 ? 6 : p->octaves;
+    float wl = p->wavelength < 1 ? 1 : p->wavelength;
+    float ground, sea_depth;
+    switch (p->generator) {
+    case VOXELGEN_CUSTOM:
+        return g->custom ? g->custom(x, y, z, g->custom_user, mat) : (*mat = 0, VOXEL_AIR);
+    case VOXELGEN_SPHERE: {
+        float r = sqrtf(x * x + y * y + z * z);
+        float hills = p->amplitude * fractal(x / wl, y / wl, z / wl, oct, seed);
+        ground = p->ground_height + hills - r;
+        sea_depth = p->sea_level - r;
+        break;
+    }
+    case VOXELGEN_FLAT:
+        ground = p->ground_height - y;
+        sea_depth = p->sea_level - y;
+        break;
+    default:   // Noise
+        ground = p->ground_height + p->amplitude * fractal(x / wl, 0.37f, z / wl, oct, seed) - y;
+        sea_depth = p->sea_level - y;
+        break;
+    }
+    if (ground > 0.0f) { *mat = VOXELWORLD_MAT_GROUND; return ground; }
+    if (p->water) return water_density(sea_depth, mat);
+    *mat = 0;
+    return VOXEL_AIR;
+}
+
+// ---------- Registered generators ----------
+
+#define MAX_CUSTOM 16
+static struct { char name[48]; DensityFn fn; void *user; } custom_gens[MAX_CUSTOM];
+static int custom_count;
+
+void VoxelWorld_RegisterGenerator(const char *name, DensityFn fn, void *user) {
+    if (!name || !fn) return;
+    for (int i = 0; i < custom_count; i++)
+        if (strcmp(custom_gens[i].name, name) == 0) { custom_gens[i].fn = fn; custom_gens[i].user = user; return; }
+    if (custom_count >= MAX_CUSTOM) { Log_Error("VoxelWorld: too many generators"); return; }
+    snprintf(custom_gens[custom_count].name, sizeof custom_gens[0].name, "%s", name);
+    custom_gens[custom_count].fn = fn;
+    custom_gens[custom_count].user = user;
+    custom_count++;
+}
+
+float VoxelWorld_Density(const CVoxelWorld *world, float x, float y, float z, VoxelMaterial *material) {
+    Gen g = { .p = *world };
+    if (world->generator == VOXELGEN_CUSTOM)
+        for (int i = 0; i < custom_count; i++)
+            if (strcmp(custom_gens[i].name, world->custom) == 0) { g.custom = custom_gens[i].fn; g.custom_user = custom_gens[i].user; }
+    return generate(x, y, z, &g, material);
+}
+
+// ---------- Running worlds ----------
+
+typedef struct {
+    Entity       entity;
+    CVoxelWorld  made_from;       // the component as the map was built from it: any change rebuilds it
+    Gen         *gen;
+    ChunkMap     map;
+    bool         seen;            // drawn this frame
+} Running;
+
+#define MAX_WORLDS 8
+static Running *running[MAX_WORLDS];
+static int      running_count;
+static bool     renderer_tried, renderer_ok;
+
+static Vector3 radial_up(Vector3 p) {
+    float len = sqrtf(p.x * p.x + p.y * p.y + p.z * p.z);
+    return len < 1e-3f ? (Vector3){ 0, 1, 0 } : (Vector3){ p.x / len, p.y / len, p.z / len };
+}
+
+static void stop(Running *r) {
+    ChunkMap_Free(&r->map);
+    free(r->gen);
+    free(r);
+}
+
+static void update_up_function(void) {
+    bool round = false;
+    for (int i = 0; i < running_count; i++) round |= running[i]->made_from.generator == VOXELGEN_SPHERE;
+    Voxel_SetUpFn(round ? radial_up : NULL);
+}
+
+static Running *start(Entity e, const CVoxelWorld *c) {
+    if (running_count >= MAX_WORLDS) { Log_Error("VoxelWorld: at most %d worlds at once", MAX_WORLDS); return NULL; }
+    Running *r = calloc(1, sizeof *r);
+    Gen *g = calloc(1, sizeof *g);
+    if (!r || !g) { free(r); free(g); return NULL; }
+    r->entity = e;
+    r->made_from = *c;
+    g->p = *c;
+    if (c->generator == VOXELGEN_CUSTOM) {
+        for (int i = 0; i < custom_count; i++)
+            if (strcmp(custom_gens[i].name, c->custom) == 0) { g->custom = custom_gens[i].fn; g->custom_user = custom_gens[i].user; }
+        if (!g->custom) Log_Warning("VoxelWorld: no generator called \"%s\" (VoxelWorld_RegisterGenerator)", c->custom);
+    }
+    r->gen = g;
+    int view = c->view_chunks < 1 ? 1 : c->view_chunks;
+    bool round = c->generator == VOXELGEN_SPHERE;
+    // Sphere and Custom worlds load in a ball and have no fixed floor or ceiling
+    int min_cy = round || c->generator == VOXELGEN_CUSTOM ? -100000 : -(c->depth_chunks < 0 ? 0 : c->depth_chunks);
+    int max_cy = round || c->generator == VOXELGEN_CUSTOM ? 100000 : (c->height_chunks < 0 ? 0 : c->height_chunks) - 1;
+    ChunkMap_Init(&r->map, generate, NULL, g, view, 2, min_cy, max_cy);
+    if (round || c->generator == VOXELGEN_CUSTOM) ChunkMap_SetBall(&r->map, view);
+    ChunkMap_SetLod(&r->map, c->lod1, c->lod2, 0);
+    if (c->background) ChunkMap_SetBackground(&r->map, true);
+    running[running_count++] = r;
+    update_up_function();
+    return r;
+}
+
+static void remove_at(int i) {
+    stop(running[i]);
+    running[i] = running[--running_count];
+    update_up_function();
+}
+
+static Camera3D camera_from_view(void) {
+    Matrix v = Render_View(), proj = Render_Projection();
+    Matrix inv = MatrixInvert(v);
+    Camera3D cam = { 0 };
+    cam.position = (Vector3){ inv.m12, inv.m13, inv.m14 };
+    Vector3 fwd = { -v.m2, -v.m6, -v.m10 };                 // the view looks down -z
+    cam.target = Vector3Add(cam.position, fwd);
+    cam.up = (Vector3){ 0, 1, 0 };
+    float f = proj.m5 != 0 ? proj.m5 : 1.0f;
+    cam.fovy = 2.0f * atanf(1.0f / f) * RAD2DEG;
+    cam.projection = CAMERA_PERSPECTIVE;
+    return cam;
+}
+
+void VoxelWorlds_Draw(const World *world) {
+    ComponentId id = World_FindComponent(world, "VoxelWorld");
+    if (id == COMPONENT_NONE) { VoxelWorlds_FreeAll(); return; }
+    for (int i = 0; i < running_count; i++) running[i]->seen = false;
+
+    Camera3D cam = camera_from_view();
+    for (Query q = World_Query((World *)world, &id, 1); Query_Next(&q);) {
+        const CVoxelWorld *c = q.data[0];
+        Running *r = NULL;
+        for (int i = 0; i < running_count; i++) if (running[i]->entity == q.entity) r = running[i];
+        if (r && memcmp(&r->made_from, c, sizeof *c) != 0) {              // edited: start over
+            for (int i = 0; i < running_count; i++) if (running[i] == r) { remove_at(i); break; }
+            r = NULL;
+        }
+        if (!r) r = start(q.entity, c);
+        if (r) r->seen = true;
+    }
+    for (int i = 0; i < running_count; ) { if (!running[i]->seen) remove_at(i); else i++; }
+    if (!running_count) return;
+
+    if (!renderer_tried) { renderer_tried = true; renderer_ok = Voxel_InitRenderer(); }
+    for (int i = 0; i < running_count; i++) {
+        Running *r = running[i];
+        const CVoxelWorld *c = &r->made_from;
+        Voxel_SetMaterial(VOXELWORLD_MAT_GROUND, c->ground_side, c->ground_top);
+        Voxel_SetMaterial(VOXELWORLD_MAT_WATER, c->water_color, c->water_color);
+        Voxel_SetLiquid(VOXELWORLD_MAT_WATER, true);
+        ChunkMap_Update(&r->map, cam.position.x, cam.position.y, cam.position.z);
+        ChunkMap_Draw(&r->map, cam);
+    }
+    for (int i = 0; i < running_count; i++) ChunkMap_DrawLiquids(&running[i]->map, cam);
+    (void)renderer_ok;
+}
+
+void VoxelWorlds_FreeAll(void) {
+    while (running_count) remove_at(running_count - 1);
+}
+
+ChunkMap *VoxelWorld_Map(Entity entity) {
+    for (int i = 0; i < running_count; i++) if (running[i]->entity == entity) return &running[i]->map;
+    return NULL;
+}

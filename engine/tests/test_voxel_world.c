@@ -1,0 +1,116 @@
+// VoxelWorld: the scene component, its generators and its saved form
+#include "test.h"
+#include "engine/scene.h"
+#include "engine/voxelworld.h"
+#include "cJSON.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static CVoxelWorld make(VoxelGenerator gen) {
+    CVoxelWorld c;
+    Reflect_SetDefaults(&CVoxelWorldType, &c);
+    c.generator = gen;
+    return c;
+}
+
+TEST(the_component_is_registered_and_saves_round_trip) {
+    CHECK(Reflect_Validate(&CVoxelWorldType));
+    CVoxelWorld c = make(VOXELGEN_SPHERE);
+    c.seed = 42; c.ground_height = 123.5f; c.water = false;
+    struct cJSON *json = Reflect_ToJSON(&CVoxelWorldType, &c, NULL, NULL);
+    CHECK(json != NULL);
+    CVoxelWorld back;
+    Reflect_SetDefaults(&CVoxelWorldType, &back);
+    CHECK(Reflect_FromJSON(&CVoxelWorldType, &back, json, NULL, NULL));
+    CHECK_EQ_INT(back.generator, VOXELGEN_SPHERE);
+    CHECK_EQ_INT(back.seed, 42);
+    CHECK_NEAR(back.ground_height, 123.5f, 1e-6);
+    CHECK(!back.water);
+    cJSON_Delete(json);
+}
+
+TEST(a_scene_knows_the_component) {
+    World *w = World_Create();
+    Scene_Register(w);
+    CHECK(World_FindComponent(w, "VoxelWorld") != COMPONENT_NONE);
+    World_Destroy(w);
+}
+
+TEST(flat_ground_is_solid_below_and_air_above) {
+    CVoxelWorld c = make(VOXELGEN_FLAT);
+    c.ground_height = 10; c.water = false;
+    VoxelMaterial m = 0;
+    CHECK(VoxelWorld_Density(&c, 3, 4, 5, &m) > 0 && m == VOXELWORLD_MAT_GROUND);
+    CHECK(VoxelWorld_Density(&c, 3, 16, 5, &m) <= 0);
+    CHECK_NEAR(VoxelWorld_Density(&c, 0, 8, 0, &m), 2, 1e-5);   // metres below the surface
+}
+
+TEST(noise_hills_follow_the_seed_and_stay_within_their_amplitude) {
+    CVoxelWorld c = make(VOXELGEN_NOISE);
+    c.water = false; c.ground_height = 20; c.amplitude = 5; c.seed = 1;
+    CVoxelWorld d = c; d.seed = 2;
+    VoxelMaterial m;
+    int differs = 0;
+    for (int i = 0; i < 50; i++) {
+        float x = i * 7.3f, z = i * 3.1f;
+        float a = VoxelWorld_Density(&c, x, 20, z, &m), b = VoxelWorld_Density(&d, x, 20, z, &m);
+        CHECK(a == VoxelWorld_Density(&c, x, 20, z, &m));       // the same every time
+        CHECK(fabsf(a) <= 5.001f);
+        if (fabsf(a - b) > 1e-4f) differs++;
+    }
+    CHECK(differs > 10);
+}
+
+TEST(a_sphere_is_solid_inside_its_radius_in_every_direction) {
+    CVoxelWorld c = make(VOXELGEN_SPHERE);
+    c.ground_height = 100; c.amplitude = 0; c.water = false;
+    VoxelMaterial m;
+    CHECK(VoxelWorld_Density(&c, 90, 0, 0, &m) > 0);
+    CHECK(VoxelWorld_Density(&c, 0, -90, 0, &m) > 0);
+    CHECK(VoxelWorld_Density(&c, 0, 0, 90, &m) > 0);
+    CHECK(VoxelWorld_Density(&c, 110, 0, 0, &m) <= 0);
+    CHECK(VoxelWorld_Density(&c, 0, 0, -110, &m) <= 0);
+}
+
+TEST(water_fills_low_ground_and_its_fill_falls_at_the_surface) {
+    CVoxelWorld c = make(VOXELGEN_FLAT);
+    c.ground_height = 10; c.water = true; c.sea_level = 6;
+    VoxelMaterial m = 0;
+    float deep = VoxelWorld_Density(&c, 0, 2, 0, &m);          // solid ground
+    CHECK(deep > 0 && m == VOXELWORLD_MAT_GROUND);
+    c.ground_height = -10;
+    float under = VoxelWorld_Density(&c, 0, 3, 0, &m);          // 3 m under the sea: brim full
+    CHECK(m == VOXELWORLD_MAT_WATER && under == -1.0f);
+    float top = VoxelWorld_Density(&c, 0, 6, 0, &m);            // at the surface: part filled
+    CHECK(m == VOXELWORLD_MAT_WATER && top < 0 && top > -1);
+    float above = VoxelWorld_Density(&c, 0, 8, 0, &m);          // above the sea: air
+    CHECK(above <= 0 && m == 0);
+}
+
+static float always_ten(float x, float y, float z, void *user, VoxelMaterial *mat) {
+    (void)x; (void)z; *mat = 7; return *(float *)user - y;
+}
+
+TEST(a_registered_generator_makes_a_custom_world) {
+    static float level = 10;
+    VoxelWorld_RegisterGenerator("test-shelf", always_ten, &level);
+    CVoxelWorld c = make(VOXELGEN_CUSTOM);
+    snprintf(c.custom, sizeof c.custom, "test-shelf");
+    VoxelMaterial m = 0;
+    CHECK_NEAR(VoxelWorld_Density(&c, 0, 4, 0, &m), 6, 1e-5);
+    CHECK_EQ_INT(m, 7);
+    snprintf(c.custom, sizeof c.custom, "nothing-called-this");
+    CHECK(VoxelWorld_Density(&c, 0, 4, 0, &m) <= 0);            // unknown name: empty world
+}
+
+int main(void) {
+    RUN(the_component_is_registered_and_saves_round_trip);
+    RUN(a_scene_knows_the_component);
+    RUN(flat_ground_is_solid_below_and_air_above);
+    RUN(noise_hills_follow_the_seed_and_stay_within_their_amplitude);
+    RUN(a_sphere_is_solid_inside_its_radius_in_every_direction);
+    RUN(water_fills_low_ground_and_its_fill_falls_at_the_surface);
+    RUN(a_registered_generator_makes_a_custom_world);
+    return TEST_RESULT();
+}
