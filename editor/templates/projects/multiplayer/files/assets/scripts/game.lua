@@ -47,9 +47,10 @@ function Rules.start(self)
     self.handlers = {
         joined = Events.on("network.joined", function(player) if Network.IsHost() then add_player(player) end end),
         -- Back to playing alone: the host took its entities along, ours too
-        gone = Events.on("network.disconnected", function() if not player_entity(0) then add_player(0) end end),
+        gone = Events.on("network.disconnected", function() if not Network.IsDedicated() and not player_entity(0) then add_player(0) end end),
     }
-    if Network.IsHost() then add_player(0) end
+    -- A dedicated server (ebplayer --server) has no one at its keyboard, so it gets no character
+    if Network.IsHost() and not Network.IsDedicated() then add_player(0) end
 end
 
 return Rules

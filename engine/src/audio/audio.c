@@ -2,6 +2,7 @@
 #include "engine/audio.h"
 #include "engine/scene.h"
 #include "engine/log.h"
+#include "engine/app.h"
 #include "engine/vfs.h"
 #include "engine/savefile.h"
 #include <math.h>
@@ -229,6 +230,7 @@ static void device(void) {
 static CachedSound *sound_for(const char *rel) {
     for (int i = 0; i < A.sound_n; i++) if (strcmp(A.sounds[i].path, rel) == 0) return A.sounds[i].ok ? &A.sounds[i] : NULL;
     if (A.sound_n >= MAX_SOUNDS) { Log_Error("Audio: too many different sounds"); return NULL; }
+    if (App_IsHeadless()) return NULL;       // a server has no speakers: sounds are accepted and ignored
     device();
     CachedSound *c = &A.sounds[A.sound_n++];
     memset(c, 0, sizeof *c);
@@ -326,6 +328,7 @@ void Audio_PlayMusic(const char *rel, float fade) {
     ensure_init();
     if (!rel || !rel[0]) { Audio_StopMusic(fade); return; }
     if (A.music.valid && strcmp(A.music.path, rel) == 0 && !A.music.fading_out) return;     // already on
+    if (App_IsHeadless()) return;
     char full[1024];
     full_path(rel, full, sizeof full);
     if (!VirtualFiles_Exists(full)) { Log_Error("Audio: no music file %s", rel); return; }

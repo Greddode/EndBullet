@@ -55,7 +55,6 @@ function Player.update(self, dt)
 
     if self.world:position(self.entity).y < -20 then
         Network.Teleport(self.entity, self.spawn)       -- there at once, for the others too
-        cc.vertical_speed = 0
     end
 end
 

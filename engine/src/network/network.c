@@ -4,6 +4,7 @@
 #include "scripting/save_lua.h"
 #include "scripting/script_internal.h"
 #include "engine/log.h"
+#include "engine/app.h"
 #include <raylib.h>
 #include <raymath.h>
 #include <stdio.h>
@@ -337,6 +338,7 @@ void Network_Leave(void) {
     Session_Leave(net, NULL);
     if (was_guest) on_event(&(NetEvent){ .type = NET_EVENT_DISCONNECTED, .text = "You left the game" }, NULL);
 }
+bool Network_IsDedicated(void)                      { return App_IsHeadless(); }
 bool Network_IsHost(void)                           { return !net || Session_IsHost(net); }
 bool Network_IsOnline(void)                         { return net && Session_IsOnline(net); }
 const char *Network_Status(void)                    { return net ? Session_Status(net) : "offline"; }

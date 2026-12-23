@@ -15,6 +15,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor and engine
 
+- **Games can run without a window**, for a dedicated server ([docs/dedicated-server.md](docs/dedicated-server.md)). Start a
+  game's program with `--server` (headless and hosting on port 7777), or `--headless` alone, with `--max-players`,
+  `--password` and `--player-name`. There is no window, no graphics and no sound; the game's update, scripts, physics and
+  network run at 60 a second and stop cleanly on Ctrl+C. `Network.IsDedicated()` tells a script it has no local player;
+  the Multiplayer template uses it. In C: `App_SetHeadless(true)` before `App_Run`.
+- The Multiplayer template no longer fails with "vertical_speed is read-only" when a player falls off the world.
 - **Simpler distant voxel terrain.** `ChunkMap_SetLod(map, lod1, lod2, lod3)` meshes far chunks from every 2nd, 4th or 8th
   sample, starting that many chunks away. Vertices sit where the density really changes sign, and a skirt along each coarse
   chunk's edge hides the cracks to its finer neighbours. In a test view with levels from 3, 5 and 8 chunks the 1500 loaded
