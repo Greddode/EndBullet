@@ -4,7 +4,6 @@
 #include "engine/jobs.h"
 #include <stdatomic.h>
 #include <string.h>
-#include <time.h>
 
 // The mesher's own source, with the copy to the graphics card left out: tests have no card.
 #define UploadMesh(mesh, dynamic) ((void)(mesh))
@@ -27,7 +26,7 @@ static void settle(ChunkMap *m, float x, float y, float z) {
     int quiet = 0, last = -1;
     for (int i = 0; i < 20000 && quiet < 300; i++) {
         ChunkMap_Update(m, x, y, z);
-        if (m->jobs) { struct timespec t = { 0, 100000 }; nanosleep(&t, NULL); }   // let the workers work
+        if (m->jobs) WaitTime(0.0001);                  // let the workers work
         int dirty = 0;
         for (int k = 0; k < m->count; k++) dirty += m->slots[k]->dirty;
         int state = m->count * 4 + dirty;

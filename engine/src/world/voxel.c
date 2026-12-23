@@ -482,12 +482,12 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
 }
 
 // The liquid surface as CPU data, or an empty buffer when there is none
-static MeshBuf build_liquid(const Chunk *c, V3 up, V3 light) {
+static MeshBuf build_liquid(const Chunk *c, V3 up, V3 sun) {
     MeshBuf count = { 0 };
     int tris = emit_liquid(c, &count);                   // first pass: how much room?
     if (tris == 0) return (MeshBuf){ 0 };
     MeshBuf m = MeshBuf_Alloc(tris * 3);
-    m.up = up; m.light = light;
+    m.up = up; m.light = sun;
     emit_liquid(c, &m);
     if (m.count == 0) { MeshBuf_Free(&m); return (MeshBuf){ 0 }; }
     return m;
@@ -549,17 +549,17 @@ void ChunkMesh_Free(ChunkMesh *mesh) {
 
 ChunkMesh *Chunk_BuildMesh(const Chunk *c) {
     if (!palette_ready) palette_init();                // on the main thread, before workers start: Voxel_PrepareMeshing
-    V3 up, light;
-    mesh_up_for(c, &up, &light);                       // which way is up here: grass tops and the baked light
+    V3 up, sun;
+    mesh_up_for(c, &up, &sun);                       // which way is up here: grass tops and the baked light
     if (NothingToDraw(c)) return NULL;                 // all sky or all rock: no mesh at all
     ChunkMesh *out = calloc(1, sizeof *out);
     if (!out) return NULL;
-    out->liquid = build_liquid(c, up, light);
+    out->liquid = build_liquid(c, up, sun);
 
     // Worst case: 6 faces of 2 triangles per cube voxel (more than marching's 5 per cell).
     // We shrink afterward.
     MeshBuf m = MeshBuf_Alloc(CHUNK_N * CHUNK_N * CHUNK_N * 6 * 6);
-    m.up = up; m.light = light;
+    m.up = up; m.light = sun;
 
     for (int z = 0; z < CHUNK_N; z++)
     for (int y = 0; y < CHUNK_N; y++)
