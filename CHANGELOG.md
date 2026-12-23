@@ -18,7 +18,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Drawing stays steady far from the origin.** Past 1 km the renderer works out each model's position against the camera in
   double precision before drawing, so objects no longer wobble against each other. Measured on the position matrix: the error
   between two objects at 50 km was 10 mm before and 0.003 mm now. Positions kept by entities, physics and saves are unchanged.
-  Instanced drawing and immediate lines still use world positions.
+  Immediate-mode lines and quads get the same treatment. Instanced drawing (scatter) still uses world positions.
 - **Timeline** ([docs/timeline.md](docs/timeline.md)). Cutscenes, camera moves and timed events without code, in 3D and 2D.
   A `.timeline` file holds tracks along one clock: **property** tracks (any number, vector, colour or on/off field of a
   component, with eases), **event** keys that reach the entity's script as `on_timeline_event`, **audio**, **animation**

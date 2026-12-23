@@ -6,6 +6,8 @@
 #include <math.h>
 #include <stdio.h>
 
+bool r_view_eye(Matrix view, double eye[3]);
+Matrix r_view_without_eye(Matrix view);
 bool r_camera_relative(Matrix model, Matrix view, Matrix *model_out, Matrix *view_out);
 
 // Two points 20 m in front of the camera, in different chunks. What matters on screen is where they
@@ -76,7 +78,20 @@ TEST(a_view_that_is_not_a_camera_is_left_alone) {
     CHECK(!r_camera_relative(MatrixIdentity(), view, &m2, &v2));
 }
 
+TEST(the_eye_is_found_from_the_view) {
+    Matrix view = MatrixLookAt((Vector3){ 123456.0f, 789.0f, -45678.0f }, (Vector3){ 123400.0f, 800.0f, -45600.0f }, (Vector3){ 0, 1, 0 });
+    double eye[3];
+    CHECK(r_view_eye(view, eye));
+    CHECK_NEAR(eye[0], 123456.0, 0.05);
+    CHECK_NEAR(eye[1], 789.0, 0.05);
+    CHECK_NEAR(eye[2], -45678.0, 0.05);
+    Matrix bare = r_view_without_eye(view);
+    CHECK_NEAR(bare.m12 + bare.m13 + bare.m14, 0.0, 0.0);
+    CHECK_NEAR(bare.m0, view.m0, 0.0);
+}
+
 int main(void) {
+    RUN(the_eye_is_found_from_the_view);
     RUN(far_from_the_origin_is_exact_to_a_hundredth_of_a_millimetre);
     RUN(near_the_origin_nothing_changes);
     RUN(a_view_that_is_not_a_camera_is_left_alone);

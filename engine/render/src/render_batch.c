@@ -125,6 +125,13 @@ void Render_Vertices(RenderPrim prim, RenderImage image, const RenderVertex *v, 
     if (!vs) return;
     B.verts = vs;
     memcpy(B.verts + B.vcount, v, (size_t)n * sizeof *v);
+    // Far from the origin, vertices are kept relative to the camera (the view loses its translation at the draw)
+    double eye[3];
+    if (r_view_eye(Render_View(), eye))
+        for (int i = 0; i < n; i++) {
+            RenderVertex *q = &B.verts[B.vcount + i];
+            q->x = (float)((double)q->x - eye[0]); q->y = (float)((double)q->y - eye[1]); q->z = (float)((double)q->z - eye[2]);
+        }
     B.vcount += n;
     B.cmds[B.ccount - 1].count += n;
 }
@@ -198,7 +205,12 @@ void r_batch_flush(void) {
             if (n > chunk_end - pos) n = (chunk_end - pos) / prim * prim;
             bind.vertex_buffers[0] = buf;
             sg_apply_bindings(&bind);
-            if (!uniforms_set) { r_apply_uniforms(s, MatrixIdentity(), m->view, m->projection, t); uniforms_set = true; }
+            if (!uniforms_set) {
+                double eye[3];
+                Matrix view = r_view_eye(m->view, eye) ? r_view_without_eye(m->view) : m->view;   // vertices were made relative to the eye
+                r_apply_uniforms(s, MatrixIdentity(), view, m->projection, t);
+                uniforms_set = true;
+            }
             sg_draw(pos - chunk_start, n, 1);
             done += n;
         }
