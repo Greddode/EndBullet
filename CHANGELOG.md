@@ -15,10 +15,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor and engine
 
-- **Drawing stays steady far from the origin.** Past 1 km the renderer works out each model's position against the camera in
-  double precision before drawing, so objects no longer wobble against each other. Measured on the position matrix: the error
-  between two objects at 50 km was 10 mm before and 0.003 mm now. Positions kept by entities, physics and saves are unchanged.
-  Immediate-mode lines and quads get the same treatment. Instanced drawing (scatter) still uses world positions.
+- **Smooth liquid surfaces.** Water is now a smooth surface that follows the ground's cut and whichever way is up, instead of
+  level squares facing +y. Edges where water meets ground no longer need the separate shore strips. A liquid sample's density (-1 to 0) now says how
+  full it is, so a game can fill an ocean gradually and get a smooth curved surface; all -1 (the default) gives the same level water as before.
+- **Voxel worlds can be round.** `Voxel_SetUpFn` gives the voxel mesher a function that says which way is up at a point, so
+  the top colour, the top tile and the baked light follow the ground around a planet. Without one, up is +y as before.
 - **Timeline** ([docs/timeline.md](docs/timeline.md)). Cutscenes, camera moves and timed events without code, in 3D and 2D.
   A `.timeline` file holds tracks along one clock: **property** tracks (any number, vector, colour or on/off field of a
   component, with eases), **event** keys that reach the entity's script as `on_timeline_event`, **audio**, **animation**
