@@ -6,6 +6,7 @@
 #include "engine/postfx.h"
 #include "engine/assets.h"
 #include "engine/terrain.h"
+#include "engine/voxelworld.h"
 #include "engine/scene.h"
 #include "engine/anim_pose.h"
 #include "engine/render.h"
@@ -1335,6 +1336,7 @@ void Scene_Draw(const World *world, ModelCache *c) {
     Profiler_Begin(z_water);
     draw_water(world, c, model_shader_ready());
     Profiler_End(z_water);
+    VoxelWorlds_Draw(world);
     Sprites_Draw(world, c->root);
 }
 
