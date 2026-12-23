@@ -2,6 +2,7 @@
 #include "engine/sprite2d.h"
 #include "engine/timeline.h"
 #include "engine/voxelworld.h"
+#include "engine/worldcells.h"
 #include "engine/tilemap.h"
 #include "engine/physics2d.h"
 #include "engine/profiler.h"
@@ -146,6 +147,7 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CSpriteAnimatorType);
     World_RegisterComponent(world, &CTimelineType);
     World_RegisterComponent(world, &CVoxelWorldType);
+    World_RegisterComponent(world, &CWorldCellsType);
     World_RegisterComponent(world, &CParallaxType);
     World_RegisterComponent(world, &CTileMapType);
     World_RegisterComponent(world, &CBody2DType);
