@@ -234,6 +234,47 @@ TEST(a_turned_grid_turns_its_ground) {
     World_Destroy(w);
 }
 
+static float cliff_and_tunnel(float x, float y, float z, void *user, VoxelMaterial *mat) {
+    (void)user;
+    *mat = 1;
+    if (x < 0) return 5.0f - y;                                   // low ground in front of a hillside
+    if (y > 5 && y < 8 && z > 6 && z < 10) { *mat = 0; return -1; }   // a tunnel into the hill, open at x = 0
+    return 10.0f - y;
+}
+
+static int sky_at(ChunkMap *m, int x, int y, int z) {            // sky light of one voxel (whole metres)
+    int cx = (int)floorf(x / 16.0f), cy = (int)floorf(y / 16.0f), cz = (int)floorf(z / 16.0f);
+    const Chunk *c = ChunkMap_Find(m, cx, cy, cz);
+    return c && c->sky_valid ? c->sky[(x - cx * 16) + CHUNK_S * ((y - cy * 16) + CHUNK_S * (z - cz * 16))] : -1;
+}
+
+TEST(a_tunnel_is_dark_and_its_mouth_fades) {
+    World *w = World_Create();
+    Scene_Register(w);
+    VoxelWorld_RegisterGenerator("cliff-tunnel", cliff_and_tunnel, NULL);
+    Entity e = Scene_Create(w, "Hill", ENTITY_NULL);
+    CVoxelWorld *c = World_Add(w, e, CVoxelWorld, World_FindComponent(w, "VoxelWorld"));
+    *c = make(VOXELGEN_CUSTOM);
+    snprintf(c->custom, sizeof c->custom, "cliff-tunnel");
+    c->view_chunks = 3; c->background = false; c->cave_light = true;
+    for (int i = 0; i < 400; i++) VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    ChunkMap *m = VoxelWorld_Map(e);
+    CHECK(m != NULL);
+    CHECK_EQ_INT(sky_at(m, -5, 8, 8), 15);                        // open air in front of the hill
+    CHECK_EQ_INT(sky_at(m, 20, 12, 8), 15);                       // open air above the hill
+    int mouth = sky_at(m, 2, 6, 8), inside = sky_at(m, 10, 6, 8), deep = sky_at(m, 30, 6, 8);
+    CHECK(mouth >= 12 && mouth < 15);                             // light spreads in, a step less each voxel
+    CHECK(inside < mouth && inside > 0);
+    CHECK_EQ_INT(deep, 0);                                        // far inside: no sky reaches
+    CHECK_EQ_INT(sky_at(m, 20, 3, 8), 0);                         // rock
+    // dig a shaft down from the top into the tunnel: light comes down it
+    for (int y = 6; y <= 11; y++) VoxelWorld_SetVoxel(w, e, 30, y, 8, -1, 0);
+    for (int i = 0; i < 60; i++) VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(sky_at(m, 30, 6, 8) >= 14);
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -244,6 +285,7 @@ int main(void) {
     RUN(a_registered_generator_makes_a_custom_world);
     RUN(a_lua_function_can_make_the_world);
     RUN(edits_are_kept_in_a_file_and_survive_a_rebuild);
+    RUN(a_tunnel_is_dark_and_its_mouth_fades);
     RUN(a_grid_moves_with_its_entity);
     RUN(a_turned_grid_turns_its_ground);
     RUN(scripts_read_dig_and_build_the_loaded_world);

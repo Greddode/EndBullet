@@ -38,6 +38,8 @@ static const FieldInfo fields[] = {
                   .tooltip = "How many chunks (16 m) up"),
     REFLECT_FIELD(CVoxelWorld, lod1, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, ground is drawn simpler (0: never)"),
     REFLECT_FIELD(CVoxelWorld, lod2, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, simpler still (0: never)"),
+    REFLECT_FIELD(CVoxelWorld, cave_light, FIELD_BOOL, .visible_if = "generator!=Sphere",
+                  .tooltip = "Light inside caves: what the sky does not reach is dark, and a cave mouth fades. Not for a round world"),
     REFLECT_FIELD(CVoxelWorld, background, FIELD_BOOL, .tooltip = "Build chunks on worker threads, so moving fast does not stall the frame"),
     REFLECT_FIELD(CVoxelWorld, edits, FIELD_ASSET, .tooltip = "A .voxels file that keeps what was dug and built, so it comes back with the scene"),
     REFLECT_FIELD(CVoxelWorld, ground_top, FIELD_COLOR),
@@ -48,7 +50,7 @@ static const FieldInfo fields[] = {
 static const CVoxelWorld defaults = {
     .generator = VOXELGEN_NOISE, .seed = 1, .ground_height = 8, .amplitude = 10, .wavelength = 60, .octaves = 3,
     .water = true, .sea_level = 5, .view_chunks = 8, .depth_chunks = 3, .height_chunks = 6, .lod1 = 4, .lod2 = 7,
-    .background = true,
+    .cave_light = true, .background = true,
     .ground_top = { 96, 160, 72, 255 }, .ground_side = { 120, 96, 72, 255 }, .water_color = { 52, 110, 214, 150 },
 };
 
@@ -287,6 +289,7 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     ChunkMap_Init(&r->map, generate, NULL, g, view, 2, min_cy, max_cy);
     if (round || c->generator == VOXELGEN_CUSTOM) ChunkMap_SetBall(&r->map, view);
     ChunkMap_SetLod(&r->map, c->lod1, c->lod2, 0);
+    if (c->cave_light && !round) ChunkMap_SetCaveLight(&r->map, true);
     if (!IsWindowReady()) ChunkMap_SetMeshing(&r->map, false);
     else if (c->background && !g->script) ChunkMap_SetBackground(&r->map, true);
     if (c->edits[0]) { char path[640]; edits_path(path, sizeof path, c->edits); load_edits(&r->map, path); }
