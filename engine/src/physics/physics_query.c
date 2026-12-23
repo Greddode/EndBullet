@@ -5,6 +5,10 @@
 
 static const PhysicsFilter default_filter = { PHYS_LAYER_ALL, ENTITY_NULL, 0 };
 
+static bool use_voxels(const PhysicsWorld *physics, const PhysicsFilter *f) {
+    return physics->voxels && !(f->flags & PHYS_QUERY_NO_TERRAIN) && (physics->voxel_layer & f->mask);
+}
+
 static bool use_terrain(const PhysicsWorld *physics, const PhysicsFilter *f) {
     return physics->terrain && !(f->flags & PHYS_QUERY_NO_TERRAIN) && (physics->terrain_layer & f->mask);
 }
@@ -120,6 +124,9 @@ bool Physics_Raycast(const PhysicsWorld *physics, Vector3 origin, Vector3 dir, f
     if (use_terrain(physics, f) && terrain_raycast(physics->terrain, origin, r.d, max_dist, &td, &tn)) {
         r.best = td; r.normal = tn; r.any = true; terrain = true;
     }
+    if (use_voxels(physics, f) && voxel_raycast(physics->voxels, origin, r.d, r.best, &td, &tn) && (td < r.best || !r.any)) {
+        r.best = td; r.normal = tn; r.any = true; terrain = true;
+    }
     float before = r.best;
     bvh_raycast(physics, origin, r.d, r.best, ray_visit, &r);
     if (r.best < before) terrain = false;
@@ -172,6 +179,14 @@ static bool tri_overlap_visit(const PShape *tri, void *user) {
 }
 
 bool Physics_OverlapTerrain(const PhysicsWorld *physics, const PhysicsShape *s) {
+    if (physics->voxels) {
+        PShape vs = pshape_from_public(s);
+        Vector3 vmn, vmx;
+        pshape_bounds(&vs, &vmn, &vmx);
+        TerrainOverlapCtx vc = { &vs, false };
+        voxel_triangles(physics->voxels, vmn, vmx, tri_overlap_visit, &vc);
+        if (vc.hit) return true;
+    }
     if (!physics->terrain) return false;
     PShape ps = pshape_from_public(s);
     Vector3 ctr = ps.type == PS_BOX ? ps.c : Vector3Scale(Vector3Add(ps.a, ps.b), 0.5f);
@@ -225,6 +240,7 @@ bool query_sweep(const PhysicsWorld *physics, const PShape *s, Vector3 motion, c
     SweepCtx x = { .f = f, .s = s, .motion = motion };
     bvh_query(physics, mn, mx, sweep_visit, &x);
     if (use_terrain(physics, f)) terrain_triangles(physics->terrain, mn, mx, sweep_tri_visit, &x);
+    if (use_voxels(physics, f)) voxel_triangles(physics->voxels, mn, mx, sweep_tri_visit, &x);
     if (x.any && hit) *hit = x.best;
     return x.any;
 }
@@ -283,6 +299,7 @@ static int contacts(const PhysicsWorld *physics, const PShape *s, const PhysicsF
     ContactCtx x = { f, s, margin, out, pub, max, 0 };
     bvh_query(physics, mn, mx, contact_visit, &x);
     if (use_terrain(physics, f)) terrain_triangles(physics->terrain, mn, mx, contact_tri_visit, &x);
+    if (use_voxels(physics, f)) voxel_triangles(physics->voxels, mn, mx, contact_tri_visit, &x);
     return x.count;
 }
 

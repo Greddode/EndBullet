@@ -107,6 +107,8 @@ struct PhysicsWorld {
     void         *mesh_user;
     const Terrain *terrain;
     uint32_t      terrain_layer;
+    const ChunkMap *voxels;     // Physics_SetVoxels
+    uint32_t      voxel_layer;
 
     PCollider    *cols;
     int           col_count, col_cap;
@@ -143,6 +145,14 @@ bool filter_accepts(const PhysicsWorld *physics, const PhysicsFilter *f, const P
 // Terrain triangles under a box (x, z) range, the ones not wholly above it; fn returns false to stop.
 typedef bool (*TriVisit)(const PShape *tri, void *user);
 void terrain_triangles(const Terrain *terrain, Vector3 mn, Vector3 mx, TriVisit fn, void *user);
+// The same for a ChunkMap's ground (physics_voxels.c)
+void voxel_triangles(const ChunkMap *map, Vector3 mn, Vector3 mx, TriVisit fn, void *user);
+bool voxel_raycast(const ChunkMap *map, Vector3 o, Vector3 dir_unit, float max_dist, float *dist, Vector3 *normal);
+bool voxel_pending(const ChunkMap *map, Vector3 p);
+// Is ground not loaded yet at this point (terrain or voxels)? A body there holds still.
+static inline bool ground_pending(const PhysicsWorld *physics, Vector3 p) {
+    return (physics->terrain && !Terrain_IsLoadedAt(physics->terrain, p.x, p.z)) || voxel_pending(physics->voxels, p);
+}
 bool terrain_raycast(const Terrain *terrain, Vector3 o, Vector3 dir_unit, float max_dist, float *dist, Vector3 *normal);
 
 // Contacts of a round shape with everything (physics_query.c), as internal records

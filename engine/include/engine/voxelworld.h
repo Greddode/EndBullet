@@ -82,6 +82,11 @@ EB_SCRIPT bool  VoxelWorld_Raycast(const World *world, Entity entity, Vector3 or
 // this each frame; a server (no window) calls it itself. Needs no GPU.
 void VoxelWorlds_Update(const World *world, Vector3 eye);
 
+// The physics world that collides with the first running VoxelWorld's ground (Physics_SetVoxels). The
+// game runtime sets it; NULL to stop. Voxel ground collides only where chunks are loaded.
+struct PhysicsWorld;
+void VoxelWorlds_SetPhysics(struct PhysicsWorld *physics);
+
 // Draws every VoxelWorld in the scene (inside the 3D pass, where Scene_Draw runs). Loads and meshes
 // chunks around the current view first. Called by Scene_Draw.
 void VoxelWorlds_Draw(const World *world);

@@ -331,8 +331,7 @@ void joints_prepare(PhysicsWorld *physics, float dt) {
         p->active = moves(p->a) || moves(p->b);
         if (!p->active) continue;
         // A body waiting for terrain to load holds still: so does what it is joined to
-        if ((p->a && physics->terrain && !Terrain_IsLoadedAt(physics->terrain, p->a->x.x, p->a->x.z)) ||
-            (p->b && physics->terrain && !Terrain_IsLoadedAt(physics->terrain, p->b->x.x, p->b->x.z))) {
+        if ((p->a && ground_pending(physics, p->a->x)) || (p->b && ground_pending(physics, p->b->x))) {
             p->active = false;
             continue;
         }

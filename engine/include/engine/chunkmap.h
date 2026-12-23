@@ -67,13 +67,15 @@ void   ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks);
 // The map's DensityFn or ChunkFillFn (and the up function, if any) are called from worker threads, so
 // they must not touch anything that changes while the game runs. Without Jobs_Init the work runs
 // at once on the calling thread, as before. Switch it on right after ChunkMap_Init.
-// Meshing off: chunks are filled and edited but never meshed, so no GPU is needed (a server, a test).
-// Reading, editing, undo and saving work as before; nothing is drawn.
+// Meshing off: chunks are filled, edited and still turned into triangles for physics, but nothing is
+// sent to the graphics card, so no GPU is needed (a server, a test). Nothing is drawn.
 void   ChunkMap_SetMeshing(ChunkMap *chunk_map, bool on);
 void   ChunkMap_SetBackground(ChunkMap *chunk_map, bool on);
 int    ChunkMap_PendingJobs(const ChunkMap *chunk_map);    // chunks still being filled or meshed in the background
 void   ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz);   // call once per frame
 Chunk *ChunkMap_Get(ChunkMap *chunk_map, int cx, int cy, int cz);
+// Like ChunkMap_Get, but changes nothing (no cache), so several threads may call it at once.
+const Chunk *ChunkMap_Find(const ChunkMap *chunk_map, int cx, int cy, int cz);
 bool   ChunkMap_Sample(ChunkMap *chunk_map, float x, float y, float z, float *out);
 // Draw the chunks the camera can see (inside BeginMode3D). Also tells the voxel shader where
 // the eye is, for fog. 'drawn' says how many were drawn last time.
