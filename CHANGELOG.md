@@ -15,6 +15,13 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor and engine
 
+- **Voxel chunks can be built in the background.** `ChunkMap_SetBackground(map, true)` fills and meshes chunks on the job
+  system's worker threads, so walking across a voxel world no longer stalls the frame. In a test walk at 90 m/s,
+  the background map had 1170 chunks loaded where the main-thread one had 113, with a third of the time per frame. The
+  world's `DensityFn`/`ChunkFillFn` must then be safe to call from other threads. Remeshing is now two calls too,
+  `Chunk_BuildMesh` (any thread) and `Chunk_ApplyMesh` (main thread).
+- **The voxel chunk limit is a setting.** `ChunkMap_SetLimit(map, n)`; the default rose from 1024 to 4096 (about 120 MB),
+  and the chunk tables grow as needed instead of being fixed arrays.
 - **Drawing stays steady far from the origin.** Past 1 km the renderer works out each model's position against the camera in
   double precision before drawing, so objects no longer wobble against each other. Measured on the position matrix: the error
   between two objects at 50 km was 10 mm before and 0.003 mm now. Positions kept by entities, physics and saves are unchanged.

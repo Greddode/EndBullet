@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "engine/render.h"
+#include "engine/jobs.h"
+#include <stdatomic.h>
 
 #define LOADS_PER_FRAME   1
 #define MESHES_PER_FRAME  2
@@ -92,6 +94,8 @@ static int by_distance(const void *a, const void *b) {
     return 0;
 }
 
+static bool lookup_rebuild(ChunkMap *chunk_map);
+
 void ChunkMap_SetBall(ChunkMap *chunk_map, int radius) {
     free(chunk_map->ball_order);
     chunk_map->ball_order = NULL;
@@ -123,6 +127,8 @@ void ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *us
     chunk_map->vradius = vradius < 0 ? 0 : vradius;
     chunk_map->min_cy = min_cy;
     chunk_map->max_cy = max_cy < min_cy ? min_cy : max_cy;
+    chunk_map->limit = CHUNKMAP_MAX;
+    lookup_rebuild(chunk_map);                      // makes the (empty) table
     chunk_map->edits = calloc(CHUNKMAP_EDITS_START, sizeof(VoxelEdit));   // calloc: every slot starts unused
     chunk_map->edit_cap = chunk_map->edits ? CHUNKMAP_EDITS_START : 0;
     if (!chunk_map->edits) Log_Error("Could not allocate the edit map");
@@ -132,29 +138,61 @@ void ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *us
 // Collision asks "which chunk holds this point?" thousands of times a frame, so loaded chunks
 // are kept in a small hash table keyed by their coordinates, plus the last answer.
 
-static uint32_t chunk_hash(int cx, int cy, int cz) {
-    return ((uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ (uint32_t)cz * 83492791u)
-           & (CHUNKMAP_LOOKUP - 1);
+static uint32_t chunk_hash(int cx, int cy, int cz, int cap) {
+    return ((uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ (uint32_t)cz * 83492791u) & (uint32_t)(cap - 1);
 }
 
 static void lookup_insert(ChunkMap *chunk_map, Chunk *c) {
-    uint32_t i = chunk_hash(c->cx, c->cy, c->cz);
-    while (chunk_map->lookup[i]) i = (i + 1) & (CHUNKMAP_LOOKUP - 1);   // linear probing
+    uint32_t mask = (uint32_t)chunk_map->lookup_cap - 1;
+    uint32_t i = chunk_hash(c->cx, c->cy, c->cz, chunk_map->lookup_cap);
+    while (chunk_map->lookup[i]) i = (i + 1) & mask;   // linear probing
     chunk_map->lookup[i] = c;
 }
 
 // After unloading, rebuild the table (removing from an open-addressing table is fiddly;
-// rebuilding a few hundred entries is quick, and unloads are rare)
-static void lookup_rebuild(ChunkMap *chunk_map) {
-    memset(chunk_map->lookup, 0, sizeof chunk_map->lookup);
+// rebuilding is quick, and unloads are rare). Also grows it, so it is never over half full.
+static bool lookup_rebuild(ChunkMap *chunk_map) {
+    int cap = chunk_map->lookup_cap ? chunk_map->lookup_cap : 1024;
+    while (cap < chunk_map->count * 2 + 2) cap *= 2;
+    if (cap != chunk_map->lookup_cap) {
+        Chunk **bigger = calloc((size_t)cap, sizeof *bigger);
+        if (!bigger) return false;
+        free(chunk_map->lookup);
+        chunk_map->lookup = bigger;
+        chunk_map->lookup_cap = cap;
+    } else {
+        memset(chunk_map->lookup, 0, (size_t)cap * sizeof *chunk_map->lookup);
+    }
     for (int i = 0; i < chunk_map->count; i++) lookup_insert(chunk_map, chunk_map->slots[i]);
     chunk_map->last = NULL;
+    return true;
+}
+
+// Adds a chunk to the map. False if there is no memory (the caller keeps the chunk).
+static bool map_add(ChunkMap *chunk_map, Chunk *c) {
+    if (chunk_map->count >= chunk_map->slot_cap) {
+        int cap = chunk_map->slot_cap ? chunk_map->slot_cap * 2 : 256;
+        Chunk **bigger = realloc(chunk_map->slots, (size_t)cap * sizeof *bigger);
+        if (!bigger) return false;
+        chunk_map->slots = bigger;
+        chunk_map->slot_cap = cap;
+    }
+    chunk_map->slots[chunk_map->count++] = c;
+    if (chunk_map->count * 2 > chunk_map->lookup_cap) {
+        if (lookup_rebuild(chunk_map)) return true;
+        chunk_map->count--;
+        return false;
+    }
+    lookup_insert(chunk_map, c);
+    return true;
 }
 
 Chunk *ChunkMap_Get(ChunkMap *chunk_map, int cx, int cy, int cz) {
     Chunk *c = chunk_map->last;
     if (c && c->cx == cx && c->cy == cy && c->cz == cz) return c;
-    for (uint32_t i = chunk_hash(cx, cy, cz); (c = chunk_map->lookup[i]) != NULL; i = (i + 1) & (CHUNKMAP_LOOKUP - 1)) {
+    if (!chunk_map->lookup_cap) return NULL;
+    uint32_t mask = (uint32_t)chunk_map->lookup_cap - 1;
+    for (uint32_t i = chunk_hash(cx, cy, cz, chunk_map->lookup_cap); (c = chunk_map->lookup[i]) != NULL; i = (i + 1) & mask) {
         if (c->cx == cx && c->cy == cy && c->cz == cz) { chunk_map->last = c; return c; }
     }
     return NULL;
@@ -237,9 +275,181 @@ bool ChunkMap_EditAt(const ChunkMap *chunk_map, int slot, VoxelEdit *out) {
 
 // ---------- Streaming ----------
 
+void ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks) { chunk_map->limit = chunks < 1 ? 1 : chunks; }
+
+// Background work. A job either fills a new chunk (the job owns it until it is done, so a chunk
+// that is still filling is not in the map and nothing can read half-made data) or meshes a copy
+// of a chunk's voxels. Finished jobs are collected by ChunkMap_Update on the main thread, which
+// alone touches the map and the graphics card.
+typedef struct {
+    atomic_int  done;
+    bool        fill;            // else: mesh
+    int         cx, cy, cz;
+    Chunk      *chunk;           // fill: the new chunk. mesh: a copy of the chunk's voxels
+    ChunkMesh  *mesh;            // mesh: the result
+    DensityFn   fn;
+    ChunkFillFn fill_fn;
+    void       *user;
+} ChunkJob;
+
+#define MAX_JOBS 64
+
+struct ChunkJobs {
+    ChunkJob  *list[MAX_JOBS];
+    int        count;
+    JobCounter counter;          // every job in the list, for waiting at the end
+};
+
+static void run_job(void *data) {
+    ChunkJob *j = data;
+    if (j->fill) {
+        Chunk_Init(j->chunk, j->cx, j->cy, j->cz);
+        if (j->fill_fn) Chunk_FillWith(j->chunk, j->fill_fn, j->user);
+        else            Chunk_Fill(j->chunk, j->fn, j->user);
+    } else {
+        j->mesh = Chunk_BuildMesh(j->chunk);
+    }
+    atomic_store_explicit(&j->done, 1, memory_order_release);
+}
+
+void ChunkMap_SetBackground(ChunkMap *chunk_map, bool on) {
+    if (on && !chunk_map->jobs) {
+        chunk_map->jobs = calloc(1, sizeof *chunk_map->jobs);
+        if (!chunk_map->jobs) Log_Error("Out of memory for background chunk building");
+        else Voxel_PrepareMeshing();       // the mesher's tables, made here, on the main thread
+    } else if (!on && chunk_map->jobs) {
+        struct ChunkJobs *jobs = chunk_map->jobs;
+        Jobs_Wait(&jobs->counter);
+        for (int i = 0; i < jobs->count; i++) {
+            ChunkJob *j = jobs->list[i];
+            if (j->fill) { Chunk_Free(j->chunk); }
+            free(j->chunk);
+            ChunkMesh_Free(j->mesh);
+            free(j);
+        }
+        free(jobs);
+        chunk_map->jobs = NULL;
+    }
+}
+
+int ChunkMap_PendingJobs(const ChunkMap *chunk_map) { return chunk_map->jobs ? chunk_map->jobs->count : 0; }
+
+static bool job_for(const ChunkMap *chunk_map, bool fill, int cx, int cy, int cz) {
+    const struct ChunkJobs *jobs = chunk_map->jobs;
+    if (!jobs) return false;
+    for (int i = 0; i < jobs->count; i++) {
+        const ChunkJob *j = jobs->list[i];
+        if (j->fill == fill && j->cx == cx && j->cy == cy && j->cz == cz) return true;
+    }
+    return false;
+}
+
+static int jobs_of_kind(const ChunkMap *chunk_map, bool fill) {
+    int n = 0;
+    if (chunk_map->jobs) for (int i = 0; i < chunk_map->jobs->count; i++) n += chunk_map->jobs->list[i]->fill == fill;
+    return n;
+}
+
+static void start_job(ChunkMap *chunk_map, ChunkJob *j) {
+    struct ChunkJobs *jobs = chunk_map->jobs;
+    jobs->list[jobs->count++] = j;
+    Jobs_Run(run_job, j, &jobs->counter);
+}
+
+// Puts every player edit that lands in the chunk into it. Order doesn't matter: the map holds only
+// the latest value per voxel. Looking up each of the chunk's 17^3 voxels costs the same however big
+// the edit map grows (scanning the table would not).
+static void apply_edits(ChunkMap *chunk_map, Chunk *c) {
+    if (chunk_map->edit_count <= 0) return;
+    int ox = c->cx * CHUNK_N, oy = c->cy * CHUNK_N, oz = c->cz * CHUNK_N;
+    for (int z = 0; z < CHUNK_S; z++)
+    for (int y = 0; y < CHUNK_S; y++)
+    for (int x = 0; x < CHUNK_S; x++) {
+        const VoxelEdit *e = find_edit(chunk_map, ox + x, oy + y, oz + z, false);
+        if (e) Chunk_SetVoxel(c, e->x, e->y, e->z, e->density, e->material);
+    }
+}
+
+// A filled chunk joins the map. False if it could not (the caller frees it).
+static bool adopt(ChunkMap *chunk_map, Chunk *c) {
+    apply_edits(chunk_map, c);
+    c->dirty = true;
+    return map_add(chunk_map, c);
+}
+
+// Is this chunk position inside what the player at (pcx, pcy, pcz) loads?
+static bool wanted(const ChunkMap *chunk_map, int pcx, int pcy, int pcz, int cx, int cy, int cz) {
+    int ex = cx - pcx, ey = cy - pcy, ez = cz - pcz;
+    if (cy < chunk_map->min_cy || cy > chunk_map->max_cy) return false;
+    if (chunk_map->ball) return ex*ex + ey*ey + ez*ez <= chunk_map->ball_radius * chunk_map->ball_radius;
+    return ex*ex + ez*ez <= chunk_map->radius * chunk_map->radius && abs(ey) <= chunk_map->vradius;
+}
+
+// The nearest chunk that should be loaded and is neither loaded nor being filled. False if none.
+static bool pick_missing(ChunkMap *chunk_map, int pcx, int pcy, int pcz, int *ox, int *oy, int *oz) {
+    int r = chunk_map->radius, vr = chunk_map->vradius;
+    if (chunk_map->ball) {
+        // The first offset (nearest first) whose chunk is not loaded yet and lies in the world's height
+        for (int i = 0; i < chunk_map->ball_count; i++) {
+            const int *o = &chunk_map->ball_order[i * 3];
+            int cy = pcy + o[1];
+            if (cy < chunk_map->min_cy || cy > chunk_map->max_cy) continue;
+            if (ChunkMap_Get(chunk_map, pcx + o[0], cy, pcz + o[2]) || job_for(chunk_map, true, pcx + o[0], cy, pcz + o[2])) continue;
+            *ox = pcx + o[0]; *oy = cy; *oz = pcz + o[2];
+            return true;
+        }
+        return false;
+    }
+    int cy0 = pcy - vr < chunk_map->min_cy ? chunk_map->min_cy : pcy - vr;
+    int cy1 = pcy + vr > chunk_map->max_cy ? chunk_map->max_cy : pcy + vr;
+    int bestd = 1 << 30;
+    bool found = false;
+    for (int dz = -r; dz <= r; dz++)
+    for (int dx = -r; dx <= r; dx++) {
+        int flat = dx * dx + dz * dz;
+        if (flat > r * r || flat >= bestd) continue;       // round view, nearest first
+        for (int cy = cy0; cy <= cy1; cy++) {
+            int dy = cy - pcy;
+            int d = flat + dy * dy;
+            if (d >= bestd || ChunkMap_Get(chunk_map, pcx + dx, cy, pcz + dz) || job_for(chunk_map, true, pcx + dx, cy, pcz + dz)) continue;
+            *ox = pcx + dx; *oy = cy; *oz = pcz + dz; bestd = d; found = true;
+        }
+    }
+    return found;
+}
+
+// Collects finished jobs: new chunks join the map (if they are still wanted), meshes go to the card.
+#define UPLOADS_PER_FRAME 4
+static void collect_jobs(ChunkMap *chunk_map, int pcx, int pcy, int pcz) {
+    struct ChunkJobs *jobs = chunk_map->jobs;
+    int uploads = 0;
+    for (int i = 0; i < jobs->count; ) {
+        ChunkJob *j = jobs->list[i];
+        if (!atomic_load_explicit(&j->done, memory_order_acquire) || (!j->fill && uploads >= UPLOADS_PER_FRAME)) { i++; continue; }
+        if (j->fill) {
+            bool kept = false;
+            if (wanted(chunk_map, pcx, pcy, pcz, j->cx, j->cy, j->cz) && chunk_map->count < chunk_map->limit &&
+                !ChunkMap_Get(chunk_map, j->cx, j->cy, j->cz))
+                kept = adopt(chunk_map, j->chunk);
+            if (!kept) { Chunk_Free(j->chunk); free(j->chunk); }
+        } else {
+            Chunk *c = ChunkMap_Get(chunk_map, j->cx, j->cy, j->cz);
+            if (c) { Chunk_ApplyMesh(c, j->mesh); uploads++; }
+            else   ChunkMesh_Free(j->mesh);
+            free(j->chunk);                                  // the copy of the voxels
+        }
+        free(j);
+        jobs->list[i] = jobs->list[--jobs->count];
+    }
+    // Jobs_Wait is for the end: the counter only has to be right then
+}
+
 void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
     int pcx = chunk_coord(px), pcy = chunk_coord(py), pcz = chunk_coord(pz);
     int r = chunk_map->radius, vr = chunk_map->vradius;
+    struct ChunkJobs *jobs = chunk_map->jobs;
+
+    if (jobs) collect_jobs(chunk_map, pcx, pcy, pcz);
 
     // 1. Unload far chunks (one more than the load radius, so the border doesn't flicker).
     //    Edits live in the edit map, so edited chunks can unload too: they get them back on reload.
@@ -261,75 +471,72 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
     if (unloaded) lookup_rebuild(chunk_map);
 
     // 2. Load the nearest missing chunk(s)
-    int cy0 = pcy - vr < chunk_map->min_cy ? chunk_map->min_cy : pcy - vr;
-    int cy1 = pcy + vr > chunk_map->max_cy ? chunk_map->max_cy : pcy + vr;
-    for (int n = 0; n < LOADS_PER_FRAME; n++) {
-        if (chunk_map->count >= CHUNKMAP_MAX) break;
-
-        int bestx = 0, besty = 0, bestz = 0;
-        bool found = false;
-        if (chunk_map->ball) {
-            // The first offset (nearest first) whose chunk is not loaded yet and lies in the world's height
-            for (int i = 0; i < chunk_map->ball_count && !found; i++) {
-                const int *o = &chunk_map->ball_order[i * 3];
-                int cy = pcy + o[1];
-                if (cy < chunk_map->min_cy || cy > chunk_map->max_cy) continue;
-                if (ChunkMap_Get(chunk_map, pcx + o[0], cy, pcz + o[2])) continue;
-                bestx = pcx + o[0]; besty = cy; bestz = pcz + o[2]; found = true;
-            }
-        } else {
-            int bestd = 1 << 30;
-            for (int dz = -r; dz <= r; dz++)
-            for (int dx = -r; dx <= r; dx++) {
-                int flat = dx * dx + dz * dz;
-                if (flat > r * r || flat >= bestd) continue;       // round view, nearest first
-                for (int cy = cy0; cy <= cy1; cy++) {
-                    int dy = cy - pcy;
-                    int d = flat + dy * dy;
-                    if (d >= bestd || ChunkMap_Get(chunk_map, pcx + dx, cy, pcz + dz)) continue;
-                    bestx = pcx + dx; besty = cy; bestz = pcz + dz; bestd = d; found = true;
-                }
-            }
+    if (jobs) {
+        int in_flight = jobs_of_kind(chunk_map, true);
+        int most = 2 * (Jobs_WorkerCount() + 1);
+        while (in_flight < most && jobs->count < MAX_JOBS && chunk_map->count + in_flight < chunk_map->limit) {
+            int cx, cy, cz;
+            if (!pick_missing(chunk_map, pcx, pcy, pcz, &cx, &cy, &cz)) break;
+            ChunkJob *j = calloc(1, sizeof *j);
+            Chunk *c = malloc(sizeof *c);
+            if (!j || !c) { free(j); free(c); Log_Error("Out of memory loading chunk"); break; }
+            j->fill = true; j->cx = cx; j->cy = cy; j->cz = cz; j->chunk = c;
+            j->fn = chunk_map->fn; j->fill_fn = chunk_map->fill; j->user = chunk_map->user;
+            start_job(chunk_map, j);
+            in_flight++;
         }
-        if (!found) break;
-
-        Chunk *c = malloc(sizeof(Chunk));
-        if (!c) { Log_Error("Out of memory loading chunk"); break; }
-        Chunk_Init(c, bestx, besty, bestz);
-        if (chunk_map->fill) Chunk_FillWith(c, chunk_map->fill, chunk_map->user);
-        else         Chunk_Fill(c, chunk_map->fn, chunk_map->user);
-
-        // Apply every player edit that lands in this chunk. Order doesn't matter: the map
-        // holds only the latest value per voxel. Looking up each of the chunk's 17^3 voxels
-        // costs the same however big the edit map grows (scanning the table would not).
-        if (chunk_map->edit_count > 0) {
-            int ox = bestx * CHUNK_N, oy = besty * CHUNK_N, oz = bestz * CHUNK_N;
-            for (int z = 0; z < CHUNK_S; z++)
-            for (int y = 0; y < CHUNK_S; y++)
-            for (int x = 0; x < CHUNK_S; x++) {
-                const VoxelEdit *e = find_edit(chunk_map, ox + x, oy + y, oz + z, false);
-                if (e) Chunk_SetVoxel(c, e->x, e->y, e->z, e->density, e->material);
-            }
+    } else {
+        for (int n = 0; n < LOADS_PER_FRAME; n++) {
+            if (chunk_map->count >= chunk_map->limit) break;
+            int cx, cy, cz;
+            if (!pick_missing(chunk_map, pcx, pcy, pcz, &cx, &cy, &cz)) break;
+            Chunk *c = malloc(sizeof(Chunk));
+            if (!c) { Log_Error("Out of memory loading chunk"); break; }
+            Chunk_Init(c, cx, cy, cz);
+            if (chunk_map->fill) Chunk_FillWith(c, chunk_map->fill, chunk_map->user);
+            else         Chunk_Fill(c, chunk_map->fn, chunk_map->user);
+            if (!adopt(chunk_map, c)) { Log_Error("Out of memory loading chunk"); Chunk_Free(c); free(c); break; }
         }
-
-        c->dirty = true;
-        chunk_map->slots[chunk_map->count++] = c;
-        lookup_insert(chunk_map, c);
     }
 
     // 3. Remesh the nearest dirty chunk(s)
-    for (int n = 0; n < MESHES_PER_FRAME; n++) {
-        Chunk *best = NULL;
-        int bestd = 1 << 30;
-        for (int i = 0; i < chunk_map->count; i++) {
-            Chunk *c = chunk_map->slots[i];
-            if (!c->dirty) continue;
-            int dx = c->cx - pcx, dy = c->cy - pcy, dz = c->cz - pcz;
-            int d = dx * dx + dy * dy + dz * dz;
-            if (d < bestd) { bestd = d; best = c; }
+    if (jobs) {
+        int in_flight = jobs_of_kind(chunk_map, false);
+        int most = 2 * (Jobs_WorkerCount() + 1);
+        while (in_flight < most && jobs->count < MAX_JOBS) {
+            Chunk *best = NULL;
+            int bestd = 1 << 30;
+            for (int i = 0; i < chunk_map->count; i++) {
+                Chunk *c = chunk_map->slots[i];
+                if (!c->dirty) continue;
+                int dx = c->cx - pcx, dy = c->cy - pcy, dz = c->cz - pcz;
+                int d = dx * dx + dy * dy + dz * dz;
+                if (d < bestd && !job_for(chunk_map, false, c->cx, c->cy, c->cz)) { bestd = d; best = c; }
+            }
+            if (!best) break;
+            ChunkJob *j = calloc(1, sizeof *j);
+            Chunk *copy = malloc(sizeof *copy);
+            if (!j || !copy) { free(j); free(copy); Log_Error("Out of memory meshing chunk"); break; }
+            memcpy(copy, best, sizeof *copy);               // the voxels as they are now; its models are not used
+            j->cx = best->cx; j->cy = best->cy; j->cz = best->cz; j->chunk = copy;
+            best->dirty = false;                            // an edit from here on sets it again
+            start_job(chunk_map, j);
+            in_flight++;
         }
-        if (!best) break;
-        Chunk_Remesh(best);
+    } else {
+        for (int n = 0; n < MESHES_PER_FRAME; n++) {
+            Chunk *best = NULL;
+            int bestd = 1 << 30;
+            for (int i = 0; i < chunk_map->count; i++) {
+                Chunk *c = chunk_map->slots[i];
+                if (!c->dirty) continue;
+                int dx = c->cx - pcx, dy = c->cy - pcy, dz = c->cz - pcz;
+                int d = dx * dx + dy * dy + dz * dz;
+                if (d < bestd) { bestd = d; best = c; }
+            }
+            if (!best) break;
+            Chunk_Remesh(best);
+        }
     }
 }
 
@@ -393,12 +600,14 @@ void ChunkMap_DrawLiquids(const ChunkMap *chunk_map, Camera3D cam) {
 }
 
 void ChunkMap_Free(ChunkMap *chunk_map) {
+    ChunkMap_SetBackground(chunk_map, false);                  // waits for what is in flight
     for (int i = 0; i < chunk_map->count; i++) {
         Chunk_Free(chunk_map->slots[i]);
         free(chunk_map->slots[i]);
     }
     chunk_map->count = 0;
-    memset(chunk_map->lookup, 0, sizeof chunk_map->lookup);
+    free(chunk_map->slots);  chunk_map->slots = NULL;  chunk_map->slot_cap = 0;
+    free(chunk_map->lookup); chunk_map->lookup = NULL; chunk_map->lookup_cap = 0;
     chunk_map->last = NULL;
     VoxelUndo_Free(ChunkMap_EndEdit(chunk_map));               // a stroke still open
     free(chunk_map->ball_order);

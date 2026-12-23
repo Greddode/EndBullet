@@ -120,6 +120,17 @@ void Chunk_Init(Chunk *c, int cx, int cy, int cz);
 void Chunk_Fill(Chunk *c, DensityFn fn, void *user);
 void Chunk_FillWith(Chunk *c, ChunkFillFn fill, void *user);
 void Chunk_Remesh(Chunk *c);
+// Remeshing in two halves, so the slow half can run on a worker thread: Chunk_BuildMesh makes the
+// vertices (reads the chunk and nothing else, so it may run on any thread while nothing changes
+// the chunk; the up function, if any, is called from that thread too), Chunk_ApplyMesh sends them
+// to the graphics card (main thread; takes the mesh, and a NULL mesh clears the chunk's drawing).
+// Chunk_BuildMesh returns NULL when the chunk has nothing to draw. Call Voxel_PrepareMeshing once
+// on the main thread before the first Chunk_BuildMesh on another.
+typedef struct ChunkMesh ChunkMesh;
+void       Voxel_PrepareMeshing(void);
+ChunkMesh *Chunk_BuildMesh(const Chunk *c);
+void       Chunk_ApplyMesh(Chunk *c, ChunkMesh *mesh);
+void       ChunkMesh_Free(ChunkMesh *mesh);
 void Chunk_Draw(const Chunk *c);
 void Chunk_DrawLiquid(const Chunk *c);   // after everything solid; see ChunkMap_DrawLiquids
 void Chunk_Free(Chunk *c);
