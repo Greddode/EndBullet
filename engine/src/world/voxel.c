@@ -20,6 +20,7 @@ typedef struct {
     int            cap;    // vertices allowed
     V3             up;     // which way is up where this chunk is, and where the baked light comes from there
     V3             light;
+    const unsigned char *sky;   // the chunk's sky light (CHUNK_S^3), NULL: everything is lit
 } MeshBuf;
 
 static MeshBuf MeshBuf_Alloc(int cap) {
@@ -324,6 +325,20 @@ static void mesh_up_for(const Chunk *c, V3 *up_out, V3 *light_out) {
 }
 
 // The table already winds every triangle to face from solid toward air, so no flipping here
+// How much sky light reaches a point: the brightest of the sample points around it (a surface point
+// lies between rock, which is dark, and the air it faces). 1 with no light data.
+static float cave_factor(const MeshBuf *m, V3 p) {
+    if (!m->sky) return 1.0f;
+    int x0 = (int)floorf(p.x), y0 = (int)floorf(p.y), z0 = (int)floorf(p.z), best = 0;
+    for (int k = 0; k < 8; k++) {
+        int x = x0 + (k & 1), y = y0 + ((k >> 1) & 1), z = z0 + ((k >> 2) & 1);
+        if (x < 0 || y < 0 || z < 0 || x >= CHUNK_S || y >= CHUNK_S || z >= CHUNK_S) continue;
+        int l = m->sky[IDX(x, y, z)];
+        if (l > best) best = l;
+    }
+    return 0.08f + 0.92f * (float)best / 15.0f;
+}
+
 static void emit_tri(MeshBuf *m, V3 a, V3 b, V3 c,
                      VoxelMaterial ma, VoxelMaterial mb, VoxelMaterial mc) {
     if (m->count + 3 > m->cap) return;
@@ -351,8 +366,9 @@ static void emit_tri(MeshBuf *m, V3 a, V3 b, V3 c,
     VoxelMaterial mat[3] = { ma, mb, mc };
     for (int i = 0; i < 3; i++) {
                 Color base = top ? Look(mat[i])->top : Look(mat[i])->side;
-        Color lit = { (unsigned char)(base.r * k), (unsigned char)(base.g * k), (unsigned char)(base.b * k), 255 };
-        put_vertex(m, tri[i], n, lit, k, tile);
+        float kv = k * cave_factor(m, tri[i]);                    // darker where the sky does not reach
+        Color lit = { (unsigned char)(base.r * kv), (unsigned char)(base.g * kv), (unsigned char)(base.b * kv), 255 };
+        put_vertex(m, tri[i], n, lit, kv, tile);
     }
 }
 
@@ -523,7 +539,12 @@ static int emit_liquid(const Chunk *c, MeshBuf *m, int step) {
             if (len < 1e-8f) continue;                        // a sliver
             n.x /= len; n.y /= len; n.z /= len;
             bool top = n.x * m->up.x + n.y * m->up.y + n.z * m->up.z > 0.7f;
-            for (int j = 0; j < 3; j++) put_vertex(m, v[j], n, top ? look->top : look->side, top ? 1.0f : 0.8f, -1);
+            for (int j = 0; j < 3; j++) {
+                float f = cave_factor(m, v[j]);
+                Color base = top ? look->top : look->side;
+                Color lit = { (unsigned char)(base.r * f), (unsigned char)(base.g * f), (unsigned char)(base.b * f), base.a };
+                put_vertex(m, v[j], n, lit, (top ? 1.0f : 0.8f) * f, -1);
+            }
         }
     }
     return tris;
@@ -610,6 +631,7 @@ ChunkMesh *Chunk_BuildMesh(const Chunk *c) {
     // We shrink afterward.
     MeshBuf m = MeshBuf_Alloc(CHUNK_N * CHUNK_N * CHUNK_N * 6 * 6);
     m.up = up; m.light = sun;
+    m.sky = c->sky_valid ? c->sky : NULL;
 
     for (int z = 0; z < CHUNK_N; z += step)
     for (int y = 0; y < CHUNK_N; y += step)
@@ -739,6 +761,7 @@ bool Chunk_SetVoxel(Chunk *c, int wx, int wy, int wz, float density, VoxelMateri
     c->material[i] = mat;
     c->edited = true;
     c->dirty  = true;
+    c->light_dirty = true;
     return true;
 }
 

@@ -42,6 +42,7 @@ typedef struct {
     int         drawn;       // chunks drawn by the last ChunkMap_Draw (the rest were out of view)
     Matrix      xf, inv;     // where the grid is (ChunkMap_SetTransform): grid space to world, and back
     bool        moved;       // xf is not the identity
+    bool        cave_light;  // ChunkMap_SetCaveLight
     bool        no_mesh;     // ChunkMap_SetMeshing(false)
     struct VoxelRecording *recording;   // between ChunkMap_BeginEdit and EndEdit, else NULL
 } ChunkMap;
@@ -69,6 +70,11 @@ void   ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks);
 // The map's DensityFn or ChunkFillFn (and the up function, if any) are called from worker threads, so
 // they must not touch anything that changes while the game runs. Without Jobs_Init the work runs
 // at once on the calling thread, as before. Switch it on right after ChunkMap_Init.
+// Light inside caves: sky light, 0 to 15 per sample, comes down from above without fading and spreads
+// sideways and down, a step darker for each voxel into the dark, so what no sky reaches (a cave, an
+// overhang, a tunnel) is dark, and a cave mouth fades. It is worked out when a chunk loads or changes
+// and baked into the mesh. It assumes up is +y: leave it off for a world with an up function (a planet).
+void   ChunkMap_SetCaveLight(ChunkMap *chunk_map, bool on);
 // Meshing off: chunks are filled, edited and still turned into triangles for physics, but nothing is
 // sent to the graphics card, so no GPU is needed (a server, a test). Nothing is drawn.
 void   ChunkMap_SetMeshing(ChunkMap *chunk_map, bool on);

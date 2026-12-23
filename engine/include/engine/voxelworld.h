@@ -51,6 +51,7 @@ typedef struct {
     int32_t height_chunks;    // Flat and Noise: how many chunks up
     int32_t lod1;             // chunks from the camera where far terrain gets simpler (0: never)
     int32_t lod2;             // and simpler still
+    bool    cave_light;       // caves and overhangs are dark: sky light spreads in from the open air (not for a Sphere)
     bool    background;       // build chunks on worker threads (a Custom generator must be thread-safe then)
     Color   ground_top;       // grass: faces that look up
     Color   ground_side;

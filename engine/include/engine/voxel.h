@@ -73,6 +73,9 @@ typedef struct {
     bool          has_liquid;
     bool          dirty;    // density changed, mesh is out of date
     bool          edited;   // a voxel was set (informational; edits are replayed on load)
+    unsigned char sky[CHUNK_S * CHUNK_S * CHUNK_S];   // light from the sky, 0 to 15, per sample (ChunkMap_SetCaveLight)
+    bool          sky_valid;                          // sky has been worked out: meshes use it
+    bool          light_dirty;                        // density or a neighbour changed: sky is out of date
     float        *col;      // the ground's triangles in world space (9 floats each) for physics; NULL = none
     int           col_tris;
     int           lod;      // 0: meshed from every sample; 1, 2, 3: from every 2nd, 4th, 8th (far away; ChunkMap_SetLod)

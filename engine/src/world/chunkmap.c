@@ -371,6 +371,82 @@ static Vector3 rotate_by(Matrix t, Vector3 d) { return (Vector3){ t.m0 * d.x + t
 Vector3 ChunkMap_DirToGrid(const ChunkMap *m, Vector3 d)  { return m->moved ? rotate_by(m->inv, d) : d; }
 Vector3 ChunkMap_DirToWorld(const ChunkMap *m, Vector3 d) { return m->moved ? rotate_by(m->xf, d) : d; }
 
+// ---------- Cave light ----------
+
+static bool voxel_is_air(const Chunk *c, int i) { return c->density[i] <= 0.0f; }
+
+// Works out a chunk's sky light from its voxels and the shared border samples of the chunks around it
+static void relight(ChunkMap *m, Chunk *c) {
+    enum { S = CHUNK_S, N = S * S * S };
+    static int queue[N * 12];
+    int head = 0, tail = 0;
+    unsigned char before[N];
+    memcpy(before, c->sky, N);
+    unsigned char *L = c->sky;
+    memset(L, 0, N);
+    const Chunk *up = ChunkMap_Find(m, c->cx, c->cy + 1, c->cz), *down = ChunkMap_Find(m, c->cx, c->cy - 1, c->cz);
+    const Chunk *xm = ChunkMap_Find(m, c->cx - 1, c->cy, c->cz), *xp = ChunkMap_Find(m, c->cx + 1, c->cy, c->cz);
+    const Chunk *zm = ChunkMap_Find(m, c->cx, c->cy, c->cz - 1), *zp = ChunkMap_Find(m, c->cx, c->cy, c->cz + 1);
+    #define SEED(i, v) do { int s_ = (v); if (voxel_is_air(c, (i)) && s_ > L[(i)]) { L[(i)] = (unsigned char)s_; if (tail < N * 12) queue[tail++] = (i); } } while (0)
+    for (int a = 0; a < S; a++) for (int b = 0; b < S; b++) {
+        int top = CHUNK_N;
+        SEED(a + S * (top + S * b), up ? (up->sky_valid ? up->sky[a + S * (0 + S * b)] : 15) : 15);     // open sky above (or not loaded yet)
+        if (down && down->sky_valid) SEED(a + S * (0 + S * b), down->sky[a + S * (top + S * b)]);
+        if (xm && xm->sky_valid) SEED(0 + S * (a + S * b), xm->sky[top + S * (a + S * b)]);
+        if (xp && xp->sky_valid) SEED(top + S * (a + S * b), xp->sky[0 + S * (a + S * b)]);
+        if (zm && zm->sky_valid) SEED(b + S * (a + S * 0), zm->sky[b + S * (a + S * top)]);
+        if (zp && zp->sky_valid) SEED(b + S * (a + S * top), zp->sky[b + S * (a + S * 0)]);
+    }
+    #undef SEED
+    while (head < tail) {
+        int i = queue[head++], x = i % S, y = (i / S) % S, z = i / (S * S), l = L[i];
+        if (l <= 1 && !(l == 15)) continue;
+        static const int D[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        for (int d = 0; d < 6; d++) {
+            int nx = x + D[d][0], ny = y + D[d][1], nz = z + D[d][2];
+            if (nx < 0 || ny < 0 || nz < 0 || nx >= S || ny >= S || nz >= S) continue;
+            int j = nx + S * (ny + S * nz);
+            if (!voxel_is_air(c, j)) continue;
+            int nl = (d == 3 && l == 15) ? 15 : l - 1;               // straight down, sky light does not fade
+            if (nl > L[j]) { L[j] = (unsigned char)nl; if (tail < N * 12) queue[tail++] = j; }
+        }
+    }
+    c->sky_valid = true;
+    c->light_dirty = false;
+    // A shared border sample that now differs from the neighbour's: that chunk must catch up
+    const Chunk *nb[6] = { xm, xp, down, up, zm, zp };
+    for (int f = 0; f < 6; f++) {
+        Chunk *n = (Chunk *)nb[f];
+        if (!n || !n->sky_valid) continue;
+        bool differs = false;
+        for (int a = 0; a < S && !differs; a++) for (int b = 0; b < S && !differs; b++) {
+            int mine, theirs, top = CHUNK_N;
+            switch (f) {
+            case 0: mine = L[0 + S * (a + S * b)];   theirs = n->sky[top + S * (a + S * b)]; break;
+            case 1: mine = L[top + S * (a + S * b)]; theirs = n->sky[0 + S * (a + S * b)]; break;
+            case 2: mine = L[a + S * (0 + S * b)];   theirs = n->sky[a + S * (top + S * b)]; break;
+            case 3: mine = L[a + S * (top + S * b)]; theirs = n->sky[a + S * (0 + S * b)]; break;
+            case 4: mine = L[b + S * (a + S * 0)];   theirs = n->sky[b + S * (a + S * top)]; break;
+            default: mine = L[b + S * (a + S * top)]; theirs = n->sky[b + S * (a + S * 0)]; break;
+            }
+            differs = mine != theirs;
+        }
+        if (differs) { n->light_dirty = true; n->dirty = true; }
+    }
+    if (memcmp(before, c->sky, N) != 0) c->dirty = true;
+}
+
+void ChunkMap_SetCaveLight(ChunkMap *m, bool on) {
+    if (m->cave_light == on) return;
+    m->cave_light = on;
+    for (int i = 0; i < m->count; i++) {
+        Chunk *c = m->slots[i];
+        c->light_dirty = on;
+        if (!on) c->sky_valid = false;
+        c->dirty = true;
+    }
+}
+
 void ChunkMap_SetMeshing(ChunkMap *chunk_map, bool on) { chunk_map->no_mesh = !on; }
 
 void ChunkMap_SetBackground(ChunkMap *chunk_map, bool on) {
@@ -436,7 +512,16 @@ static bool adopt(ChunkMap *chunk_map, Chunk *c, int pcx, int pcy, int pcz) {
     apply_edits(chunk_map, c);
     update_lod(chunk_map, c, pcx, pcy, pcz, true);
     c->dirty = true;
-    return map_add(chunk_map, c);
+    c->light_dirty = chunk_map->cave_light;
+    if (!map_add(chunk_map, c)) return false;
+    if (chunk_map->cave_light) {                            // the chunks around now have a neighbour to take light from
+        static const int D[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+        for (int d = 0; d < 6; d++) {
+            Chunk *n = (Chunk *)ChunkMap_Find(chunk_map, c->cx + D[d][0], c->cy + D[d][1], c->cz + D[d][2]);
+            if (n) { n->light_dirty = true; n->dirty = true; }
+        }
+    }
+    return true;
 }
 
 // Is this chunk position inside what the player at (pcx, pcy, pcz) loads?
@@ -577,6 +662,7 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
                 if (d < bestd && !job_for(chunk_map, false, c->cx, c->cy, c->cz)) { bestd = d; best = c; }
             }
             if (!best) break;
+            if (chunk_map->cave_light && best->light_dirty) relight(chunk_map, best);
             ChunkJob *j = calloc(1, sizeof *j);
             Chunk *copy = malloc(sizeof *copy);
             if (!j || !copy) { free(j); free(copy); Log_Error("Out of memory meshing chunk"); break; }
@@ -598,6 +684,7 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
                 if (d < bestd) { bestd = d; best = c; }
             }
             if (!best) break;
+            if (chunk_map->cave_light && best->light_dirty) relight(chunk_map, best);
             if (chunk_map->no_mesh) Chunk_RemeshCollision(best); else Chunk_Remesh(best);
         }
     }
