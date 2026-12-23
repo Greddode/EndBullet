@@ -40,6 +40,8 @@ static Vector3 position_of(World *w, Entity e) {
     return t->position;
 }
 
+extern void cJSON_Delete(struct cJSON *);
+
 TEST(a_timeline_file_keeps_what_was_written) {
     Timeline *t = make();
     t->loop = true;
@@ -375,7 +377,6 @@ TEST(the_component_is_saved_without_its_clock) {
     CHECK(strcmp(back.asset, "x.timeline") == 0);
     CHECK_NEAR(back.time, 0, 1e-6);
     CHECK(Reflect_Validate(&CTimelineType));
-    extern void cJSON_Delete(struct cJSON *);
     cJSON_Delete(json);
 }
 
