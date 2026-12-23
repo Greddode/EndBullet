@@ -1316,9 +1316,44 @@ TEST(nav_obstacles_block_and_unblock) {
     World_Destroy(world);
 }
 
+
+// A script builds a swinging door from components: Collider, RigidBody and a Joint
+TEST(joint_from_a_script) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *world = World_Create();
+    Scene_Register(world);
+    Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    CHECK_NEAR(run_num(&h,
+        "function q()\n"
+        "  door = world:spawn('door')\n"
+        "  world:set_position(door, vector3(0.5, 3, 0))\n"
+        "  world:add(door, 'Collider', {shape = 'Box', half_extents = vector3(0.5, 1, 0.05)})\n"
+        "  world:add(door, 'RigidBody', {mass = 20})\n"
+        "  hinge = world:spawn('hinge')\n"
+        "  world:set_position(hinge, vector3(0, 3, 0))\n"
+        "  world:add(hinge, 'Joint', {type = 'Hinge', a = door, limit = true, angle_min = -1, angle_max = 1})\n"
+        "  return 0\n"
+        "end"), 0, 0);
+    frames(&h, 120);
+    CHECK_NEAR(run_num(&h, "function q() return world:position(door).y end"), 3, 0.03);     // the hinge holds it
+    CHECK_NEAR(run_num(&h, "function q() return world:get(hinge, 'Joint').force end"), 196, 40);   // its weight
+    CHECK_NEAR(run_num(&h, "function q() world:get(hinge, 'Joint').broken = true; return 0 end"), 0, 0);
+    frames(&h, 60);
+    CHECK(run_num(&h, "function q() return world:position(door).y end") < 2.0);             // broken: it falls
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
+    RUN(joint_from_a_script);
     RUN(levels_swap_scenes_and_keep_entities);
     RUN(levels_can_have_their_own_terrain);
     RUN(save_roundtrip_in_lua);

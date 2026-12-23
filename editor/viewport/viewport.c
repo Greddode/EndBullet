@@ -631,7 +631,7 @@ static void viewport_render(Terrain *terrain) {
     if (ed.world) Scene_DrawViewModels(ed.world, ed.models);
     if (post) { Render_SetState(deep); PostFx_End(); Render_SetState(deep); }   // the tools below draw over the processed picture
     if (flat) draw_flat_grid((float)w / (float)(h > 0 ? h : 1));   // over the pictures, so it shows on full backgrounds
-    if (ed.world) { draw_scene_outlines(); ColliderView_Draw(); NavEdit_Draw(); }
+    if (ed.world) { draw_scene_outlines(); ColliderView_Draw(); JointView_Draw(); NavEdit_Draw(); }
     if (terrain && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(terrain);
     if (ed.tool == TOOL_TILES) TileTool_Draw3D();
     if (flat && TilePaint_Active()) TilePaint_Draw3D();

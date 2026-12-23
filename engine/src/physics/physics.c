@@ -51,16 +51,69 @@ static const CRigidBody body_defaults = {
     .linear_damping = 0.05f, .angular_damping = 0.1f,
 };
 
+static const char *const joint_names[] = { "Fixed", "Ball", "Hinge", "Slider", "Rope", "Spring" };
+
+static const FieldInfo joint_fields[] = {
+    REFLECT_FIELD(CJoint, type, FIELD_ENUM, .enum_names = joint_names, .enum_count = PHYS_JOINT_COUNT,
+                  .tooltip = "Fixed: welded. Ball: free to turn. Hinge: turns about the joint's Y axis (door, wheel). Slider: moves along Y (drawer, lift). Rope: no further apart than Distance Max. Spring: pulls to its rest length"),
+    REFLECT_FIELD(CJoint, a, FIELD_ENTITY, .tooltip = "The first body (none: the world)"),
+    REFLECT_FIELD(CJoint, b, FIELD_ENTITY, .tooltip = "The second body (none: the world). One without a Rigid Body stays where it is"),
+    REFLECT_FIELD(CJoint, collide_connected, FIELD_BOOL, .tooltip = "Off: A and B pass through each other, so a door can sit in its frame"),
+    REFLECT_FIELD(CJoint, limit, FIELD_BOOL, .tooltip = "Keep it between the minimum and the maximum", .visible_if = "type==Hinge|Slider"),
+    REFLECT_FIELD(CJoint, angle_min, FIELD_F32, .flags = FIELD_ANGLE, .min = -3.14159f, .max = 3.14159f, .step = 0.02f,
+                  .tooltip = "Lowest angle from the rest pose (within -180 to 180 degrees)", .visible_if = "type==Hinge"),
+    REFLECT_FIELD(CJoint, angle_max, FIELD_F32, .flags = FIELD_ANGLE, .min = -3.14159f, .max = 3.14159f, .step = 0.02f,
+                  .tooltip = "Highest angle from the rest pose", .visible_if = "type==Hinge"),
+    REFLECT_FIELD(CJoint, distance_min, FIELD_F32, .min = -1000, .max = 1000, .step = 0.05f,
+                  .tooltip = "Slider: lowest position along the axis. Rope: shortest length", .visible_if = "type==Slider|Rope"),
+    REFLECT_FIELD(CJoint, distance_max, FIELD_F32, .min = -1000, .max = 1000, .step = 0.05f,
+                  .tooltip = "Slider: highest position along the axis. Rope: longest length (0: how far apart they start)", .visible_if = "type==Slider|Rope"),
+    REFLECT_FIELD(CJoint, motor, FIELD_BOOL, .tooltip = "Drive it toward the motor speed", .visible_if = "type==Hinge|Slider"),
+    REFLECT_FIELD(CJoint, motor_speed, FIELD_F32, .step = 0.1f, .tooltip = "rad/s (hinge) or m/s (slider) of A relative to B", .visible_if = "type==Hinge|Slider"),
+    REFLECT_FIELD(CJoint, motor_force, FIELD_F32, .min = 0, .max = 1e7f, .step = 1, .tooltip = "The most the motor pushes with: N*m (hinge) or N (slider)", .visible_if = "type==Hinge|Slider"),
+    REFLECT_FIELD(CJoint, anchor_b, FIELD_VEC3, .step = 0.05f, .tooltip = "Where the far end is, in B's own space (the world when B is none)", .visible_if = "type==Rope|Spring"),
+    REFLECT_FIELD(CJoint, rest_length, FIELD_F32, .min = 0, .max = 1000, .step = 0.05f, .tooltip = "Length at rest (0: how far apart they start)", .visible_if = "type==Spring"),
+    REFLECT_FIELD(CJoint, frequency, FIELD_F32, .min = 0.05f, .max = 30, .step = 0.05f, .tooltip = "Stiffness as swings per second: 0.5 soft, 5 stiff", .visible_if = "type==Spring"),
+    REFLECT_FIELD(CJoint, damping_ratio, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .tooltip = "0 swings on, 1 settles without overshoot", .visible_if = "type==Spring"),
+    REFLECT_FIELD(CJoint, break_force, FIELD_F32, .min = 0, .max = 1e9f, .step = 10, .tooltip = "Breaks when it holds more than this many N (0: never)"),
+    REFLECT_FIELD(CJoint, break_torque, FIELD_F32, .min = 0, .max = 1e9f, .step = 10, .tooltip = "The same for the turning force, N*m (0: never)"),
+    REFLECT_FIELD(CJoint, broken, FIELD_BOOL, .tooltip = "A broken joint holds nothing. Clear it to mend it"),
+    REFLECT_FIELD(CJoint, force, FIELD_F32, .flags = FIELD_READONLY | FIELD_TRANSIENT, .tooltip = "How hard it held in the last step, N"),
+    REFLECT_FIELD(CJoint, torque, FIELD_F32, .flags = FIELD_READONLY | FIELD_TRANSIENT, .tooltip = "How hard it turned in the last step, N*m"),
+    REFLECT_FIELD(CJoint, ready, FIELD_BOOL, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, seen_a, FIELD_ENTITY, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, seen_b, FIELD_ENTITY, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, local_a, FIELD_VEC3, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, local_b, FIELD_VEC3, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, frame_a, FIELD_QUAT, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, frame_b, FIELD_QUAT, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, length0, FIELD_F32, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, lin, FIELD_VEC3, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, ang, FIELD_VEC3, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, limit_lo, FIELD_F32, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, limit_hi, FIELD_F32, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CJoint, motor_impulse, FIELD_F32, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+};
+static const CJoint joint_defaults = {
+    .type = PHYS_JOINT_HINGE, .angle_min = -0.7854f, .angle_max = 0.7854f, .distance_min = -1, .distance_max = 1,
+    .motor_force = 1000, .frequency = 2, .damping_ratio = 0.3f,
+    .frame_a = { 0, 0, 0, 1 }, .frame_b = { 0, 0, 0, 1 },
+};
+
 const TypeInfo CColliderType  = REFLECT_NAMED_TYPE(CCollider, "Collider", collider_fields, &collider_defaults,
                                                  .tooltip = "A shape for physics: with a RigidBody it moves, without one it is static");
 const TypeInfo CRigidBodyType = REFLECT_NAMED_TYPE(CRigidBody, "RigidBody", body_fields, &body_defaults,
                                                  .tooltip = "Moved by physics; needs a Collider");
+
+const TypeInfo CJointType = REFLECT_NAMED_TYPE(CJoint, "Joint", joint_fields, &joint_defaults,
+                                             .tooltip = "Ties two Rigid Bodies together, or one to the world. Put this entity where the joint is: its Y axis is the hinge or slide direction");
 
 PhysicsIds Physics_Register(World *world) {
     Scene_Register(world);
     PhysicsIds ids;
     ids.collider   = World_RegisterComponent(world, &CColliderType);
     ids.rigid_body = World_RegisterComponent(world, &CRigidBodyType);
+    ids.joint      = World_RegisterComponent(world, &CJointType);
     return ids;
 }
 
@@ -73,6 +126,7 @@ PhysicsWorld *Physics_Create(World *world) {
     PhysicsIds ids = Physics_Register(world);
     physics->collider_id  = ids.collider;
     physics->body_id      = ids.rigid_body;
+    physics->joint_id     = ids.joint;
     physics->transform_id = World_FindComponent(world, "Transform");
     physics->world_id     = World_FindComponent(world, "WorldTransform");
     physics->hierarchy_id = World_FindComponent(world, "Hierarchy");
@@ -117,6 +171,7 @@ PhysicsStats Physics_GetStats(const PhysicsWorld *physics) {
     s.rebuilds = physics->rebuilds;
     s.refits = physics->refits;
     s.contacts = physics->last_contacts;
+    s.joints = physics->joint_count;
     World *world = physics->world;
     for (int i = 0; i < physics->col_count; i++) {
         if (physics->cols[i].body < 0) continue;
@@ -137,13 +192,6 @@ static bool grow(void **ptr, int *cap, int need, size_t elem) {
     *ptr = n;
     *cap = c;
     return true;
-}
-
-static Matrix entity_matrix(const PhysicsWorld *physics, Entity entity) {
-    CWorldTransform *wt = World_GetRaw(physics->world, entity, physics->world_id);
-    if (wt) return wt->matrix;
-    CTransform *t = World_GetRaw(physics->world, entity, physics->transform_id);
-    return t ? Scene_LocalMatrix(t) : MatrixIdentity();
 }
 
 // The collider's world shape. See physics.h for how scale is treated.
