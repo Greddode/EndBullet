@@ -1,6 +1,7 @@
 // Drawing a mesh (Render_Draw), and the pipelines and standard uniforms the batch shares.
 #include "render_internal.h"
 #include "raymath.h"
+#include <math.h>
 
 // Pipelines live with their shader, keyed by everything they bake in
 sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch, bool lines, unsigned missing, bool indexed) {
@@ -42,8 +43,37 @@ sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch,
 
 static void put_matrix(RShader *s, RenderRole r, Matrix m) { r_shader_put(s, s->role[r], MatrixToFloatV(m).v, 64); }
 
+#define RELATIVE_FROM 1024.0   // metres from the origin; nearer than this nothing is gained
+
+bool r_camera_relative(Matrix model, Matrix view, Matrix *model_out, Matrix *view_out) {
+    // The rows of the view's rotation must be unit length and at right angles
+    const double r[3][3] = { { view.m0, view.m4, view.m8 }, { view.m1, view.m5, view.m9 }, { view.m2, view.m6, view.m10 } };
+    for (int i = 0; i < 3; i++) {
+        double len = r[i][0]*r[i][0] + r[i][1]*r[i][1] + r[i][2]*r[i][2];
+        if (fabs(len - 1.0) > 1e-3) return false;
+        for (int j = i + 1; j < 3; j++)
+            if (fabs(r[i][0]*r[j][0] + r[i][1]*r[j][1] + r[i][2]*r[j][2]) > 1e-3) return false;
+    }
+    // view = R * (p - eye), so the translation is -R*eye and the eye is -R^T * translation
+    double tx = view.m12, ty = view.m13, tz = view.m14;
+    double ex = -(r[0][0]*tx + r[1][0]*ty + r[2][0]*tz);
+    double ey = -(r[0][1]*tx + r[1][1]*ty + r[2][1]*tz);
+    double ez = -(r[0][2]*tx + r[1][2]*ty + r[2][2]*tz);
+    if (fabs(ex) < RELATIVE_FROM && fabs(ey) < RELATIVE_FROM && fabs(ez) < RELATIVE_FROM) return false;
+    *model_out = model;
+    model_out->m12 = (float)((double)model.m12 - ex);
+    model_out->m13 = (float)((double)model.m13 - ey);
+    model_out->m14 = (float)((double)model.m14 - ez);
+    *view_out = view;
+    view_out->m12 = view_out->m13 = view_out->m14 = 0.0f;
+    return true;
+}
+
 void r_apply_uniforms(RShader *s, Matrix model, Matrix view, Matrix projection, RTarget t) {
-    Matrix mvp = MatrixMultiply(MatrixMultiply(model, view), projection);
+    Matrix rel_model, rel_view;
+    Matrix mvp = r_camera_relative(model, view, &rel_model, &rel_view)
+        ? MatrixMultiply(MatrixMultiply(rel_model, rel_view), projection)
+        : MatrixMultiply(MatrixMultiply(model, view), projection);
     put_matrix(s, RENDER_ROLE_MVP, r_clip(mvp, t));
     put_matrix(s, RENDER_ROLE_PROJECTION, r_clip(projection, t));
     put_matrix(s, RENDER_ROLE_VIEW, view);
