@@ -345,6 +345,8 @@ static void run_job(void *data) {
     atomic_store_explicit(&j->done, 1, memory_order_release);
 }
 
+void ChunkMap_SetMeshing(ChunkMap *chunk_map, bool on) { chunk_map->no_mesh = !on; }
+
 void ChunkMap_SetBackground(ChunkMap *chunk_map, bool on) {
     if (on && !chunk_map->jobs) {
         chunk_map->jobs = calloc(1, sizeof *chunk_map->jobs);
@@ -535,7 +537,9 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
     }
 
     // 3. Remesh the nearest dirty chunk(s)
-    if (jobs) {
+    if (chunk_map->no_mesh) {                      // no GPU (a server): the voxels are all that is kept
+        for (int i = 0; i < chunk_map->count; i++) chunk_map->slots[i]->dirty = false;
+    } else if (jobs) {
         int in_flight = jobs_of_kind(chunk_map, false);
         int most = 2 * (Jobs_WorkerCount() + 1);
         while (in_flight < most && jobs->count < MAX_JOBS) {
