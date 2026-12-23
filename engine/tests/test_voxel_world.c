@@ -164,6 +164,33 @@ TEST(a_lua_function_can_make_the_world) {
     World_Destroy(world);
 }
 
+TEST(edits_are_kept_in_a_file_and_survive_a_rebuild) {
+    VoxelWorlds_SetRoot("");                                      // paths are the working folder's
+    remove("eb_test_hole.voxels");
+    World *w = World_Create();
+    Scene_Register(w);
+    Entity e = Scene_Create(w, "Ground", ENTITY_NULL);
+    CVoxelWorld *c = World_Add(w, e, CVoxelWorld, World_FindComponent(w, "VoxelWorld"));
+    *c = make(VOXELGEN_FLAT);
+    c->ground_height = 10; c->water = false; c->view_chunks = 2; c->height_chunks = 2; c->depth_chunks = 1; c->background = false;
+    snprintf(c->edits, sizeof c->edits, "eb_test_hole.voxels");
+    for (int i = 0; i < 30; i++) VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(VoxelWorld_IsSolid(w, e, 4, 5, 4));
+    CHECK(VoxelWorld_Dig(w, e, 4, 6, 4, 3) > 0);
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 6, 4));
+    c->seed = 5;                                                  // editing the component rebuilds the world...
+    for (int i = 0; i < 30; i++) VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 6, 4));                    // ...and the dug hole is still there
+    CHECK(VoxelWorld_SaveEdits(w, e));
+    VoxelWorlds_FreeAll();                                        // the scene closes; a new run reads the file
+    for (int i = 0; i < 30; i++) VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 6, 4));
+    CHECK(VoxelWorld_IsSolid(w, e, 20, 5, 20));
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+    remove("eb_test_hole.voxels");
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -173,6 +200,7 @@ int main(void) {
     RUN(water_fills_low_ground_and_its_fill_falls_at_the_surface);
     RUN(a_registered_generator_makes_a_custom_world);
     RUN(a_lua_function_can_make_the_world);
+    RUN(edits_are_kept_in_a_file_and_survive_a_rebuild);
     RUN(scripts_read_dig_and_build_the_loaded_world);
     return TEST_RESULT();
 }

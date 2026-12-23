@@ -20,6 +20,7 @@ void NkInspector_Panel(struct nk_context *ctx, void *user);  // nk_inspector.c
 void NkTerrainTools_Panel(struct nk_context *ctx, void *user); // nk_terrain.c
 void NkTerrain_Panel(struct nk_context *ctx, void *user);    // nk_terrain.c
 void NkTileTools_Panel(struct nk_context *ctx, void *user);   // nk_tiles.c
+void NkVoxelTools_Panel(struct nk_context *ctx, void *user);  // nk_voxels.c
 void NkGraph_Panel(struct nk_context *ctx, void *user);       // nk_graph.c: visual scripts and animation graphs
 void NkSheet_Panel(struct nk_context *ctx, void *user);       // nk_sheet.c: sprite sheets
 void NkTileMap_Panel(struct nk_context *ctx, void *user);     // viewport/tile_paint.c

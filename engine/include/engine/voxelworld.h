@@ -54,6 +54,7 @@ typedef struct {
     Color   ground_side;
     Color   water_color;
     char    custom[48];       // Custom: the generator's name
+    char    edits[96];        // a .voxels file in the project that keeps what was dug and built (empty: edits are not kept)
 } CVoxelWorld;
 
 extern const TypeInfo CVoxelWorldType;
@@ -95,6 +96,14 @@ void VoxelWorlds_SetPhysics(struct PhysicsWorld *physics);
 
 // The Lua state that Custom worlds find their generator function in. The game runtime sets it; NULL to stop.
 void VoxelWorlds_SetScripts(ScriptVM *vm);
+
+// ---- Kept edits ----
+// A world with an 'edits' file loads it when it starts, so dug and built voxels come back with the
+// scene. Save writes every edit the world holds to that file (false if there is none to write to).
+// Editing the component rebuilds the world but keeps its edits.
+EB_SCRIPT bool VoxelWorld_SaveEdits(const World *world, Entity entity);
+// The folder 'edits' paths are relative to (a project's root). The scene drawing sets it.
+void VoxelWorlds_SetRoot(const char *root);
 
 // Draws every VoxelWorld in the scene (inside the 3D pass, where Scene_Draw runs). Loads and meshes
 // chunks around the current view first. Called by Scene_Draw.

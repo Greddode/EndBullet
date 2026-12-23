@@ -183,6 +183,7 @@ void NkViewport_Menu(struct nk_context *ctx) {
         if (!sel && item(ctx, keyed("Frame terrain", "view.frame_terrain"))) Editor_FrameTerrain();
         if (!sel && item(ctx, "Terrain tool")) Viewport_SetTool(TOOL_TERRAIN);
         if (!sel && item(ctx, "Tile tool")) Viewport_SetTool(TOOL_TILES);
+        if (!sel && item(ctx, "Voxel tool")) Viewport_SetTool(TOOL_VOXELS);
         const struct nk_input *in = &ctx->input;
         struct nk_rect b = nk_window_get_bounds(ctx);
         bool outside = !nk_input_is_mouse_hovering_rect(in, b);
@@ -246,13 +247,14 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
         if (toggle(ctx, nk_rect(6, 6, 72, BAR_H), "Select", ed.tool == TOOL_SELECT)) Viewport_SetTool(TOOL_SELECT);
         if (toggle(ctx, nk_rect(82, 6, 72, BAR_H), "Terrain", ed.tool == TOOL_TERRAIN)) Viewport_SetTool(TOOL_TERRAIN);
         if (toggle(ctx, nk_rect(158, 6, 72, BAR_H), "Tiles", ed.tool == TOOL_TILES)) Viewport_SetTool(TOOL_TILES);
+        if (toggle(ctx, nk_rect(234, 6, 72, BAR_H), "Voxels", ed.tool == TOOL_VOXELS)) Viewport_SetTool(TOOL_VOXELS);
         if (ed.tool == TOOL_SELECT) {
             static const char *names[] = { "Move", "Rotate", "Scale" };
             static const char *ids[] = { "gizmo.move", "gizmo.rotate", "gizmo.scale" };
             for (int i = 0; i < 3; i++) {
                 key = Actions_KeyText(ids[i]);
                 snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", names[i], key);
-                if (toggle(ctx, nk_rect(244 + i * 100.0f, 6, 96, BAR_H), label, Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
+                if (toggle(ctx, nk_rect(320 + i * 100.0f, 6, 96, BAR_H), label, Gizmo_Mode() == (GizmoMode)i)) Gizmo_SetMode((GizmoMode)i);
             }
         }
     }

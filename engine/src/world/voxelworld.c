@@ -3,12 +3,14 @@
 #include "engine/chunkmap.h"
 #include "engine/log.h"
 #include "engine/render.h"
+#include "engine/savefile.h"
 #include "engine/physics.h"
 #include <math.h>
 #include <stdio.h>
 #include <raymath.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 static const char *const generator_names[VOXELGEN_COUNT] = { "Flat", "Noise", "Sphere", "Custom" };
 
@@ -36,6 +38,7 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(CVoxelWorld, lod1, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, ground is drawn simpler (0: never)"),
     REFLECT_FIELD(CVoxelWorld, lod2, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, simpler still (0: never)"),
     REFLECT_FIELD(CVoxelWorld, background, FIELD_BOOL, .tooltip = "Build chunks on worker threads, so moving fast does not stall the frame"),
+    REFLECT_FIELD(CVoxelWorld, edits, FIELD_ASSET, .tooltip = "A .voxels file that keeps what was dug and built, so it comes back with the scene"),
     REFLECT_FIELD(CVoxelWorld, ground_top, FIELD_COLOR),
     REFLECT_FIELD(CVoxelWorld, ground_side, FIELD_COLOR),
     REFLECT_FIELD(CVoxelWorld, water_color, FIELD_COLOR),
@@ -168,6 +171,53 @@ float VoxelWorld_Density(const CVoxelWorld *world, float x, float y, float z, Vo
     return generate(x, y, z, &g, material);
 }
 
+// ---------- Kept edits ----------
+
+static char root_dir[512];
+void VoxelWorlds_SetRoot(const char *root) { snprintf(root_dir, sizeof root_dir, "%s", root ? root : ""); }
+
+static void edits_path(char *out, size_t size, const char *name) {
+    bool absolute = name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':');
+    if (absolute || !root_dir[0]) snprintf(out, size, "%s", name);
+    else snprintf(out, size, "%s/%s", root_dir, name);
+}
+
+#define EDITS_MAGIC 0x58564245u   // "EBVX"
+
+static bool save_edits(const ChunkMap *map, const char *path) {
+    char folder[640];                                   // the folder may not exist yet
+    snprintf(folder, sizeof folder, "%s", path);
+    char *slash = strrchr(folder, '/');
+    if (!slash) slash = strrchr(folder, '\\');
+    if (slash) { *slash = 0; SaveFile_MakeFolder(folder); }
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    uint32_t head[2] = { EDITS_MAGIC, (uint32_t)ChunkMap_EditCount(map) };
+    bool ok = fwrite(head, sizeof head, 1, f) == 1;
+    VoxelEdit e;
+    for (int i = 0, n = ChunkMap_EditCapacity(map); ok && i < n; i++) {
+        if (!ChunkMap_EditAt(map, i, &e)) continue;
+        int32_t xyz[3] = { e.x, e.y, e.z };
+        uint16_t mat = e.material;
+        ok = fwrite(xyz, sizeof xyz, 1, f) == 1 && fwrite(&e.density, sizeof e.density, 1, f) == 1 && fwrite(&mat, sizeof mat, 1, f) == 1;
+    }
+    return fclose(f) == 0 && ok;
+}
+
+static void load_edits(ChunkMap *map, const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    uint32_t head[2];
+    if (fread(head, sizeof head, 1, f) == 1 && head[0] == EDITS_MAGIC) {
+        for (uint32_t i = 0; i < head[1]; i++) {
+            int32_t xyz[3]; float d; uint16_t mat;
+            if (fread(xyz, sizeof xyz, 1, f) != 1 || fread(&d, sizeof d, 1, f) != 1 || fread(&mat, sizeof mat, 1, f) != 1) break;
+            ChunkMap_SetVoxel(map, xyz[0], xyz[1], xyz[2], d, mat);
+        }
+    }
+    fclose(f);
+}
+
 // ---------- Running worlds ----------
 
 typedef struct {
@@ -238,6 +288,7 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     ChunkMap_SetLod(&r->map, c->lod1, c->lod2, 0);
     if (!IsWindowReady()) ChunkMap_SetMeshing(&r->map, false);
     else if (c->background && !g->script) ChunkMap_SetBackground(&r->map, true);
+    if (c->edits[0]) { char path[640]; edits_path(path, sizeof path, c->edits); load_edits(&r->map, path); }
     running[running_count++] = r;
     update_up_function();
     return r;
@@ -271,9 +322,23 @@ void VoxelWorlds_Update(const World *world, Vector3 eye) {
         const CVoxelWorld *c = q.data[0];
         Running *r = NULL;
         for (int i = 0; i < running_count; i++) if (running[i]->entity == q.entity) r = running[i];
+        if (r && memcmp(r->made_from.edits, c->edits, sizeof c->edits) != 0) {      // only the edits file named: nothing to rebuild
+            CVoxelWorld same = *c;
+            memcpy(same.edits, r->made_from.edits, sizeof same.edits);
+            if (memcmp(&r->made_from, &same, sizeof same) == 0) memcpy(r->made_from.edits, c->edits, sizeof c->edits);
+        }
         if (r && memcmp(&r->made_from, c, sizeof *c) != 0) {              // edited: start over
+            VoxelEdit *carry = NULL;
+            int carried = 0;
+            if (!c->edits[0] || strcmp(c->edits, r->made_from.edits) == 0) {       // the edits stay, unless another file is named
+                int cap = ChunkMap_EditCapacity(&r->map);
+                carry = malloc((size_t)(cap > 0 ? cap : 1) * sizeof *carry);
+                for (int k = 0; carry && k < cap; k++) if (ChunkMap_EditAt(&r->map, k, &carry[carried])) carried++;
+            }
             for (int i = 0; i < running_count; i++) if (running[i] == r) { remove_at(i); break; }
-            r = NULL;
+            r = start(q.entity, c);
+            for (int k = 0; r && k < carried; k++) ChunkMap_SetVoxel(&r->map, carry[k].x, carry[k].y, carry[k].z, carry[k].density, carry[k].material);
+            free(carry);
         }
         if (!r) r = start(q.entity, c);
         if (r) r->seen = true;
@@ -416,4 +481,14 @@ bool VoxelWorld_Raycast(const World *world, Entity entity, Vector3 origin, Vecto
         prev = t;
     }
     return false;
+}
+
+bool VoxelWorld_SaveEdits(const World *world, Entity entity) {
+    ChunkMap *m = map_of(world, entity);
+    ComponentId id = World_FindComponent(world, "VoxelWorld");
+    const CVoxelWorld *c = id == COMPONENT_NONE ? NULL : World_GetRaw((World *)world, entity, id);
+    if (!m || !c || !c->edits[0]) return false;
+    char path[640];
+    edits_path(path, sizeof path, c->edits);
+    return save_edits(m, path);
 }

@@ -1336,6 +1336,7 @@ void Scene_Draw(const World *world, ModelCache *c) {
     Profiler_Begin(z_water);
     draw_water(world, c, model_shader_ready());
     Profiler_End(z_water);
+    VoxelWorlds_SetRoot(c ? c->root : "");
     VoxelWorlds_Draw(world);
     Sprites_Draw(world, c->root);
 }
