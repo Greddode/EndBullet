@@ -4,6 +4,7 @@
 #include "engine/voxelworld.h"
 #include "cJSON.h"
 #include <math.h>
+#include <raymath.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -191,6 +192,48 @@ TEST(edits_are_kept_in_a_file_and_survive_a_rebuild) {
     remove("eb_test_hole.voxels");
 }
 
+static Entity moved_ground(World *w, Vector3 pos, Quaternion rot) {
+    Entity e = Scene_Create(w, "Moved", ENTITY_NULL);
+    CTransform *t = World_Get(w, e, CTransform, World_FindComponent(w, "Transform"));
+    t->position = pos; t->rotation = rot;
+    CVoxelWorld *c = World_Add(w, e, CVoxelWorld, World_FindComponent(w, "VoxelWorld"));
+    *c = make(VOXELGEN_FLAT);
+    c->ground_height = 10; c->water = false; c->view_chunks = 2; c->height_chunks = 2; c->depth_chunks = 1; c->background = false;
+    Scene_UpdateTransforms(w);
+    return e;
+}
+
+TEST(a_grid_moves_with_its_entity) {
+    World *w = World_Create();
+    Scene_Register(w);
+    Entity e = moved_ground(w, (Vector3){ 0, 50, 0 }, QuaternionIdentity());
+    for (int i = 0; i < 30; i++) VoxelWorlds_Update(w, (Vector3){ 8, 58, 8 });
+    CHECK(VoxelWorld_IsSolid(w, e, 4, 55, 4));                 // 5 m above the entity's origin: inside the ground
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 65, 4));
+    Vector3 hit = { 0 };
+    CHECK(VoxelWorld_Raycast(w, e, (Vector3){ 4, 70, 4 }, (Vector3){ 0, -1, 0 }, 40, &hit));
+    CHECK_NEAR(hit.y, 59.375f, 0.1f);
+    CHECK(VoxelWorld_Dig(w, e, 4, 59, 4, 3) > 0);
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 59, 4));
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+}
+
+TEST(a_turned_grid_turns_its_ground) {
+    World *w = World_Create();
+    Scene_Register(w);
+    // a quarter turn about z: the grid's +y (up) points along the scene's -x
+    Entity e = moved_ground(w, (Vector3){ 0, 0, 0 }, QuaternionFromAxisAngle((Vector3){ 0, 0, 1 }, PI / 2));
+    for (int i = 0; i < 40; i++) VoxelWorlds_Update(w, (Vector3){ -8, 8, 8 });
+    CHECK(VoxelWorld_IsSolid(w, e, -5, 0, 4));                 // grid (0, 5, 4): ground
+    CHECK(!VoxelWorld_IsSolid(w, e, -14, 0, 4));               // grid (0, 14, 4): sky
+    Vector3 hit = { 0 };
+    CHECK(VoxelWorld_Raycast(w, e, (Vector3){ -20, 0, 4 }, (Vector3){ 1, 0, 0 }, 40, &hit));
+    CHECK_NEAR(hit.x, -9.375f, 0.1f);
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -201,6 +244,8 @@ int main(void) {
     RUN(a_registered_generator_makes_a_custom_world);
     RUN(a_lua_function_can_make_the_world);
     RUN(edits_are_kept_in_a_file_and_survive_a_rebuild);
+    RUN(a_grid_moves_with_its_entity);
+    RUN(a_turned_grid_turns_its_ground);
     RUN(scripts_read_dig_and_build_the_loaded_world);
     return TEST_RESULT();
 }

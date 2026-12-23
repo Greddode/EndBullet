@@ -137,6 +137,9 @@ void       Chunk_ApplyMesh(Chunk *c, ChunkMesh *mesh);
 void       Chunk_ApplyCollision(Chunk *c, ChunkMesh *mesh);
 void       Chunk_RemeshCollision(Chunk *c);
 void       ChunkMesh_Free(ChunkMesh *mesh);
+// The same inside a grid that is moved and turned: 'parent' takes the chunk's own space to the world.
+void Chunk_DrawIn(const Chunk *c, Matrix parent);
+void Chunk_DrawLiquidIn(const Chunk *c, Matrix parent);
 void Chunk_Draw(const Chunk *c);
 void Chunk_DrawLiquid(const Chunk *c);   // after everything solid; see ChunkMap_DrawLiquids
 void Chunk_Free(Chunk *c);

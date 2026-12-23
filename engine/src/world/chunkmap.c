@@ -2,6 +2,7 @@
 #include "world/chunkmap_internal.h"
 #include "engine/log.h"
 #include <math.h>
+#include <raymath.h>
 #include <stdlib.h>
 #include <string.h>
 #include "engine/render.h"
@@ -120,6 +121,7 @@ void ChunkMap_SetBall(ChunkMap *chunk_map, int radius) {
 void ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *user,
                    int radius, int vradius, int min_cy, int max_cy) {
     *chunk_map = (ChunkMap){ 0 };
+    chunk_map->xf = chunk_map->inv = MatrixIdentity();
     chunk_map->fn = fn;
     chunk_map->fill = fill;
     chunk_map->user = user;
@@ -354,6 +356,20 @@ static void run_job(void *data) {
     }
     atomic_store_explicit(&j->done, 1, memory_order_release);
 }
+
+void ChunkMap_SetTransform(ChunkMap *m, Matrix t) {
+    m->xf = t;
+    m->inv = MatrixInvert(t);
+    const float *a = (const float *)&t, *b = (const float *)&(Matrix){ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    m->moved = false;
+    for (int i = 0; i < 16; i++) if (fabsf(a[i] - b[i]) > 1e-6f) m->moved = true;
+}
+
+Vector3 ChunkMap_ToGrid(const ChunkMap *m, Vector3 p)   { return m->moved ? Vector3Transform(p, m->inv) : p; }
+Vector3 ChunkMap_ToWorld(const ChunkMap *m, Vector3 p)  { return m->moved ? Vector3Transform(p, m->xf) : p; }
+static Vector3 rotate_by(Matrix t, Vector3 d) { return (Vector3){ t.m0 * d.x + t.m4 * d.y + t.m8 * d.z, t.m1 * d.x + t.m5 * d.y + t.m9 * d.z, t.m2 * d.x + t.m6 * d.y + t.m10 * d.z }; }
+Vector3 ChunkMap_DirToGrid(const ChunkMap *m, Vector3 d)  { return m->moved ? rotate_by(m->inv, d) : d; }
+Vector3 ChunkMap_DirToWorld(const ChunkMap *m, Vector3 d) { return m->moved ? rotate_by(m->xf, d) : d; }
 
 void ChunkMap_SetMeshing(ChunkMap *chunk_map, bool on) { chunk_map->no_mesh = !on; }
 
@@ -623,26 +639,35 @@ static bool InCone(const ViewCone *v, const Chunk *c) {
     return side * v->cos_half - along * v->sin_half <= CHUNK_RADIUS;
 }
 
+// The camera as the grid sees it (for culling)
+static Camera3D grid_camera(const ChunkMap *m, Camera3D cam) {
+    if (!m->moved) return cam;
+    cam.position = Vector3Transform(cam.position, m->inv);
+    cam.target = Vector3Transform(cam.target, m->inv);
+    cam.up = ChunkMap_DirToGrid(m, cam.up);
+    return cam;
+}
+
 void ChunkMap_Draw(ChunkMap *chunk_map, Camera3D cam) {
     Voxel_SetCamera(cam.position);
-    ViewCone v = MakeCone(cam);
+    ViewCone v = MakeCone(grid_camera(chunk_map, cam));
     chunk_map->drawn = 0;
     for (int i = 0; i < chunk_map->count; i++) {
         const Chunk *c = chunk_map->slots[i];
         if (!c->has_model || !InCone(&v, c)) continue;
-        Chunk_Draw(c);
+        Chunk_DrawIn(c, chunk_map->xf);
         chunk_map->drawn++;
     }
 }
 
 void ChunkMap_DrawLiquids(const ChunkMap *chunk_map, Camera3D cam) {
-    ViewCone v = MakeCone(cam);
+    ViewCone v = MakeCone(grid_camera(chunk_map, cam));
     RenderState saved = Render_GetState(), see_through = saved;
     see_through.depth_write = false;              // see-through: don't hide what lies behind
     see_through.cull = RENDER_CULL_NONE;          // seen from above and from underwater alike
     Render_SetState(see_through);
     for (int i = 0; i < chunk_map->count; i++)
-        if (chunk_map->slots[i]->has_liquid && InCone(&v, chunk_map->slots[i])) Chunk_DrawLiquid(chunk_map->slots[i]);
+        if (chunk_map->slots[i]->has_liquid && InCone(&v, chunk_map->slots[i])) Chunk_DrawLiquidIn(chunk_map->slots[i], chunk_map->xf);
     Render_SetState(saved);
 }
 

@@ -3,6 +3,7 @@
 #include "engine/chunkmap.h"
 #include "engine/log.h"
 #include "engine/render.h"
+#include "engine/scene.h"
 #include "engine/savefile.h"
 #include "engine/physics.h"
 #include <math.h>
@@ -314,6 +315,12 @@ static Camera3D camera_from_view(void) {
     return cam;
 }
 
+static Matrix grid_matrix(const World *world, Entity e) {
+    ComponentId id = World_FindComponent(world, "WorldTransform");
+    const CWorldTransform *w = id == COMPONENT_NONE ? NULL : World_GetRaw((World *)world, e, id);
+    return w ? w->matrix : MatrixIdentity();
+}
+
 void VoxelWorlds_Update(const World *world, Vector3 eye) {
     ComponentId id = World_FindComponent(world, "VoxelWorld");
     if (id == COMPONENT_NONE) { VoxelWorlds_FreeAll(); return; }
@@ -344,7 +351,12 @@ void VoxelWorlds_Update(const World *world, Vector3 eye) {
         if (r) r->seen = true;
     }
     for (int i = 0; i < running_count; ) { if (!running[i]->seen) remove_at(i); else i++; }
-    for (int i = 0; i < running_count; i++) ChunkMap_Update(&running[i]->map, eye.x, eye.y, eye.z);
+    for (int i = 0; i < running_count; i++) {
+        Running *r = running[i];
+        ChunkMap_SetTransform(&r->map, grid_matrix(world, r->entity));
+        Vector3 local = ChunkMap_ToGrid(&r->map, eye);                 // chunks load around the camera as the grid sees it
+        ChunkMap_Update(&r->map, local.x, local.y, local.z);
+    }
 }
 
 void VoxelWorlds_Draw(const World *world) {
@@ -383,8 +395,9 @@ static ChunkMap *map_of(const World *world, Entity entity) {
 float VoxelWorld_GetDensity(const World *world, Entity entity, float x, float y, float z) {
     ChunkMap *m = map_of(world, entity);
     if (m) {                                               // blended between the 8 voxels around the point
-        int x0 = (int)floorf(x), y0 = (int)floorf(y), z0 = (int)floorf(z);
-        float fx = x - x0, fy = y - y0, fz = z - z0, sum = 0.0f;
+        Vector3 g = ChunkMap_ToGrid(m, (Vector3){ x, y, z });
+        int x0 = (int)floorf(g.x), y0 = (int)floorf(g.y), z0 = (int)floorf(g.z);
+        float fx = g.x - x0, fy = g.y - y0, fz = g.z - z0, sum = 0.0f;
         for (int k = 0; k < 8; k++) {
             float d; VoxelMaterial mat;
             ChunkMap_GetVoxel(m, x0 + (k & 1), y0 + ((k >> 1) & 1), z0 + ((k >> 2) & 1), &d, &mat);
@@ -402,8 +415,9 @@ float VoxelWorld_GetDensity(const World *world, Entity entity, float x, float y,
 int VoxelWorld_GetMaterial(const World *world, Entity entity, float x, float y, float z) {
     ChunkMap *m = map_of(world, entity);
     if (m) {
+        Vector3 g = ChunkMap_ToGrid(m, (Vector3){ x, y, z });
         float d; VoxelMaterial mat = 0;
-        ChunkMap_GetVoxel(m, (int)floorf(x + 0.5f), (int)floorf(y + 0.5f), (int)floorf(z + 0.5f), &d, &mat);
+        ChunkMap_GetVoxel(m, (int)floorf(g.x + 0.5f), (int)floorf(g.y + 0.5f), (int)floorf(g.z + 0.5f), &d, &mat);
         return mat;
     }
     ComponentId id = World_FindComponent(world, "VoxelWorld");
@@ -426,6 +440,8 @@ bool VoxelWorld_SetVoxel(const World *world, Entity entity, int x, int y, int z,
 int VoxelWorld_Dig(const World *world, Entity entity, float x, float y, float z, float radius) {
     ChunkMap *m = map_of(world, entity);
     if (!m || radius <= 0.0f) return 0;
+    Vector3 g = ChunkMap_ToGrid(m, (Vector3){ x, y, z });
+    x = g.x; y = g.y; z = g.z;
     int n = 0, r = (int)ceilf(radius) + 1;
     int cx = (int)floorf(x + 0.5f), cy = (int)floorf(y + 0.5f), cz = (int)floorf(z + 0.5f);
     for (int k = cz - r; k <= cz + r; k++) for (int j = cy - r; j <= cy + r; j++) for (int i = cx - r; i <= cx + r; i++) {
@@ -446,6 +462,8 @@ int VoxelWorld_Dig(const World *world, Entity entity, float x, float y, float z,
 int VoxelWorld_Build(const World *world, Entity entity, float x, float y, float z, float radius, int material) {
     ChunkMap *m = map_of(world, entity);
     if (!m || radius <= 0.0f || material <= 0 || material >= VOXEL_MAT_MAX) return 0;
+    Vector3 g = ChunkMap_ToGrid(m, (Vector3){ x, y, z });
+    x = g.x; y = g.y; z = g.z;
     int n = 0, r = (int)ceilf(radius) + 1;
     int cx = (int)floorf(x + 0.5f), cy = (int)floorf(y + 0.5f), cz = (int)floorf(z + 0.5f);
     for (int k = cz - r; k <= cz + r; k++) for (int j = cy - r; j <= cy + r; j++) for (int i = cx - r; i <= cx + r; i++) {

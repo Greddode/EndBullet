@@ -698,17 +698,20 @@ void Chunk_Remesh(Chunk *c) {
     Chunk_ApplyMesh(c, Chunk_BuildMesh(c));
 }
 
-void Chunk_Draw(const Chunk *c) {
+void Chunk_DrawIn(const Chunk *c, Matrix parent) {
     if (!c->has_model) return;
     Vector3 origin = { (float)(c->cx * CHUNK_N), (float)(c->cy * CHUNK_N), (float)(c->cz * CHUNK_N) };
-    ModelDraw(&c->model, MatrixTranslate(origin.x, origin.y, origin.z), light, shader_ready ? shader : (RenderShader){ 0 });
+    ModelDraw(&c->model, MatrixMultiply(MatrixTranslate(origin.x, origin.y, origin.z), parent), light, shader_ready ? shader : (RenderShader){ 0 });
 }
 
-void Chunk_DrawLiquid(const Chunk *c) {
+void Chunk_DrawLiquidIn(const Chunk *c, Matrix parent) {
     if (!c->has_liquid) return;
     Vector3 origin = { (float)(c->cx * CHUNK_N), (float)(c->cy * CHUNK_N), (float)(c->cz * CHUNK_N) };
-    ModelDraw(&c->liquid, MatrixTranslate(origin.x, origin.y, origin.z), light, shader_ready ? shader : (RenderShader){ 0 });
+    ModelDraw(&c->liquid, MatrixMultiply(MatrixTranslate(origin.x, origin.y, origin.z), parent), light, shader_ready ? shader : (RenderShader){ 0 });
 }
+
+void Chunk_Draw(const Chunk *c) { Chunk_DrawIn(c, MatrixIdentity()); }
+void Chunk_DrawLiquid(const Chunk *c) { Chunk_DrawLiquidIn(c, MatrixIdentity()); }
 
 void Chunk_Free(Chunk *c) {
     free(c->col); c->col = NULL; c->col_tris = 0;

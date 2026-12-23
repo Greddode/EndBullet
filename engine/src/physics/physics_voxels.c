@@ -2,6 +2,7 @@
 #include "physics/physics_internal.h"
 #include "engine/chunkmap.h"
 #include <math.h>
+#include <raymath.h>
 
 static inline int chunk_of(float w) { return (int)floorf(w / (float)CHUNK_N); }
 
@@ -10,8 +11,20 @@ static PShape tri_of(const float *t) {
     return pshape_triangle_wound((Vector3){ t[0], t[1], t[2] }, (Vector3){ t[3], t[4], t[5] }, (Vector3){ t[6], t[7], t[8] });
 }
 
+// A moved grid: the box is looked up in the grid's own space, the triangles come out in the world's
+static void grid_box(const ChunkMap *map, Vector3 *mn, Vector3 *mx) {
+    Vector3 lo = { 1e30f, 1e30f, 1e30f }, hi = { -1e30f, -1e30f, -1e30f };
+    for (int k = 0; k < 8; k++) {
+        Vector3 c = { k & 1 ? mx->x : mn->x, k & 2 ? mx->y : mn->y, k & 4 ? mx->z : mn->z };
+        c = Vector3Transform(c, map->inv);
+        lo = Vector3Min(lo, c); hi = Vector3Max(hi, c);
+    }
+    *mn = lo; *mx = hi;
+}
+
 void voxel_triangles(const ChunkMap *map, Vector3 mn, Vector3 mx, TriVisit fn, void *user) {
     if (!map) return;
+    if (map->moved) grid_box(map, &mn, &mx);
     int x0 = chunk_of(mn.x), x1 = chunk_of(mx.x), y0 = chunk_of(mn.y), y1 = chunk_of(mx.y), z0 = chunk_of(mn.z), z1 = chunk_of(mx.z);
     if ((long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096) return;       // a box that large is not a body
     for (int cz = z0; cz <= z1; cz++)
@@ -25,14 +38,18 @@ void voxel_triangles(const ChunkMap *map, Vector3 mn, Vector3 mx, TriVisit fn, v
             float ly = fminf(t[1], fminf(t[4], t[7])), hy = fmaxf(t[1], fmaxf(t[4], t[7]));
             float lz = fminf(t[2], fminf(t[5], t[8])), hz = fmaxf(t[2], fmaxf(t[5], t[8]));
             if (hx < mn.x || lx > mx.x || hy < mn.y || ly > mx.y || hz < mn.z || lz > mx.z) continue;
-            PShape s = tri_of(t);
+            PShape s;
+            if (map->moved) {
+                Vector3 a = Vector3Transform((Vector3){ t[0], t[1], t[2] }, map->xf), b = Vector3Transform((Vector3){ t[3], t[4], t[5] }, map->xf),
+                        c3 = Vector3Transform((Vector3){ t[6], t[7], t[8] }, map->xf);
+                s = pshape_triangle_wound(a, b, c3);
+            } else s = tri_of(t);
             if (!fn(&s, user)) return;
         }
     }
 }
 
-bool voxel_raycast(const ChunkMap *map, Vector3 o, Vector3 d, float max_dist, float *dist, Vector3 *normal) {
-    if (!map) return false;
+static bool raycast_grid(const ChunkMap *map, Vector3 o, Vector3 d, float max_dist, float *dist, Vector3 *normal) {
     float best = max_dist;
     bool any = false;
     int seen[8][3], seen_n = 0;
@@ -59,9 +76,19 @@ bool voxel_raycast(const ChunkMap *map, Vector3 o, Vector3 d, float max_dist, fl
     return any;
 }
 
+bool voxel_raycast(const ChunkMap *map, Vector3 o, Vector3 d, float max_dist, float *dist, Vector3 *normal) {
+    if (!map) return false;
+    if (!map->moved) return raycast_grid(map, o, d, max_dist, dist, normal);
+    Vector3 n = { 0, 1, 0 };                              // a rigid motion keeps distances: cast in the grid's space
+    if (!raycast_grid(map, ChunkMap_ToGrid(map, o), ChunkMap_DirToGrid(map, d), max_dist, dist, &n)) return false;
+    *normal = ChunkMap_DirToWorld(map, n);
+    return true;
+}
+
 // A body at p, in a chunk that is not loaded but next to one that is, waits for it (as over streaming terrain)
 bool voxel_pending(const ChunkMap *map, Vector3 p) {
     if (!map) return false;
+    p = ChunkMap_ToGrid(map, p);
     int cx = chunk_of(p.x), cy = chunk_of(p.y), cz = chunk_of(p.z);
     if (cy < map->min_cy || cy > map->max_cy || ChunkMap_Find(map, cx, cy, cz)) return false;
     static const int N[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };

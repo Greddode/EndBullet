@@ -22,8 +22,10 @@
 // Any shape can have water up to a sea level. A world with a Sphere generator also sets the
 // voxel mesher's up direction (Voxel_SetUpFn), which is shared by every world in the scene.
 //
-// The ground is material 1 and the water material 2 (colours from the component). The entity's
-// Transform is not used yet: the world's origin is the scene's origin.
+// The ground is material 1 and the water material 2 (colours from the component). The entity's world
+// transform places the world: move and turn the entity and the whole grid moves and turns (position and
+// rotation only, no scale). Voxel numbers (SetVoxel) are in the grid's own space; the points and directions
+// given to the other functions below are in the scene's space.
 
 // A Custom world whose name is no registered generator calls a global Lua function of that name instead:
 //     function my_world(x, y, z) return density, material end
