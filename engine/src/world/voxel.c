@@ -422,8 +422,9 @@ static void emit_cubes(const Chunk *c, MeshBuf *m) {
 #define GROUND_TOP     (VOXEL_SOLID / (VOXEL_SOLID - VOXEL_AIR))   // 0.375: where flat ground meets air
 #define LIQUID_SURFACE 0.3f   // how far above a liquid sample its surface sits: must stay under GROUND_TOP, so ground beside water hides the edge
 #define LIQUID_UNDER_GROUND 0.15f   // the same, along an edge from ground to air: well under the ground's 0.375
+#define LIQUID_LEVEL   (1.0f - LIQUID_SURFACE)   // a liquid sample's field is its fill minus this: brim full gives LIQUID_SURFACE
 #define LIQUID_FULL    LIQUID_SURFACE
-#define LIQUID_EMPTY   (LIQUID_SURFACE - 1.0f)
+#define LIQUID_EMPTY   (-LIQUID_LEVEL)
 
 // The surface triangles of this chunk's liquid. Writes into m, or only counts them if m->v is
 // NULL. Returns the triangle count (stops writing when m is full).
@@ -440,10 +441,14 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
             bool wet = c->density[i] <= 0.0f && Voxel_IsLiquid(c->material[i]);
             wet8[k] = wet;
             if (wet && liquid_corner < 0) liquid_corner = k;
-            bool full = wet || c->density[i] > 0.0f;
-            d8[k] = full ? LIQUID_FULL : LIQUID_EMPTY;
+            // The field the surface is cut from: ground is "full", air "empty", and liquid by its fill level, which
+            // a liquid sample keeps in its density (-1 = brim full, the default; 0 = nothing). A sample filled below
+            // LIQUID_LEVEL counts as empty, so the surface slopes between samples with different fills.
+            if (wet)                       d8[k] = fminf(-c->density[i], 1.0f) - LIQUID_LEVEL;
+            else if (c->density[i] > 0.0f) d8[k] = LIQUID_FULL;
+            else                           d8[k] = LIQUID_EMPTY;
             p8[k] = (V3){ (float)gx, (float)gy, (float)gz };
-            if (full) cube |= 1 << k;
+            if (d8[k] > 0.0f) cube |= 1 << k;
         }
         if (liquid_corner < 0 || cube == 0 || cube == 255) continue;
         const MaterialLook *look = Look(c->material[IDX(x + CORNER[liquid_corner][0], y + CORNER[liquid_corner][1], z + CORNER[liquid_corner][2])]);
@@ -458,7 +463,7 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
                 // Between liquid and air the surface sits LIQUID_SURFACE above the liquid. Between ground and air it
                 // sits lower, under the ground's own surface, so the water slopes down and hides where it meets the ground.
                 int f = d8[a] > 0.0f ? a : b, e = f == a ? b : a;
-                float reach = wet8[f] ? LIQUID_SURFACE : LIQUID_UNDER_GROUND;
+                float reach = wet8[f] ? d8[f] / (d8[f] - d8[e]) : LIQUID_UNDER_GROUND;
                 v[j] = (V3){ p8[f].x + (p8[e].x - p8[f].x) * reach, p8[f].y + (p8[e].y - p8[f].y) * reach,
                              p8[f].z + (p8[e].z - p8[f].z) * reach };
             }

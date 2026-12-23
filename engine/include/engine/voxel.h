@@ -47,6 +47,9 @@ bool Voxel_IsCube(VoxelMaterial id);
 // Liquids (water): a voxel whose density is AIR but whose material is a liquid. It is not
 // solid (you walk and dig through it) and is drawn as a separate see-through mesh: faces only
 // where liquid meets open air. The material's colours are used, alpha included.
+// A liquid sample's density, from -1 to 0, is how full it is: -1 (VOXEL_AIR, the default) is brim full,
+// smaller amounts lower the surface. A game that gives a gradual fill (a planet's ocean, say, filled by
+// how far the sample is below sea level) gets a smooth surface; with all -1 the surface is stepped.
 void Voxel_SetLiquid(VoxelMaterial id, bool liquid);
 bool Voxel_IsLiquid(VoxelMaterial id);
 
