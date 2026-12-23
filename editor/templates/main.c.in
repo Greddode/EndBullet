@@ -16,7 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-#include <windows.h>
+// (windows.h clashes with raylib's names, so only the one function is declared)
+__declspec(dllimport) int __stdcall AttachConsole(unsigned long process_id);
+#define ATTACH_PARENT_PROCESS ((unsigned long)-1)
 #endif
 
 static Project        project;
