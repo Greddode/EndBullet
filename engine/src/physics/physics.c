@@ -132,6 +132,7 @@ PhysicsWorld *Physics_Create(World *world) {
     physics->hierarchy_id = World_FindComponent(world, "Hierarchy");
     physics->model_id     = World_FindComponent(world, "Model");
     physics->terrain_layer = PHYS_LAYER_DEFAULT;
+    physics->voxel_layer = PHYS_LAYER_DEFAULT;
     physics->gravity = (Vector3){ 0, -9.81f, 0 };
     return physics;
 }
@@ -154,6 +155,13 @@ void Physics_SetTerrain(PhysicsWorld *physics, const Terrain *terrain, uint32_t 
     physics->terrain = terrain;
     physics->terrain_layer = layer;
 }
+
+void Physics_SetVoxels(PhysicsWorld *physics, const ChunkMap *voxels, uint32_t layer) {
+    physics->voxels = voxels;
+    physics->voxel_layer = layer;
+}
+
+const ChunkMap *Physics_Voxels(const PhysicsWorld *physics) { return physics->voxels; }
 
 const Terrain *Physics_Terrain(const PhysicsWorld *physics) { return physics->terrain; }
 

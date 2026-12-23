@@ -5,6 +5,7 @@
 #include <raylib.h>
 #include "engine/ecs.h"
 #include "engine/terrain.h"
+#include "engine/chunkmap.h"
 
 // Physics: collision shapes on scene entities, queries against them and the terrain, a
 // kinematic character controller, and simple rigid bodies.
@@ -240,6 +241,12 @@ World        *Physics_World(const PhysicsWorld *physics);
 // The terrain to collide with (NULL = none). It is read live, so brush edits count at once.
 void          Physics_SetTerrain(PhysicsWorld *physics, const Terrain *terrain, uint32_t layer);
 const Terrain *Physics_Terrain(const PhysicsWorld *physics);
+// Voxel ground to collide with (NULL = none): the triangles of a ChunkMap's chunks, which a VoxelWorld
+// (voxelworld.h) or a game's own map keeps up to date as chunks load and change. Seen on 'layer' like the
+// terrain, and counted as terrain in hits (PhysicsHit.terrain). Only loaded chunks collide. A body in an
+// unloaded chunk next to a loaded one waits there, as it does over streaming terrain.
+void          Physics_SetVoxels(PhysicsWorld *physics, const ChunkMap *voxels, uint32_t layer);
+const ChunkMap *Physics_Voxels(const PhysicsWorld *physics);
 
 // Where Mesh colliders get their triangles: fn fills *tris with 3 * *count vertices (the
 // model's own space) for a model path and returns false when it has none. The array must

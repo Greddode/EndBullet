@@ -652,7 +652,38 @@ ChunkMesh *Chunk_BuildMesh(const Chunk *c) {
     return out;
 }
 
+// Copies the solid mesh's triangles (world space) into the chunk, for physics
+static void keep_collision(Chunk *c, const ChunkMesh *mesh) {
+    free(c->col);
+    c->col = NULL;
+    c->col_tris = 0;
+    if (!mesh || !mesh->solid.v || mesh->solid.count < 3) return;
+    int tris = mesh->solid.count / 3;
+    float *t = malloc((size_t)tris * 9 * sizeof(float));
+    if (!t) return;
+    float ox = (float)(c->cx * CHUNK_N), oy = (float)(c->cy * CHUNK_N), oz = (float)(c->cz * CHUNK_N);
+    for (int i = 0; i < tris * 3; i++) {
+        t[i * 3 + 0] = mesh->solid.v[i * 3 + 0] + ox;
+        t[i * 3 + 1] = mesh->solid.v[i * 3 + 1] + oy;
+        t[i * 3 + 2] = mesh->solid.v[i * 3 + 2] + oz;
+    }
+    c->col = t;
+    c->col_tris = tris;
+}
+
+void Chunk_ApplyCollision(Chunk *c, ChunkMesh *mesh) {
+    keep_collision(c, mesh);
+    ChunkMesh_Free(mesh);
+}
+
+void Chunk_RemeshCollision(Chunk *c) {
+    palette_init();
+    c->dirty = false;
+    Chunk_ApplyCollision(c, Chunk_BuildMesh(c));
+}
+
 void Chunk_ApplyMesh(Chunk *c, ChunkMesh *mesh) {
+    keep_collision(c, mesh);
     if (c->has_model)  { UnloadModel(c->model);  c->has_model = false; }
     if (c->has_liquid) { UnloadModel(c->liquid); c->has_liquid = false; }
     if (!mesh) return;
@@ -680,6 +711,7 @@ void Chunk_DrawLiquid(const Chunk *c) {
 }
 
 void Chunk_Free(Chunk *c) {
+    free(c->col); c->col = NULL; c->col_tris = 0;
     if (c->has_model)  { UnloadModel(c->model);  c->has_model = false; }
     if (c->has_liquid) { UnloadModel(c->liquid); c->has_liquid = false; }
 }

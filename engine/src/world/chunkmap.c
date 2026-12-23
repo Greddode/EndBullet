@@ -198,6 +198,16 @@ Chunk *ChunkMap_Get(ChunkMap *chunk_map, int cx, int cy, int cz) {
     return NULL;
 }
 
+const Chunk *ChunkMap_Find(const ChunkMap *chunk_map, int cx, int cy, int cz) {
+    if (!chunk_map->lookup_cap) return NULL;
+    uint32_t mask = (uint32_t)chunk_map->lookup_cap - 1;
+    for (uint32_t i = chunk_hash(cx, cy, cz, chunk_map->lookup_cap); chunk_map->lookup[i] != NULL; i = (i + 1) & mask) {
+        const Chunk *c = chunk_map->lookup[i];
+        if (c->cx == cx && c->cy == cy && c->cz == cz) return c;
+    }
+    return NULL;
+}
+
 bool ChunkMap_Sample(ChunkMap *chunk_map, float x, float y, float z, float *out) {
     Chunk *c = ChunkMap_Get(chunk_map, chunk_coord(x), chunk_coord(y), chunk_coord(z));
     return c && Chunk_Sample(c, x, y, z, out);
@@ -470,7 +480,7 @@ static void collect_jobs(ChunkMap *chunk_map, int pcx, int pcy, int pcz) {
             if (!kept) { Chunk_Free(j->chunk); free(j->chunk); }
         } else {
             Chunk *c = ChunkMap_Get(chunk_map, j->cx, j->cy, j->cz);
-            if (c) { Chunk_ApplyMesh(c, j->mesh); uploads++; }
+            if (c) { if (chunk_map->no_mesh) Chunk_ApplyCollision(c, j->mesh); else Chunk_ApplyMesh(c, j->mesh); uploads++; }
             else   ChunkMesh_Free(j->mesh);
             free(j->chunk);                                  // the copy of the voxels
         }
@@ -537,9 +547,7 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
     }
 
     // 3. Remesh the nearest dirty chunk(s)
-    if (chunk_map->no_mesh) {                      // no GPU (a server): the voxels are all that is kept
-        for (int i = 0; i < chunk_map->count; i++) chunk_map->slots[i]->dirty = false;
-    } else if (jobs) {
+    if (jobs) {
         int in_flight = jobs_of_kind(chunk_map, false);
         int most = 2 * (Jobs_WorkerCount() + 1);
         while (in_flight < most && jobs->count < MAX_JOBS) {
@@ -574,7 +582,7 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
                 if (d < bestd) { bestd = d; best = c; }
             }
             if (!best) break;
-            Chunk_Remesh(best);
+            if (chunk_map->no_mesh) Chunk_RemeshCollision(best); else Chunk_Remesh(best);
         }
     }
 }

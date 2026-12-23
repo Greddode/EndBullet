@@ -128,7 +128,7 @@ static bool find_ground(Mover *m, Vector3 feet, float dist, PSweepHit *hit) {
 // Over streamed terrain that is not in memory yet there is nothing to stand on or collide with: the
 // character waits where it is, instead of falling through the world.
 static bool ground_unknown(const PhysicsWorld *physics, Vector3 feet) {
-    return physics->terrain && !Terrain_IsLoadedAt(physics->terrain, feet.x, feet.z);
+    return ground_pending(physics, feet);
 }
 
 uint32_t PhysicsCharacter_Move(const PhysicsWorld *physics, PhysicsCharacter *c, Vector3 d, float dt) {

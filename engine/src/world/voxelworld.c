@@ -3,6 +3,7 @@
 #include "engine/chunkmap.h"
 #include "engine/log.h"
 #include "engine/render.h"
+#include "engine/physics.h"
 #include <math.h>
 #include <stdio.h>
 #include <raymath.h>
@@ -181,7 +182,20 @@ static void stop(Running *r) {
     free(r);
 }
 
+static PhysicsWorld *physics_world;
+
+static void connect_physics(void) {
+    if (physics_world) Physics_SetVoxels(physics_world, running_count ? &running[0]->map : NULL, PHYS_LAYER_DEFAULT);
+}
+
+void VoxelWorlds_SetPhysics(PhysicsWorld *physics) {
+    if (physics_world && physics_world != physics) Physics_SetVoxels(physics_world, NULL, PHYS_LAYER_DEFAULT);
+    physics_world = physics;
+    connect_physics();
+}
+
 static void update_up_function(void) {
+    connect_physics();
     bool round = false;
     for (int i = 0; i < running_count; i++) round |= running[i]->made_from.generator == VOXELGEN_SPHERE;
     Voxel_SetUpFn(round ? radial_up : NULL);

@@ -1,3 +1,4 @@
+#include "engine/voxelworld.h"
 #include "engine/sprite2d.h"
 #include "engine/timeline.h"
 #include "engine/tilemap.h"
@@ -481,6 +482,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     h->physics = Physics_Create(h->world);
     if (h->physics) {
         Physics_SetTerrain(h->physics, h->terrain, PHYS_LAYER_DEFAULT);
+        VoxelWorlds_SetPhysics(h->physics);
         if (h->models) Physics_SetMeshSource(h->physics, ModelCache_PhysicsMesh, h->models);
     }
     h->scripts = ScriptVM_Create(h->world, limits);
@@ -642,6 +644,7 @@ void GameRuntime_Stop(GameHost *h) {
     ScriptVM_Destroy(h->scripts);
     Input_SetSettingsFile(NULL);                           // saves; the editor's UI preview is back to normal
     Mesh_CloseLua();
+    VoxelWorlds_SetPhysics(NULL);
     Physics_Destroy(h->physics);
     ModelCache_Destroy(h->models);
     h->scripts = NULL;

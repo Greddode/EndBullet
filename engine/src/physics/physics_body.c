@@ -462,6 +462,7 @@ static void gather_bodies(void *data, int begin, int end, int thread) {
             GatherCtx gc = { physics, t, i, MARGIN + Vector3Length(b->v) * j->dt, j->dt };
             bvh_query(physics, mn, mx, gather_visit, &gc);
             if (physics->terrain && (physics->terrain_layer & c->mask)) terrain_triangles(physics->terrain, mn, mx, gather_tri, &gc);
+            if (physics->voxels && (physics->voxel_layer & c->mask)) voxel_triangles(physics->voxels, mn, mx, gather_tri, &gc);
         }
         j->s->n[i] = t->list.count - j->s->first[i];
     }
@@ -517,7 +518,7 @@ static bool gather_all(PhysicsWorld *physics, Solver *s, float dt) {
 
 // A body over streamed terrain that is not loaded stays where it is until the ground arrives
 static bool body_waits(const PhysicsWorld *physics, const PBody *b) {
-    return physics->terrain && !Terrain_IsLoadedAt(physics->terrain, b->x.x, b->x.z);
+    return ground_pending(physics, b->x);
 }
 
 void Physics_Simulate(PhysicsWorld *physics, float dt) {
