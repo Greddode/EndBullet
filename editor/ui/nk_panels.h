@@ -23,6 +23,8 @@ void NkTileTools_Panel(struct nk_context *ctx, void *user);   // nk_tiles.c
 void NkGraph_Panel(struct nk_context *ctx, void *user);       // nk_graph.c: visual scripts and animation graphs
 void NkSheet_Panel(struct nk_context *ctx, void *user);       // nk_sheet.c: sprite sheets
 void NkTileMap_Panel(struct nk_context *ctx, void *user);     // viewport/tile_paint.c
+void NkTimeline_Panel(struct nk_context *ctx, void *user);    // nk_timeline.c: cutscenes, camera moves, timed events
+bool NkTimeline_Open(const char *rel);                         // a .timeline file
 void NkSheet_Open(const char *rel);                           // a .sheet file
 void NkSheet_New(const char *image);                          // a new sheet of an image, opened
 void NkSheet_CloseAll(void);                                  // the project closes; unsaved changes go

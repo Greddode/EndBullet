@@ -5,10 +5,26 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Physics
+
+- **Joints** ([docs/joints.md](docs/joints.md)). A **Joint** component ties two rigid bodies together, or one body to the world:
+  **Fixed**, **Ball**, **Hinge**, **Slider**, **Rope** (and rod) and **Spring**. Hinges and sliders have limits and a motor;
+  any joint can **break** under a force or torque you choose; joined bodies can be kept from colliding. The viewport draws every
+  joint, the inspector, undo and prefabs work as for any component, and scripts add and change joints like any other component.
+  Chains, a body 100 times heavier than its links, stacks beside joints and a motor-driven car are covered by tests.
+
 ### Editor and engine
 
 - **Voxel chunks can load in a ball.** `ChunkMap_SetBall(map, radius)` loads every chunk within the radius in all three
   directions, nearest first, instead of a short cylinder. For worlds where down is not always -y, such as a round planet.
+- **Timeline** ([docs/timeline.md](docs/timeline.md)). Cutscenes, camera moves and timed events without code, in 3D and 2D.
+  A `.timeline` file holds tracks along one clock: **property** tracks (any number, vector, colour or on/off field of a
+  component, with eases), **event** keys that reach the entity's script as `on_timeline_event`, **audio**, **animation**
+  clips and **camera cuts**. A `Timeline` component plays it; `Timeline.Play`, `Pause`, `Seek`, `Stop`, `IsPlaying`,
+  `Finished` and `Time` start and steer it from Lua, JavaScript, Python, C++ and Rust.
+- **The Timeline panel** opens with a `.timeline` file (it starts closed). Drag the ruler to scrub: the scene shows that
+  moment without changing the saved scene. **Record** turns a change made in the scene into a key. Drag keys, edit them
+  below the tracks, undo and redo with everything else.
 
 ## 0.3.0 (2026-12-22)
 

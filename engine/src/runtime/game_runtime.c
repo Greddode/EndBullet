@@ -1,4 +1,5 @@
 #include "engine/sprite2d.h"
+#include "engine/timeline.h"
 #include "engine/tilemap.h"
 #include "engine/physics2d.h"
 #include "engine/input.h"
@@ -519,6 +520,17 @@ static void sprite_event(Entity e, const char *name, bool end, void *user) {
     if (running >= 0) ScriptVM_CallInstance(h->scripts, running, end ? "on_animation_end" : "on_animation_event", &v, 1);
 }
 
+// A timeline's event or end, told to the entity's script; its sounds play on their bus
+static void timeline_event(Entity e, const char *name, bool end, void *user) {
+    GameHost *h = user;
+    int running = h->scripts ? ScriptVM_FindRunning(h->scripts, e) : -1;
+    ScriptValue v = { .kind = SCRIPT_STRING, .as.string = name, .length = strlen(name) };
+    if (running < 0) return;
+    if (end) ScriptVM_CallInstance(h->scripts, running, "on_timeline_end", NULL, 0);
+    else ScriptVM_CallInstance(h->scripts, running, "on_timeline_event", &v, 1);
+}
+static void timeline_audio(const char *sound, const char *bus, float volume, void *user) { (void)user; Audio_Play(sound, bus, volume); }
+
 void GameRuntime_PreUpdate(GameHost *h, float dt) {
     PROFILE_ZONE(z_net, "Network");
     Profiler_Begin(z_net);
@@ -537,7 +549,12 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Profiler_End(z_audio);
     AnimationGraph_Update(h->world, h->project ? h->project->root : "", dt);   // animation graphs pick the clips Scene_Animate plays
     EditMesh_Sync(h->world, h->models);                    // editable meshes' models and colliders (editmesh.h)
-    if (!h->scripts) { SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, NULL, NULL); return; }
+    TimelineHooks timeline_hooks = { timeline_event, timeline_audio, h };
+    if (!h->scripts) {
+        Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);
+        SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, NULL, NULL);
+        return;
+    }
     if (in_project(h) && GetTime() >= next_reload) {        // hot reload of edited scripts
         next_reload = GetTime() + 0.5;
         ScriptVM_ReloadChanged(h->scripts);
@@ -547,6 +564,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Gui_DispatchLua(h->scripts);                           // on_pressed(self) ... and UI.connect's
     ScriptVM_Update(h->scripts, dt);
     Profiler_End(z_script);
+    Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);   // after scripts, so a cutscene has the last word
     SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, sprite_event, h);   // after scripts chose clips
 }
 

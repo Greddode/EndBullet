@@ -305,7 +305,7 @@ static bool in_layout(const char *line, const char *id) {
 // before they existed, or one where the user closed them) opens without them. One that the
 // layout does list stays where the user put it. Add-on panels are the same.
 static void close_unlisted(const char *line) {
-    static const char *const rare[] = { "terrain_tools", "terrain", "tile_tools", "profiler", "graph", "addons", "sheet", "tilemap" };
+    static const char *const rare[] = { "terrain_tools", "terrain", "tile_tools", "profiler", "graph", "addons", "sheet", "tilemap", "timeline" };
     for (size_t i = 0; i < sizeof rare / sizeof *rare; i++)
         if (!in_layout(line, rare[i])) NkDock_SetOpen(NkDock_Find(rare[i]), false);
     for (int p = 0; p < NkDock_Count(); p++) {           // add-on panels: opened by their add-on
@@ -373,6 +373,7 @@ static void add_panels(const Config *settings) {
     NkDock_Add("addons", "Add-ons", NkAddons_Panel, NULL);
     NkDock_Add("sheet", "Sprite Sheet", NkSheet_Panel, NULL);
     NkDock_Add("tilemap", "Tile Map", NkTileMap_Panel, NULL);
+    NkDock_SetNoScroll(NkDock_Add("timeline", "Timeline", NkTimeline_Panel, NULL), true);   // cutscenes, camera moves, timed events
     Addons_AddPanels();                                   // the add-ons' own (addons.h)
     NkDock_Add("log", "Log", NkLog_Panel, NULL);
     NkDock_SetDefault(DEFAULT_LAYOUT);
