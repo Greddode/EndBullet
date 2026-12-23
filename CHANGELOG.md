@@ -15,8 +15,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor and engine
 
-- **Voxel worlds can be round.** `Voxel_SetUpFn` gives the voxel mesher a function that says which way is up at a point, so
-  the top colour, the top tile and the baked light follow the ground around a planet. Without one, up is +y as before.
+- **Voxel chunks can load in a ball.** `ChunkMap_SetBall(map, radius)` loads every chunk within the radius in all three
+  directions, nearest first, instead of a short cylinder. For worlds where down is not always -y, such as a round planet.
 - **Timeline** ([docs/timeline.md](docs/timeline.md)). Cutscenes, camera moves and timed events without code, in 3D and 2D.
   A `.timeline` file holds tracks along one clock: **property** tracks (any number, vector, colour or on/off field of a
   component, with eases), **event** keys that reach the entity's script as `on_timeline_event`, **audio**, **animation**

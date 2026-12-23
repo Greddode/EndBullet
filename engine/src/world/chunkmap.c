@@ -84,6 +84,35 @@ static void remove_edit(ChunkMap *chunk_map, int x, int y, int z) {
 
 // ---------- Setup ----------
 
+static int by_distance(const void *a, const void *b) {
+    const int *p = a, *q = b;
+    int dp = p[0]*p[0] + p[1]*p[1] + p[2]*p[2], dq = q[0]*q[0] + q[1]*q[1] + q[2]*q[2];
+    if (dp != dq) return dp < dq ? -1 : 1;
+    for (int i = 0; i < 3; i++) if (p[i] != q[i]) return p[i] < q[i] ? -1 : 1;   // same distance: a fixed order
+    return 0;
+}
+
+void ChunkMap_SetBall(ChunkMap *chunk_map, int radius) {
+    free(chunk_map->ball_order);
+    chunk_map->ball_order = NULL;
+    chunk_map->ball_count = 0;
+    chunk_map->ball = false;
+    if (radius <= 0) return;
+    int side = 2 * radius + 1;
+    int *list = malloc((size_t)side * side * side * 3 * sizeof(int));
+    if (!list) { Log_Error("Out of memory for the chunk ball"); return; }
+    int n = 0;
+    for (int dz = -radius; dz <= radius; dz++)
+    for (int dy = -radius; dy <= radius; dy++)
+    for (int dx = -radius; dx <= radius; dx++)
+        if (dx*dx + dy*dy + dz*dz <= radius*radius) { list[n*3] = dx; list[n*3+1] = dy; list[n*3+2] = dz; n++; }
+    qsort(list, (size_t)n, 3 * sizeof(int), by_distance);
+    chunk_map->ball_order = list;
+    chunk_map->ball_count = n;
+    chunk_map->ball_radius = radius;
+    chunk_map->ball = true;
+}
+
 void ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *user,
                    int radius, int vradius, int min_cy, int max_cy) {
     *chunk_map = (ChunkMap){ 0 };
@@ -217,7 +246,10 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
     bool unloaded = false;
     for (int i = 0; i < chunk_map->count; ) {
         Chunk *c = chunk_map->slots[i];
-        if (abs(c->cx - pcx) > r + 1 || abs(c->cz - pcz) > r + 1 || abs(c->cy - pcy) > vr + 1) {
+        int ex = c->cx - pcx, ey = c->cy - pcy, ez = c->cz - pcz;
+        bool far = chunk_map->ball ? ex*ex + ey*ey + ez*ez > (chunk_map->ball_radius + 1) * (chunk_map->ball_radius + 1)
+                                   : abs(ex) > r + 1 || abs(ez) > r + 1 || abs(ey) > vr + 1;
+        if (far) {
             Chunk_Free(c);
             free(c);
             chunk_map->slots[i] = chunk_map->slots[--chunk_map->count];   // swap in the last one, recheck slot i
@@ -234,17 +266,29 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
     for (int n = 0; n < LOADS_PER_FRAME; n++) {
         if (chunk_map->count >= CHUNKMAP_MAX) break;
 
-        int bestx = 0, besty = 0, bestz = 0, bestd = 1 << 30;
+        int bestx = 0, besty = 0, bestz = 0;
         bool found = false;
-        for (int dz = -r; dz <= r; dz++)
-        for (int dx = -r; dx <= r; dx++) {
-            int flat = dx * dx + dz * dz;
-            if (flat > r * r || flat >= bestd) continue;       // round view, nearest first
-            for (int cy = cy0; cy <= cy1; cy++) {
-                int dy = cy - pcy;
-                int d = flat + dy * dy;
-                if (d >= bestd || ChunkMap_Get(chunk_map, pcx + dx, cy, pcz + dz)) continue;
-                bestx = pcx + dx; besty = cy; bestz = pcz + dz; bestd = d; found = true;
+        if (chunk_map->ball) {
+            // The first offset (nearest first) whose chunk is not loaded yet and lies in the world's height
+            for (int i = 0; i < chunk_map->ball_count && !found; i++) {
+                const int *o = &chunk_map->ball_order[i * 3];
+                int cy = pcy + o[1];
+                if (cy < chunk_map->min_cy || cy > chunk_map->max_cy) continue;
+                if (ChunkMap_Get(chunk_map, pcx + o[0], cy, pcz + o[2])) continue;
+                bestx = pcx + o[0]; besty = cy; bestz = pcz + o[2]; found = true;
+            }
+        } else {
+            int bestd = 1 << 30;
+            for (int dz = -r; dz <= r; dz++)
+            for (int dx = -r; dx <= r; dx++) {
+                int flat = dx * dx + dz * dz;
+                if (flat > r * r || flat >= bestd) continue;       // round view, nearest first
+                for (int cy = cy0; cy <= cy1; cy++) {
+                    int dy = cy - pcy;
+                    int d = flat + dy * dy;
+                    if (d >= bestd || ChunkMap_Get(chunk_map, pcx + dx, cy, pcz + dz)) continue;
+                    bestx = pcx + dx; besty = cy; bestz = pcz + dz; bestd = d; found = true;
+                }
             }
         }
         if (!found) break;
@@ -357,6 +401,10 @@ void ChunkMap_Free(ChunkMap *chunk_map) {
     memset(chunk_map->lookup, 0, sizeof chunk_map->lookup);
     chunk_map->last = NULL;
     VoxelUndo_Free(ChunkMap_EndEdit(chunk_map));               // a stroke still open
+    free(chunk_map->ball_order);
+    chunk_map->ball_order = NULL;
+    chunk_map->ball_count = 0;
+    chunk_map->ball = false;
     free(chunk_map->edits);
     chunk_map->edits = NULL;
     chunk_map->edit_count = 0;
