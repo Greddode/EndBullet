@@ -3,6 +3,7 @@
 #include "engine/chunkmap.h"
 #include "engine/log.h"
 #include "engine/render.h"
+#include "engine/savefile.h"
 #include "engine/physics.h"
 #include <math.h>
 #include <stdio.h>
@@ -184,6 +185,11 @@ static void edits_path(char *out, size_t size, const char *name) {
 #define EDITS_MAGIC 0x58564245u   // "EBVX"
 
 static bool save_edits(const ChunkMap *map, const char *path) {
+    char folder[640];                                   // the folder may not exist yet
+    snprintf(folder, sizeof folder, "%s", path);
+    char *slash = strrchr(folder, '/');
+    if (!slash) slash = strrchr(folder, '\\');
+    if (slash) { *slash = 0; SaveFile_MakeFolder(folder); }
     FILE *f = fopen(path, "wb");
     if (!f) return false;
     uint32_t head[2] = { EDITS_MAGIC, (uint32_t)ChunkMap_EditCount(map) };

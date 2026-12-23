@@ -97,7 +97,7 @@ void VoxelTool_Frame(float dt) {
         has_hit = VoxelWorld_Raycast(ed.world, target, ray.position, ray.direction, 2000.0f, &hit);
         if (has_hit && set.mode == VOXEL_TOOL_BUILD) {       // built a little out of the ground, towards the camera
             Vector3 back = Vector3Normalize(Vector3Negate(ray.direction));
-            hit = Vector3Add(hit, Vector3Scale(back, set.radius * 0.6f));
+            hit = Vector3Add(hit, Vector3Scale(back, set.radius * 0.3f));
         }
     }
     ChunkMap *map = VoxelWorld_Map(target);
@@ -112,7 +112,7 @@ void VoxelTool_Frame(float dt) {
     }
     if (stroking) {
         double now = GetTime();
-        if (has_hit && IsMouseButtonDown(MOUSE_BUTTON_LEFT) && now - last_apply > 0.06) {
+        if (has_hit && IsMouseButtonDown(MOUSE_BUTTON_LEFT) && now - last_apply > (set.mode == VOXEL_TOOL_BUILD ? 0.15 : 0.06)) {
             last_apply = now;
             if (set.mode == VOXEL_TOOL_DIG) VoxelWorld_Dig(ed.world, target, hit.x, hit.y, hit.z, set.radius);
             else VoxelWorld_Build(ed.world, target, hit.x, hit.y, hit.z, set.radius, set.material);
