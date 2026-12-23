@@ -107,6 +107,14 @@ void     r_shaders_shutdown(void);
 // render_batch.c); missing: attributes read from r_default_attr (bits by RenderAttr).
 sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch, bool lines, unsigned missing, bool indexed);
 // Sets the matrix roles, and applies the shader's uniform blocks
+// Far from the origin a model's position and the view's translation are both big, and their sum
+// (what the mvp holds) loses millimetres to centimetres. Returns true and fills model_out and
+// view_out so the camera sits at the origin: the view keeps its rotation only, the model's
+// translation becomes its position minus the camera's, worked out in double. Returns false near
+// the origin or for a view that is not a camera (not a plain rotation and translation).
+bool   r_view_eye(Matrix view, double eye[3]);       // the camera's position, if it is far enough out to matter
+Matrix r_view_without_eye(Matrix view);              // the view's rotation alone
+bool r_camera_relative(Matrix model, Matrix view, Matrix *model_out, Matrix *view_out);
 void r_apply_uniforms(RShader *s, Matrix model, Matrix view, Matrix projection, RTarget t);
 
 // --- render_blend.c ---
