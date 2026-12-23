@@ -421,6 +421,7 @@ static void emit_cubes(const Chunk *c, MeshBuf *m) {
 
 #define GROUND_TOP     (VOXEL_SOLID / (VOXEL_SOLID - VOXEL_AIR))   // 0.375: where flat ground meets air
 #define LIQUID_SURFACE 0.3f   // how far above a liquid sample its surface sits: must stay under GROUND_TOP, so ground beside water hides the edge
+#define LIQUID_UNDER_GROUND 0.15f   // the same, along an edge from ground to air: well under the ground's 0.375
 #define LIQUID_FULL    LIQUID_SURFACE
 #define LIQUID_EMPTY   (LIQUID_SURFACE - 1.0f)
 
@@ -431,12 +432,13 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
     for (int z = 0; z < CHUNK_N; z++)
     for (int y = 0; y < CHUNK_N; y++)
     for (int x = 0; x < CHUNK_N; x++) {
-        float d8[8]; V3 p8[8];
+        float d8[8]; V3 p8[8]; bool wet8[8];
         int cube = 0, liquid_corner = -1;
         for (int k = 0; k < 8; k++) {
             int gx = x + CORNER[k][0], gy = y + CORNER[k][1], gz = z + CORNER[k][2];
             int i = IDX(gx, gy, gz);
             bool wet = c->density[i] <= 0.0f && Voxel_IsLiquid(c->material[i]);
+            wet8[k] = wet;
             if (wet && liquid_corner < 0) liquid_corner = k;
             bool full = wet || c->density[i] > 0.0f;
             d8[k] = full ? LIQUID_FULL : LIQUID_EMPTY;
@@ -453,7 +455,12 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
             V3 v[3];
             for (int j = 0; j < 3; j++) {
                 int a = MC_EDGE[(int)tri[t + j]][0], b = MC_EDGE[(int)tri[t + j]][1];
-                v[j] = edge_point(p8[a], p8[b], d8[a], d8[b]);
+                // Between liquid and air the surface sits LIQUID_SURFACE above the liquid. Between ground and air it
+                // sits lower, under the ground's own surface, so the water slopes down and hides where it meets the ground.
+                int f = d8[a] > 0.0f ? a : b, e = f == a ? b : a;
+                float reach = wet8[f] ? LIQUID_SURFACE : LIQUID_UNDER_GROUND;
+                v[j] = (V3){ p8[f].x + (p8[e].x - p8[f].x) * reach, p8[f].y + (p8[e].y - p8[f].y) * reach,
+                             p8[f].z + (p8[e].z - p8[f].z) * reach };
             }
             V3 e1 = { v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z };
             V3 e2 = { v[2].x - v[0].x, v[2].y - v[0].y, v[2].z - v[0].z };
