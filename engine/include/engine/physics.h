@@ -91,11 +91,76 @@ typedef struct {
     float   sleep_time;        // seconds spent nearly still
 } CRigidBody;
 
-extern EB_DATA const TypeInfo CColliderType, CRigidBodyType;
+// ---------- Joints ----------
 
-typedef struct { ComponentId collider, rigid_body; } PhysicsIds;
+// A JOINT ties two rigid bodies together, or one body to the world. It is an entity of its
+// own with a Joint component: 'a' and 'b' say what it joins (an entity with a RigidBody; one
+// without a RigidBody, such as a doorframe, or none at all, is fixed in place) and the joint
+// entity's own position and rotation say where. Its LOCAL Y AXIS is the hinge or the slide
+// direction. The place is taken from the entity's pose when the physics first sees the joint
+// (and again when 'a' or 'b' is changed), so put the entity where the hinge is and make it a
+// child of 'a' if it should be saved and moved with it.
+//
+//   Fixed   welds the two together.
+//   Ball    shares a point: free to turn any way (shoulders, a hanging lamp).
+//   Hinge   shares a point and turns about the axis only (doors, wheels). Limits and a motor.
+//   Slider  moves along the axis only, and cannot turn (drawers, lifts, pistons). Limits and a motor.
+//   Rope    keeps the two ends no further apart than distance_max (and no closer than
+//           distance_min). min = max is a rigid rod. The far end is 'anchor_b' in b's space.
+//   Spring  pulls the two ends toward rest_length with a soft spring (frequency, damping_ratio).
+//
+// Joints are solved together with the contacts, with their forces kept from step to step.
+// Stacks of many bodies on one joint chain, and bodies hundreds of times heavier than what
+// holds them, stretch a little: hold a heavy body with several ropes, or give light links
+// more mass. A body that is asleep wakes when what it is joined to moves.
+typedef enum {
+    PHYS_JOINT_FIXED,
+    PHYS_JOINT_BALL,
+    PHYS_JOINT_HINGE,
+    PHYS_JOINT_SLIDER,
+    PHYS_JOINT_ROPE,
+    PHYS_JOINT_SPRING,
+    PHYS_JOINT_COUNT
+} PhysicsJointType;
 
-// Registers Collider and RigidBody (and the scene core types) in a world.
+// "Joint" in files and in the editor
+typedef struct {
+    int32_t  type;             // PhysicsJointType
+    Entity   a, b;             // what it joins; none = the world. Both may be bodies
+    bool     collide_connected;   // false: a and b do not collide with each other
+    // Hinge and Slider
+    bool     limit;            // keep the angle / the distance between min and max
+    float    angle_min, angle_max;        // hinge, radians within -180..180 degrees: 0 is the rest pose
+    float    distance_min, distance_max;  // slider: metres along the axis from the rest pose.
+                                          // rope: the length range (max 0 = how far apart they start)
+    bool     motor;            // hinge and slider: drive toward motor_speed
+    float    motor_speed;      // rad/s (hinge) or m/s (slider), a relative to b
+    float    motor_force;      // the most it pushes with: N*m (hinge) or N (slider)
+    // Rope and Spring
+    Vector3  anchor_b;         // the far end, in b's space (the world when b is none)
+    float    rest_length;      // spring: its length at rest (0 = how far apart they start)
+    float    frequency;        // spring: stiffness as oscillations per second (about 0.5 soft .. 5 stiff)
+    float    damping_ratio;    // spring: 0 bounces on, 1 settles without overshoot
+    // Breaking
+    float    break_force;      // N: the joint breaks when it holds more than this (0 = never)
+    float    break_torque;     // N*m: the same for the turning force (0 = never)
+    bool     broken;           // a broken joint does nothing; clear it to mend it
+    // Worked out while it runs
+    float    force, torque;    // how hard it held in the last step
+    bool     ready;
+    Entity   seen_a, seen_b;   // what 'ready' was worked out for
+    Vector3  local_a, local_b; // the anchor in a's and b's space (from the centre of mass)
+    Quaternion frame_a, frame_b;   // the joint's rotation in a's and b's space
+    float    length0;          // rope, spring: the distance at the start
+    Vector3  lin, ang;         // forces kept for the next step (world space)
+    float    limit_lo, limit_hi, motor_impulse;
+} CJoint;
+
+extern EB_DATA const TypeInfo CColliderType, CRigidBodyType, CJointType;
+
+typedef struct { ComponentId collider, rigid_body, joint; } PhysicsIds;
+
+// Registers Collider, RigidBody and Joint (and the scene core types) in a world.
 PhysicsIds Physics_Register(World *world);
 
 // ---------- Query shapes ----------
@@ -192,6 +257,7 @@ typedef struct {
     int bvh_nodes, bvh_depth;
     int rebuilds, refits;         // since Physics_Create
     int contacts;                 // body contacts in the last step
+    int joints;                   // joints that were solved in the last step
 } PhysicsStats;
 PhysicsStats  Physics_GetStats(const PhysicsWorld *physics);
 

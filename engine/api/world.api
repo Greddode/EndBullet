@@ -43,6 +43,8 @@ on_trigger_enter(other: entity)                             // on the trigger's 
 on_trigger_exit(other: entity)
 on_animation_event(name: string)                            // its SpriteAnimator's clip reached an event
 on_animation_end(clip: string)                              // a clip that does not loop finished
+on_timeline_event(name: string)                           // its Timeline passed an event key
+on_timeline_end()                                           // its Timeline reached its end (one that loops never does)
 on_nav_arrived()                                            // its NavAgent arrived
 on_nav_failed()                                             // its NavAgent found no way
 on_pressed()                                                // UI: a button was pressed

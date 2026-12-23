@@ -71,7 +71,21 @@ typedef struct {
     int      body;       // index into bodies, or -1
 } PCollider;
 
-typedef struct PBody PBody;     // physics_body.c
+typedef struct PBody {
+    Entity      e;
+    int         col;
+    CRigidBody *rb;
+    bool        dynamic;        // simulated this step (mass > 0 and awake)
+    float       inv_mass;
+    Vector3     inv_inertia;    // in body axes
+    Vector3     x;              // centre of mass, world
+    Quaternion  q;
+    Vector3     off;            // centre of mass from the entity's origin, in body axes
+    Vector3     v, w;
+} PBody;
+
+
+typedef struct PJoint PJoint;    // physics_joint.c
 
 // What one Mesh collider put into cols last time. A mesh that is unchanged (same entity,
 // same world matrix, same triangles, same place in cols) keeps its slots and is not
@@ -105,6 +119,11 @@ struct PhysicsWorld {
     int           rebuilds, refits;
 
     PBody        *bodies;
+    ComponentId   joint_id;
+    PJoint       *joints;              // this step's joints (physics_joint.c)
+    int           joint_count, joint_cap;
+    uint64_t     *pairs;              // sorted entity pairs that do not collide (joined, collide_connected off)
+    int           pair_count, pair_cap;
     int           body_count, body_cap;
     Vector3       gravity;
     float         accumulator;
@@ -138,6 +157,24 @@ typedef struct {
     PShape     shape;
 } PSweepHit;
 bool query_sweep(const PhysicsWorld *physics, const PShape *s, Vector3 motion, const PhysicsFilter *f, PSweepHit *hit);
+
+// Shared by physics_body.c and physics_joint.c
+Matrix     entity_matrix(const PhysicsWorld *physics, Entity entity);
+Quaternion matrix_rotation(Matrix m);
+Vector3    inv_inertia_mul(const PBody *b, Vector3 v);
+Vector3    point_velocity(const PBody *b, Vector3 r);
+float      effective_mass(const PBody *a, const PBody *b, Vector3 ra, Vector3 rb, Vector3 d);
+
+// Joints (physics_joint.c). Called by the step in this order: gather, prepare, solve (each
+// iteration), relax (after the bodies moved), finish.
+#define JOINT_ITERATIONS 24     // contact and joint iterations in a step that has joints
+void joints_free(PhysicsWorld *physics);
+void joints_gather(PhysicsWorld *physics);
+void joints_prepare(PhysicsWorld *physics, float dt);
+void joints_solve(PhysicsWorld *physics, float dt);
+void joints_relax(PhysicsWorld *physics, float dt);
+void joints_finish(PhysicsWorld *physics, float dt);
+bool joints_no_collide(const PhysicsWorld *physics, Entity a, Entity b);
 
 void bodies_free(PhysicsWorld *physics);
 void bodies_gather(PhysicsWorld *physics);    // after colliders: links bodies to their colliders

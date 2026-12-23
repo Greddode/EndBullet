@@ -9,6 +9,7 @@
 #include "engine/network.h"
 #include "app/toolchains.h"
 #include "script/graph_edit.h"
+#include "script/timeline_edit.h"
 #include "app/game_module.h"
 #include "app/project_template.h"
 #include "engine/export.h"
@@ -123,6 +124,7 @@ static void open_player_windows(void) {
 
 static void session_start(void) {
     if (!mod_loaded) return;
+    TimelineEdit_ClearPreview();                          // the game starts from the scene, not from a preview of it
     host = (GameHost){ .api_version = GAME_API_VERSION, .in_editor = true, .project = &ed.project,
                        .terrain = ed.terrain ? Terrain_Clone(ed.terrain) : NULL,   // the scene may have none
                        .world = ed.world ? World_Clone(ed.world) : World_Create(),
