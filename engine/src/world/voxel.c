@@ -413,104 +413,68 @@ static void emit_cubes(const Chunk *c, MeshBuf *m) {
 }
 
 // ---------- Liquids ----------
+//
+// The surface is marching cubes over a second field: liquid and solid samples count as "full",
+// air as "empty". It is smooth, and it follows the ground's own cut, so it works whichever way
+// is up, on a flat world or on a planet. Only cells with a liquid corner give triangles; the
+// rest is the ground meeting air, which the ground mesh already draws.
 
 #define GROUND_TOP     (VOXEL_SOLID / (VOXEL_SOLID - VOXEL_AIR))   // 0.375: where flat ground meets air
-#define LIQUID_SURFACE 0.3f   // top of surface water, above its centre: must stay under GROUND_TOP
-#define SHORE_REACH    0.5f   // the water top reaches this far over ground beside it (the ground hides the rest)
+#define LIQUID_SURFACE 0.3f   // how far above a liquid sample its surface sits: must stay under GROUND_TOP, so ground beside water hides the edge
+#define LIQUID_FULL    LIQUID_SURFACE
+#define LIQUID_EMPTY   (LIQUID_SURFACE - 1.0f)
 
-// What is at a sample, as far as liquids care. Outside this chunk's samples we can't know.
-enum { L_AIR, L_LIQUID, L_SOLID, L_UNKNOWN };
-static int liquid_kind(const Chunk *c, int x, int y, int z) {
-    if (x < 0 || y < 0 || z < 0 || x > CHUNK_N || y > CHUNK_N || z > CHUNK_N) return L_UNKNOWN;
-    int i = IDX(x, y, z);
-    if (c->density[i] > 0.0f) return L_SOLID;
-    return Voxel_IsLiquid(c->material[i]) ? L_LIQUID : L_AIR;
-}
-
-// One flat, level piece of water top from (x0, z0) to (x1, z1) at height h (x0 < x1, z0 < z1).
-// Always counts 1; writes it only when building (m->v set) and there is room.
-static int put_level(MeshBuf *m, float x0, float z0, float x1, float z1, float h, Color col) {
-    if (!m->v || m->count + 6 > m->cap) return 1;
-    V3 q[4] = { { x0, h, z0 }, { x0, h, z1 }, { x1, h, z1 }, { x1, h, z0 } };   // same order as a top face
-    static const int ORDER[6] = { 0, 1, 2, 0, 2, 3 };
-    V3 n = { 0.0f, 1.0f, 0.0f };
-    for (int j = 0; j < 6; j++) put_vertex(m, q[ORDER[j]], n, col, 1.0f, -1);
-    return 1;
-}
-
-// Strips of water top laid over the ground beside a surface water voxel, so the flat water
-// meets the ground's 45-degree cut instead of stopping short of it. Each patch of ground is
-// covered exactly once:
-//  - a strip over ground along X stops short at an inner corner (water diagonally): the
-//    strip along Z from that diagonal water covers that square instead;
-//  - a strip over ground along Z takes the outer corners (ground on both sides).
-static int emit_shore(const Chunk *c, MeshBuf *m, int x, int y, int z, Color col) {
-    float h = y + LIQUID_SURFACE, R = SHORE_REACH;
-    int faces = 0;
-    for (int s = -1; s <= 1; s += 2) {
-        if (liquid_kind(c, x + s, y, z) == L_SOLID) {                 // ground along X
-            float a = x + s * 0.5f, b = x + s * (0.5f + R);
-            float z0 = z - 0.5f, z1 = z + 0.5f;
-            if (liquid_kind(c, x + s, y, z - 1) == L_LIQUID) z0 += R;  // inner corner: left to Z
-            if (liquid_kind(c, x + s, y, z + 1) == L_LIQUID) z1 -= R;
-            faces += put_level(m, fminf(a, b), z0, fmaxf(a, b), z1, h, col);
-        }
-        if (liquid_kind(c, x, y, z + s) == L_SOLID) {                 // ground along Z
-            float a = z + s * 0.5f, b = z + s * (0.5f + R);
-            float x0 = x - 0.5f, x1 = x + 0.5f;
-            if (liquid_kind(c, x - 1, y, z) == L_SOLID && liquid_kind(c, x - 1, y, z + s) != L_LIQUID) x0 -= R;   // outer corner
-            if (liquid_kind(c, x + 1, y, z) == L_SOLID && liquid_kind(c, x + 1, y, z + s) != L_LIQUID) x1 += R;
-            faces += put_level(m, x0, fminf(a, b), x1, fmaxf(a, b), h, col);
-        }
-    }
-    return faces;
-}
-
-// Faces of liquid voxels that touch open air. A face against an unknown neighbour (the next
-// chunk) is left out: that chunk draws its own side. Writes into m, or only counts if m->v is NULL.
+// The surface triangles of this chunk's liquid. Writes into m, or only counts them if m->v is
+// NULL. Returns the triangle count (stops writing when m is full).
 static int emit_liquid(const Chunk *c, MeshBuf *m) {
-    static const int SU[4] = { -1,  1, 1, -1 };
-    static const int SV[4] = { -1, -1, 1,  1 };
-    int faces = 0;
+    int tris = 0;
     for (int z = 0; z < CHUNK_N; z++)
     for (int y = 0; y < CHUNK_N; y++)
     for (int x = 0; x < CHUNK_N; x++) {
-        if (liquid_kind(c, x, y, z) != L_LIQUID) continue;
-        VoxelMaterial mat = c->material[IDX(x, y, z)];
-        bool surface = liquid_kind(c, x, y + 1, z) != L_LIQUID;   // nothing liquid above: lower its top
-        for (int f = 0; f < 6; f++) {
-            const CubeFace *F = &FACES[f];
-            int kind = liquid_kind(c, x + F->n[0], y + F->n[1], z + F->n[2]);
-            if (kind != L_AIR) continue;
-            if (surface && F->n[1] > 0) faces += emit_shore(c, m, x, y, z, Look(mat)->top);   // reach over the ground
-            faces++;
+        float d8[8]; V3 p8[8];
+        int cube = 0, liquid_corner = -1;
+        for (int k = 0; k < 8; k++) {
+            int gx = x + CORNER[k][0], gy = y + CORNER[k][1], gz = z + CORNER[k][2];
+            int i = IDX(gx, gy, gz);
+            bool wet = c->density[i] <= 0.0f && Voxel_IsLiquid(c->material[i]);
+            if (wet && liquid_corner < 0) liquid_corner = k;
+            bool full = wet || c->density[i] > 0.0f;
+            d8[k] = full ? LIQUID_FULL : LIQUID_EMPTY;
+            p8[k] = (V3){ (float)gx, (float)gy, (float)gz };
+            if (full) cube |= 1 << k;
+        }
+        if (liquid_corner < 0 || cube == 0 || cube == 255) continue;
+        const MaterialLook *look = Look(c->material[IDX(x + CORNER[liquid_corner][0], y + CORNER[liquid_corner][1], z + CORNER[liquid_corner][2])]);
+        const signed char *tri = MC_TRI[cube];
+        for (int t = 0; tri[t] != -1; t += 3) {
+            tris++;
             if (!m->v) continue;
-            if (m->count + 6 > m->cap) return faces;
-
-            Color base = F->n[1] > 0 ? Look(mat)->top : Look(mat)->side;
-            float k = F->n[1] > 0 ? 1.0f : 0.8f;
-            V3 q[4];
-            for (int j = 0; j < 4; j++) {
-                q[j].x = x + 0.5f * (F->n[0] + SU[j] * F->u[0] + SV[j] * F->v[0]);
-                q[j].y = y + 0.5f * (F->n[1] + SU[j] * F->u[1] + SV[j] * F->v[1]);
-                q[j].z = z + 0.5f * (F->n[2] + SU[j] * F->u[2] + SV[j] * F->v[2]);
-                if (surface && q[j].y > y) q[j].y = y + LIQUID_SURFACE;
+            if (m->count + 3 > m->cap) return tris;
+            V3 v[3];
+            for (int j = 0; j < 3; j++) {
+                int a = MC_EDGE[(int)tri[t + j]][0], b = MC_EDGE[(int)tri[t + j]][1];
+                v[j] = edge_point(p8[a], p8[b], d8[a], d8[b]);
             }
-            static const int ORDER[6] = { 0, 1, 2, 0, 2, 3 };
-            V3    n   = { (float)F->n[0], (float)F->n[1], (float)F->n[2] };
-            Color lit = { (unsigned char)(base.r * k), (unsigned char)(base.g * k), (unsigned char)(base.b * k), base.a };
-            for (int j = 0; j < 6; j++) put_vertex(m, q[ORDER[j]], n, lit, k, -1);   // liquids: plain colour
+            V3 e1 = { v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z };
+            V3 e2 = { v[2].x - v[0].x, v[2].y - v[0].y, v[2].z - v[0].z };
+            V3 n = { e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x };
+            float len = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+            if (len < 1e-8f) continue;                        // a sliver
+            n.x /= len; n.y /= len; n.z /= len;
+            bool top = n.x * mesh_up.x + n.y * mesh_up.y + n.z * mesh_up.z > 0.7f;
+            for (int j = 0; j < 3; j++) put_vertex(m, v[j], n, top ? look->top : look->side, top ? 1.0f : 0.8f, -1);
         }
     }
-    return faces;
+    return tris;
 }
 
 static void BuildLiquid(Chunk *c) {
     MeshBuf count = { 0 };
-    int faces = emit_liquid(c, &count);                  // first pass: how much room?
-    if (faces == 0) return;
-    MeshBuf m = MeshBuf_Alloc(faces * 6);
+    int tris = emit_liquid(c, &count);                   // first pass: how much room?
+    if (tris == 0) return;
+    MeshBuf m = MeshBuf_Alloc(tris * 3);
     emit_liquid(c, &m);
+    if (m.count == 0) { MeshBuf_Free(&m); return; }
     c->liquid = MeshBuf_ToModel(&m);
     c->has_liquid = true;
 }

@@ -7,6 +7,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor and engine
 
+- **Smooth liquid surfaces.** Water is now a smooth surface that follows the ground's cut and whichever way is up, instead of
+  level squares facing +y. Edges where water meets ground no longer need the separate shore strips.
 - **Voxel worlds can be round.** `Voxel_SetUpFn` gives the voxel mesher a function that says which way is up at a point, so
   the top colour, the top tile and the baked light follow the ground around a planet. Without one, up is +y as before.
 
