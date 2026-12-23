@@ -100,9 +100,36 @@ TEST(a_ball_rests_on_the_outside_of_a_round_world) {
     World_Destroy(world);
 }
 
+TEST(a_ball_rests_on_a_grid_that_was_moved) {
+    World *world = World_Create();
+    PhysicsWorld *physics = Physics_Create(world);
+    PhysicsIds ids = Physics_Register(world);
+    Scene_Register(world);
+    Entity g = make_ground(world, 10, false);
+    CTransform *t = World_Get(world, g, CTransform, World_FindComponent(world, "Transform"));
+    t->position = (Vector3){ 100, 40, -30 };
+    Scene_UpdateTransforms(world);
+    VoxelWorlds_SetPhysics(physics);
+    Vector3 eye = { 108, 52, -22 };
+    for (int i = 0; i < 40; i++) VoxelWorlds_Update(world, eye);
+    PhysicsHit hit;
+    CHECK(Physics_Raycast(physics, (Vector3){ 108, 70, -22 }, (Vector3){ 0, -1, 0 }, 40, NULL, &hit));
+    CHECK_NEAR(hit.point.y, 49.375f, 0.1f);
+    Entity ball = add_sphere(world, ids, (Vector3){ 108, 56, -22 }, 0.5f);
+    Scene_UpdateTransforms(world);
+    for (int i = 0; i < 300; i++) { VoxelWorlds_Update(world, eye); Physics_Step(physics, 1.0f / 60, 1.0f / 60, 4); }
+    float y = World_Get(world, ball, CTransform, World_FindComponent(world, "Transform"))->position.y;
+    CHECK_NEAR(y, 49.375f + 0.5f, 0.15f);
+    VoxelWorlds_SetPhysics(NULL);
+    VoxelWorlds_FreeAll();
+    Physics_Destroy(physics);
+    World_Destroy(world);
+}
+
 int main(void) {
     RUN(a_ball_comes_to_rest_on_flat_voxel_ground);
     RUN(rays_and_overlaps_see_voxel_ground_and_digging_opens_it);
+    RUN(a_ball_rests_on_a_grid_that_was_moved);
     RUN(a_ball_rests_on_the_outside_of_a_round_world);
     return TEST_RESULT();
 }

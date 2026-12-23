@@ -40,6 +40,8 @@ typedef struct {
     int         edit_count;
     int         edit_cap;    // slots in the table (doubles when 75% full)
     int         drawn;       // chunks drawn by the last ChunkMap_Draw (the rest were out of view)
+    Matrix      xf, inv;     // where the grid is (ChunkMap_SetTransform): grid space to world, and back
+    bool        moved;       // xf is not the identity
     bool        no_mesh;     // ChunkMap_SetMeshing(false)
     struct VoxelRecording *recording;   // between ChunkMap_BeginEdit and EndEdit, else NULL
 } ChunkMap;
@@ -74,6 +76,15 @@ void   ChunkMap_SetBackground(ChunkMap *chunk_map, bool on);
 int    ChunkMap_PendingJobs(const ChunkMap *chunk_map);    // chunks still being filled or meshed in the background
 void   ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz);   // call once per frame
 Chunk *ChunkMap_Get(ChunkMap *chunk_map, int cx, int cy, int cz);
+// A grid that is moved and turned: 'grid_to_world' takes the grid's own space (where chunks and voxel
+// numbers live) to the world. Chunks load around the camera as seen from the grid, draw in place, and
+// ChunkMap_Draw takes the camera in WORLD space. Rigid motions only (position and rotation): a scale is
+// not supported. The identity (the default) costs nothing.
+void   ChunkMap_SetTransform(ChunkMap *chunk_map, Matrix grid_to_world);
+Vector3 ChunkMap_ToGrid(const ChunkMap *chunk_map, Vector3 world_point);
+Vector3 ChunkMap_ToWorld(const ChunkMap *chunk_map, Vector3 grid_point);
+Vector3 ChunkMap_DirToGrid(const ChunkMap *chunk_map, Vector3 world_direction);
+Vector3 ChunkMap_DirToWorld(const ChunkMap *chunk_map, Vector3 grid_direction);
 // Like ChunkMap_Get, but changes nothing (no cache), so several threads may call it at once.
 const Chunk *ChunkMap_Find(const ChunkMap *chunk_map, int cx, int cy, int cz);
 bool   ChunkMap_Sample(ChunkMap *chunk_map, float x, float y, float z, float *out);
