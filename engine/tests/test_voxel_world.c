@@ -104,6 +104,37 @@ TEST(a_registered_generator_makes_a_custom_world) {
     CHECK(VoxelWorld_Density(&c, 0, 4, 0, &m) <= 0);            // unknown name: empty world
 }
 
+TEST(scripts_read_dig_and_build_the_loaded_world) {
+    World *w = World_Create();
+    SceneIds ids = Scene_Register(w);
+    (void)ids;
+    Entity e = Scene_Create(w, "Ground", ENTITY_NULL);
+    CVoxelWorld *c = World_Add(w, e, CVoxelWorld, World_FindComponent(w, "VoxelWorld"));
+    *c = make(VOXELGEN_FLAT);
+    c->ground_height = 10; c->water = false; c->view_chunks = 2; c->height_chunks = 2; c->depth_chunks = 1; c->background = false;
+    CHECK(VoxelWorld_Map(e) == NULL);
+    VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(VoxelWorld_Map(e) != NULL);
+    CHECK(VoxelWorld_IsSolid(w, e, 4, 5, 4));
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 14, 4));
+    CHECK_EQ_INT(VoxelWorld_GetMaterial(w, e, 4, 5, 4), VOXELWORLD_MAT_GROUND);
+    Vector3 hit = { 0 };
+    CHECK(VoxelWorld_Raycast(w, e, (Vector3){ 4, 14, 4 }, (Vector3){ 0, -1, 0 }, 20, &hit));
+    CHECK_NEAR(hit.y, 9.375f, 0.05f);        // where the meshed surface is: between the last solid voxel (0.6) and the first air (-1)
+    CHECK(!VoxelWorld_Raycast(w, e, (Vector3){ 4, 14, 4 }, (Vector3){ 0, 1, 0 }, 20, &hit));
+    int dug = VoxelWorld_Dig(w, e, 4, 10, 4, 3);
+    CHECK(dug > 0);
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 10, 4));               // a hole where the ground was
+    CHECK(VoxelWorld_IsSolid(w, e, 20, 5, 20));               // the rest is untouched
+    int built = VoxelWorld_Build(w, e, 4, 16, 4, 2, 5);
+    CHECK(built > 0);
+    CHECK(VoxelWorld_IsSolid(w, e, 4, 16, 4));
+    CHECK_EQ_INT(VoxelWorld_GetMaterial(w, e, 4, 16, 4), 5);
+    CHECK(!VoxelWorld_SetVoxel(w, e, 0, 0, 0, 1, 99999));      // not a material
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -112,5 +143,6 @@ int main(void) {
     RUN(a_sphere_is_solid_inside_its_radius_in_every_direction);
     RUN(water_fills_low_ground_and_its_fill_falls_at_the_surface);
     RUN(a_registered_generator_makes_a_custom_world);
+    RUN(scripts_read_dig_and_build_the_loaded_world);
     return TEST_RESULT();
 }

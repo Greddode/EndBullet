@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <raylib.h>
+#include "engine/script_bind.h"
 #include "engine/ecs.h"
 #include "engine/reflect.h"
 #include "engine/voxel.h"
@@ -57,6 +58,29 @@ void VoxelWorld_RegisterGenerator(const char *name, DensityFn fn, void *user);
 
 // The density and material a world's settings make at a point: what the chunks are filled from.
 float VoxelWorld_Density(const CVoxelWorld *world, float x, float y, float z, VoxelMaterial *material);
+
+// ---- For scripts and game code: read and change the voxels of a world's entity ----
+// They work on the chunks that are loaded (the ones around the camera); a point in a chunk that is
+// not loaded reads as what the generator would make there. Edits are kept by the world, also for chunks
+// that are not loaded, and replayed when one loads. A world is rebuilt (edits lost) when its component changes.
+
+// Density at a point (positive solid, negative air; about 1 per metre below a surface) and its material.
+EB_SCRIPT float VoxelWorld_GetDensity(const World *world, Entity entity, float x, float y, float z);
+EB_SCRIPT int   VoxelWorld_GetMaterial(const World *world, Entity entity, float x, float y, float z);
+// true when the point is inside solid ground
+EB_SCRIPT bool  VoxelWorld_IsSolid(const World *world, Entity entity, float x, float y, float z);
+// Sets one voxel (whole metres) to a density and material. false only if the world's edit list is full.
+EB_SCRIPT bool  VoxelWorld_SetVoxel(const World *world, Entity entity, int x, int y, int z, float density, int material);
+// A round brush: dig removes ground within radius metres of the point; build adds the material there.
+// Both return how many voxels changed.
+EB_SCRIPT int   VoxelWorld_Dig(const World *world, Entity entity, float x, float y, float z, float radius);
+EB_SCRIPT int   VoxelWorld_Build(const World *world, Entity entity, float x, float y, float z, float radius, int material);
+// The first ground along a ray: true with the point where it enters in 'hit'.
+EB_SCRIPT bool  VoxelWorld_Raycast(const World *world, Entity entity, Vector3 origin, Vector3 direction, float max_distance, Vector3 *hit);
+
+// Starts, rebuilds and stops the running worlds to match the scene and loads chunks around 'eye'. Draw does
+// this each frame; a server (no window) calls it itself. Needs no GPU.
+void VoxelWorlds_Update(const World *world, Vector3 eye);
 
 // Draws every VoxelWorld in the scene (inside the 3D pass, where Scene_Draw runs). Loads and meshes
 // chunks around the current view first. Called by Scene_Draw.

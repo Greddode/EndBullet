@@ -209,7 +209,8 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     ChunkMap_Init(&r->map, generate, NULL, g, view, 2, min_cy, max_cy);
     if (round || c->generator == VOXELGEN_CUSTOM) ChunkMap_SetBall(&r->map, view);
     ChunkMap_SetLod(&r->map, c->lod1, c->lod2, 0);
-    if (c->background) ChunkMap_SetBackground(&r->map, true);
+    if (!IsWindowReady()) ChunkMap_SetMeshing(&r->map, false);
+    else if (c->background) ChunkMap_SetBackground(&r->map, true);
     running[running_count++] = r;
     update_up_function();
     return r;
@@ -235,12 +236,10 @@ static Camera3D camera_from_view(void) {
     return cam;
 }
 
-void VoxelWorlds_Draw(const World *world) {
+void VoxelWorlds_Update(const World *world, Vector3 eye) {
     ComponentId id = World_FindComponent(world, "VoxelWorld");
     if (id == COMPONENT_NONE) { VoxelWorlds_FreeAll(); return; }
     for (int i = 0; i < running_count; i++) running[i]->seen = false;
-
-    Camera3D cam = camera_from_view();
     for (Query q = World_Query((World *)world, &id, 1); Query_Next(&q);) {
         const CVoxelWorld *c = q.data[0];
         Running *r = NULL;
@@ -253,8 +252,13 @@ void VoxelWorlds_Draw(const World *world) {
         if (r) r->seen = true;
     }
     for (int i = 0; i < running_count; ) { if (!running[i]->seen) remove_at(i); else i++; }
-    if (!running_count) return;
+    for (int i = 0; i < running_count; i++) ChunkMap_Update(&running[i]->map, eye.x, eye.y, eye.z);
+}
 
+void VoxelWorlds_Draw(const World *world) {
+    Camera3D cam = camera_from_view();
+    VoxelWorlds_Update(world, cam.position);
+    if (!running_count) return;
     if (!renderer_tried) { renderer_tried = true; renderer_ok = Voxel_InitRenderer(); }
     for (int i = 0; i < running_count; i++) {
         Running *r = running[i];
@@ -262,7 +266,6 @@ void VoxelWorlds_Draw(const World *world) {
         Voxel_SetMaterial(VOXELWORLD_MAT_GROUND, c->ground_side, c->ground_top);
         Voxel_SetMaterial(VOXELWORLD_MAT_WATER, c->water_color, c->water_color);
         Voxel_SetLiquid(VOXELWORLD_MAT_WATER, true);
-        ChunkMap_Update(&r->map, cam.position.x, cam.position.y, cam.position.z);
         ChunkMap_Draw(&r->map, cam);
     }
     for (int i = 0; i < running_count; i++) ChunkMap_DrawLiquids(&running[i]->map, cam);
@@ -276,4 +279,114 @@ void VoxelWorlds_FreeAll(void) {
 ChunkMap *VoxelWorld_Map(Entity entity) {
     for (int i = 0; i < running_count; i++) if (running[i]->entity == entity) return &running[i]->map;
     return NULL;
+}
+
+// ---------- Script functions ----------
+
+static ChunkMap *map_of(const World *world, Entity entity) {
+    (void)world;
+    return VoxelWorld_Map(entity);
+}
+
+float VoxelWorld_GetDensity(const World *world, Entity entity, float x, float y, float z) {
+    ChunkMap *m = map_of(world, entity);
+    if (m) {                                               // blended between the 8 voxels around the point
+        int x0 = (int)floorf(x), y0 = (int)floorf(y), z0 = (int)floorf(z);
+        float fx = x - x0, fy = y - y0, fz = z - z0, sum = 0.0f;
+        for (int k = 0; k < 8; k++) {
+            float d; VoxelMaterial mat;
+            ChunkMap_GetVoxel(m, x0 + (k & 1), y0 + ((k >> 1) & 1), z0 + ((k >> 2) & 1), &d, &mat);
+            float w = ((k & 1) ? fx : 1 - fx) * ((k & 2) ? fy : 1 - fy) * ((k & 4) ? fz : 1 - fz);
+            sum += d * w;
+        }
+        return sum;
+    }
+    ComponentId id = World_FindComponent(world, "VoxelWorld");
+    const CVoxelWorld *c = id == COMPONENT_NONE ? NULL : World_GetRaw((World *)world, entity, id);
+    VoxelMaterial mat;
+    return c ? VoxelWorld_Density(c, x, y, z, &mat) : VOXEL_AIR;
+}
+
+int VoxelWorld_GetMaterial(const World *world, Entity entity, float x, float y, float z) {
+    ChunkMap *m = map_of(world, entity);
+    if (m) {
+        float d; VoxelMaterial mat = 0;
+        ChunkMap_GetVoxel(m, (int)floorf(x + 0.5f), (int)floorf(y + 0.5f), (int)floorf(z + 0.5f), &d, &mat);
+        return mat;
+    }
+    ComponentId id = World_FindComponent(world, "VoxelWorld");
+    const CVoxelWorld *c = id == COMPONENT_NONE ? NULL : World_GetRaw((World *)world, entity, id);
+    VoxelMaterial mat = 0;
+    if (c) VoxelWorld_Density(c, x, y, z, &mat);
+    return mat;
+}
+
+bool VoxelWorld_IsSolid(const World *world, Entity entity, float x, float y, float z) {
+    return VoxelWorld_GetDensity(world, entity, x, y, z) > 0.0f;
+}
+
+bool VoxelWorld_SetVoxel(const World *world, Entity entity, int x, int y, int z, float density, int material) {
+    ChunkMap *m = map_of(world, entity);
+    if (!m || material < 0 || material >= VOXEL_MAT_MAX) return false;
+    return ChunkMap_SetVoxel(m, x, y, z, density, (VoxelMaterial)material);
+}
+
+int VoxelWorld_Dig(const World *world, Entity entity, float x, float y, float z, float radius) {
+    ChunkMap *m = map_of(world, entity);
+    if (!m || radius <= 0.0f) return 0;
+    int n = 0, r = (int)ceilf(radius) + 1;
+    int cx = (int)floorf(x + 0.5f), cy = (int)floorf(y + 0.5f), cz = (int)floorf(z + 0.5f);
+    for (int k = cz - r; k <= cz + r; k++) for (int j = cy - r; j <= cy + r; j++) for (int i = cx - r; i <= cx + r; i++) {
+        float dx = i - x, dy = j - y, dz = k - z;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (dist > radius) continue;
+        float d; VoxelMaterial mat;
+        ChunkMap_GetVoxel(m, i, j, k, &d, &mat);
+        if (d <= 0.0f) continue;
+        float left = radius - dist;                        // a smooth bowl: deepest in the middle
+        float nd = d - left * 2.0f;
+        if (nd > 0.0f) { if (nd < d && ChunkMap_SetVoxel(m, i, j, k, nd, mat)) n++; }
+        else if (ChunkMap_SetVoxel(m, i, j, k, VOXEL_AIR, 0)) n++;
+    }
+    return n;
+}
+
+int VoxelWorld_Build(const World *world, Entity entity, float x, float y, float z, float radius, int material) {
+    ChunkMap *m = map_of(world, entity);
+    if (!m || radius <= 0.0f || material <= 0 || material >= VOXEL_MAT_MAX) return 0;
+    int n = 0, r = (int)ceilf(radius) + 1;
+    int cx = (int)floorf(x + 0.5f), cy = (int)floorf(y + 0.5f), cz = (int)floorf(z + 0.5f);
+    for (int k = cz - r; k <= cz + r; k++) for (int j = cy - r; j <= cy + r; j++) for (int i = cx - r; i <= cx + r; i++) {
+        float dx = i - x, dy = j - y, dz = k - z;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (dist > radius) continue;
+        float d; VoxelMaterial mat;
+        ChunkMap_GetVoxel(m, i, j, k, &d, &mat);
+        float nd = (radius - dist) * 2.0f + 0.1f;
+        if (nd > VOXEL_SOLID) nd = VOXEL_SOLID;
+        if (nd <= d) continue;
+        if (ChunkMap_SetVoxel(m, i, j, k, nd, (VoxelMaterial)material)) n++;
+    }
+    return n;
+}
+
+bool VoxelWorld_Raycast(const World *world, Entity entity, Vector3 origin, Vector3 direction, float max_distance, Vector3 *hit) {
+    float len = sqrtf(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
+    if (len < 1e-6f || max_distance <= 0.0f || !map_of(world, entity)) return false;
+    Vector3 d = { direction.x / len, direction.y / len, direction.z / len };
+    const float step = 0.25f;
+    float prev = 0.0f;
+    for (float t = 0.0f; t <= max_distance; t += step) {
+        if (VoxelWorld_GetDensity(world, entity, origin.x + d.x * t, origin.y + d.y * t, origin.z + d.z * t) > 0.0f) {
+            float lo = prev, hi = t;                         // refine the crossing by halving
+            for (int i = 0; i < 8; i++) {
+                float mid = 0.5f * (lo + hi);
+                if (VoxelWorld_GetDensity(world, entity, origin.x + d.x * mid, origin.y + d.y * mid, origin.z + d.z * mid) > 0.0f) hi = mid; else lo = mid;
+            }
+            if (hit) *hit = (Vector3){ origin.x + d.x * hi, origin.y + d.y * hi, origin.z + d.z * hi };
+            return true;
+        }
+        prev = t;
+    }
+    return false;
 }

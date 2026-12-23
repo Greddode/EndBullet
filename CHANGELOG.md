@@ -16,6 +16,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 ### Editor and engine
 
 - **Voxel worlds as a scene component.** A **VoxelWorld** component makes a world of voxels around the camera, in the editor's viewport and in a game alike: pick a generator (Flat, Noise hills, a round Sphere world, or Custom, one your game registers with `VoxelWorld_RegisterGenerator`), set the seed, hills, sea level, how far chunks load and where far ground gets simpler, and it loads, builds (on worker threads) and draws chunks as the camera moves. Water fills low ground up to the sea level. Changing any field rebuilds the world. The entity's Transform is not used yet.
+- **Voxels in scripts.** A script reads and changes a voxel world through the `VoxelWorld` functions: `GetDensity`, `GetMaterial`, `IsSolid`, `SetVoxel`, `Dig` and `Build` (round brushes), and `Raycast` to find the ground along a ray. They take the world and the entity that has the VoxelWorld component. `ChunkMap_SetMeshing(map, false)` and `VoxelWorlds_Update` let a world run with no GPU, for tests and servers.
 - **Simpler distant voxel terrain.** `ChunkMap_SetLod(map, lod1, lod2, lod3)` meshes far chunks from every 2nd, 4th or 8th
   sample, starting that many chunks away. Vertices sit where the density really changes sign, and a skirt along each coarse
   chunk's edge hides the cracks to its finer neighbours. In a test view with levels from 3, 5 and 8 chunks the 1500 loaded

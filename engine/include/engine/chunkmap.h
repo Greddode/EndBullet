@@ -40,6 +40,7 @@ typedef struct {
     int         edit_count;
     int         edit_cap;    // slots in the table (doubles when 75% full)
     int         drawn;       // chunks drawn by the last ChunkMap_Draw (the rest were out of view)
+    bool        no_mesh;     // ChunkMap_SetMeshing(false)
     struct VoxelRecording *recording;   // between ChunkMap_BeginEdit and EndEdit, else NULL
 } ChunkMap;
 
@@ -66,6 +67,9 @@ void   ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks);
 // The map's DensityFn or ChunkFillFn (and the up function, if any) are called from worker threads, so
 // they must not touch anything that changes while the game runs. Without Jobs_Init the work runs
 // at once on the calling thread, as before. Switch it on right after ChunkMap_Init.
+// Meshing off: chunks are filled and edited but never meshed, so no GPU is needed (a server, a test).
+// Reading, editing, undo and saving work as before; nothing is drawn.
+void   ChunkMap_SetMeshing(ChunkMap *chunk_map, bool on);
 void   ChunkMap_SetBackground(ChunkMap *chunk_map, bool on);
 int    ChunkMap_PendingJobs(const ChunkMap *chunk_map);    // chunks still being filled or meshed in the background
 void   ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz);   // call once per frame
