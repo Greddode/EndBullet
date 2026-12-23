@@ -21,6 +21,7 @@
 #endif
 #include "app/editor.h"
 #include "script/graph_edit.h"
+#include "script/timeline_edit.h"
 #include "viewport/tile_paint.h"
 #include "engine/sprite2d.h"
 #include "engine/gui.h"
@@ -71,6 +72,7 @@ static bool        play_on_open;          // --play
 static const char *select_name;           // --select (a name, or a path "UI/Help")
 static const char *workspace_name;        // --workspace 3d | 2d | ui | script
 static const char *graph_name;            // --graph <file>: open that visual script or animation graph (for screenshots)
+static const char *timeline_name;         // --timeline <file>: open that timeline in the Timeline panel (for screenshots)
 static Config settings;
 static char   settings_path[PROJECT_PATH_MAX + 16];
 
@@ -331,6 +333,7 @@ void Editor_CloseProject(void) {
     Thumbs_Clear();
     NkScript_CloseAll();
     GraphEdit_CloseAll();
+    TimelineEdit_CloseAll();
     NkSheet_CloseAll();
     TilePaint_CloseAll();
     NkShell_SetWorkspace(NK_WORKSPACE_3D);    // a project opens on its 3D view
@@ -360,10 +363,12 @@ bool Editor_Save(void) {
         if (rel[0] && !save_terrain(ed.terrain, rel)) return false;
     }
     if (!Addons_Save()) return false;            // their files (the mesh tool's meshes)
+    TimelineEdit_ClearPreview();                  // the scene without what a timeline preview did to it
     if (!SceneEdit_Save()) return false;
     if (!Project_Save(&ed.project)) return false;
     if (!ScriptDocs_SaveAll()) return false;      // the scripts open in the script editor too
     if (!GraphEdit_SaveAll()) return false;       // and the graphs open in the Graph panel
+    if (!TimelineEdit_Save()) return false;       // and the timeline in the Timeline panel
     ed.dirty = false;
     AutosaveEdit_Discard();                       // the project's own files have it all now
     Log_Info("Saved %s", ed.project.name);
@@ -381,7 +386,7 @@ static void run_pending(void) {
     pending = PENDING_NONE;
 }
 
-bool Editor_Unsaved(void) { return ed.dirty || ScriptDocs_AnyModified() || GraphEdit_AnyModified(); }
+bool Editor_Unsaved(void) { return ed.dirty || ScriptDocs_AnyModified() || GraphEdit_AnyModified() || TimelineEdit_Modified(); }
 
 static void ask_or_run(Pending what) {
     pending = what;
@@ -485,6 +490,7 @@ static void on_init(World *world) {
     if (workspace_name && ed.has_project)
         NkShell_SetWorkspace(strcmp(workspace_name, "ui") == 0 ? NK_WORKSPACE_UI : strcmp(workspace_name, "script") == 0 ? NK_WORKSPACE_SCRIPT : strcmp(workspace_name, "2d") == 0 ? NK_WORKSPACE_2D : NK_WORKSPACE_3D);
     if (graph_name && ed.has_project) NkGraph_Open(graph_name);
+    if (timeline_name && ed.has_project) NkTimeline_Open(timeline_name);
     Log_Info("%s ready", EDITOR_TITLE);
 }
 
@@ -494,6 +500,7 @@ static void project_frame(float dt) {
     if (select_name && ++frames == 5) Viewport_FrameSelection();     // once the view has a size
     Viewport_Frame(ed.terrain);
     SceneEdit_Frame();
+    TimelineEdit_Frame(dt);                              // the timeline preview follows its playhead
     Editor_SyncTerrain();                                // the Terrain entity may have changed
     if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
     if (ed.tool == TOOL_TILES) TileTool_Frame(dt);
@@ -545,7 +552,7 @@ static void on_draw(World *world) {
     Profiler_End(z_ui);
     switch (shell) {
     case NK_SAVE_YES:  if (Editor_Save()) run_pending(); else pending = PENDING_NONE; break;
-    case NK_SAVE_NO:   ed.dirty = false; AutosaveEdit_Discard(); NkScript_CloseAll(); GraphEdit_CloseAll(); run_pending(); break;
+    case NK_SAVE_NO:   ed.dirty = false; AutosaveEdit_Discard(); NkScript_CloseAll(); GraphEdit_CloseAll(); TimelineEdit_CloseAll(); run_pending(); break;
     case NK_SAVE_CANCEL: pending = PENDING_NONE; break;
     default: break;
     }
@@ -645,6 +652,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else if (strcmp(argv[i], "--workspace") == 0 && i + 1 < argc) workspace_name = argv[++i];
         else if (strcmp(argv[i], "--graph") == 0 && i + 1 < argc) graph_name = argv[++i];
+        else if (strcmp(argv[i], "--timeline") == 0 && i + 1 < argc) timeline_name = argv[++i];
         else start_folder = argv[i];
     }
     char dir[PROJECT_PATH_MAX];
