@@ -6,7 +6,7 @@
 #include <string.h>
 
 // The files that name others by their path in the project
-#define TEXT_FILES ".scene;.prefab;.json;.lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.h;.mat;.theme;.sheet;.tileset"
+#define TEXT_FILES ".scene;.prefab;.json;.lua;.js;.mjs;.py;.cpp;.cc;.cxx;.hpp;.h;.mat;.theme;.sheet;.timeline;.tileset"
 
 #define PATH_LEN 1024
 

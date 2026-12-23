@@ -2,6 +2,7 @@
 #include "ui/nk_panels.h"
 #include "assets/files.h"
 #include "script/graph_edit.h"
+#include "script/timeline_edit.h"
 #include "app/editor.h"
 #include "script/script_docs.h"
 #include "engine/log.h"
@@ -50,6 +51,7 @@ static Kind kind_of(const char *rel, bool folder) {
     if (IsFileExtension(rel, ".py")) return (Kind){ "PY", (Color){ 95, 160, 215, 255 } };
     if (IsFileExtension(rel, ".cpp;.cc;.cxx;.hpp;.hh;.hxx;.inl")) return (Kind){ "C++", (Color){ 110, 150, 220, 255 } };
     if (IsFileExtension(rel, ".rs")) return (Kind){ "RS", (Color){ 225, 130, 90, 255 } };
+    if (IsFileExtension(rel, ".timeline")) return (Kind){ "TL", (Color){ 240, 190, 70, 255 } };
     if (IsFileExtension(rel, ".vcode")) return (Kind){ "VS", (Color){ 230, 120, 170, 255 } };
     if (IsFileExtension(rel, ".animgraph")) return (Kind){ "ANM", (Color){ 240, 170, 90, 255 } };
     if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };
@@ -240,7 +242,8 @@ static void move_selected(const char *to) {
     if (!ok) { Log_Error("Files: could not rename %s", selected); AssetDependencies_Free(before); return; }
     Log_Info("Files: %s -> %s", selected, to);
     ScriptDocs_Moved(selected, to);
-    GraphEdit_Moved(selected, to);                    // open in the script editor: follow it
+    GraphEdit_Moved(selected, to);
+    TimelineEdit_Moved(selected, to);                    // open in the script editor: follow it
     update_references(before, selected, to);
     AssetDependencies_Free(before);
     deps_stale = true;
@@ -462,5 +465,6 @@ void Files_Activate(const char *rel) {
     else if (placeable(rel)) Files_Place(rel, Viewport_PlacePoint());
     else if (IsFileExtension(rel, ".vcode;.animgraph")) NkGraph_Open(rel);
     else if (IsFileExtension(rel, ".sheet")) NkSheet_Open(rel);
+    else if (IsFileExtension(rel, ".timeline")) NkTimeline_Open(rel);
     else open_external(rel);
 }
