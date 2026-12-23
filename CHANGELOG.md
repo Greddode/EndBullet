@@ -15,6 +15,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Editor and engine
 
+- **Simpler distant voxel terrain.** `ChunkMap_SetLod(map, lod1, lod2, lod3)` meshes far chunks from every 2nd, 4th or 8th
+  sample, starting that many chunks away. Vertices sit where the density really changes sign, and a skirt along each coarse
+  chunk's edge hides the cracks to its finer neighbours. In a test view with levels from 3, 5 and 8 chunks the 1500 loaded
+  chunks drew 52,618 triangles instead of 219,712. Cube blocks are left out of far chunks.
 - **Voxel chunks can be built in the background.** `ChunkMap_SetBackground(map, true)` fills and meshes chunks on the job
   system's worker threads, so walking across a voxel world no longer stalls the frame. In a test walk at 90 m/s,
   the background map had 1170 chunks loaded where the main-thread one had 113, with a third of the time per frame. The

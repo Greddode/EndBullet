@@ -364,6 +364,54 @@ static V3 edge_point(V3 p0, V3 p1, float d0, float d1) {
                  p0.z + (p1.z - p0.z) * t };
 }
 
+// Where a coarse chunk meets a finer one the two meshes do not fit and the gap shows the sky. A
+// skirt hides it: along every edge that lies on the chunk's boundary, a strip folded down into
+// the ground (against the triangle's normal) by one cell. Drawn from both sides.
+static void emit_skirt(MeshBuf *m, const V3 v[3], const VoxelMaterial vm[3], int step) {
+    V3 ab = { v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z };
+    V3 ac = { v[2].x - v[0].x, v[2].y - v[0].y, v[2].z - v[0].z };
+    V3 n  = { ab.y*ac.z - ab.z*ac.y, ab.z*ac.x - ab.x*ac.z, ab.x*ac.y - ab.y*ac.x };
+    float len = sqrtf(n.x*n.x + n.y*n.y + n.z*n.z);
+    if (len < 1e-8f) return;
+    float depth = (float)step / len;                   // one cell along the unit normal
+    const float eps = 1e-3f, edge = (float)CHUNK_N;
+    for (int e = 0; e < 3; e++) {
+        V3 p = v[e], q = v[(e + 1) % 3];
+        VoxelMaterial mp = vm[e], mq = vm[(e + 1) % 3];
+        const float *pf = &p.x, *qf = &q.x;
+        bool on_boundary = false;
+        for (int a = 0; a < 3; a++)
+            if ((fabsf(pf[a]) < eps && fabsf(qf[a]) < eps) || (fabsf(pf[a] - edge) < eps && fabsf(qf[a] - edge) < eps)) on_boundary = true;
+        if (!on_boundary) continue;
+        V3 p2 = { p.x - n.x * depth, p.y - n.y * depth, p.z - n.z * depth };
+        V3 q2 = { q.x - n.x * depth, q.y - n.y * depth, q.z - n.z * depth };
+        emit_tri(m, p, q, q2, mp, mq, mq);  emit_tri(m, p, q2, p2, mp, mq, mp);
+        emit_tri(m, p, q2, q, mp, mq, mq);  emit_tri(m, p, p2, q2, mp, mp, mq);
+    }
+}
+
+// Far chunks mesh from every step-th sample, and the stored density is clamped, so interpolating between
+// two samples a few metres apart puts the surface in the wrong place. Instead the vertex goes where the
+// density really changes sign, found by walking the edge one fine sample at a time.
+static V3 coarse_edge_point(const Chunk *c, const int ga[3], const int gb[3], int step) {
+    int dir[3] = { (gb[0] > ga[0]) - (gb[0] < ga[0]), (gb[1] > ga[1]) - (gb[1] < ga[1]), (gb[2] > ga[2]) - (gb[2] < ga[2]) };
+    int i0 = IDX(ga[0], ga[1], ga[2]);
+    float prev = c->density[i0];
+    if (prev > 0.0f && Voxel_IsCube(c->material[i0])) prev = VOXEL_CUBE_FIELD;
+    for (int i = 1; i <= step; i++) {
+        int g[3] = { ga[0] + dir[0] * i, ga[1] + dir[1] * i, ga[2] + dir[2] * i };
+        int ix = IDX(g[0], g[1], g[2]);
+        float f = c->density[ix];
+        if (f > 0.0f && Voxel_IsCube(c->material[ix])) f = VOXEL_CUBE_FIELD;
+        if ((f > 0.0f) != (prev > 0.0f)) {
+            float t = (float)(i - 1) + prev / (prev - f);
+            return (V3){ (float)ga[0] + dir[0] * t, (float)ga[1] + dir[1] * t, (float)ga[2] + dir[2] * t };
+        }
+        prev = f;
+    }
+    return (V3){ (ga[0] + gb[0]) * 0.5f, (ga[1] + gb[1]) * 0.5f, (ga[2] + gb[2]) * 0.5f };
+}
+
 // ---------- Cube blocks ----------
 
 // One face of a cube: n is the outward normal, and u x v = n, so walking the corners
@@ -429,15 +477,15 @@ static void emit_cubes(const Chunk *c, MeshBuf *m) {
 
 // The surface triangles of this chunk's liquid. Writes into m, or only counts them if m->v is
 // NULL. Returns the triangle count (stops writing when m is full).
-static int emit_liquid(const Chunk *c, MeshBuf *m) {
+static int emit_liquid(const Chunk *c, MeshBuf *m, int step) {
     int tris = 0;
-    for (int z = 0; z < CHUNK_N; z++)
-    for (int y = 0; y < CHUNK_N; y++)
-    for (int x = 0; x < CHUNK_N; x++) {
+    for (int z = 0; z < CHUNK_N; z += step)
+    for (int y = 0; y < CHUNK_N; y += step)
+    for (int x = 0; x < CHUNK_N; x += step) {
         float d8[8]; V3 p8[8]; bool wet8[8];
         int cube = 0, liquid_corner = -1;
         for (int k = 0; k < 8; k++) {
-            int gx = x + CORNER[k][0], gy = y + CORNER[k][1], gz = z + CORNER[k][2];
+            int gx = x + CORNER[k][0] * step, gy = y + CORNER[k][1] * step, gz = z + CORNER[k][2] * step;
             int i = IDX(gx, gy, gz);
             bool wet = c->density[i] <= 0.0f && Voxel_IsLiquid(c->material[i]);
             wet8[k] = wet;
@@ -452,7 +500,7 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
             if (d8[k] > 0.0f) cube |= 1 << k;
         }
         if (liquid_corner < 0 || cube == 0 || cube == 255) continue;
-        const MaterialLook *look = Look(c->material[IDX(x + CORNER[liquid_corner][0], y + CORNER[liquid_corner][1], z + CORNER[liquid_corner][2])]);
+        const MaterialLook *look = Look(c->material[IDX(x + CORNER[liquid_corner][0] * step, y + CORNER[liquid_corner][1] * step, z + CORNER[liquid_corner][2] * step)]);
         const signed char *tri = MC_TRI[cube];
         for (int t = 0; tri[t] != -1; t += 3) {
             tris++;
@@ -464,7 +512,7 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
                 // Between liquid and air the surface sits LIQUID_SURFACE above the liquid. Between ground and air it
                 // sits lower, under the ground's own surface, so the water slopes down and hides where it meets the ground.
                 int f = d8[a] > 0.0f ? a : b, e = f == a ? b : a;
-                float reach = wet8[f] ? d8[f] / (d8[f] - d8[e]) : LIQUID_UNDER_GROUND;
+                float reach = (wet8[f] ? d8[f] / (d8[f] - d8[e]) : LIQUID_UNDER_GROUND) / (float)step;   // a metre-scale offset along a longer edge
                 v[j] = (V3){ p8[f].x + (p8[e].x - p8[f].x) * reach, p8[f].y + (p8[e].y - p8[f].y) * reach,
                              p8[f].z + (p8[e].z - p8[f].z) * reach };
             }
@@ -482,13 +530,13 @@ static int emit_liquid(const Chunk *c, MeshBuf *m) {
 }
 
 // The liquid surface as CPU data, or an empty buffer when there is none
-static MeshBuf build_liquid(const Chunk *c, V3 up, V3 sun) {
+static MeshBuf build_liquid(const Chunk *c, V3 up, V3 sun, int step) {
     MeshBuf count = { 0 };
-    int tris = emit_liquid(c, &count);                   // first pass: how much room?
+    int tris = emit_liquid(c, &count, step);                   // first pass: how much room?
     if (tris == 0) return (MeshBuf){ 0 };
     MeshBuf m = MeshBuf_Alloc(tris * 3);
     m.up = up; m.light = sun;
-    emit_liquid(c, &m);
+    emit_liquid(c, &m, step);
     if (m.count == 0) { MeshBuf_Free(&m); return (MeshBuf){ 0 }; }
     return m;
 }
@@ -554,26 +602,29 @@ ChunkMesh *Chunk_BuildMesh(const Chunk *c) {
     if (NothingToDraw(c)) return NULL;                 // all sky or all rock: no mesh at all
     ChunkMesh *out = calloc(1, sizeof *out);
     if (!out) return NULL;
-    out->liquid = build_liquid(c, up, sun);
+    int lod = c->lod < 0 ? 0 : c->lod > 3 ? 3 : c->lod;
+    int step = 1 << lod;                               // far chunks are meshed from every step-th sample
+    out->liquid = build_liquid(c, up, sun, step);
 
     // Worst case: 6 faces of 2 triangles per cube voxel (more than marching's 5 per cell).
     // We shrink afterward.
     MeshBuf m = MeshBuf_Alloc(CHUNK_N * CHUNK_N * CHUNK_N * 6 * 6);
     m.up = up; m.light = sun;
 
-    for (int z = 0; z < CHUNK_N; z++)
-    for (int y = 0; y < CHUNK_N; y++)
-    for (int x = 0; x < CHUNK_N; x++) {
+    for (int z = 0; z < CHUNK_N; z += step)
+    for (int y = 0; y < CHUNK_N; y += step)
+    for (int x = 0; x < CHUNK_N; x += step) {
         // 1. Read the cell's 8 corners and build its case index (one bit per solid corner)
-        float d8[8]; V3 p8[8]; VoxelMaterial m8[8];
+        float d8[8]; V3 p8[8]; VoxelMaterial m8[8]; int g8[8][3];
         int cube = 0;
         for (int k = 0; k < 8; k++) {
-            int gx = x + CORNER[k][0], gy = y + CORNER[k][1], gz = z + CORNER[k][2];
+            int gx = x + CORNER[k][0] * step, gy = y + CORNER[k][1] * step, gz = z + CORNER[k][2] * step;
             int i  = IDX(gx, gy, gz);
             d8[k] = c->density[i];
             m8[k] = c->material[i];
                         if (d8[k] > 0.0f && Voxel_IsCube(m8[k])) d8[k] = VOXEL_CUBE_FIELD;    // air to the mesher: cubes are drawn separately
             p8[k] = (V3){ (float)gx, (float)gy, (float)gz };
+            g8[k][0] = gx; g8[k][1] = gy; g8[k][2] = gz;
             if (d8[k] > 0.0f) cube |= 1 << k;
         }
         if (cube == 0 || cube == 255) continue;    // all air or all solid: no surface
@@ -586,15 +637,15 @@ ChunkMesh *Chunk_BuildMesh(const Chunk *c) {
             V3 v[3]; VoxelMaterial vm[3];
             for (int j = 0; j < 3; j++) {
                 int a = MC_EDGE[(int)tri[t + j]][0], b = MC_EDGE[(int)tri[t + j]][1];
-                v[j]  = edge_point(p8[a], p8[b], d8[a], d8[b]);
+                v[j]  = step > 1 ? coarse_edge_point(c, g8[a], g8[b], step) : edge_point(p8[a], p8[b], d8[a], d8[b]);
                 vm[j] = d8[a] > 0.0f ? m8[a] : m8[b];
             }
             emit_tri(&m, v[0], v[1], v[2], vm[0], vm[1], vm[2]);
+            if (step > 1) emit_skirt(&m, v, vm, step);
         }
     }
 
-    emit_cubes(c, &m);
-
+    if (step == 1) emit_cubes(c, &m);                  // far away, cube blocks are left out
     if (m.count == 0) MeshBuf_Free(&m);
     out->solid = m;
     if (!out->solid.v && !out->liquid.v) { free(out); return NULL; }

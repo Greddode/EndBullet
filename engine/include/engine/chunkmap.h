@@ -32,6 +32,7 @@ typedef struct {
     int         vradius;     // load radius up and down, in chunks
     int         min_cy, max_cy;   // the world's vertical extent, in chunks (inclusive)
     int         ball_radius; // its radius, in chunks
+    int         lod_from[3]; // chunk distances where lod 1, 2 and 3 start (0: not used), ChunkMap_SetLod
     bool        ball;        // load in a ball (ChunkMap_SetBall) instead of a short cylinder
     int        *ball_order;  // offsets (dx, dy, dz triples) inside the ball, nearest first
     int         ball_count;  // how many offsets
@@ -53,6 +54,12 @@ void   ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *
 void   ChunkMap_SetBall(ChunkMap *chunk_map, int radius);
 // The most chunks loaded at once. Every loaded chunk holds about 30 KB of voxel data, so 4096 (the
 // default, CHUNKMAP_MAX) is about 120 MB. Chunks past the limit simply wait to load.
+// Far chunks are meshed from fewer samples, so they cost fewer triangles: lod 1 (every 2nd sample)
+// from 'lod1' chunks away, lod 2 (every 4th) from 'lod2', lod 3 (every 8th) from 'lod3'; 0 leaves a
+// level out. A skirt along each coarse chunk's edge hides the cracks to a finer neighbour. Cube
+// blocks are not drawn from lod 1 on. The chunks' voxel data stays full size, so this saves drawing
+// time, not memory. Changes take effect as chunks are remeshed.
+void   ChunkMap_SetLod(ChunkMap *chunk_map, int lod1, int lod2, int lod3);
 void   ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks);
 // Fill and mesh chunks on the job system's worker threads (jobs.h) instead of in ChunkMap_Update, so
 // a walk across a world does not stall the frame. Chunks then appear a frame or more after they load.

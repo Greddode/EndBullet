@@ -73,6 +73,7 @@ typedef struct {
     bool          has_liquid;
     bool          dirty;    // density changed, mesh is out of date
     bool          edited;   // a voxel was set (informational; edits are replayed on load)
+    int           lod;      // 0: meshed from every sample; 1, 2, 3: from every 2nd, 4th, 8th (far away; ChunkMap_SetLod)
 } Chunk;
 
 // Colours used when meshing. 'top' is used on flat, upward-facing surfaces.

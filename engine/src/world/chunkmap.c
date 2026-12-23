@@ -275,6 +275,39 @@ bool ChunkMap_EditAt(const ChunkMap *chunk_map, int slot, VoxelEdit *out) {
 
 // ---------- Streaming ----------
 
+void ChunkMap_SetLod(ChunkMap *chunk_map, int lod1, int lod2, int lod3) {
+    chunk_map->lod_from[0] = lod1 < 0 ? 0 : lod1;
+    chunk_map->lod_from[1] = lod2 < 0 ? 0 : lod2;
+    chunk_map->lod_from[2] = lod3 < 0 ? 0 : lod3;
+}
+
+// The level a chunk wants, by its distance in chunks. 'slack' widens the thresholds, so a chunk
+// standing on a border does not change back and forth as the player takes a step.
+static int lod_at(const ChunkMap *chunk_map, float dist, float slack) {
+    int lod = 0;
+    for (int k = 0; k < 3; k++) if (chunk_map->lod_from[k] > 0 && dist + slack >= (float)chunk_map->lod_from[k]) lod = k + 1;
+    return lod;
+}
+
+// Sets the chunk's level for a player at chunk (pcx, pcy, pcz) and marks it dirty if that changed it.
+// A new chunk takes its level at once, so it is meshed only once.
+static void update_lod(const ChunkMap *chunk_map, Chunk *c, int pcx, int pcy, int pcz, bool is_new) {
+    if (!chunk_map->lod_from[0] && !chunk_map->lod_from[1] && !chunk_map->lod_from[2]) {
+        if (c->lod) { c->lod = 0; c->dirty = true; }
+        return;
+    }
+    float ex = (float)(c->cx - pcx), ey = (float)(c->cy - pcy), ez = (float)(c->cz - pcz);
+    float d = sqrtf(ex*ex + ey*ey + ez*ez);
+    int lod = c->lod;
+    if (is_new) lod = lod_at(chunk_map, d, 0.0f);
+    else {
+        int coarser = lod_at(chunk_map, d, -0.5f), finer = lod_at(chunk_map, d, 0.5f);
+        if (lod > finer) lod = finer;
+        else if (lod < coarser) lod = coarser;
+    }
+    if (lod != c->lod) { c->lod = lod; c->dirty = true; }
+}
+
 void ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks) { chunk_map->limit = chunks < 1 ? 1 : chunks; }
 
 // Background work. A job either fills a new chunk (the job owns it until it is done, so a chunk
@@ -371,8 +404,9 @@ static void apply_edits(ChunkMap *chunk_map, Chunk *c) {
 }
 
 // A filled chunk joins the map. False if it could not (the caller frees it).
-static bool adopt(ChunkMap *chunk_map, Chunk *c) {
+static bool adopt(ChunkMap *chunk_map, Chunk *c, int pcx, int pcy, int pcz) {
     apply_edits(chunk_map, c);
+    update_lod(chunk_map, c, pcx, pcy, pcz, true);
     c->dirty = true;
     return map_add(chunk_map, c);
 }
@@ -430,7 +464,7 @@ static void collect_jobs(ChunkMap *chunk_map, int pcx, int pcy, int pcz) {
             bool kept = false;
             if (wanted(chunk_map, pcx, pcy, pcz, j->cx, j->cy, j->cz) && chunk_map->count < chunk_map->limit &&
                 !ChunkMap_Get(chunk_map, j->cx, j->cy, j->cz))
-                kept = adopt(chunk_map, j->chunk);
+                kept = adopt(chunk_map, j->chunk, pcx, pcy, pcz);
             if (!kept) { Chunk_Free(j->chunk); free(j->chunk); }
         } else {
             Chunk *c = ChunkMap_Get(chunk_map, j->cx, j->cy, j->cz);
@@ -465,6 +499,7 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
             chunk_map->slots[i] = chunk_map->slots[--chunk_map->count];   // swap in the last one, recheck slot i
             unloaded = true;
         } else {
+            update_lod(chunk_map, c, pcx, pcy, pcz, false);
             i++;
         }
     }
@@ -495,7 +530,7 @@ void ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz) {
             Chunk_Init(c, cx, cy, cz);
             if (chunk_map->fill) Chunk_FillWith(c, chunk_map->fill, chunk_map->user);
             else         Chunk_Fill(c, chunk_map->fn, chunk_map->user);
-            if (!adopt(chunk_map, c)) { Log_Error("Out of memory loading chunk"); Chunk_Free(c); free(c); break; }
+            if (!adopt(chunk_map, c, pcx, pcy, pcz)) { Log_Error("Out of memory loading chunk"); Chunk_Free(c); free(c); break; }
         }
     }
 
