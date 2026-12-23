@@ -135,6 +135,35 @@ TEST(scripts_read_dig_and_build_the_loaded_world) {
     World_Destroy(w);
 }
 
+TEST(a_lua_function_can_make_the_world) {
+    World *world = World_Create();
+    Scene_Register(world);
+    ScriptVMOptions o = { 16u << 20, 5000000 };
+    ScriptVM *vm = ScriptVM_Create(world, &o);
+    CHECK(ScriptVM_RunString(vm, "function shelf(x, y, z) if x > 8 then return 12 - y, 3 end return 4 - y, 1 end", "shelf"));
+    VoxelWorlds_SetScripts(vm);
+    CVoxelWorld c = make(VOXELGEN_CUSTOM);
+    snprintf(c.custom, sizeof c.custom, "shelf");
+    VoxelMaterial m = 0;
+    CHECK_NEAR(VoxelWorld_Density(&c, 2, 1, 0, &m), 3, 1e-5);
+    CHECK_EQ_INT(m, 1);
+    CHECK_NEAR(VoxelWorld_Density(&c, 20, 2, 0, &m), 10, 1e-5);
+    CHECK_EQ_INT(m, 3);
+    // a running world made by it: chunks load on the main thread and can be read and edited
+    Entity e = Scene_Create(world, "Shelf", ENTITY_NULL);
+    CVoxelWorld *w = World_Add(world, e, CVoxelWorld, World_FindComponent(world, "VoxelWorld"));
+    *w = c;
+    w->view_chunks = 1; w->background = true;
+    for (int i = 0; i < 30; i++) VoxelWorlds_Update(world, (Vector3){ 8, 4, 8 });
+    CHECK(VoxelWorld_IsSolid(world, e, 2, 1, 2));
+    CHECK(!VoxelWorld_IsSolid(world, e, 2, 6, 2));
+    CHECK(VoxelWorld_IsSolid(world, e, 12, 8, 2));
+    VoxelWorlds_FreeAll();
+    VoxelWorlds_SetScripts(NULL);
+    ScriptVM_Destroy(vm);
+    World_Destroy(world);
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -143,6 +172,7 @@ int main(void) {
     RUN(a_sphere_is_solid_inside_its_radius_in_every_direction);
     RUN(water_fills_low_ground_and_its_fill_falls_at_the_surface);
     RUN(a_registered_generator_makes_a_custom_world);
+    RUN(a_lua_function_can_make_the_world);
     RUN(scripts_read_dig_and_build_the_loaded_world);
     return TEST_RESULT();
 }

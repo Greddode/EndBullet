@@ -7,6 +7,7 @@
 #include "engine/ecs.h"
 #include "engine/reflect.h"
 #include "engine/voxel.h"
+#include "engine/script.h"
 #include "engine/chunkmap.h"
 
 // VoxelWorld: a world of voxel chunks (voxel.h, chunkmap.h) as a scene component. It loads and
@@ -24,6 +25,11 @@
 // The ground is material 1 and the water material 2 (colours from the component). The entity's
 // Transform is not used yet: the world's origin is the scene's origin.
 
+// A Custom world whose name is no registered generator calls a global Lua function of that name instead:
+//     function my_world(x, y, z) return density, material end
+// density is positive solid (about 1 per metre below the surface), material a number (1 is ground, 2 water).
+// Lua is not thread-safe, so such a world is built on the main thread, a few chunks a frame (the
+// 'background' field is ignored), and each point is a call: keep the function cheap.
 typedef enum { VOXELGEN_FLAT, VOXELGEN_NOISE, VOXELGEN_SPHERE, VOXELGEN_CUSTOM, VOXELGEN_COUNT } VoxelGenerator;
 
 #define VOXELWORLD_MAT_GROUND 1
@@ -86,6 +92,9 @@ void VoxelWorlds_Update(const World *world, Vector3 eye);
 // game runtime sets it; NULL to stop. Voxel ground collides only where chunks are loaded.
 struct PhysicsWorld;
 void VoxelWorlds_SetPhysics(struct PhysicsWorld *physics);
+
+// The Lua state that Custom worlds find their generator function in. The game runtime sets it; NULL to stop.
+void VoxelWorlds_SetScripts(ScriptVM *vm);
 
 // Draws every VoxelWorld in the scene (inside the 3D pass, where Scene_Draw runs). Loads and meshes
 // chunks around the current view first. Called by Scene_Draw.

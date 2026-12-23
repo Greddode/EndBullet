@@ -489,6 +489,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     if (h->scripts) {
         ScriptVM_SetBaseDir(h->scripts, root);
         ScriptVM_SetTerrain(h->scripts, h->terrain);
+        VoxelWorlds_SetScripts(h->scripts);
         if (h->physics) open_physics(h->scripts, h->physics);
         open_prefab(h->scripts, h->world, root);
         Navigation_OpenLua(h->scripts, h->physics, root);
@@ -641,6 +642,7 @@ void GameRuntime_Stop(GameHost *h) {
     Audio_StopAll();
     TileMaps_Clear();                                         // what scripts changed goes
     Scene_SetDrawDistance(0);                                 // the editor's own view has no default limit
+    VoxelWorlds_SetScripts(NULL);
     ScriptVM_Destroy(h->scripts);
     Input_SetSettingsFile(NULL);                           // saves; the editor's UI preview is back to normal
     Mesh_CloseLua();
