@@ -6,6 +6,7 @@
 #include "engine/scene.h"
 #include "engine/savefile.h"
 #include "engine/physics.h"
+#include "engine/character.h"
 #include <math.h>
 #include <stdio.h>
 #include <raymath.h>
@@ -38,8 +39,8 @@ static const FieldInfo fields[] = {
                   .tooltip = "How many chunks (16 m) up"),
     REFLECT_FIELD(CVoxelWorld, lod1, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, ground is drawn simpler (0: never)"),
     REFLECT_FIELD(CVoxelWorld, lod2, FIELD_I32, .min = 0, .max = 40, .tooltip = "From this many chunks away, simpler still (0: never)"),
-    REFLECT_FIELD(CVoxelWorld, cave_light, FIELD_BOOL, .visible_if = "generator!=Sphere",
-                  .tooltip = "Light inside caves: what the sky does not reach is dark, and a cave mouth fades. Not for a round world"),
+    REFLECT_FIELD(CVoxelWorld, cave_light, FIELD_BOOL,
+                  .tooltip = "Light inside caves: what the sky does not reach is dark, and a cave mouth fades. On a round world the sky is outwards"),
     REFLECT_FIELD(CVoxelWorld, background, FIELD_BOOL, .tooltip = "Build chunks on worker threads, so moving fast does not stall the frame"),
     REFLECT_FIELD(CVoxelWorld, edits, FIELD_ASSET, .tooltip = "A .voxels file that keeps what was dug and built, so it comes back with the scene"),
     REFLECT_FIELD(CVoxelWorld, ground_top, FIELD_COLOR),
@@ -229,6 +230,8 @@ typedef struct {
     Gen         *gen;
     ChunkMap     map;
     bool         seen;            // drawn this frame
+    Matrix       carried_xf;      // where the grid was when things on it were last carried
+    bool         carry_valid;
 } Running;
 
 #define MAX_WORLDS 8
@@ -289,7 +292,7 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     ChunkMap_Init(&r->map, generate, NULL, g, view, 2, min_cy, max_cy);
     if (round || c->generator == VOXELGEN_CUSTOM) ChunkMap_SetBall(&r->map, view);
     ChunkMap_SetLod(&r->map, c->lod1, c->lod2, 0);
-    if (c->cave_light && !round) ChunkMap_SetCaveLight(&r->map, true);
+    if (c->cave_light) ChunkMap_SetCaveLight(&r->map, true);
     if (!IsWindowReady()) ChunkMap_SetMeshing(&r->map, false);
     else if (c->background && !g->script) ChunkMap_SetBackground(&r->map, true);
     if (c->edits[0]) { char path[640]; edits_path(path, sizeof path, c->edits); load_edits(&r->map, path); }
@@ -359,6 +362,68 @@ void VoxelWorlds_Update(const World *world, Vector3 eye) {
         ChunkMap_SetTransform(&r->map, grid_matrix(world, r->entity));
         Vector3 local = ChunkMap_ToGrid(&r->map, eye);                 // chunks load around the camera as the grid sees it
         ChunkMap_Update(&r->map, local.x, local.y, local.z);
+    }
+}
+
+static bool is_identity(Matrix m) {
+    const float *a = (const float *)&m, *b = (const float *)&(Matrix){ 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    for (int i = 0; i < 16; i++) if (fabsf(a[i] - b[i]) > 1e-6f) return false;
+    return true;
+}
+
+// The voxel ground under (or next to) a body's lowest point, in the direction gravity pulls
+static bool stands_on_grid(const PhysicsWorld *physics, Vector3 low, Vector3 down) {
+    return Physics_VoxelSupport(physics, low, down, 0.15f);
+}
+
+static void carry_along(World *world, PhysicsWorld *physics, Matrix delta) {
+    Vector3 g = Physics_Gravity(physics);
+    if (Vector3Length(g) < 1e-4f) return;
+    Vector3 down = Vector3Normalize(g);
+    Quaternion turn = QuaternionNormalize(QuaternionFromMatrix(delta));
+    PhysicsIds ph = Physics_Register(world);
+    ComponentId tid = World_FindComponent(world, "Transform"), cid = World_FindComponent(world, "CharacterController");
+    // Rigid bodies: those whose lowest point rests on the grid (looked for where the grid has moved to)
+    for (Query q = World_Query(world, &ph.rigid_body, 1); Query_Next(&q);) {
+        CRigidBody *rb = q.data[0];
+        const CCollider *cc = World_GetRaw(world, q.entity, ph.collider);
+        CTransform *t = World_GetRaw(world, q.entity, tid);
+        if (!cc || !t || rb->mass <= 0) continue;
+        Matrix wm = Scene_WorldMatrix(world, q.entity);
+        PhysicsShape sh = Physics_ColliderShape(cc, wm);
+        BoundingBox bb = PhysicsShape_Bounds(&sh);
+        Vector3 centre = Vector3Scale(Vector3Add(bb.min, bb.max), 0.5f), half = Vector3Scale(Vector3Subtract(bb.max, bb.min), 0.5f);
+        float reach = fabsf(down.x) * half.x + fabsf(down.y) * half.y + fabsf(down.z) * half.z;
+        Vector3 low = Vector3Add(Vector3Transform(centre, delta), Vector3Scale(down, reach));
+        if (!stands_on_grid(physics, low, down)) continue;
+        Scene_SetWorldPosition(world, q.entity, Vector3Transform(Scene_WorldPosition(world, q.entity), delta));
+        t->rotation = QuaternionNormalize(QuaternionMultiply(turn, t->rotation));
+        rb->velocity = Vector3RotateByQuaternion(rb->velocity, turn);
+        rb->angular_velocity = Vector3RotateByQuaternion(rb->angular_velocity, turn);
+        Physics_WakeBody(physics, q.entity);
+    }
+    // Characters that are standing on it
+    for (Query q = World_Query(world, &cid, 1); cid != COMPONENT_NONE && Query_Next(&q);) {
+        CCharacter *c = q.data[0];
+        CTransform *t = World_GetRaw(world, q.entity, tid);
+        if (!c->grounded || !t) continue;
+        Vector3 feet = Vector3Transform(Scene_WorldPosition(world, q.entity), delta);
+        if (!stands_on_grid(physics, feet, down)) continue;
+        Scene_SetWorldPosition(world, q.entity, feet);
+        t->rotation = QuaternionNormalize(QuaternionMultiply(turn, t->rotation));
+    }
+}
+
+void VoxelWorlds_Carry(World *world, PhysicsWorld *physics) {
+    for (int i = 0; i < running_count; i++) {
+        Running *r = running[i];
+        if (!World_IsAlive(world, r->entity)) continue;
+        Matrix now = grid_matrix(world, r->entity);
+        Matrix delta = r->carry_valid ? MatrixMultiply(MatrixInvert(r->carried_xf), now) : MatrixIdentity();
+        r->carried_xf = now;
+        r->carry_valid = true;
+        ChunkMap_SetTransform(&r->map, now);                // the ground is where the entity is now, before the step
+        if (physics && Physics_Voxels(physics) == &r->map && !is_identity(delta)) carry_along(world, physics, delta);
     }
 }
 

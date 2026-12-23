@@ -247,6 +247,9 @@ const Terrain *Physics_Terrain(const PhysicsWorld *physics);
 // unloaded chunk next to a loaded one waits there, as it does over streaming terrain.
 void          Physics_SetVoxels(PhysicsWorld *physics, const ChunkMap *voxels, uint32_t layer);
 const ChunkMap *Physics_Voxels(const PhysicsWorld *physics);
+// Is there voxel ground within reach of a point, looking the way dir points (a ray that starts a
+// little behind the point)? Used to tell what a moving voxel grid should carry along.
+bool Physics_VoxelSupport(const PhysicsWorld *physics, Vector3 point, Vector3 dir, float reach);
 
 // Where Mesh colliders get their triangles: fn fills *tris with 3 * *count vertices (the
 // model's own space) for a model path and returns false when it has none. The array must

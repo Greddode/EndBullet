@@ -275,6 +275,35 @@ TEST(a_tunnel_is_dark_and_its_mouth_fades) {
     World_Destroy(w);
 }
 
+TEST(a_cave_in_a_round_world_is_dark_with_the_sky_outwards) {
+    World *w = World_Create();
+    Scene_Register(w);
+    Entity e = Scene_Create(w, "Planet", ENTITY_NULL);
+    CVoxelWorld *c = World_Add(w, e, CVoxelWorld, World_FindComponent(w, "VoxelWorld"));
+    *c = make(VOXELGEN_SPHERE);
+    c->ground_height = 40; c->amplitude = 0; c->water = false;
+    c->view_chunks = 4; c->background = false; c->cave_light = true;
+    Vector3 eye = { 60, 0, 0 };
+    for (int i = 0; i < 600; i++) VoxelWorlds_Update(w, eye);
+    ChunkMap *m = VoxelWorld_Map(e);
+    CHECK(m != NULL);
+    CHECK_EQ_INT(sky_at(m, 45, 0, 0), 15);                        // open air above the +x side
+    CHECK_EQ_INT(sky_at(m, 0, 45, 0), 15);                        // and above the top
+    CHECK_EQ_INT(sky_at(m, 30, 0, 0), 0);                         // inside the rock
+    CHECK_EQ_INT(sky_at(m, 0, 0, -30), 0);
+    // a tunnel just under the +x surface running along z, and a shaft from the surface down into it
+    for (int z = -14; z <= 14; z++) for (int y = -1; y <= 1; y++) for (int x = 33; x <= 35; x++) VoxelWorld_SetVoxel(w, e, x, y, z, -1, 0);
+    for (int x = 34; x <= 41; x++) for (int y = -1; y <= 1; y++) for (int z = 11; z <= 13; z++) VoxelWorld_SetVoxel(w, e, x, y, z, -1, 0);
+    for (int i = 0; i < 120; i++) VoxelWorlds_Update(w, eye);
+    CHECK(sky_at(m, 34, 0, 12) >= 14);                            // the foot of the shaft
+    int near = sky_at(m, 34, 0, 8), mid = sky_at(m, 34, 0, 2), far = sky_at(m, 34, 0, -12);
+    CHECK(near < 15 && near > mid);                               // fades along the tunnel
+    CHECK(mid > far);
+    CHECK_EQ_INT(far, 0);
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -286,6 +315,7 @@ int main(void) {
     RUN(a_lua_function_can_make_the_world);
     RUN(edits_are_kept_in_a_file_and_survive_a_rebuild);
     RUN(a_tunnel_is_dark_and_its_mouth_fades);
+    RUN(a_cave_in_a_round_world_is_dark_with_the_sky_outwards);
     RUN(a_grid_moves_with_its_entity);
     RUN(a_turned_grid_turns_its_ground);
     RUN(scripts_read_dig_and_build_the_loaded_world);

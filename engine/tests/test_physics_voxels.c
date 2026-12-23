@@ -1,9 +1,11 @@
 // Physics against voxel ground: bodies rest on it, rays and queries hit it, digging opens it. No window.
 #include "test.h"
 #include "engine/physics.h"
+#include "engine/character.h"
 #include "engine/scene.h"
 #include "engine/voxelworld.h"
 #include <math.h>
+#include <string.h>
 #include <raymath.h>
 
 static Entity add_sphere(World *world, PhysicsIds ids, Vector3 pos, float r) {
@@ -126,10 +128,94 @@ TEST(a_ball_rests_on_a_grid_that_was_moved) {
     World_Destroy(world);
 }
 
+// A grid that slides and turns carries what stands on it, and leaves alone what does not
+TEST(a_moving_grid_carries_what_stands_on_it) {
+    World *world = World_Create();
+    PhysicsWorld *physics = Physics_Create(world);
+    PhysicsIds ids = Physics_Register(world);
+    Scene_Register(world);
+    Entity g = make_ground(world, 10, false);
+    ComponentId tid = World_FindComponent(world, "Transform");
+    CTransform *gt = World_Get(world, g, CTransform, tid);
+    Scene_UpdateTransforms(world);
+    VoxelWorlds_SetPhysics(physics);
+    Vector3 eye = { 8, 12, 8 };
+    for (int i = 0; i < 40; i++) VoxelWorlds_Update(world, eye);
+    Entity ball = add_sphere(world, ids, (Vector3){ 8, 10.4f, 8 }, 0.5f);
+    Entity high = add_sphere(world, ids, (Vector3){ 4, 300, 4 }, 0.5f);
+    Scene_UpdateTransforms(world);
+    for (int i = 0; i < 120; i++) { VoxelWorlds_Carry(world, physics); Scene_UpdateTransforms(world); Physics_Step(physics, 1.0f / 60, 1.0f / 60, 4); VoxelWorlds_Update(world, eye); }
+    Vector3 at = Scene_WorldPosition(world, ball);
+    CHECK_NEAR(at.y, 9.375f + 0.5f, 0.15f);
+    Vector3 high_before = Scene_WorldPosition(world, high);
+    float x0 = at.x;
+    for (int i = 0; i < 60; i++) {                                  // slide 6 m along x
+        gt->position.x += 0.1f;
+        VoxelWorlds_Carry(world, physics); Scene_UpdateTransforms(world);
+        Physics_Step(physics, 1.0f / 60, 1.0f / 60, 4);
+        VoxelWorlds_Update(world, eye);
+    }
+    at = Scene_WorldPosition(world, ball);
+    CHECK_NEAR(at.x - x0, 6.0f, 0.4f);
+    CHECK_NEAR(at.y, 9.375f + 0.5f, 0.2f);
+    CHECK(Scene_WorldPosition(world, high).y < high_before.y);     // still falling
+    CHECK(fabsf(Scene_WorldPosition(world, high).x - 4) < 0.05f);   // and not taken along
+    for (int i = 0; i < 90; i++) {                                  // turn it a quarter turn about its own origin
+        gt->rotation = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, (i + 1) * (PI / 2) / 90);
+        VoxelWorlds_Carry(world, physics); Scene_UpdateTransforms(world);
+        Physics_Step(physics, 1.0f / 60, 1.0f / 60, 4);
+        VoxelWorlds_Update(world, eye);
+    }
+    at = Scene_WorldPosition(world, ball);
+    Vector3 rel = { at.x - gt->position.x, at.y, at.z - gt->position.z };
+    CHECK_NEAR(rel.x, 8.0f * cosf(PI / 2) + 8.0f * sinf(PI / 2), 0.5f);   // (8, 8) turned a quarter about the origin: (8, -8)
+    CHECK_NEAR(rel.z, -8.0f * sinf(PI / 2) + 8.0f * cosf(PI / 2) - 0.0f, 0.5f);
+    CHECK_NEAR(at.y, 9.375f + 0.5f, 0.2f);
+    VoxelWorlds_SetPhysics(NULL);
+    VoxelWorlds_FreeAll();
+    Physics_Destroy(physics);
+    World_Destroy(world);
+}
+
+TEST(a_character_standing_on_a_moving_grid_goes_with_it) {
+    World *world = World_Create();
+    PhysicsWorld *physics = Physics_Create(world);
+    Physics_Register(world);
+    Scene_Register(world);
+    CharacterIds cids = Character_Register(world);
+    Entity g = make_ground(world, 10, false);
+    ComponentId tid = World_FindComponent(world, "Transform");
+    CTransform *gt = World_Get(world, g, CTransform, tid);
+    Scene_UpdateTransforms(world);
+    VoxelWorlds_SetPhysics(physics);
+    Vector3 eye = { 8, 12, 8 };
+    for (int i = 0; i < 40; i++) VoxelWorlds_Update(world, eye);
+    Entity who = Scene_Create(world, "who", ENTITY_NULL);
+    World_Get(world, who, CTransform, tid)->position = (Vector3){ 8, 9.375f, 8 };
+    CCharacter *c = World_AddRaw(world, who, cids.character);
+    memset(c, 0, sizeof *c);
+    c->radius = 0.35f; c->height = 1.8f; c->grounded = true;
+    Scene_UpdateTransforms(world);
+    for (int i = 0; i < 30; i++) { gt->position.z -= 0.1f; VoxelWorlds_Carry(world, physics); Scene_UpdateTransforms(world); VoxelWorlds_Update(world, eye); }
+    Vector3 at = Scene_WorldPosition(world, who);
+    CHECK_NEAR(at.z, 8.0f - 2.9f, 0.2f);                 // the first frame only learns where the grid is
+    CHECK_NEAR(at.y, 9.375f, 0.05f);
+    c->grounded = false;                                // in the air it stays where it is
+    float z = at.z;
+    for (int i = 0; i < 10; i++) { gt->position.z -= 0.1f; VoxelWorlds_Carry(world, physics); Scene_UpdateTransforms(world); VoxelWorlds_Update(world, eye); }
+    CHECK_NEAR(Scene_WorldPosition(world, who).z, z, 0.001f);
+    VoxelWorlds_SetPhysics(NULL);
+    VoxelWorlds_FreeAll();
+    Physics_Destroy(physics);
+    World_Destroy(world);
+}
+
 int main(void) {
     RUN(a_ball_comes_to_rest_on_flat_voxel_ground);
     RUN(rays_and_overlaps_see_voxel_ground_and_digging_opens_it);
     RUN(a_ball_rests_on_a_grid_that_was_moved);
     RUN(a_ball_rests_on_the_outside_of_a_round_world);
+    RUN(a_moving_grid_carries_what_stands_on_it);
+    RUN(a_character_standing_on_a_moving_grid_goes_with_it);
     return TEST_RESULT();
 }

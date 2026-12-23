@@ -599,6 +599,8 @@ static void step_world(GameHost *h, float dt) {
     PROFILE_ZONE(z_char, "Characters");
     PROFILE_ZONE(z_cb, "Collision callbacks");
     Scene_UpdateTransforms(h->world);                      // where the game and scripts put things
+    VoxelWorlds_Carry(h->world, h->physics);               // what stands on a moving voxel world goes with it
+    Scene_UpdateTransforms(h->world);
     Profiler_Begin(z_phys);
     int steps = Physics_Step(h->physics, dt, STEP, MAX_STEPS);
     Profiler_End(z_phys);

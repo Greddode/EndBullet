@@ -95,3 +95,14 @@ bool voxel_pending(const ChunkMap *map, Vector3 p) {
     for (int i = 0; i < 6; i++) if (ChunkMap_Find(map, cx + N[i][0], cy + N[i][1], cz + N[i][2])) return true;
     return false;
 }
+
+bool Physics_VoxelSupport(const PhysicsWorld *physics, Vector3 point, Vector3 dir, float reach) {
+    if (!physics->voxels) return false;
+    float len = Vector3Length(dir);
+    if (len < 1e-6f) return false;
+    dir = Vector3Scale(dir, 1.0f / len);
+    const float back = 0.25f;
+    float dist;
+    Vector3 n;
+    return voxel_raycast(physics->voxels, Vector3Subtract(point, Vector3Scale(dir, back)), dir, back + reach, &dist, &n);
+}
