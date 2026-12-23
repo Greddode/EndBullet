@@ -316,6 +316,11 @@ void VoxelWorlds_Update(const World *world, Vector3 eye) {
         const CVoxelWorld *c = q.data[0];
         Running *r = NULL;
         for (int i = 0; i < running_count; i++) if (running[i]->entity == q.entity) r = running[i];
+        if (r && memcmp(r->made_from.edits, c->edits, sizeof c->edits) != 0) {      // only the edits file named: nothing to rebuild
+            CVoxelWorld same = *c;
+            memcpy(same.edits, r->made_from.edits, sizeof same.edits);
+            if (memcmp(&r->made_from, &same, sizeof same) == 0) memcpy(r->made_from.edits, c->edits, sizeof c->edits);
+        }
         if (r && memcmp(&r->made_from, c, sizeof *c) != 0) {              // edited: start over
             VoxelEdit *carry = NULL;
             int carried = 0;

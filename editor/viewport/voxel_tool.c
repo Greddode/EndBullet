@@ -21,7 +21,7 @@ static Entity    stroke_entity;
 VoxelToolSettings *VoxelTool_Settings(void) { return &set; }
 
 void VoxelTool_ResetStroke(void) {
-    if (stroking && stroke_map) VoxelUndo_Free(ChunkMap_EndEdit(stroke_map));
+    if (stroking && stroke_map && stroke_map == VoxelWorld_Map(stroke_entity)) VoxelUndo_Free(ChunkMap_EndEdit(stroke_map));
     stroking = false;
     stroke_map = NULL;
 }
@@ -102,6 +102,7 @@ void VoxelTool_Frame(float dt) {
     }
     ChunkMap *map = VoxelWorld_Map(target);
     if (!map) return;
+    if (stroking && map != stroke_map) { stroking = false; stroke_map = NULL; }   // the world was rebuilt under the stroke
     if (!stroking && has_hit && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         ensure_edits_file(target);
         stroke_map = map; stroke_entity = target;
