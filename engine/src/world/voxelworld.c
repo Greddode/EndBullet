@@ -58,7 +58,11 @@ typedef struct {
     CVoxelWorld p;
     DensityFn   custom;
     void       *custom_user;
+    bool        script;      // Custom: a Lua function of that name (main thread only)
 } Gen;
+
+static ScriptVM *script_vm;
+void VoxelWorlds_SetScripts(ScriptVM *vm) { script_vm = vm; }
 
 static float hash3(int x, int y, int z, uint32_t seed) {
     uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u + seed * 0x9E3779B1u;
@@ -108,6 +112,12 @@ static float generate(float x, float y, float z, void *user, VoxelMaterial *mat)
     float ground, sea_depth;
     switch (p->generator) {
     case VOXELGEN_CUSTOM:
+        if (g->script) {
+            double d = -1, m = 0;
+            if (!script_vm || !ScriptVM_Call(script_vm, p->custom, "nnn>nn", (double)x, (double)y, (double)z, &d, &m)) { *mat = 0; return VOXEL_AIR; }
+            *mat = m < 0 || m >= VOXEL_MAT_MAX ? 0 : (VoxelMaterial)m;
+            return (float)d;
+        }
         return g->custom ? g->custom(x, y, z, g->custom_user, mat) : (*mat = 0, VOXEL_AIR);
     case VOXELGEN_SPHERE: {
         float r = sqrtf(x * x + y * y + z * z);
@@ -150,9 +160,11 @@ void VoxelWorld_RegisterGenerator(const char *name, DensityFn fn, void *user) {
 
 float VoxelWorld_Density(const CVoxelWorld *world, float x, float y, float z, VoxelMaterial *material) {
     Gen g = { .p = *world };
-    if (world->generator == VOXELGEN_CUSTOM)
+    if (world->generator == VOXELGEN_CUSTOM) {
         for (int i = 0; i < custom_count; i++)
             if (strcmp(custom_gens[i].name, world->custom) == 0) { g.custom = custom_gens[i].fn; g.custom_user = custom_gens[i].user; }
+        g.script = !g.custom && script_vm && world->custom[0];
+    }
     return generate(x, y, z, &g, material);
 }
 
@@ -212,7 +224,8 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     if (c->generator == VOXELGEN_CUSTOM) {
         for (int i = 0; i < custom_count; i++)
             if (strcmp(custom_gens[i].name, c->custom) == 0) { g->custom = custom_gens[i].fn; g->custom_user = custom_gens[i].user; }
-        if (!g->custom) Log_Warning("VoxelWorld: no generator called \"%s\" (VoxelWorld_RegisterGenerator)", c->custom);
+        g->script = !g->custom && script_vm && c->custom[0];
+        if (!g->custom && !g->script) Log_Warning("VoxelWorld: no generator called \"%s\" (VoxelWorld_RegisterGenerator, or a Lua function of that name)", c->custom);
     }
     r->gen = g;
     int view = c->view_chunks < 1 ? 1 : c->view_chunks;
@@ -224,7 +237,7 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     if (round || c->generator == VOXELGEN_CUSTOM) ChunkMap_SetBall(&r->map, view);
     ChunkMap_SetLod(&r->map, c->lod1, c->lod2, 0);
     if (!IsWindowReady()) ChunkMap_SetMeshing(&r->map, false);
-    else if (c->background) ChunkMap_SetBackground(&r->map, true);
+    else if (c->background && !g->script) ChunkMap_SetBackground(&r->map, true);
     running[running_count++] = r;
     update_up_function();
     return r;
