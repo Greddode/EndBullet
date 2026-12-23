@@ -3,8 +3,7 @@
 #include <stdint.h>
 #include "engine/voxel.h"
 
-#define CHUNKMAP_MAX          1024       // chunks loaded at once
-#define CHUNKMAP_LOOKUP       4096       // slots in the coordinate -> chunk table (a power of two)
+#define CHUNKMAP_MAX          4096       // chunks loaded at once, unless ChunkMap_SetLimit says otherwise
 #define CHUNKMAP_EDITS_START  65536      // first size of the edit table (slots; a power of two)
 #define CHUNKMAP_EDITS_LIMIT  (1 << 22)  // the table never grows past this (about 3 million edits)
 
@@ -18,9 +17,13 @@ typedef struct {
 } VoxelEdit;
 
 typedef struct {
-    Chunk      *slots[CHUNKMAP_MAX];
+    Chunk     **slots;       // the loaded chunks, slots[0..count-1]
     int         count;
-    Chunk      *lookup[CHUNKMAP_LOOKUP];   // loaded chunks by coordinates (hash table, NULL = empty)
+    int         slot_cap;
+    Chunk     **lookup;      // loaded chunks by coordinates (hash table, NULL = empty)
+    int         lookup_cap;  // a power of two, at least twice 'count'
+    int         limit;       // most chunks loaded at once (ChunkMap_SetLimit)
+    struct ChunkJobs *jobs;  // background work in flight (ChunkMap_SetBackground), else NULL
     Chunk      *last;                      // the chunk found last time: asked for again and again
     DensityFn   fn;
     ChunkFillFn fill;                      // optional fast path for whole chunks (NULL = use fn)
@@ -48,6 +51,16 @@ void   ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *
 // For worlds where "down" is not always -y, such as a round planet. A radius of 0 or less
 // goes back to the cylinder. Mind CHUNKMAP_MAX: a ball of radius 6 is about 900 chunks.
 void   ChunkMap_SetBall(ChunkMap *chunk_map, int radius);
+// The most chunks loaded at once. Every loaded chunk holds about 30 KB of voxel data, so 4096 (the
+// default, CHUNKMAP_MAX) is about 120 MB. Chunks past the limit simply wait to load.
+void   ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks);
+// Fill and mesh chunks on the job system's worker threads (jobs.h) instead of in ChunkMap_Update, so
+// a walk across a world does not stall the frame. Chunks then appear a frame or more after they load.
+// The map's DensityFn or ChunkFillFn (and the up function, if any) are called from worker threads, so
+// they must not touch anything that changes while the game runs. Without Jobs_Init the work runs
+// at once on the calling thread, as before. Switch it on right after ChunkMap_Init.
+void   ChunkMap_SetBackground(ChunkMap *chunk_map, bool on);
+int    ChunkMap_PendingJobs(const ChunkMap *chunk_map);    // chunks still being filled or meshed in the background
 void   ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz);   // call once per frame
 Chunk *ChunkMap_Get(ChunkMap *chunk_map, int cx, int cy, int cz);
 bool   ChunkMap_Sample(ChunkMap *chunk_map, float x, float y, float z, float *out);
