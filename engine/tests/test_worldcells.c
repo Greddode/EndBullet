@@ -208,8 +208,11 @@ TEST(cells_are_read_on_worker_threads) {
     CHECK_EQ_INT(WorldCells_Loaded(s.w), 9);
     CHECK_EQ_INT(count_prefix(s.w, "t"), 45);
     set_pos(s.w, s.player, 350, 0, 50);
-    for (int i = 0; i < 20000 && !WorldCells_IsLoaded(s.w, 450, 50); i++) { Scene_UpdateTransforms(s.w); WorldCells_Update(s.w, ROOT, 0.016f); }
-    run(&s, 100);
+    for (int i = 0; i < 200000; i++) {                          // the reads take their own time: wait for the whole block
+        Scene_UpdateTransforms(s.w);
+        WorldCells_Update(s.w, ROOT, 0.016f);
+        if (i > 50 && WorldCells_Pending(s.w) == 0 && WorldCells_IsLoaded(s.w, 450, 150) && !find(s.w, "t0_0_1")) break;
+    }
     CHECK(find(s.w, "t4_1_1") != ENTITY_NULL);
     CHECK(find(s.w, "t0_0_1") == ENTITY_NULL);
     finish(&s);
