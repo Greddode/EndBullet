@@ -39,7 +39,7 @@
 #define EDITOR_TITLE         EDITOR_NAME " " EB_VERSION_STRING
 #define DEFAULT_SCENE_PATH   "scenes/main.scene"
 
-typedef enum { TOOL_SELECT, TOOL_TERRAIN, TOOL_TILES, TOOL_ADDON } EditorTool;   // TOOL_ADDON: an add-on's (addons.h)
+typedef enum { TOOL_SELECT, TOOL_TERRAIN, TOOL_TILES, TOOL_ADDON, TOOL_VOXELS } EditorTool;   // TOOL_ADDON: an add-on's (addons.h)
 
 typedef struct {
     bool     has_project;
@@ -118,6 +118,17 @@ bool Viewport_DropFile(const char *path);         // a file dropped at the mouse
 bool Viewport_Is2D(void);                         // the straight-on 2D view (viewport.c)
 void Viewport_Set2D(bool on);
 void Viewport_Show2D(Vector2 centre, float height);   // where the 2D view looks
+
+// ---------- voxel_tool.c ----------
+// Dig and build a VoxelWorld in the viewport; each stroke is one undo step.
+typedef enum { VOXEL_TOOL_DIG, VOXEL_TOOL_BUILD } VoxelToolMode;
+typedef struct { int mode; float radius; int material; } VoxelToolSettings;
+VoxelToolSettings *VoxelTool_Settings(void);
+Entity      VoxelTool_Target(void);             // the world edited: the selected entity's, else the first
+void        VoxelTool_Frame(float dt);
+void        VoxelTool_Draw3D(void);             // brush rings, inside BeginMode3D
+void        VoxelTool_ResetStroke(void);
+const char *VoxelTool_Hint(void);
 
 // ---------- terrain_tool.c ----------
 void TerrainTool_Init(void);

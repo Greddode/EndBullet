@@ -305,7 +305,7 @@ static bool in_layout(const char *line, const char *id) {
 // before they existed, or one where the user closed them) opens without them. One that the
 // layout does list stays where the user put it. Add-on panels are the same.
 static void close_unlisted(const char *line) {
-    static const char *const rare[] = { "terrain_tools", "terrain", "tile_tools", "profiler", "graph", "addons", "sheet", "tilemap", "timeline" };
+    static const char *const rare[] = { "voxel_tools", "terrain_tools", "terrain", "tile_tools", "profiler", "graph", "addons", "sheet", "tilemap", "timeline" };
     for (size_t i = 0; i < sizeof rare / sizeof *rare; i++)
         if (!in_layout(line, rare[i])) NkDock_SetOpen(NkDock_Find(rare[i]), false);
     for (int p = 0; p < NkDock_Count(); p++) {           // add-on panels: opened by their add-on
@@ -366,6 +366,7 @@ static void add_panels(const Config *settings) {
     NkDock_Add("terrain_tools", "Terrain Tools", NkTerrainTools_Panel, NULL);
     NkDock_Add("terrain", "Terrain", NkTerrain_Panel, NULL);
     NkDock_Add("tile_tools", "Tile Tools", NkTileTools_Panel, NULL);
+    NkDock_Add("voxel_tools", "Voxel Tools", NkVoxelTools_Panel, NULL);
     NkDock_Add("project", "Project", project_panel, NULL);
     NkDock_Add("game", "Game", NkGame_Panel, NULL);
     NkDock_Add("profiler", "Profiler", NkProfiler_Panel, NULL);

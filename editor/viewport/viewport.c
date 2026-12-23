@@ -177,7 +177,8 @@ const char *Viewport_Hint(void) {
     snprintf(hint, sizeof hint, "%s   Right mouse + WASD: fly%s%s%s",
              ed.tool == TOOL_ADDON && Addons_Hint() ? Addons_Hint()
              : ed.tool == TOOL_SELECT ? "Click: select   Shift+click: place a copy"
-             : ed.tool == TOOL_TILES ? TileTool_Hint() : "Left: brush   Middle: pan",
+             : ed.tool == TOOL_TILES ? TileTool_Hint()
+             : ed.tool == TOOL_VOXELS ? VoxelTool_Hint() : "Left: brush   Middle: pan",
              key[0] ? "   " : "", key, key[0] ? ": frame" : "");
     return hint;
 }
@@ -185,8 +186,9 @@ const char *Viewport_Hint(void) {
 void Viewport_SetTool(EditorTool tool) {
     if (ed.tool == TOOL_ADDON && tool != TOOL_ADDON) Addons_DeactivateTool();   // leaves the add-on tool first
     if (tool != TOOL_SELECT && tool != TOOL_ADDON) Viewport_Set2D(false);   // terrain and tiles are 3D tools
-    if (ed.tool != tool) { ed.tool = tool; TerrainTool_ResetStroke(); TileTool_ResetStroke(); }
+    if (ed.tool != tool) { ed.tool = tool; TerrainTool_ResetStroke(); TileTool_ResetStroke(); VoxelTool_ResetStroke(); }
     if (tool == TOOL_TILES) TileTool_Activate();
+    if (tool == TOOL_VOXELS) NkDock_ShowWith(NkDock_Find("voxel_tools"), NkDock_Find("inspector"), false);
     if (tool == TOOL_TERRAIN) {                        // its panels are closed until the tool is used
         int inspector = NkDock_Find("inspector");
         NkDock_ShowWith(NkDock_Find("terrain"), inspector, false);
@@ -634,6 +636,7 @@ static void viewport_render(Terrain *terrain) {
     if (ed.world) { draw_scene_outlines(); ColliderView_Draw(); JointView_Draw(); NavEdit_Draw(); }
     if (terrain && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(terrain);
     if (ed.tool == TOOL_TILES) TileTool_Draw3D();
+    if (ed.tool == TOOL_VOXELS) VoxelTool_Draw3D();
     if (flat && TilePaint_Active()) TilePaint_Draw3D();
     else if (ed.tool == TOOL_SELECT) Gizmo_Draw3D(cam);
     if (ed.world) Addons_Draw3D();
