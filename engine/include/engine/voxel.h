@@ -106,6 +106,13 @@ void Voxel_SetCamera(Vector3 eye);
 void Voxel_SetTexturesEnabled(bool on);  // off: plain colours (cheaper); takes effect at once
 bool Voxel_TexturesEnabled(void);
 
+// Which way is "up" at a world position (a unit vector). Meshing asks once per chunk, at its
+// centre: ground that faces up gets a material's 'top' colour and tile, and the baked light comes
+// mostly from above. NULL (the default) means +y everywhere; a game with a round world gives its
+// own. Set it before chunks are meshed, and back to NULL before the game's code is unloaded.
+typedef Vector3 (*VoxelUpFn)(Vector3 position);
+void Voxel_SetUpFn(VoxelUpFn fn);
+
 void Chunk_Init(Chunk *c, int cx, int cy, int cz);
 void Chunk_Fill(Chunk *c, DensityFn fn, void *user);
 void Chunk_FillWith(Chunk *c, ChunkFillFn fill, void *user);

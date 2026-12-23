@@ -290,6 +290,38 @@ static const int CORNER[8][3] = {
     {0,0,0},{1,0,0},{1,1,0},{0,1,0},{0,0,1},{1,0,1},{1,1,1},{0,1,1}
 };
 
+// ---------- Up, for the chunk being meshed ----------
+static VoxelUpFn up_fn;                              // NULL: up is +y
+static V3 mesh_up    = { 0.0f, 1.0f, 0.0f };         // up at the centre of the chunk being meshed
+static V3 mesh_light = { 0.4f, 0.8f, 0.3f };         // where the baked light comes from there
+
+void Voxel_SetUpFn(VoxelUpFn fn) { up_fn = fn; }
+
+// Called at the start of every remesh. The light is "0.8 from above, 0.4 from the side that
+// +x points to along the ground, 0.3 from the third side". With up = +y that is exactly
+// (0.4, 0.8, 0.3), the fixed light for flat worlds.
+static void set_mesh_up(const Chunk *c) {
+    V3 up = { 0.0f, 1.0f, 0.0f };
+    if (up_fn) {
+        float h = CHUNK_N * 0.5f;
+        Vector3 u = up_fn((Vector3){ c->cx * CHUNK_N + h, c->cy * CHUNK_N + h, c->cz * CHUNK_N + h });
+        up = (V3){ u.x, u.y, u.z };
+    }
+    // e1: the +x axis with its "up" part removed, so it lies along the ground
+    V3 e1 = { 1.0f - up.x * up.x, -up.x * up.y, -up.x * up.z };
+    float len = sqrtf(e1.x * e1.x + e1.y * e1.y + e1.z * e1.z);
+    if (len < 1e-3f) {                               // up is +x or -x itself: start from +z instead
+        e1 = (V3){ -up.z * up.x, -up.z * up.y, 1.0f - up.z * up.z };
+        len = sqrtf(e1.x * e1.x + e1.y * e1.y + e1.z * e1.z);
+    }
+    e1.x /= len; e1.y /= len; e1.z /= len;
+    V3 e2 = { e1.y * up.z - e1.z * up.y, e1.z * up.x - e1.x * up.z, e1.x * up.y - e1.y * up.x };   // e1 x up
+    mesh_up = up;
+    mesh_light = (V3){ 0.4f * e1.x + 0.8f * up.x + 0.3f * e2.x,
+                       0.4f * e1.y + 0.8f * up.y + 0.3f * e2.y,
+                       0.4f * e1.z + 0.8f * up.z + 0.3f * e2.z };
+}
+
 // The table already winds every triangle to face from solid toward air, so no flipping here
 static void emit_tri(MeshBuf *m, V3 a, V3 b, V3 c,
                      VoxelMaterial ma, VoxelMaterial mb, VoxelMaterial mc) {
@@ -303,10 +335,10 @@ static void emit_tri(MeshBuf *m, V3 a, V3 b, V3 c,
     n.x /= len; n.y /= len; n.z /= len;
 
     // Bake simple lighting into the vertex colour
-    float shade = n.x*0.4f + n.y*0.8f + n.z*0.3f;
+    float shade = n.x*mesh_light.x + n.y*mesh_light.y + n.z*mesh_light.z;
     if (shade < 0.0f) shade = 0.0f;
     float k = 0.35f + 0.65f * shade;
-    bool  top = n.y > 0.7f;                        // flat-ish, facing up
+    bool  top = n.x*mesh_up.x + n.y*mesh_up.y + n.z*mesh_up.z > 0.7f;   // flat-ish, facing up
 
     // One texture per triangle: the shader can't blend tiles, so a triangle spanning two
     // materials takes the tile two of its corners agree on (else the first). The plain
@@ -525,6 +557,7 @@ static bool NothingToDraw(const Chunk *c) {
 }
 
 void Chunk_Remesh(Chunk *c) {
+    set_mesh_up(c);                                    // which way is up here: grass tops and the baked light
     palette_init();
     c->dirty = false;
     if (c->has_model)  { UnloadModel(c->model);  c->has_model = false; }

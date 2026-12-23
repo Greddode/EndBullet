@@ -3,6 +3,13 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Editor and engine
+
+- **Voxel worlds can be round.** `Voxel_SetUpFn` gives the voxel mesher a function that says which way is up at a point, so
+  the top colour, the top tile and the baked light follow the ground around a planet. Without one, up is +y as before.
+
 ## 0.3.0 (2026-12-22)
 
 ### Breaking: clearer names
