@@ -28,6 +28,10 @@ typedef struct {
     int         radius;      // load radius sideways, in chunks
     int         vradius;     // load radius up and down, in chunks
     int         min_cy, max_cy;   // the world's vertical extent, in chunks (inclusive)
+    int         ball_radius; // its radius, in chunks
+    bool        ball;        // load in a ball (ChunkMap_SetBall) instead of a short cylinder
+    int        *ball_order;  // offsets (dx, dy, dz triples) inside the ball, nearest first
+    int         ball_count;  // how many offsets
     VoxelEdit  *edits;       // hash table of every voxel the players changed
     int         edit_count;
     int         edit_cap;    // slots in the table (doubles when 75% full)
@@ -39,6 +43,11 @@ typedef struct {
 // and down, never outside min_cy..max_cy. 'fill' may be NULL.
 void   ChunkMap_Init(ChunkMap *chunk_map, DensityFn fn, ChunkFillFn fill, void *user,
                      int radius, int vradius, int min_cy, int max_cy);
+// Load in a ball instead: every chunk within 'radius' chunks of the player in all three
+// directions, nearest first (vradius is ignored; min_cy..max_cy still limits the height).
+// For worlds where "down" is not always -y, such as a round planet. A radius of 0 or less
+// goes back to the cylinder. Mind CHUNKMAP_MAX: a ball of radius 6 is about 900 chunks.
+void   ChunkMap_SetBall(ChunkMap *chunk_map, int radius);
 void   ChunkMap_Update(ChunkMap *chunk_map, float px, float py, float pz);   // call once per frame
 Chunk *ChunkMap_Get(ChunkMap *chunk_map, int cx, int cy, int cz);
 bool   ChunkMap_Sample(ChunkMap *chunk_map, float x, float y, float z, float *out);

@@ -3,6 +3,13 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+### Editor and engine
+
+- **Voxel chunks can load in a ball.** `ChunkMap_SetBall(map, radius)` loads every chunk within the radius in all three
+  directions, nearest first, instead of a short cylinder. For worlds where down is not always -y, such as a round planet.
+
 ## 0.3.0 (2026-12-22)
 
 ### Breaking: clearer names
