@@ -1,3 +1,4 @@
+#include "engine/app.h"
 #include "engine/crash.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
@@ -54,7 +55,7 @@ static bool run_dialog(char *const argv[]) {
 void Crash_ShowError(const char *title, const char *text) {
     fprintf(stderr, "\n%s\n%s\n", title, text);
     fflush(stderr);
-    if (getenv("EB_NO_DIALOG")) return;
+    if (getenv("EB_NO_DIALOG") || App_IsHeadless()) return;      // (a server has no one to click)
 #ifdef _WIN32
     MessageBoxA(NULL, text, title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
 #else

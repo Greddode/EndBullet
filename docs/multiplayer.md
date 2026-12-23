@@ -164,5 +164,5 @@ uses [`engine/network.h`](../engine/include/engine/network.h).
 - IPv4 only, and no relay or matchmaking.
 - No rollback or prediction beyond "your own character moves at once". Shared physics objects are moved by the host,
   so pushing one feels as slow as the ping.
-- The host is a player's game with a window; there is no server program without one.
+- A server with no player at all is a [dedicated server](dedicated-server.md): the game program started with `--server`.
 - When the host leaves, the game ends for the others.

@@ -70,6 +70,7 @@ EB_SCRIPT void  Network_Leave(void);                           // or stop hostin
 EB_SCRIPT bool  Network_IsHost(void);                          // this machine decides: hosting, or playing alone
 EB_SCRIPT bool  Network_IsOnline(void);                        // hosting, or joined to a host
 EB_SCRIPT const char *Network_Status(void);                    // "offline", "hosting", "connecting" or "connected"
+EB_SCRIPT bool  Network_IsDedicated(void);                     // this program runs with no window (a server): there is no local player, so do not place a character for player 0
 EB_SCRIPT int   Network_Port(void);                            // the port this machine hosts on; 0 if it does not
 
 // Before hosting or joining

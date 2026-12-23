@@ -23,6 +23,11 @@ typedef struct {
 
 // Opens the window, starts the job threads (jobs.h), runs the loop, and stops both at the end.
 int  App_Run(const AppConfig *cfg);
+// No window, no graphics, no sound: the game's on_init, on_update and on_shutdown run in a loop paced to
+// 60 updates a second (EB_TICK_RATE changes it, 5 to 240), and on_draw is never called. For a dedicated server. Call
+// before App_Run; EB_HEADLESS=1 in the environment does the same. Ctrl+C or SIGTERM end the loop cleanly.
+void App_SetHeadless(bool on);
+bool App_IsHeadless(void);
 void App_RequestQuit(void);   // the loop ends after the current frame
 // Drawn after on_draw each frame, over it (NULL: nothing). The game runtime draws the UI
 // (gui.h) here, so a game's own program needs no code for it.
