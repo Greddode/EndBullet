@@ -73,7 +73,8 @@ void   ChunkMap_SetLimit(ChunkMap *chunk_map, int chunks);
 // Light inside caves: sky light, 0 to 15 per sample, comes down from above without fading and spreads
 // sideways and down, a step darker for each voxel into the dark, so what no sky reaches (a cave, an
 // overhang, a tunnel) is dark, and a cave mouth fades. It is worked out when a chunk loads or changes
-// and baked into the mesh. It assumes up is +y: leave it off for a world with an up function (a planet).
+// and baked into the mesh. Sky comes in through the side of a chunk that up (Voxel_SetUpFn) is mostly
+// along, so on a planet it is outwards; near where two sides meet the light is approximate.
 void   ChunkMap_SetCaveLight(ChunkMap *chunk_map, bool on);
 // Meshing off: chunks are filled, edited and still turned into triangles for physics, but nothing is
 // sent to the graphics card, so no GPU is needed (a server, a test). Nothing is drawn.

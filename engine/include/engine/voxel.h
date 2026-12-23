@@ -121,6 +121,7 @@ bool Voxel_TexturesEnabled(void);
 // own. Set it before chunks are meshed, and back to NULL before the game's code is unloaded.
 typedef Vector3 (*VoxelUpFn)(Vector3 position);
 void Voxel_SetUpFn(VoxelUpFn fn);
+Vector3 Voxel_UpAt(Vector3 position);       // which way is up at a point (+y without an up function)
 
 void Chunk_Init(Chunk *c, int cx, int cy, int cz);
 void Chunk_Fill(Chunk *c, DensityFn fn, void *user);

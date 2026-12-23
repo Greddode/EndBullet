@@ -298,6 +298,7 @@ static const int CORNER[8][3] = {
 static VoxelUpFn up_fn;                              // NULL: up is +y
 
 void Voxel_SetUpFn(VoxelUpFn fn) { up_fn = fn; }
+Vector3 Voxel_UpAt(Vector3 p) { return up_fn ? up_fn(p) : (Vector3){ 0, 1, 0 }; }
 
 // Called at the start of every remesh. The light is "0.8 from above, 0.4 from the side that
 // +x points to along the ground, 0.3 from the third side". With up = +y that is exactly

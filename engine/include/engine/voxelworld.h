@@ -51,7 +51,7 @@ typedef struct {
     int32_t height_chunks;    // Flat and Noise: how many chunks up
     int32_t lod1;             // chunks from the camera where far terrain gets simpler (0: never)
     int32_t lod2;             // and simpler still
-    bool    cave_light;       // caves and overhangs are dark: sky light spreads in from the open air (not for a Sphere)
+    bool    cave_light;       // caves and overhangs are dark: sky light spreads in from the open air
     bool    background;       // build chunks on worker threads (a Custom generator must be thread-safe then)
     Color   ground_top;       // grass: faces that look up
     Color   ground_side;
@@ -111,6 +111,9 @@ void VoxelWorlds_SetRoot(const char *root);
 // Draws every VoxelWorld in the scene (inside the 3D pass, where Scene_Draw runs). Loads and meshes
 // chunks around the current view first. Called by Scene_Draw.
 void VoxelWorlds_Draw(const World *world);
+// Once a frame before the physics step: follows each world's entity and carries what stands on the
+// world (bodies and characters on its ground) along when it moves or turns.
+void VoxelWorlds_Carry(World *world, struct PhysicsWorld *physics);
 // Frees the chunks of every world (a scene being closed, the program ending).
 void VoxelWorlds_FreeAll(void);
 

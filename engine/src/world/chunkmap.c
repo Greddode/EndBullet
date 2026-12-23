@@ -375,62 +375,68 @@ Vector3 ChunkMap_DirToWorld(const ChunkMap *m, Vector3 d) { return m->moved ? ro
 
 static bool voxel_is_air(const Chunk *c, int i) { return c->density[i] <= 0.0f; }
 
-// Works out a chunk's sky light from its voxels and the shared border samples of the chunks around it
+// Sample index from an axis, its value (0 or CHUNK_N) and the two other coordinates
+static inline int bidx(int axis, int val, int a, int b) {
+    enum { S = CHUNK_S };
+    return axis == 0 ? val + S * (a + S * b) : axis == 1 ? a + S * (val + S * b) : a + S * (b + S * val);
+}
+
+// The face of a chunk that sky light comes in through: the axis its "up" is mostly along, and which way
+static int sky_face(const Chunk *c) {
+    float h = CHUNK_N * 0.5f;
+    Vector3 u = Voxel_UpAt((Vector3){ c->cx * CHUNK_N + h, c->cy * CHUNK_N + h, c->cz * CHUNK_N + h });
+    float ax = fabsf(u.x), ay = fabsf(u.y), az = fabsf(u.z);
+    int axis = ay >= ax && ay >= az ? 1 : ax >= az ? 0 : 2;
+    float v = axis == 0 ? u.x : axis == 1 ? u.y : u.z;
+    return axis * 2 + (v >= 0 ? 0 : 1);                  // 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z
+}
+
+// Works out a chunk's sky light from its voxels and the shared border samples of the chunks around it.
+// Sky comes in through the face its "up" is along and goes straight down without fading.
 static void relight(ChunkMap *m, Chunk *c) {
-    enum { S = CHUNK_S, N = S * S * S };
+    enum { S = CHUNK_S, N = S * S * S, top = CHUNK_N };
     static int queue[N * 12];
+    static const int D[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
     int head = 0, tail = 0;
     unsigned char before[N];
     memcpy(before, c->sky, N);
     unsigned char *L = c->sky;
     memset(L, 0, N);
-    const Chunk *up = ChunkMap_Find(m, c->cx, c->cy + 1, c->cz), *down = ChunkMap_Find(m, c->cx, c->cy - 1, c->cz);
-    const Chunk *xm = ChunkMap_Find(m, c->cx - 1, c->cy, c->cz), *xp = ChunkMap_Find(m, c->cx + 1, c->cy, c->cz);
-    const Chunk *zm = ChunkMap_Find(m, c->cx, c->cy, c->cz - 1), *zp = ChunkMap_Find(m, c->cx, c->cy, c->cz + 1);
+    const Chunk *nb[6];
+    for (int d = 0; d < 6; d++) nb[d] = ChunkMap_Find(m, c->cx + D[d][0], c->cy + D[d][1], c->cz + D[d][2]);
+    int sky_d = sky_face(c);
     #define SEED(i, v) do { int s_ = (v); if (voxel_is_air(c, (i)) && s_ > L[(i)]) { L[(i)] = (unsigned char)s_; if (tail < N * 12) queue[tail++] = (i); } } while (0)
-    for (int a = 0; a < S; a++) for (int b = 0; b < S; b++) {
-        int top = CHUNK_N;
-        SEED(a + S * (top + S * b), up ? (up->sky_valid ? up->sky[a + S * (0 + S * b)] : 15) : 15);     // open sky above (or not loaded yet)
-        if (down && down->sky_valid) SEED(a + S * (0 + S * b), down->sky[a + S * (top + S * b)]);
-        if (xm && xm->sky_valid) SEED(0 + S * (a + S * b), xm->sky[top + S * (a + S * b)]);
-        if (xp && xp->sky_valid) SEED(top + S * (a + S * b), xp->sky[0 + S * (a + S * b)]);
-        if (zm && zm->sky_valid) SEED(b + S * (a + S * 0), zm->sky[b + S * (a + S * top)]);
-        if (zp && zp->sky_valid) SEED(b + S * (a + S * top), zp->sky[b + S * (a + S * 0)]);
+    for (int d = 0; d < 6; d++) {
+        int axis = d / 2, mine = d % 2 == 0 ? top : 0, theirs = d % 2 == 0 ? 0 : top;
+        const Chunk *n = nb[d];
+        for (int a = 0; a < S; a++) for (int b = 0; b < S; b++) {
+            if (d == sky_d) SEED(bidx(axis, mine, a, b), n ? (n->sky_valid ? n->sky[bidx(axis, theirs, a, b)] : 15) : 15);   // open sky (or not loaded yet)
+            else if (n && n->sky_valid) SEED(bidx(axis, mine, a, b), n->sky[bidx(axis, theirs, a, b)]);
+        }
     }
     #undef SEED
     while (head < tail) {
         int i = queue[head++], x = i % S, y = (i / S) % S, z = i / (S * S), l = L[i];
         if (l <= 1 && !(l == 15)) continue;
-        static const int D[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
         for (int d = 0; d < 6; d++) {
             int nx = x + D[d][0], ny = y + D[d][1], nz = z + D[d][2];
             if (nx < 0 || ny < 0 || nz < 0 || nx >= S || ny >= S || nz >= S) continue;
             int j = nx + S * (ny + S * nz);
             if (!voxel_is_air(c, j)) continue;
-            int nl = (d == 3 && l == 15) ? 15 : l - 1;               // straight down, sky light does not fade
+            int nl = (d == (sky_d ^ 1) && l == 15) ? 15 : l - 1;      // straight down, sky light does not fade
             if (nl > L[j]) { L[j] = (unsigned char)nl; if (tail < N * 12) queue[tail++] = j; }
         }
     }
     c->sky_valid = true;
     c->light_dirty = false;
     // A shared border sample that now differs from the neighbour's: that chunk must catch up
-    const Chunk *nb[6] = { xm, xp, down, up, zm, zp };
     for (int f = 0; f < 6; f++) {
         Chunk *n = (Chunk *)nb[f];
         if (!n || !n->sky_valid) continue;
+        int axis = f / 2, mine = f % 2 == 0 ? top : 0, theirs = f % 2 == 0 ? 0 : top;
         bool differs = false;
-        for (int a = 0; a < S && !differs; a++) for (int b = 0; b < S && !differs; b++) {
-            int mine, theirs, top = CHUNK_N;
-            switch (f) {
-            case 0: mine = L[0 + S * (a + S * b)];   theirs = n->sky[top + S * (a + S * b)]; break;
-            case 1: mine = L[top + S * (a + S * b)]; theirs = n->sky[0 + S * (a + S * b)]; break;
-            case 2: mine = L[a + S * (0 + S * b)];   theirs = n->sky[a + S * (top + S * b)]; break;
-            case 3: mine = L[a + S * (top + S * b)]; theirs = n->sky[a + S * (0 + S * b)]; break;
-            case 4: mine = L[b + S * (a + S * 0)];   theirs = n->sky[b + S * (a + S * top)]; break;
-            default: mine = L[b + S * (a + S * top)]; theirs = n->sky[b + S * (a + S * 0)]; break;
-            }
-            differs = mine != theirs;
-        }
+        for (int a = 0; a < S && !differs; a++) for (int b = 0; b < S && !differs; b++)
+            differs = L[bidx(axis, mine, a, b)] != n->sky[bidx(axis, theirs, a, b)];
         if (differs) { n->light_dirty = true; n->dirty = true; }
     }
     if (memcmp(before, c->sky, N) != 0) c->dirty = true;
