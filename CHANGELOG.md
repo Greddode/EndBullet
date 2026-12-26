@@ -14,6 +14,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   level changes keep it. An entity that walks into another loaded cell moves to it. Several WorldCells (a small one for dense areas)
   work side by side. Scripts: `WorldCells.LoadNow`, `IsLoaded`, `Loaded`, `Pending`, `RootAt`, `State`, `Restore`, `Forget` and
   `Split`, which cuts an existing scene into cell files. `bench_worldcells` measures a walk across a grid of cells.
+- **World cells in the editor.** The viewport draws the grid of every WorldCells component around the camera, each cell tinted by how many of the
+  open scene's entities fall in it (red: more than a cell should hold). A **World Cells** panel shows the fullest cell and cuts the open scene into
+  cell files with one button (`WorldCells_CutScene`; cameras, lights, sky, terrain and WorldCells entities stay in the scene; it refuses a folder
+  that already has cell files). Cells themselves still load only while a game runs.
 
 ### Physics
 
