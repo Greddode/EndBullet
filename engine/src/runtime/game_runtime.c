@@ -1,4 +1,5 @@
 #include "engine/voxelworld.h"
+#include "engine/worldcells.h"
 #include "engine/sprite2d.h"
 #include "engine/timeline.h"
 #include "engine/tilemap.h"
@@ -394,6 +395,7 @@ static void swap_terrain(GameHost *h) {
 static void apply_level(GameHost *h) {
     World *world = h->world;
     if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);
+    WorldCells_LevelLeave(world);                          // what changed in the loaded cells is kept
     PROFILE_ZONE(z_unload, "Scene unload");
     Profiler_Begin(z_unload);
     for (Entity r = Scene_FirstRoot(world), next; r; r = next) {
@@ -411,6 +413,7 @@ static void apply_level(GameHost *h) {
     else Log_Error("Level.load: could not load %s", path);
     if (loaded) { Navigation_SetActive(NULL); Navigation_LoadScene(world, h->project ? h->project->root : ""); }   // each level has its own navigation mesh
     if (loaded) swap_terrain(h);                         // a level made by code starts with no ground, like an empty scene
+    WorldCells_LoadNow(world);                           // this level's cells, before its scripts start
     Network_LevelHere(level_current);                    // before scripts add to it: what they place is sent as new
     if (h->scripts) {
         lua_State *L = ScriptVM_Lua(h->scripts);
@@ -512,6 +515,9 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     Physics2D_Reset();
     Physics2D_SetGravity((Vector2){ 0, -20 });
     Gui_Focus(h->world, ENTITY_NULL);
+    WorldCells_Reset();
+    WorldCells_SetRoot(root);
+    WorldCells_LoadNow(h->world);                          // the cells around the start are there before scripts run
     if (!h->in_editor) App_SetOverlay(draw_overlay, h);   // the editor draws it into its view (Play_Draw)
 }
 
@@ -590,6 +596,7 @@ static void event_2d(Entity self, Entity other, Physics2DEvent event, void *user
 
 static void step_world(GameHost *h, float dt) {
     Scene_UpdateTransforms(h->world);                      // where the game and scripts put things
+    WorldCells_Update(h->world, h->project ? h->project->root : "", dt);   // cells near the player come in, far ones go
     Physics2D_Step(h->world, dt, h->scripts ? event_2d : NULL, h);
     Scene_UpdateTransforms(h->world);
     Camera2D_Update(h->world, dt);                         // after what they follow has moved
@@ -639,6 +646,7 @@ void GameRuntime_Stop(GameHost *h) {
     if (!h->in_editor) App_SetOverlay(NULL, NULL);
     if (h->world) Gui_Focus(h->world, ENTITY_NULL);
     Network_Close();
+    WorldCells_Reset();
     GameCore_Close();
     Navigation_SetActive(NULL);
     Audio_StopAll();

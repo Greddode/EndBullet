@@ -237,6 +237,7 @@ function Content._level_enter(name, build)
     if game then
         levels[name] = nil
         for _, rec in ipairs(game.entities or {}) do respawn(rec) end
+        if WorldCells then WorldCells.Forget() end       -- a save without cell changes has none
         for sname, t in pairs(game.sections or {}) do
             local spec = Save._sections[sname]
             if spec and spec.load then spec.load(t) end
@@ -254,7 +255,7 @@ end
 -- Content.forget() clears what every level remembers, and the level change that follows records nothing:
 -- the start of a new game. Content.forget(name) clears one level.
 function Content.forget(name)
-    if name then levels[name] = nil else levels = {}; forgetting = true end
+    if name then levels[name] = nil else levels = {}; forgetting = true; if WorldCells then WorldCells.Forget() end end
 end
 
 -- ---------- Game saves (on top of Save.write / Save.read) ----------
@@ -264,6 +265,12 @@ Save._sections = {}
 -- Save.register(name, { save = function() return table end, load = function(table) end }): a part of the
 -- game (an inventory, quest log, settings) that goes into Save.game and comes back with Save.load_game
 function Save.register(name, spec) Save._sections[name] = spec end
+
+-- What changed in the world's cells (WorldCells component) is part of every game save
+Save.register("world_cells", {
+    save = function() if WorldCells then local s = WorldCells.State(); if s ~= "" then return s end end end,
+    load = function(s) if WorldCells then WorldCells.Restore(type(s) == "string" and s or "") end end,
+})
 
 -- Save.game(slot [, meta]): the whole game: level, content entities (stats, positions, data), the other levels'
 -- remembered state, Random, Clock and every registered section. meta (a table: a title, the party's level...) is

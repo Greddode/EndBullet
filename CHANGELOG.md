@@ -5,6 +5,16 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Large worlds
+
+- **World cells** ([docs/world-cells.md](docs/world-cells.md)). A **WorldCells** component cuts a big world into a grid of scene
+  files (`c<x>_<z>.scene` in a folder) and loads only the cells near the player (or the entity named in Follow, or the camera). Files are
+  read and parsed on worker threads and a cell's entities are made one cell a frame; far cells unload. Only what changed is saved: when a
+  cell unloads its entities are compared with the file by id and the difference (gone, new, changed) is kept; `Save.game` stores it and
+  level changes keep it. An entity that walks into another loaded cell moves to it. Several WorldCells (a small one for dense areas)
+  work side by side. Scripts: `WorldCells.LoadNow`, `IsLoaded`, `Loaded`, `Pending`, `RootAt`, `State`, `Restore`, `Forget` and
+  `Split`, which cuts an existing scene into cell files. `bench_worldcells` measures a walk across a grid of cells.
+
 ### Physics
 
 - **Joints** ([docs/joints.md](docs/joints.md)). A **Joint** component ties two rigid bodies together, or one body to the world:
