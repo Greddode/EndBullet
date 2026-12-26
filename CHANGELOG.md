@@ -18,6 +18,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   open scene's entities fall in it (red: more than a cell should hold). A **World Cells** panel shows the fullest cell and cuts the open scene into
   cell files with one button (`WorldCells_CutScene`; cameras, lights, sky, terrain and WorldCells entities stay in the scene; it refuses a folder
   that already has cell files). Cells themselves still load only while a game runs.
+- **Navigation per cell.** A world cell can have its own baked mesh, `c<x>_<z>.navmesh` next to its scene. It loads with the cell (on the worker
+  thread) and goes with it, and while any are loaded agents and the `Navigation` functions use these **tiles** instead of the single mesh: a path inside
+  a tile is that mesh's own, a path over several goes tile by tile and crosses where the edges meet (it tries the crossings nearest the straight way and
+  skips ones that lead nowhere), and a target in a cell that is not loaded walks as near as the tiles reach. `Navigation.bake_cells()` (C:
+  `WorldCells_BakeNav`) bakes every loaded cell with the first NavSurface's settings. Straight-line `Navigation.walkable` stays inside one tile.
 
 ### Physics
 

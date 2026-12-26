@@ -64,6 +64,12 @@ int NavigationMesh_LastSearchSize(const NavigationMesh *navigation_mesh);
 // Can an agent walk the straight line from a to b?
 bool NavigationMesh_Walkable(const NavigationMesh *navigation_mesh, Vector3 a, Vector3 b);
 
+// The box the mesh covers (the baked area), the floor points of its outer column on one side (0: +x, 1: -x, 2: +z,
+// 3: -z; up to max of them, returns how many) and the largest rise between neighbouring floors that counts as walkable.
+void  NavigationMesh_Bounds(const NavigationMesh *navigation_mesh, Vector3 *min, Vector3 *max);
+int   NavigationMesh_Border(const NavigationMesh *navigation_mesh, int side, Vector3 *out, int max);
+float NavigationMesh_MaxRise(const NavigationMesh *navigation_mesh);
+
 // ---------- Blocked cells (moving obstacles) ----------
 // Blocking is a runtime layer over the baked mesh and is never saved: walls that open, crates that
 // get pushed, a parked cart. Paths avoid blocked cells and the targets snap to free ones. A cell
@@ -149,6 +155,25 @@ bool           Navigation_LoadScene(World *world, const char *root);
 // Bakes the physics world with the first NavSurface's settings (or the defaults around the
 // colliders when there is none) into the active mesh. Syncs physics first.
 bool           Navigation_BakeScene(World *world, PhysicsWorld *physics, NavigationMesh **out);
+
+// ---------- Tiles: a world's navigation in pieces ----------
+// Tiles are meshes baked over neighbouring boxes (one per world cell, see worldcells.h) with the same cell size. They are added as
+// their area loads and removed when it unloads. While there are tiles, agents and the Navigation functions use them in place of the
+// active mesh: a path inside one tile is that mesh's own, and a path over several goes tile by tile, crossing where the tiles' edges
+// meet (the crossing nearest the straight way). A path may be a little longer than the best one over a single mesh.
+bool  NavTiles_Add(NavigationMesh *tile);              // takes ownership (freed at once, and false, when there are too many tiles)
+void  NavTiles_Remove(NavigationMesh *tile);           // frees it
+void  NavTiles_Clear(void);
+int   NavTiles_Count(void);
+void  NavTiles_ApplyObstacles(World *world);           // Navigation_Update does it
+// Mesh or tiles, whichever the game uses. Search size is added to *search (may be NULL).
+bool     Navigation_Ready(void);
+float    Navigation_CellSize(void);
+uint32_t Navigation_BlockVersion(void);
+int      Navigation_FindPath(Vector3 from, Vector3 to, bool partial, Vector3 *out, int max, int *search);
+bool     Navigation_NearestPoint(Vector3 p, float max_dist, Vector3 *out);
+bool     Navigation_WalkableLine(Vector3 a, Vector3 b);
+bool     Navigation_BlockedAt(Vector3 p);
 
 // Sends the agent to a point. False if the entity has no NavAgent.
 EB_SCRIPT bool     Navigation_SetTarget(World *world, Entity entity, Vector3 target);

@@ -6,6 +6,7 @@
 #include "engine/log.h"
 #include "engine/profiler.h"
 #include "engine/savefile.h"
+#include "engine/navmesh.h"
 #include "cJSON.h"
 #include <raylib.h>
 #include <math.h>
@@ -151,7 +152,9 @@ typedef enum { CELL_READING, CELL_READY, CELL_BASELINE, CELL_LOADED, CELL_DIFF, 
 
 typedef struct {
     char    path[600];
+    char    nav_path[600];
     cJSON   *json;
+    NavigationMesh *nav;       // the cell's baked navigation, if it has one
     atomic_int done;
 } ReadJob;
 
@@ -160,6 +163,7 @@ typedef struct {
     CellState state;
     Entity    root;
     ReadJob   *job;
+    NavigationMesh *nav;       // this cell's navigation tile, while it is loaded (the tiles own it)
     IdHash    *base;           // what the cell held when it was made (or last compared): id and a hash of its entity
     int       n_base;
     // A pass over the cell's entities (the baseline after loading, or a comparison for unloading)
@@ -204,7 +208,8 @@ static Cell *layer_find(const Layer *l, int x, int z) {
 }
 
 static void cell_free(Cell *c) {
-    if (c->job) { cJSON_Delete(c->job->json); free(c->job); }
+    if (c->nav) NavTiles_Remove(c->nav);
+    if (c->job) { cJSON_Delete(c->job->json); NavigationMesh_Free(c->job->nav); free(c->job); }
     free(c->base); free(c->roots); free(c->live);
     cJSON_Delete(c->changed);
     free(c);
@@ -239,6 +244,7 @@ static uint64_t fnv(const char *s) {
 static void read_job(void *data) {
     ReadJob *j = data;
     if (VirtualFiles_Exists(j->path)) j->json = VirtualFiles_LoadJSON(j->path);
+    if (VirtualFiles_Exists(j->nav_path)) j->nav = NavigationMesh_Load(j->nav_path);
     atomic_store(&j->done, 1);
 }
 
@@ -262,6 +268,8 @@ static Cell *cell_start(Layer *l, int x, int z, bool inline_now) {
     if (!c || !j) { free(c); free(j); return NULL; }
     c->x = x; c->z = z; c->job = j; c->state = CELL_READING;
     cell_path(l, x, z, j->path, sizeof j->path);
+    snprintf(j->nav_path, sizeof j->nav_path, "%.*s", (int)strlen(j->path) - 6, j->path);       // c<x>_<z>.navmesh beside the scene
+    strncat(j->nav_path, ".navmesh", sizeof j->nav_path - strlen(j->nav_path) - 1);
     l->cells[l->n++] = c;
     if (inline_now) read_job(j);
     else Jobs_Run(read_job, j, &l->inflight);             // no Jobs_Init: runs now
@@ -285,6 +293,7 @@ static void cell_make(Layer *l, World *world, Cell *c) {
     c->root = Scene_Create(world, name, ENTITY_NULL);
     Scene_FromJSON(world, json, c->root, NULL, 0);
     cJSON_Delete(json);
+    if (c->job->nav) { c->nav = c->job->nav; if (!NavTiles_Add(c->nav)) c->nav = NULL; }
     free(c->job);
     c->job = NULL;
     c->state = l->s.keep_changes ? CELL_BASELINE : CELL_LOADED;
@@ -914,4 +923,44 @@ int WorldCells_CutScene(World *world, const char *folder, float cell_size, int a
             if (!root_is_scene_wide(world, r)) Scene_DestroyTree(world, r);
         }
     return n;
+}
+
+// ---------- Navigation per cell ----------
+
+int WorldCells_BakeNav(World *world, PhysicsWorld *physics, bool overwrite) {
+    if (!world || !physics) return -1;
+    NavigationBakeSettings b = NavBakeSettings_Default();
+    ComponentId nid = World_FindComponent(world, "NavSurface");
+    float y0 = -50, y1 = 150;
+    for (Query q = nid == COMPONENT_NONE ? (Query){ 0 } : World_Query(world, &nid, 1); nid != COMPONENT_NONE && Query_Next(&q);) {
+        const CNavSurface *ns = q.data[0];
+        b.cell = ns->cell; b.agent_radius = ns->agent_radius; b.agent_height = ns->agent_height;
+        b.step_height = ns->step_height; b.max_slope = ns->max_slope * 0.01745329252f; b.mask = ns->mask;
+        y0 = ns->center.y - ns->size.y * 0.5f;
+        y1 = ns->center.y + ns->size.y * 0.5f;
+        break;
+    }
+    Scene_UpdateTransforms(world);
+    Physics_Sync(physics);
+    int baked = 0;
+    for (int i = 0; i < n_layers; i++) {
+        Layer *l = layers[i];
+        if (l->s.axis != WORLDCELLS_XZ) continue;
+        for (int k = 0; k < l->n; k++) {
+            Cell *c = l->cells[k];
+            if (c->state != CELL_LOADED && c->state != CELL_BASELINE) continue;
+            char file[640];
+            cell_path(l, c->x, c->z, file, sizeof file);
+            snprintf(file + strlen(file) - 6, sizeof file - strlen(file) + 6, ".navmesh");
+            if (!overwrite && VirtualFiles_Exists(file)) continue;
+            b.min = (Vector3){ c->x * l->s.cell_size, y0, c->z * l->s.cell_size };
+            b.max = (Vector3){ (c->x + 1) * l->s.cell_size, y1, (c->z + 1) * l->s.cell_size };
+            NavigationMesh *m = NavigationMesh_Bake(physics, &b);
+            if (!m) continue;                                   // nothing to walk on in this cell
+            if (NavigationMesh_Save(m, file)) baked++;
+            if (c->nav) NavTiles_Remove(c->nav);
+            c->nav = NavTiles_Add(m) ? m : NULL;
+        }
+    }
+    return baked;
 }
