@@ -5,6 +5,31 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Speed
+
+- **Transforms skip what did not change.** `Scene_UpdateTransforms` finds the entities whose Transform or parent differs from what their world matrix
+  was last made from (a Socket always counts) and redoes only those and what hangs under them. 50,000 entities standing still cost about
+  0.5 ms per call on one thread (the scan runs on the job threads in big worlds), down from about 3 ms; in the stress scene the Transforms zone fell from 18 ms to 1.4 ms. A world matrix written by
+  hand is kept until the Transform changes; `WorldTransform.seen_valid = false` makes it be worked out again.
+
+### Game UI
+
+- **DataTable, NodeView and LineChart** ([docs/data-widgets.md](docs/data-widgets.md)). Elements for more data than entities or text lines can hold.
+  A **DataTable** keeps no rows: it asks the game for the ones on screen (`on_view`, `UI.set_cells`, or a C function), so a sortable table of
+  10,000 rows scrolls for about 0.16 ms of CPU a frame; titles send `on_sort`. With no title row and one column it is a list of any length (a
+  ListBox holds 2,048 bytes of text). A **NodeView** is a pan-and-zoom view of boxes joined by lines, for research trees and graphs. A **LineChart**
+  draws up to eight series of up to a million points. Lua: `UI.set_row_count`, `set_cells`, `view`, `sort`, `set_nodes`, `frame_nodes`,
+  `set_series`; C: `Gui_SetTableProvider`, `Gui_SetTableCells`, `Gui_SetNodes`, `Gui_SetChartSeries`. `bench_ui` measures them.
+
+### Terrain
+
+- **Overlays and decals** ([docs/terrain-overlays.md](docs/terrain-overlays.md)). A terrain can show up to two **overlays**, grids of numbers (up to 4096 x 4096) laid
+  over a rectangle of the world and coloured through a ramp, and up to 64 **decals**, rings, discs, squares, frames or pictures projected straight
+  down. Both are drawn by the terrain's own shader, so they follow the hills, take the light and fog and cost nothing while unchanged. Changing a part of
+  an overlay converts only that part and uploads the picture once at the next draw (`bench_overlay`: 32 rows of a 1024 x 1024 overlay a frame
+  cost 0.26 ms of CPU). C: `Terrain_SetOverlay`, `Terrain_UpdateOverlay`, `Terrain_SetOverlayRamp`, `Terrain_OverlayAt`, `Terrain_SetDecals`; Lua:
+  `Terrain.SetOverlay`, `SetOverlayColors`, `FillOverlay`, `PaintOverlay`, `OverlayAt`, `SetDecal`, `ClearDecals`. The D3D11 shader is written but not run.
+
 ## 0.3.1 (2026-12-27)
 
 ### Large worlds
