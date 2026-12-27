@@ -7,6 +7,14 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Speed
 
+- **Automatic instancing.** Opaque, still models with the same mesh and material are drawn together, up to 128 copies a draw call (the stress scene's
+  172 visible models take 4 calls instead of 172). `Scene_DrawCalls()` counts them; `Scene_SetBatching(false)` and `bench_stress --no-batching` turn it off to compare.
+  Animated models, see-through ones and first-person models are drawn one by one as before.
+- **Fixed: instanced draws drew only the first copy** (Scatter copies and their shadows among them) when the mesh had every vertex attribute. The renderer
+  now keeps an unused `vertexTangent` as a constant in instanced draws, which is what makes sokol draw the instances.
+
+### Speed
+
 - **Transforms skip what did not change.** `Scene_UpdateTransforms` finds the entities whose Transform or parent differs from what their world matrix
   was last made from (a Socket always counts) and redoes only those and what hangs under them. 50,000 entities standing still cost about
   0.5 ms per call on one thread (the scan runs on the job threads in big worlds), down from about 3 ms; in the stress scene the Transforms zone fell from 18 ms to 1.4 ms. A world matrix written by

@@ -750,7 +750,7 @@ static const char *MODEL_FS_MAIN =
 #if defined(RLC_HLSL)
 static const char *INST_VS =
     "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n"
-    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; uint iid : SV_InstanceID; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float4 vertexTangent : TANGENT; uint iid : SV_InstanceID; };\n"
     "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) {\n"
     "    vs_out o;\n"
@@ -758,14 +758,14 @@ static const char *INST_VS =
     "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
     "    o.normal = mul(m, float4(i.vertexNormal, 0.0)).xyz;\n"
     "    float4 w = mul(m, float4(i.vertexPosition, 1.0));\n"
-    "    o.world = w.xyz;\n"
+    "    o.world = w.xyz + float3(step(1e30, abs(i.vertexTangent.w)), 0.0, 0.0);\n"
     "    o.pos = mul(mvp, w);\n"
     "    return o;\n"
     "}\n";
 #else
 static const char *INST_VS =
     "#version 330\n"
-    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor; in vec4 vertexTangent;\n"
     "uniform mat4 mvp; uniform mat4 instModel[128];\n"
     "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
     "void main() {\n"
@@ -773,7 +773,7 @@ static const char *INST_VS =
     "    uv = vertexTexCoord; color = vertexColor;\n"
     "    normal = (m * vec4(vertexNormal, 0.0)).xyz;\n"          /* right for even scaling, which foliage has */
     "    vec4 w = m * vec4(vertexPosition, 1.0);\n"
-    "    world = w.xyz;\n"
+    "    world = w.xyz + vec3(step(1e30, abs(vertexTangent.w)), 0.0, 0.0);\n"       /* uses the tangent, which makes sokol draw instances */
     "    gl_Position = mvp * w;\n"
     "}\n";
 #endif
@@ -904,7 +904,13 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
 }
 
+static int mesh_draw_calls;       // meshes sent to the GPU since Scene_Draw began (a batch of copies is one)
+int Scene_DrawCalls(void) { return mesh_draw_calls; }
+static bool batching = true;
+void Scene_SetBatching(bool on) { batching = on; }
+
 static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
+    mesh_draw_calls++;
     const Mesh *mesh = &model->meshes[i];
     if (!mesh->vboId || !mesh->vaoId) return;
     RenderDraw d = { .shader = model_shader, .model = MatrixMultiply(model->transform, world) };
@@ -927,6 +933,7 @@ static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
 static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, int n, const Shade *s) {
     const Mesh *mesh = &model->meshes[i];
     if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
+    mesh_draw_calls++;
     RenderDraw d = { .shader = inst_shader, .model = MatrixIdentity(), .instances = n };
     for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
@@ -952,9 +959,9 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
 #if defined(RLC_HLSL)
 #define DEPTH_VS(DEPTH) \
     "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n" \
-    "struct vs_in { float3 vertexPosition : POSITION; uint iid : SV_InstanceID; };\n" \
+    "struct vs_in { float3 vertexPosition : POSITION; float4 vertexTangent : TANGENT; uint iid : SV_InstanceID; };\n" \
     "struct vs_out { float depth : TEXCOORD0; float4 pos : SV_Position; };\n" \
-    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, mul(instModel[i.iid], float4(i.vertexPosition, 1.0))); o.depth = " DEPTH "; return o; }\n"
+    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, mul(instModel[i.iid], float4(i.vertexPosition, 1.0 + step(1e30, abs(i.vertexTangent.w))))); o.depth = " DEPTH "; return o; }\n"
 static const char *DEPTH_FS =
     "struct ps_in { float depth : TEXCOORD0; };\n"
     "float4 main(ps_in i) : SV_Target0 { return float4(i.depth, 0.0, 0.0, 1.0); }\n";
@@ -963,8 +970,8 @@ static const char *DEPTH_VS_LOCAL = DEPTH_VS("o.pos.w * 0.01");
 #else
 #define DEPTH_VS(DEPTH) \
     "#version 330\n" \
-    "in vec3 vertexPosition; uniform mat4 mvp; uniform mat4 instModel[128]; out float depth;\n" \
-    "void main() { gl_Position = mvp * (instModel[gl_InstanceID] * vec4(vertexPosition, 1.0)); depth = " DEPTH "; }\n"
+    "in vec3 vertexPosition; in vec4 vertexTangent; uniform mat4 mvp; uniform mat4 instModel[128]; out float depth;\n" \
+    "void main() { gl_Position = mvp * (instModel[gl_InstanceID] * vec4(vertexPosition, 1.0 + step(1e30, abs(vertexTangent.w)))); depth = " DEPTH "; }\n"
 static const char *DEPTH_FS =
     "#version 330\n"
     "in float depth; out vec4 finalColor;\n"
@@ -1061,6 +1068,30 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
 }
 
 typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; float dist; } Later;
+
+// Opaque meshes that are the same model, mesh and material are drawn together, up to INSTANCES copies a call
+typedef struct { const Model *model; int mesh; Matrix world; Shade shade; } Batched;
+
+static int by_batch(const void *pa, const void *pb) {
+    const Batched *a = pa, *b = pb;
+    if (a->model != b->model) return a->model < b->model ? -1 : 1;
+    if (a->mesh != b->mesh) return a->mesh - b->mesh;
+    return memcmp(&a->shade, &b->shade, sizeof a->shade);
+}
+
+static void draw_batched(Batched *list, int n, Vector3 eye) {
+    Lighting_Apply(inst_shader, &inst_locs, eye);
+    qsort(list, (size_t)n, sizeof *list, by_batch);
+    Matrix mats[INSTANCES];
+    for (int i = 0; i < n;) {
+        int j = i + 1;
+        while (j < n && j - i < INSTANCES && by_batch(&list[i], &list[j]) == 0) j++;
+        if (j - i == 1) { draw_mesh(list[i].model, list[i].mesh, list[i].world, &list[i].shade); i = j; continue; }
+        for (int k = i; k < j; k++) mats[k - i] = MatrixMultiply(list[i].model->transform, list[k].world);
+        draw_mesh_instanced(list[i].model, list[i].mesh, mats, j - i, &list[i].shade);
+        i = j;
+    }
+}
 
 static int farthest_first(const void *a, const void *b) {
     float x = ((const Later *)a)->dist, y = ((const Later *)b)->dist;
@@ -1268,6 +1299,9 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (!view_models) stats.drawn = stats.culled = 0;
     Later *later = NULL;
     int later_n = 0, later_cap = 0;
+    Batched *batch = NULL;
+    int batch_n = 0, batch_cap = 0;
+    bool batch_ok = batching && !view_models && inst_shader_ready();      // first-person models are drawn as they are
     PROFILE_ZONE(z_cull, "Cull");
     PROFILE_ZONE(z_anim, "Animation");
     Profiler_Begin(z_cull);
@@ -1297,7 +1331,18 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         for (int i = 0; i < model->meshCount; i++) {
             Shade s;
             shade_of(c, e && e->loaded ? e : NULL, model, m, i, &s);
-            if (s.blend != MATERIAL_TRANSPARENT) { draw_mesh(model, i, world, &s); continue; }
+            if (s.blend != MATERIAL_TRANSPARENT) {
+                if (batch_ok && !(anim_id != COMPONENT_NONE && World_GetRaw(w, entity, anim_id))) {      // an animated copy has a pose of its own
+                    if (batch_n == batch_cap) {
+                        int cap = batch_cap ? batch_cap * 2 : 256;
+                        Batched *grown = realloc(batch, sizeof *batch * (size_t)cap);
+                        if (!grown) { draw_mesh(model, i, world, &s); continue; }
+                        batch = grown; batch_cap = cap;
+                    }
+                    batch[batch_n++] = (Batched){ model, i, world, s };
+                } else draw_mesh(model, i, world, &s);
+                continue;
+            }
             if (later_n == later_cap) {
                 int cap = later_cap ? later_cap * 2 : 32;
                 Later *grown = realloc(later, sizeof *later * (size_t)cap);
@@ -1308,6 +1353,8 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
             later[later_n++] = (Later){ entity, model, i, world, s, Vector3DistanceSqr(at, eye) };
         }
     }
+    if (batch_n) draw_batched(batch, batch_n, eye);
+    free(batch);
     if (!view_models) {
         scatter_stats = (SceneCullStats){ 0, 0 };
         if (lit) draw_scatter(w, c, &view, eye, NULL);
@@ -1330,6 +1377,7 @@ void Scene_Draw(const World *world, ModelCache *c) {
     if (!c || !c->gpu) return;
     PROFILE_ZONE(z_models, "Models");
     PROFILE_ZONE(z_water, "Water");
+    mesh_draw_calls = 0;
     Profiler_Begin(z_models);
     draw_models(world, c, false);
     Profiler_End(z_models);
