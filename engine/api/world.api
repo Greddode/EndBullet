@@ -54,7 +54,9 @@ on_text_submitted(text: string)
 on_value_changed(value: number)
 on_mouse_entered()
 on_mouse_exited()
-on_selected(index: integer)                                 // a ListBox, Dropdown or Tabs; from 0
+on_selected(index: integer)                                 // a ListBox, Dropdown or Tabs; from 0. A DataTable: the row; a NodeView: the node's id
+on_sort(column: integer)                                    // a DataTable's title was clicked: sort your data, then give the rows again
+on_view(first: integer)                                     // a DataTable shows rows you have not given (UI.view for the count): UI.set_cells them
 on_tween_finished(value: number)
 on_focus_entered()
 on_focus_exited()

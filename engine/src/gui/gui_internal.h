@@ -7,6 +7,7 @@
 typedef struct {
     ComponentId canvas, control, panel, label, image, button, textbox, checkbox, slider, progress, container;
     ComponentId style, scrollbox, listbox, dropdown, tabs, focus, tween, localize;
+    ComponentId datatable, nodeview, linechart;
     ComponentId hierarchy, name;
 } GuiIds;
 GuiIds Gui_Ids(const World *world);
@@ -74,6 +75,13 @@ bool  GuiWidgets_Key(World *world, GuiIds *g, Entity entity, GuiKey key);   // a
 void  GuiWidgets_Close(void);
 Rectangle GuiLayout_Screen(void);                       // the last layout's screen (pixels)
 bool  GuiWidgets_Open(void);                            // a dropdown list is open
+
+// ---- gui_data.c: DataTable, NodeView, LineChart ----
+bool  GuiData_Pointer(World *world, GuiIds *g, const GuiPointer *p);   // wheel, drags, clicks; true: the press is used
+void  GuiData_Draw(const World *world, GuiIds *g, const GuiItem *it, const Theme *th);
+bool  GuiData_Key(World *world, GuiIds *g, Entity entity, GuiKey key);
+bool  GuiData_Focusable(const World *world, GuiIds *g, Entity entity);
+void  GuiData_Reset(void);
 
 // ---- gui_nav.c: keyboard / gamepad focus ----
 void  GuiNav_Update(World *world, GuiIds *g, bool typing);

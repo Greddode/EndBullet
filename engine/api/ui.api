@@ -32,6 +32,13 @@ selected(element: entity): integer                          // a ListBox's, Drop
 select(element: entity, index: integer)
 items(element: entity): string[]
 set_items(element: entity, items: string[])
+set_row_count(table: entity, rows: integer)                 // a DataTable: how many rows the game has
+set_cells(table: entity, first: integer, rows: any[][])     // the rows from 'first' (0-based, up to 512), each a list of values
+view(table: entity): (integer, integer)                     // the first row showing and how many
+sort(table: entity): (integer, boolean)                     // the column its title click picked (-1 none) and whether it is descending
+set_nodes(view: entity, nodes: any[], links?: any[])        // a NodeView: {id, x, y, w, h, text, color={r,g,b}} and {from, to, color}
+frame_nodes(view: entity)                                   // pans and zooms to show every node
+set_series(chart: entity, index: integer, values: number[], name?: string, color?: integer[])   // a LineChart's series 1 to 8; up to a million values
 
 record UIRect
 field x: number

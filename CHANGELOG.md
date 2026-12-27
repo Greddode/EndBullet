@@ -5,6 +5,15 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Game UI
+
+- **DataTable, NodeView and LineChart** ([docs/data-widgets.md](docs/data-widgets.md)). Elements for more data than entities or text lines can hold.
+  A **DataTable** keeps no rows: it asks the game for the ones on screen (`on_view`, `UI.set_cells`, or a C function), so a sortable table of
+  10,000 rows scrolls for about 0.16 ms of CPU a frame; titles send `on_sort`. With no title row and one column it is a list of any length (a
+  ListBox holds 2,048 bytes of text). A **NodeView** is a pan-and-zoom view of boxes joined by lines, for research trees and graphs. A **LineChart**
+  draws up to eight series of up to a million points. Lua: `UI.set_row_count`, `set_cells`, `view`, `sort`, `set_nodes`, `frame_nodes`,
+  `set_series`; C: `Gui_SetTableProvider`, `Gui_SetTableCells`, `Gui_SetNodes`, `Gui_SetChartSeries`. `bench_ui` measures them.
+
 ### Large worlds
 
 - **World cells** ([docs/world-cells.md](docs/world-cells.md)). A **WorldCells** component cuts a big world into a grid of scene

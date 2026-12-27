@@ -27,6 +27,9 @@
 //   Container    places its children itself: a column, a row, a grid, centred, or inset
 //   ScrollBox    shows part of a taller (or wider) child, with scroll bars and the wheel
 //   ListBox      a scrolling list of lines; one is selected
+//   DataTable    a table of any number of rows: the game gives only the rows on screen; sortable columns
+//   NodeView     a pan-and-zoom view of boxes joined by lines (a research tree, a family tree)
+//   LineChart    lines of numbers over a grid, up to a million points each
 //   Dropdown     a closed box that opens a list to pick from
 //   Tabs         a row of tab titles; its children are the pages, one shown at a time
 //   Style        optional: which parts of a widget ignore the canvas's theme
@@ -194,6 +197,38 @@ typedef struct {
 } CListBox;
 
 typedef struct {
+    char    columns[512];  // one per line: "Title:width" (width in units; none: 100). The first line's title may be empty
+    char    font[128];
+    float   size;          // text height
+    float   row_height;
+    float   header_height; // 0: no header row (then it is a plain list, a column of any number of rows)
+    int32_t row_count;     // how many rows there are; the game sets it (UI.set_row_count)
+    int32_t selected;      // the picked row, -1 = none
+    float   scroll_y;
+    int32_t sort_column;   // -1: none. The header shows an arrow; the game does the sorting (on_sort)
+    bool    sort_descending;
+    bool    sortable;      // clicking a title sets sort_column and sends on_sort(self, column)
+    int32_t view_first, view_count;   // the rows showing now (not saved); on_view(self, first) when they change
+} CDataTable;
+
+typedef struct {
+    float   pan_x, pan_y;  // the graph point at the view's top left, graph units
+    float   zoom, min_zoom, max_zoom;   // screen units per graph unit
+    bool    grid;          // a faint grid behind the nodes
+    int32_t selected;      // the picked node's id, -1 = none; on_selected(self, id)
+    bool    fit;           // frame every node on the next draw (cleared after)
+} CNodeView;
+
+typedef struct {
+    char    title[64];
+    bool    grid;
+    bool    legend;
+    bool    auto_range;    // the vertical range follows the data
+    float   min_y, max_y;  // used when auto_range is off
+    int32_t grid_lines;    // horizontal lines
+} CLineChart;
+
+typedef struct {
     char    items[1024];
     char    font[128];
     char    placeholder[64];   // shown while nothing is selected
@@ -244,7 +279,7 @@ typedef struct { char key[64]; int32_t applied; } CLocalize;   // applied: the s
 extern EB_DATA const TypeInfo CCanvasType, CControlType, CPanelType, CLabelType, CImageType, CButtonType,
                       CTextBoxType, CCheckBoxType, CSliderType, CProgressBarType, CContainerType,
                       CStyleType, CScrollBoxType, CListBoxType, CDropdownType, CTabsType, CFocusType,
-                      CTweenType, CLocalizeType;
+                      CTweenType, CLocalizeType, CDataTableType, CNodeViewType, CLineChartType;
 
 // Registers the UI types in w (done by Scene_Register too)
 void Gui_Register(World *world);
@@ -256,6 +291,7 @@ typedef enum {
     GUI_KIND_CHECKBOX, GUI_KIND_SLIDER, GUI_KIND_PROGRESSBAR,
     GUI_KIND_COLUMN, GUI_KIND_ROW, GUI_KIND_GRID, GUI_KIND_CENTER, GUI_KIND_MARGIN,
     GUI_KIND_SCROLLBOX, GUI_KIND_LISTBOX, GUI_KIND_DROPDOWN, GUI_KIND_TABS,
+    GUI_KIND_DATATABLE, GUI_KIND_NODEVIEW, GUI_KIND_LINECHART,
     GUI_KIND_COUNT
 } GuiKind;
 const char *Gui_KindName(GuiKind kind);          // "Label", "Column" ...
@@ -328,6 +364,33 @@ bool   Gui_WantsKeyboard(void);      // a TextBox is being typed in (or just sto
 Entity Gui_Focused(void);            // that TextBox, or ENTITY_NULL
 void   Gui_Focus(World *world, Entity entity);   // gives a TextBox the keyboard (ENTITY_NULL: none)
 
+
+// ---------- Big data: DataTable, NodeView, LineChart ----------
+
+// A DataTable keeps no rows. It draws only the ones on screen, asking for each cell: either through
+// a function (below; called for every visible cell of every drawn frame, so keep it quick), or from a
+// window of rows the game filled in (Gui_SetTableCells / UI.set_cells). When the rows showing change
+// without the window covering them, on_view(self, first) comes, and the game fills in the new ones
+// (UI.view(e) gives the first row and how many). A click on a title (sortable) sets sort_column and
+// sends on_sort(self, column); the game sorts its own data and refills. Rows are picked with the mouse and
+// up / down; on_selected(self, row). A table with header_height 0 and one column is a list.
+typedef void (*GuiCellFn)(Entity table, int row, int column, char *out, size_t cap, void *user);
+void Gui_SetTableProvider(World *world, Entity table, GuiCellFn fn, void *user);   // NULL fn: use the window again
+// cells: rows x columns strings, row-major, the first being row 'first' (copied; up to 512 rows, 16 columns)
+void Gui_SetTableCells(World *world, Entity table, int first, int rows, int columns, const char *const *cells);
+void Gui_TableView(const World *world, Entity table, int *first, int *count);     // the rows showing now
+
+// A NodeView draws boxes and the lines joining them, panned (drag on empty space) and zoomed (wheel)
+typedef struct { int32_t id; float x, y, w, h; char text[48]; Color color; } GuiNode;    // graph units; color alpha 0: the default
+typedef struct { int32_t from, to; Color color; } GuiLink;                             // node ids; color alpha 0: the default
+void Gui_SetNodes(World *world, Entity view, const GuiNode *nodes, int node_count, const GuiLink *links, int link_count);
+
+// A LineChart draws up to 8 series. A series with more points than the chart has pixels is drawn as
+// its smallest and largest value for every pixel. The values are copied.
+#define GUI_CHART_SERIES 8
+#define GUI_CHART_MAX_POINTS 1000000
+bool Gui_SetChartSeries(World *world, Entity chart, int index, const char *name, Color color, const float *values, int count);
+
 // ---------- Events (this frame's, until the next Gui_Update) ----------
 
 typedef enum {
@@ -336,6 +399,8 @@ typedef enum {
     GUI_EVENT_SELECTED,         // a ListBox / Dropdown item or a Tabs page was picked; value = its index
     GUI_EVENT_TWEEN_FINISHED,   // entity = the one that was animated; value = the tween's target value
     GUI_EVENT_FOCUS_ENTERED, GUI_EVENT_FOCUS_EXITED,   // keyboard / gamepad navigation
+    GUI_EVENT_SORT,             // a DataTable's title was clicked; value = the column
+    GUI_EVENT_VIEW,             // a DataTable's rows on screen changed (or it must be refilled); value = the first row
     GUI_EVENT_COUNT
 } GuiEventType;
 typedef struct { GuiEventType type; Entity entity; float value; } GuiEvent;   // value: on (1/0) or the new value
@@ -400,6 +465,8 @@ bool        Gui_SetText(World *world, Entity entity, const char *text);
 //   UI.navigation_focus([e]) -> the element navigation is on (sets it when given)
 //   UI.open(e [, on])   shows (or hides) a Dropdown's list
 //   UI.selected(e) / UI.select(e, i)   a ListBox's, Dropdown's or Tabs' picked index (0-based, -1 none)
+//   UI.set_row_count(e, n) / UI.set_cells(e, first, rows) / UI.view(e) / UI.sort(e)   a DataTable's rows
+//   UI.set_nodes(e, nodes, links) / UI.frame_nodes(e) / UI.set_series(e, i, values, name?, color?)   a NodeView's boxes, a LineChart's lines
 //   UI.items(e) / UI.set_items(e, {"a", "b"})   a ListBox's or Dropdown's lines, Tabs' titles
 // and an element's own script gets on_pressed(self) and the rest (EVENTS above).
 

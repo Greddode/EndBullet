@@ -237,6 +237,44 @@ static const CScrollBox scrollbox_defaults = { .vertical = true, .bar_width = 8 
 static const CListBox listbox_defaults = { .items = "Item 1\nItem 2\nItem 3", .size = 18, .item_height = 28, .selected = -1 };
 static const CDropdown dropdown_defaults = { .items = "Option 1\nOption 2\nOption 3", .placeholder = "Choose...", .size = 18, .item_height = 28, .selected = -1, .max_rows = 8 };
 static const CTabs tabs_defaults = { .titles = "Tab 1\nTab 2", .size = 18, .bar_height = 34 };
+static const FieldInfo datatable_fields[] = {
+    REFLECT_FIELD(CDataTable, columns, FIELD_STRING, .drawer = "multiline", .tooltip = "One column per line: Title:width"),
+    REFLECT_FIELD(CDataTable, font, FIELD_ASSET),
+    REFLECT_FIELD(CDataTable, size, FIELD_F32, .min = 4, .max = 256, .step = 0.5f),
+    REFLECT_FIELD(CDataTable, row_height, FIELD_F32, .min = 4, .max = 256, .step = 1),
+    REFLECT_FIELD(CDataTable, header_height, FIELD_F32, .min = 0, .max = 256, .step = 1, .tooltip = "0: no title row"),
+    REFLECT_FIELD(CDataTable, row_count, FIELD_I32, .min = 0, .max = 100000000, .tooltip = "How many rows the game has; set it with UI.set_row_count"),
+    REFLECT_FIELD(CDataTable, selected, FIELD_I32, .min = -1, .max = 100000000, .tooltip = "The picked row (-1: none); on_selected(self, row)"),
+    REFLECT_FIELD(CDataTable, scroll_y, FIELD_F32, .min = 0, .max = 1000000000, .step = 1),
+    REFLECT_FIELD(CDataTable, sort_column, FIELD_I32, .min = -1, .max = 64),
+    REFLECT_FIELD(CDataTable, sort_descending, FIELD_BOOL),
+    REFLECT_FIELD(CDataTable, sortable, FIELD_BOOL, .tooltip = "Clicking a title sends on_sort(self, column); the game sorts"),
+    REFLECT_FIELD(CDataTable, view_first, FIELD_I32, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+    REFLECT_FIELD(CDataTable, view_count, FIELD_I32, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+};
+static const FieldInfo nodeview_fields[] = {
+    REFLECT_FIELD(CNodeView, pan_x, FIELD_F32, .step = 1),
+    REFLECT_FIELD(CNodeView, pan_y, FIELD_F32, .step = 1),
+    REFLECT_FIELD(CNodeView, zoom, FIELD_F32, .min = 0.05f, .max = 10, .step = 0.05f),
+    REFLECT_FIELD(CNodeView, min_zoom, FIELD_F32, .min = 0.01f, .max = 10, .step = 0.05f),
+    REFLECT_FIELD(CNodeView, max_zoom, FIELD_F32, .min = 0.01f, .max = 10, .step = 0.05f),
+    REFLECT_FIELD(CNodeView, grid, FIELD_BOOL),
+    REFLECT_FIELD(CNodeView, selected, FIELD_I32, .min = -1, .max = 100000000, .tooltip = "The picked node's id (-1: none); on_selected(self, id)"),
+    REFLECT_FIELD(CNodeView, fit, FIELD_BOOL, .flags = FIELD_HIDDEN | FIELD_TRANSIENT),
+};
+static const FieldInfo linechart_fields[] = {
+    REFLECT_FIELD(CLineChart, title, FIELD_STRING),
+    REFLECT_FIELD(CLineChart, grid, FIELD_BOOL),
+    REFLECT_FIELD(CLineChart, legend, FIELD_BOOL),
+    REFLECT_FIELD(CLineChart, auto_range, FIELD_BOOL),
+    REFLECT_FIELD(CLineChart, min_y, FIELD_F32, .step = 0.1f),
+    REFLECT_FIELD(CLineChart, max_y, FIELD_F32, .step = 0.1f),
+    REFLECT_FIELD(CLineChart, grid_lines, FIELD_I32, .min = 0, .max = 20),
+};
+static const CDataTable datatable_defaults = { .columns = "Name:200\nValue:100", .size = 16, .row_height = 26, .header_height = 30,
+                                               .selected = -1, .sort_column = -1, .sortable = true };
+static const CNodeView nodeview_defaults = { .zoom = 1, .min_zoom = 0.2f, .max_zoom = 3, .grid = true, .selected = -1 };
+static const CLineChart linechart_defaults = { .grid = true, .legend = true, .auto_range = true, .max_y = 1, .grid_lines = 4 };
 static const CFocus focus_defaults = { 0 };
 static const CTween tween_defaults = { .property = "Control.modulate.a", .to = 1, .duration = 1, .ease = GUI_EASE_OUT_QUAD, .playing = true, .from_current = true };
 static const CLocalize localize_defaults = { 0 };
@@ -267,6 +305,9 @@ const TypeInfo CScrollBoxType = REFLECT_NAMED_TYPE(CScrollBox, "ScrollBox", scro
 const TypeInfo CListBoxType = REFLECT_NAMED_TYPE(CListBox, "ListBox", listbox_fields, &listbox_defaults, .tooltip = "A scrolling list of lines; on_selected(self, index)");
 const TypeInfo CDropdownType = REFLECT_NAMED_TYPE(CDropdown, "Dropdown", dropdown_fields, &dropdown_defaults, .tooltip = "A box that opens a list to pick from; on_selected(self, index)");
 const TypeInfo CTabsType = REFLECT_NAMED_TYPE(CTabs, "Tabs", tabs_fields, &tabs_defaults, .tooltip = "Tab titles over pages: its children, one showing at a time");
+const TypeInfo CDataTableType = REFLECT_NAMED_TYPE(CDataTable, "DataTable", datatable_fields, &datatable_defaults, .tooltip = "A table that asks the game for only the rows on screen; on_view, on_sort, on_selected");
+const TypeInfo CNodeViewType = REFLECT_NAMED_TYPE(CNodeView, "NodeView", nodeview_fields, &nodeview_defaults, .tooltip = "Boxes joined by lines, panned and zoomed; the game gives the nodes (UI.set_nodes)");
+const TypeInfo CLineChartType = REFLECT_NAMED_TYPE(CLineChart, "LineChart", linechart_fields, &linechart_defaults, .tooltip = "Lines of numbers over a grid; the game gives the values (UI.set_series)");
 const TypeInfo CFocusType = REFLECT_NAMED_TYPE(CFocus, "Focus", focus_fields, &focus_defaults, .tooltip = "Where keyboard / gamepad navigation goes from this widget");
 const TypeInfo CTweenType = REFLECT_NAMED_TYPE(CTween, "Tween", tween_fields, &tween_defaults, .tooltip = "Moves one number (of this or another entity) from a value to another over time");
 const TypeInfo CLocalizeType = REFLECT_NAMED_TYPE(CLocalize, "Localize", localize_fields, &localize_defaults, .tooltip = "This element's text comes from a string table, by key");
@@ -274,7 +315,7 @@ const TypeInfo CLocalizeType = REFLECT_NAMED_TYPE(CLocalize, "Localize", localiz
 static const TypeInfo *const all_types[] = {
     &CCanvasType, &CControlType, &CPanelType, &CLabelType, &CImageType, &CButtonType, &CTextBoxType,
     &CCheckBoxType, &CSliderType, &CProgressBarType, &CContainerType, &CStyleType, &CScrollBoxType, &CListBoxType,
-    &CDropdownType, &CTabsType, &CFocusType, &CTweenType, &CLocalizeType,
+    &CDropdownType, &CTabsType, &CFocusType, &CTweenType, &CLocalizeType, &CDataTableType, &CNodeViewType, &CLineChartType,
 };
 
 void Gui_Register(World *world) {
@@ -302,6 +343,9 @@ GuiIds Gui_Ids(const World *world) {
     g.focus     = World_FindComponent(world, "Focus");
     g.tween     = World_FindComponent(world, "Tween");
     g.localize  = World_FindComponent(world, "Localize");
+    g.datatable = World_FindComponent(world, "DataTable");
+    g.nodeview  = World_FindComponent(world, "NodeView");
+    g.linechart = World_FindComponent(world, "LineChart");
     g.hierarchy = World_FindComponent(world, "Hierarchy");
     g.name      = World_FindComponent(world, "Name");
     return g;
@@ -315,7 +359,7 @@ void *Gui_Get(const World *world, Entity entity, ComponentId id) {
 
 static const char *const kind_names[GUI_KIND_COUNT] = {
     "Control", "Panel", "Label", "Image", "Button", "TextBox", "CheckBox", "Slider", "ProgressBar",
-    "Column", "Row", "Grid", "Center", "Margin", "ScrollBox", "ListBox", "Dropdown", "Tabs",
+    "Column", "Row", "Grid", "Center", "Margin", "ScrollBox", "ListBox", "Dropdown", "Tabs", "DataTable", "NodeView", "LineChart",
 };
 
 const char *Gui_KindName(GuiKind k) { return k >= 0 && k < GUI_KIND_COUNT ? kind_names[k] : "?"; }
@@ -377,6 +421,9 @@ Entity Gui_Create(World *world, GuiKind kind, const char *name, Entity parent) {
     case GUI_KIND_LISTBOX: rect_at(c, 40, 40, 240, 180); add(world, entity, &CListBoxType); break;
     case GUI_KIND_DROPDOWN: rect_at(c, 40, 40, 220, 36); add(world, entity, &CDropdownType); break;
     case GUI_KIND_TABS: rect_at(c, 40, 40, 420, 260); c->mouse = GUI_MOUSE_PASS; add(world, entity, &CTabsType); break;
+    case GUI_KIND_DATATABLE: rect_at(c, 40, 40, 420, 260); c->clip = true; add(world, entity, &CDataTableType); break;
+    case GUI_KIND_NODEVIEW: rect_at(c, 40, 40, 420, 300); c->clip = true; add(world, entity, &CNodeViewType); break;
+    case GUI_KIND_LINECHART: rect_at(c, 40, 40, 420, 240); c->mouse = GUI_MOUSE_PASS; add(world, entity, &CLineChartType); break;
     default: break;
     }
     return entity;
@@ -883,7 +930,7 @@ void Gui_Emit(GuiEventType t, Entity entity, float value) { emit(t, entity, valu
 
 static const char *const event_names[GUI_EVENT_COUNT] = {
     "pressed", "toggled", "text_changed", "text_submitted", "value_changed", "mouse_entered", "mouse_exited",
-    "selected", "tween_finished", "focus_entered", "focus_exited",
+    "selected", "tween_finished", "focus_entered", "focus_exited", "sort", "view",
 };
 const char *Gui_EventName(GuiEventType t) { return t >= 0 && t < GUI_EVENT_COUNT ? event_names[t] : "?"; }
 int Gui_EventCount(void) { return event_n; }
