@@ -589,24 +589,47 @@ static int by_entity_id(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-// The entities whose matrix may be out of date: a Transform or a parent that is not the one the matrix
-// was made from, or a Socket (a bone moves it). Each is marked, so the pass below recomputes it.
-static int find_changed(World *world, const SceneIds *ids, Entity **list, int *cap, ComponentId socket) {
-    int n = 0;
+typedef struct { Entity *list; int n, cap; } ChangedList;
+
+static bool changed_push(ChangedList *l, Entity e) {
+    if (l->n == l->cap) {
+        int next = l->cap ? l->cap * 2 : 256;
+        Entity *grown = realloc(l->list, sizeof *l->list * (size_t)next);
+        if (!grown) return false;
+        l->list = grown;
+        l->cap = next;
+    }
+    l->list[l->n++] = e;
+    return true;
+}
+
+// Marks the entity if its matrix is out of date: a Transform or a parent that is not the one the matrix was made from
+static void check_one(ChangedList *l, Entity e, const CHierarchy *h, const CTransform *t, CWorldTransform *wt) {
+    if (wt->seen_valid && wt->seen_parent == h->parent && memcmp(&wt->seen, t, sizeof wt->seen) == 0) return;
+    wt->seen_valid = false;
+    changed_push(l, e);
+}
+
+#define MAX_SCAN_THREADS 64
+static ChangedList per_thread[MAX_SCAN_THREADS];
+
+static void scan_one(Entity e, void **data, void *user, int thread) {
+    (void)user;
+    check_one(&per_thread[thread < MAX_SCAN_THREADS ? thread : 0], e, data[0], data[1], data[2]);
+}
+
+// The entities whose matrix may be out of date, plus any with a Socket (a bone moves it). Each is marked, so the pass
+// below recomputes it. Big worlds are scanned on the job threads, each keeping its own list.
+static int find_changed(World *world, const SceneIds *ids, ChangedList *out, ComponentId socket) {
     ComponentId q_ids[3] = { ids->hierarchy, ids->transform, ids->world_transform };
-    for (Query q = World_Query(world, q_ids, 3); Query_Next(&q);) {
-        const CHierarchy *h = q.data[0];
-        CWorldTransform *wt = q.data[2];
-        if (wt->seen_valid && wt->seen_parent == h->parent && memcmp(&wt->seen, q.data[1], sizeof wt->seen) == 0) continue;
-        wt->seen_valid = false;
-        if (n == *cap) {
-            int next = *cap ? *cap * 2 : 256;
-            Entity *grown = realloc(*list, sizeof **list * (size_t)next);
-            if (!grown) continue;
-            *list = grown;
-            *cap = next;
-        }
-        (*list)[n++] = q.entity;
+    out->n = 0;
+    if (Jobs_Running() && Jobs_ThreadCount() <= MAX_SCAN_THREADS && World_ComponentCount(world, ids->world_transform) >= PARALLEL_FROM) {
+        for (int i = 0; i < Jobs_ThreadCount(); i++) per_thread[i].n = 0;
+        World_QueryParallel(world, q_ids, 3, scan_one, NULL);
+        for (int i = 0; i < Jobs_ThreadCount(); i++)
+            for (int k = 0; k < per_thread[i].n; k++) changed_push(out, per_thread[i].list[k]);
+    } else {
+        for (Query q = World_Query(world, q_ids, 3); Query_Next(&q);) check_one(out, q.entity, q.data[0], q.data[1], q.data[2]);
     }
     if (socket != COMPONENT_NONE && World_ComponentCount(world, socket) > 0) {
         ComponentId s_ids[2] = { socket, ids->world_transform };
@@ -614,17 +637,10 @@ static int find_changed(World *world, const SceneIds *ids, Entity **list, int *c
             CWorldTransform *wt = q.data[1];
             if (!wt->seen_valid) continue;          // already in the list
             wt->seen_valid = false;
-            if (n == *cap) {
-                int next = *cap ? *cap * 2 : 256;
-                Entity *grown = realloc(*list, sizeof **list * (size_t)next);
-                if (!grown) continue;
-                *list = grown;
-                *cap = next;
-            }
-            (*list)[n++] = q.entity;
+            changed_push(out, q.entity);
         }
     }
-    return n;
+    return out->n;
 }
 
 void Scene_UpdateTransforms(World *world) {
@@ -636,9 +652,9 @@ void Scene_UpdateTransforms(World *world) {
     p.sockets = p.socket != COMPONENT_NONE && World_ComponentCount(world, p.socket) > 0;
     static TransformTask *tasks;              // kept between frames (main thread only)
     static int cap;
-    static Entity *changed;
-    static int changed_cap;
-    int changed_n = find_changed(world, &ids, &changed, &changed_cap, p.socket);
+    static ChangedList found;
+    int changed_n = find_changed(world, &ids, &found, p.socket);
+    Entity *changed = found.list;
     if (!changed_n) { Profiler_End(z); return; }
     // Of the entities that changed, those with none above them that did; everything under them is redone
     int n = 0, tops = 0;
