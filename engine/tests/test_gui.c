@@ -351,6 +351,73 @@ TEST(lines_and_lua_lists) {
     World_Destroy(world);
 }
 
+static int cell_calls;
+static void provide(Entity table, int row, int column, char *out, size_t cap, void *user) {
+    (void)table; (void)user;
+    cell_calls++;
+    snprintf(out, cap, "r%d c%d", row, column);
+}
+
+TEST(data_widgets) {
+    World *world = World_Create();
+    Entity canvas = Gui_CreateCanvas(world, "UI", ENTITY_NULL);
+    Entity table = Gui_Create(world, GUI_KIND_DATATABLE, "Big", canvas);
+    GuiIds g = Gui_Ids(world);
+    CDataTable *t = World_GetRaw(world, table, g.datatable);
+    CHECK(t != NULL);
+    t->row_count = 10000;
+    Gui_Layout(world, 1280, 720);
+    Gui_Update(world, 1280, 720, 0.016f);
+    int first, count;
+    Gui_TableView(world, table, &first, &count);
+    CHECK_EQ_INT(first, 0);
+    CHECK(count > 5 && count < 20);                                  // only the rows on screen, never the 10,000
+    bool asked = false;
+    for (int i = 0; i < Gui_EventCount(); i++) asked |= Gui_EventAt(i)->type == GUI_EVENT_VIEW;
+    CHECK(asked);                                                    // nothing was given for them yet
+    // Rows from a function: no on_view
+    Gui_SetTableProvider(world, table, provide, NULL);
+    t->scroll_y = 26 * 5000;
+    Gui_Update(world, 1280, 720, 0.016f);
+    Gui_TableView(world, table, &first, &count);
+    CHECK_EQ_INT(first, 5000);
+    asked = false;
+    for (int i = 0; i < Gui_EventCount(); i++) asked |= Gui_EventAt(i)->type == GUI_EVENT_VIEW;
+    CHECK(!asked);
+    t->scroll_y = 1e9f;                                              // past the end stops at the last row
+    Gui_Update(world, 1280, 720, 0.016f);
+    CHECK(t->scroll_y < 26 * 10000.0f);
+    CHECK(GuiData_Key(world, &g, table, GUI_KEY_DOWN) && t->selected == 0);
+    CHECK(GuiData_Key(world, &g, table, GUI_KEY_UP) && t->selected == 0);
+
+    // Scripts
+    Entity graph = Gui_Create(world, GUI_KIND_NODEVIEW, "Tree", canvas);
+    Entity chart = Gui_Create(world, GUI_KIND_LINECHART, "Gold", canvas);
+    ScriptVM *vm = ScriptVM_Create(world, NULL);
+    Gui_OpenLua(vm);
+    CHECK(ScriptVM_RunString(vm,
+        "local t = UI.find('Big')\n"
+        "UI.set_row_count(t, 500)\n"
+        "UI.set_cells(t, 10, { {'a', 1}, {'b', 2.5} })\n"
+        "local f, n = UI.view(t); assert(f ~= nil and n ~= nil)\n"
+        "local g = UI.find('Tree')\n"
+        "UI.set_nodes(g, { {id=1, x=0, y=0, text='Fire'}, {id=7, x=200, y=0, text='Smith', color={10,20,30}} }, { {from=1, to=7}, {from=1, to=99} })\n"
+        "UI.frame_nodes(g)\n"
+        "UI.select(g, 7); assert(UI.selected(g) == 7)\n"
+        "local vals = {}; for i = 1, 5000 do vals[i] = math.sin(i / 50) end\n"
+        "UI.set_series(UI.find('Gold'), 1, vals, 'Gold')\n"
+        "assert(not pcall(UI.set_series, UI.find('Gold'), 9, vals))\n"
+        "assert(not pcall(UI.set_cells, g, 0, {}))\n", "data"));
+    CHECK_EQ_INT(World_GetRaw(world, table, g.datatable) ? ((CDataTable *)World_GetRaw(world, table, g.datatable))->row_count : -1, 500);
+    Gui_Update(world, 1280, 720, 0.016f);                            // frames the nodes
+    CNodeView *v = World_GetRaw(world, graph, g.nodeview);
+    CHECK(!v->fit && v->zoom > 0);
+    CHECK(Gui_SetChartSeries(world, chart, 1, "x", RED, (float[]){ 1, 2, 3 }, 3));
+    CHECK(!Gui_SetChartSeries(world, chart, 8, "x", RED, NULL, 0));
+    ScriptVM_Destroy(vm);
+    World_Destroy(world);
+}
+
 TEST(easing) {
     for (int e = 0; e < GUI_EASE_COUNT; e++) {
         CHECK_NEAR(Gui_Ease((GuiEase)e, 0), 0, 1e-4);
@@ -518,6 +585,7 @@ int main(void) {
     RUN(scroll_box);
     RUN(tabs);
     RUN(lines_and_lua_lists);
+    RUN(data_widgets);
     RUN(easing);
     RUN(tweens);
     RUN(strings);

@@ -257,6 +257,8 @@ bool GuiWidgets_Pointer(World *world, GuiIds *g, const GuiPointer *p, bool *want
     }
     if (taken) return true;
 
+    if (GuiData_Pointer(world, g, p)) { *wants = true; return true; }
+
     // The element itself
     Entity t = p->target;
     if (!t) return false;
@@ -298,6 +300,7 @@ void GuiWidgets_Draw(const World *world, GuiIds *g, const GuiItem *it, const The
     Color m = it->modulate;
     float s = it->scale;
     Rectangle r = it->screen;
+    GuiData_Draw(world, g, it, th);
     const CListBox *lb = Gui_Get(world, it->e, g->listbox);
     if (lb) {
         GuiDraw_Style(&th->field, r, m, s);
@@ -417,6 +420,7 @@ static void show_row(float *scroll, float item_h, float view_h, int row) {
 }
 
 bool GuiWidgets_Key(World *world, GuiIds *g, Entity entity, GuiKey key) {
+    if (GuiData_Key(world, g, entity, key)) return true;
     CListBox *lb = Gui_Get(world, entity, g->listbox);
     if (lb) {
         int n = GuiLines_Count(lb->items);

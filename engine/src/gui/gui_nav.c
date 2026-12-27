@@ -33,7 +33,7 @@ static bool focusable(const World *world, GuiIds *g, Entity entity) {
     if (s) return !s->disabled;
     const CTextBox *t = Gui_Get(world, entity, g->textbox);
     if (t) return t->editable;
-    return Gui_Get(world, entity, g->dropdown) || Gui_Get(world, entity, g->listbox) || Gui_Get(world, entity, g->tabs) || f;
+    return GuiData_Focusable(world, g, entity) || Gui_Get(world, entity, g->dropdown) || Gui_Get(world, entity, g->listbox) || Gui_Get(world, entity, g->tabs) || f;
 }
 
 #define MAX_CAND 256

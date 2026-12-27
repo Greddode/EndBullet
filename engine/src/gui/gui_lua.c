@@ -1,7 +1,9 @@
 #include "gui/gui_internal.h"
 #include "engine/script.h"
 #include "scripting/script_internal.h"
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // The UI table in Lua, and this frame's UI events passed to scripts (gui.h).
@@ -207,8 +209,17 @@ static int l_open(lua_State *L) {
     Gui_OpenDropdown(Script_ContextWorld(L), alive(L, 1), lua_isnoneornil(L, 2) ? true : lua_toboolean(L, 2));
     return 0;
 }
+static int32_t *data_selected(World *world, Entity entity) {
+    GuiIds g = Gui_Ids(world);
+    CDataTable *t = Gui_Get(world, entity, g.datatable);
+    if (t) return &t->selected;
+    CNodeView *v = Gui_Get(world, entity, g.nodeview);
+    return v ? &v->selected : NULL;
+}
 static int l_selected(lua_State *L) {
     char *lines; size_t cap;
+    int32_t *ds = data_selected(Script_ContextWorld(L), alive(L, 1));
+    if (ds) { lua_pushinteger(L, *ds); return 1; }
     int32_t *sel = picked(Script_ContextWorld(L), alive(L, 1), &lines, &cap);
     if (!sel) return luaL_error(L, "UI.selected: the entity has no ListBox, Dropdown or Tabs");
     lua_pushinteger(L, *sel);
@@ -217,6 +228,12 @@ static int l_selected(lua_State *L) {
 static int l_select(lua_State *L) {
     char *lines; size_t cap;
     Entity entity = alive(L, 1);
+    int32_t *ds = data_selected(Script_ContextWorld(L), entity);
+    if (ds) {
+        int32_t v = (int32_t)luaL_checkinteger(L, 2);
+        if (*ds != v) { *ds = v; Gui_Emit(GUI_EVENT_SELECTED, entity, (float)v); }
+        return 0;
+    }
     int32_t *sel = picked(Script_ContextWorld(L), entity, &lines, &cap);
     if (!sel) return luaL_error(L, "UI.select: the entity has no ListBox, Dropdown or Tabs");
     int i = (int)luaL_checkinteger(L, 2);
@@ -248,6 +265,156 @@ static int l_set_items(lua_State *L) {
     return 0;
 }
 
+
+// ---- DataTable, NodeView, LineChart ----
+
+static CDataTable *table_of(lua_State *L, const char *fn, Entity e) {
+    CDataTable *t = Gui_Get(Script_ContextWorld(L), e, Gui_Ids(Script_ContextWorld(L)).datatable);
+    if (!t) luaL_error(L, "UI.%s: the entity has no DataTable", fn);
+    return t;
+}
+
+static int l_set_row_count(lua_State *L) {
+    CDataTable *t = table_of(L, "set_row_count", alive(L, 1));
+    lua_Integer n = luaL_checkinteger(L, 2);
+    t->row_count = n < 0 ? 0 : n > 100000000 ? 100000000 : (int32_t)n;
+    if (t->selected >= t->row_count) t->selected = -1;
+    return 0;
+}
+
+// UI.set_cells(table, first_row, { {"a", "b"}, {"c", "d"} }): the rows from first_row (0-based); values may be numbers
+static int l_set_cells(lua_State *L) {
+    Entity e = alive(L, 1);
+    table_of(L, "set_cells", e);
+    int first = (int)luaL_checkinteger(L, 2);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    int rows = (int)lua_rawlen(L, 3);
+    if (rows > 512) rows = 512;
+    int cols = 0;
+    for (int r = 0; r < rows; r++) {
+        lua_rawgeti(L, 3, r + 1);
+        if (lua_istable(L, -1)) { int n = (int)lua_rawlen(L, -1); if (n > cols) cols = n; }
+        lua_pop(L, 1);
+    }
+    if (cols > 16) cols = 16;
+    const char **cells = calloc((size_t)(rows * cols + 1), sizeof *cells);
+    char *text = malloc((size_t)(rows * cols + 1) * 64);
+    if (!cells || !text) { free(cells); free(text); return luaL_error(L, "UI.set_cells: out of memory"); }
+    for (int r = 0; r < rows; r++) {
+        lua_rawgeti(L, 3, r + 1);
+        if (lua_istable(L, -1))
+            for (int c = 0; c < cols; c++) {
+                lua_rawgeti(L, -1, c + 1);
+                char *slot = text + (size_t)(r * cols + c) * 64;
+                if (lua_isnil(L, -1)) slot[0] = 0;
+                else { snprintf(slot, 64, "%s", luaL_tolstring(L, -1, NULL)); lua_pop(L, 1); }    // tolstring's copy
+                lua_pop(L, 1);
+                cells[r * cols + c] = slot;
+            }
+        lua_pop(L, 1);
+    }
+    Gui_SetTableCells(Script_ContextWorld(L), e, first, rows, cols, cells);
+    free(cells); free(text);
+    return 0;
+}
+
+static int l_view(lua_State *L) {
+    CDataTable *t = table_of(L, "view", alive(L, 1));
+    lua_pushinteger(L, t->view_first);
+    lua_pushinteger(L, t->view_count);
+    return 2;
+}
+
+static int l_sort(lua_State *L) {                      // the column and whether it is descending; -1: none
+    CDataTable *t = table_of(L, "sort", alive(L, 1));
+    lua_pushinteger(L, t->sort_column);
+    lua_pushboolean(L, t->sort_descending);
+    return 2;
+}
+
+static Color color_at(lua_State *L, int idx, Color fallback) {
+    if (!lua_istable(L, idx)) return fallback;
+    Color c = { 255, 255, 255, 255 };
+    unsigned char *f[4] = { &c.r, &c.g, &c.b, &c.a };
+    for (int i = 0; i < 4; i++) {
+        lua_rawgeti(L, idx, i + 1);
+        if (lua_isnumber(L, -1)) { lua_Number v = lua_tonumber(L, -1); *f[i] = (unsigned char)(v < 0 ? 0 : v > 255 ? 255 : v); }
+        lua_pop(L, 1);
+    }
+    return c;
+}
+
+static float field_num(lua_State *L, int idx, const char *key, float fallback) {
+    lua_getfield(L, idx, key);
+    float v = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : fallback;
+    lua_pop(L, 1);
+    return v;
+}
+
+// UI.set_nodes(view, { {id=1, x=0, y=0, w=160, h=48, text="Fire", color={r,g,b}} ... }, { {from=1, to=2, color=...} ... })
+static int l_set_nodes(lua_State *L) {
+    Entity e = alive(L, 1);
+    if (!Gui_Get(Script_ContextWorld(L), e, Gui_Ids(Script_ContextWorld(L)).nodeview)) return luaL_error(L, "UI.set_nodes: the entity has no NodeView");
+    luaL_checktype(L, 2, LUA_TTABLE);
+    int nn = (int)lua_rawlen(L, 2), nl = lua_istable(L, 3) ? (int)lua_rawlen(L, 3) : 0;
+    GuiNode *nodes = calloc((size_t)nn + 1, sizeof *nodes);
+    GuiLink *links = calloc((size_t)nl + 1, sizeof *links);
+    if (!nodes || !links) { free(nodes); free(links); return luaL_error(L, "UI.set_nodes: out of memory"); }
+    for (int i = 0; i < nn; i++) {
+        lua_rawgeti(L, 2, i + 1);
+        int t = lua_gettop(L);
+        nodes[i].id = (int32_t)field_num(L, t, "id", (float)i);
+        nodes[i].x = field_num(L, t, "x", 0); nodes[i].y = field_num(L, t, "y", 0);
+        nodes[i].w = field_num(L, t, "w", 160); nodes[i].h = field_num(L, t, "h", 48);
+        lua_getfield(L, t, "text");
+        snprintf(nodes[i].text, sizeof nodes[i].text, "%s", lua_isstring(L, -1) ? lua_tostring(L, -1) : "");
+        lua_pop(L, 1);
+        lua_getfield(L, t, "color");
+        nodes[i].color = color_at(L, lua_gettop(L), (Color){ 0 });
+        lua_pop(L, 2);
+    }
+    for (int i = 0; i < nl; i++) {
+        lua_rawgeti(L, 3, i + 1);
+        int t = lua_gettop(L);
+        links[i].from = (int32_t)field_num(L, t, "from", -1); links[i].to = (int32_t)field_num(L, t, "to", -1);
+        lua_getfield(L, t, "color");
+        links[i].color = color_at(L, lua_gettop(L), (Color){ 0 });
+        lua_pop(L, 2);
+    }
+    Gui_SetNodes(Script_ContextWorld(L), e, nodes, nn, links, nl);
+    free(nodes); free(links);
+    return 0;
+}
+
+static int l_frame_nodes(lua_State *L) {
+    World *world = Script_ContextWorld(L);
+    CNodeView *v = Gui_Get(world, alive(L, 1), Gui_Ids(world).nodeview);
+    if (!v) return luaL_error(L, "UI.frame_nodes: the entity has no NodeView");
+    v->fit = true;
+    return 0;
+}
+
+// UI.set_series(chart, index, values, name?, color?): index from 1 to 8; values are numbers
+static int l_set_series(lua_State *L) {
+    Entity e = alive(L, 1);
+    World *world = Script_ContextWorld(L);
+    if (!Gui_Get(world, e, Gui_Ids(world).linechart)) return luaL_error(L, "UI.set_series: the entity has no LineChart");
+    int index = (int)luaL_checkinteger(L, 2) - 1;
+    luaL_checktype(L, 3, LUA_TTABLE);
+    int n = (int)lua_rawlen(L, 3);
+    if (n > GUI_CHART_MAX_POINTS) n = GUI_CHART_MAX_POINTS;
+    float *v = malloc(sizeof *v * ((size_t)n + 1));
+    if (!v) return luaL_error(L, "UI.set_series: out of memory");
+    for (int i = 0; i < n; i++) { lua_rawgeti(L, 3, i + 1); v[i] = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : NAN; lua_pop(L, 1); }
+    static const Color palette[GUI_CHART_SERIES] = { { 90, 160, 255, 255 }, { 255, 140, 80, 255 }, { 110, 210, 130, 255 }, { 240, 210, 90, 255 },
+                                                       { 200, 120, 240, 255 }, { 90, 220, 220, 255 }, { 240, 110, 130, 255 }, { 180, 180, 180, 255 } };
+    Color c = index >= 0 && index < GUI_CHART_SERIES ? palette[index] : palette[0];
+    bool ok = Gui_SetChartSeries(world, e, index, luaL_optstring(L, 4, ""), color_at(L, 5, c), v, n);
+    free(v);
+    if (!ok) return luaL_error(L, "UI.set_series: the index must be from 1 to %d", GUI_CHART_SERIES);
+    return 0;
+}
+
 void Gui_OpenLua(ScriptVM *vm) {
     static const luaL_Reg fns[] = {
         { "find", l_find }, { "text", l_text }, { "set_text", l_set_text },
@@ -257,6 +424,8 @@ void Gui_OpenLua(ScriptVM *vm) {
         { "connect", l_connect }, { "tween", l_tween }, { "stop_tweens", l_stop_tweens },
         { "translate", l_tr }, { "set_language", l_set_language }, { "language", l_language }, { "languages", l_languages },
         { "load_strings", l_load_strings }, { "navigation_focus", l_nav_focus },
+        { "set_row_count", l_set_row_count }, { "set_cells", l_set_cells }, { "view", l_view }, { "sort", l_sort },
+        { "set_nodes", l_set_nodes }, { "frame_nodes", l_frame_nodes }, { "set_series", l_set_series },
         { "open", l_open }, { "selected", l_selected }, { "select", l_select }, { "items", l_items }, { "set_items", l_set_items }, { NULL, NULL },
     };
     lua_State *L = ScriptVM_Lua(vm);
@@ -271,7 +440,7 @@ static int push_value(lua_State *L, World *world, const GuiEvent *ev) {
     case GUI_EVENT_TOGGLED: lua_pushboolean(L, ev->value != 0); return 1;
     case GUI_EVENT_TEXT_CHANGED: case GUI_EVENT_TEXT_SUBMITTED: lua_pushstring(L, Gui_Text(world, ev->entity)); return 1;
     case GUI_EVENT_VALUE_CHANGED: case GUI_EVENT_TWEEN_FINISHED: lua_pushnumber(L, ev->value); return 1;
-    case GUI_EVENT_SELECTED: lua_pushinteger(L, (lua_Integer)ev->value); return 1;
+    case GUI_EVENT_SELECTED: case GUI_EVENT_SORT: case GUI_EVENT_VIEW: lua_pushinteger(L, (lua_Integer)ev->value); return 1;
     default: return 0;
     }
 }
