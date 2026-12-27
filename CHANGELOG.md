@@ -5,6 +5,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+## 0.3.1 (2026-12-27)
+
 ### Large worlds
 
 - **World cells** ([docs/world-cells.md](docs/world-cells.md)). A **WorldCells** component cuts a big world into a grid of scene
