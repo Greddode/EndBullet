@@ -1082,7 +1082,7 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, Ren
         TerrainOverlayDraw ov;
         bool have = terrain_overlay_prepare((Terrain *)terrain, &ov);
         if (!have) memset(&ov, 0, sizeof ov);
-        static const float none[TERRAIN_MAX_DECALS * 4];
+        static float none[TERRAIN_MAX_DECALS * 4];       // zeros
         if (loc_ov_rect >= 0) Render_SetUniform(shader, loc_ov_rect, ov.rect, (int)sizeof ov.rect);
         if (loc_ov_on >= 0) Render_SetUniform(shader, loc_ov_on, ov.on, (int)sizeof ov.on);
         if (loc_decal_a >= 0) Render_SetUniform(shader, loc_decal_a, ov.decal_a ? ov.decal_a : none, (int)sizeof none);
