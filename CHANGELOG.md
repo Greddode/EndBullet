@@ -5,6 +5,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Game UI
+
+- **Box selection and screen points.** `Scene_WorldToScreen` gives the pixel a world point lands on (perspective or orthographic main camera, false when it
+  is behind it). `Scene_EntitiesInRect` and Lua `UI.entities_in_rect(x, y, w, h, component?)` return the entities (with a Model, or the named component)
+  whose position falls inside a screen rectangle: drag a box over units.
+
 ### Speed
 
 - **Automatic instancing.** Opaque, still models with the same mesh and material are drawn together, up to 128 copies a draw call (the stress scene's

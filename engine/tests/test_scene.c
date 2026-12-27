@@ -218,6 +218,28 @@ TEST(unchanged_transforms_are_skipped) {
     World_Destroy(w);
 }
 
+TEST(screen_points_and_box_select) {
+    World *w = World_Create();
+    SceneIds ids = Scene_Register(w);
+    Entity cam = Scene_Create(w, "cam", ENTITY_NULL);
+    CCamera *c = World_Add(w, cam, CCamera, ids.camera);
+    c->fov = 60; c->main = true;
+    ((CTransform *)World_GetRaw(w, cam, ids.transform))->position = (Vector3){ 0, 0, 10 };
+    Entity a = Scene_Create(w, "a", ENTITY_NULL), b = Scene_Create(w, "b", ENTITY_NULL);
+    World_Add(w, a, CModel, ids.model); World_Add(w, b, CModel, ids.model);
+    ((CTransform *)World_GetRaw(w, b, ids.transform))->position = (Vector3){ 4, 0, 0 };
+    Scene_UpdateTransforms(w);
+    Vector2 s;
+    CHECK(Scene_WorldToScreen(w, (Vector3){ 0, 0, 0 }, 800, 600, &s));
+    CHECK_NEAR(s.x, 400, 1e-2); CHECK_NEAR(s.y, 300, 1e-2);
+    CHECK(!Scene_WorldToScreen(w, (Vector3){ 0, 0, 20 }, 800, 600, &s));   // behind the camera
+    Entity got[4];
+    CHECK(Scene_EntitiesInRect(w, 800, 600, (Rectangle){ 350, 250, 100, 100 }, NULL, got, 4) == 1 && got[0] == a);
+    CHECK(Scene_EntitiesInRect(w, 800, 600, (Rectangle){ 800, 600, -800, -600 }, "Model", got, 4) == 2);
+    CHECK(Scene_EntitiesInRect(w, 800, 600, (Rectangle){ 0, 0, 10, 10 }, NULL, got, 4) == 0);
+    World_Destroy(w);
+}
+
 TEST(transforms_on_threads) {
     World *w = World_Create();
     SceneIds ids = Scene_Register(w);
@@ -257,6 +279,7 @@ int main(void) {
     RUN(tree_building);
     RUN(transforms);
     RUN(unchanged_transforms_are_skipped);
+    RUN(screen_points_and_box_select);
     RUN(json_round_trip);
     RUN(stable_ids_and_text);
     return TEST_RESULT();

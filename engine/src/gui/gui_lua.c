@@ -1,5 +1,6 @@
 #include "gui/gui_internal.h"
 #include "engine/script.h"
+#include "engine/scene.h"
 #include "scripting/script_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -415,6 +416,23 @@ static int l_set_series(lua_State *L) {
     return 0;
 }
 
+// UI.entities_in_rect(x, y, w, h, component?): the entities (with a Model, or that component) whose position is in a
+// rectangle of the screen, in pixels of the game's window: a box dragged over units
+static int l_entities_in_rect(lua_State *L) {
+    World *world = Script_ContextWorld(L);
+    Rectangle screen = GuiLayout_Screen();
+    Rectangle r = { (float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4) };
+    enum { MAX = 4096 };
+    Entity *list = malloc(sizeof *list * MAX);
+    if (!list) return luaL_error(L, "UI.entities_in_rect: out of memory");
+    int n = Scene_EntitiesInRect(world, (int)screen.width, (int)screen.height, r, luaL_optstring(L, 5, ""), list, MAX);
+    if (n > MAX) n = MAX;
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) { Script_PushEntity(L, list[i]); lua_rawseti(L, -2, i + 1); }
+    free(list);
+    return 1;
+}
+
 void Gui_OpenLua(ScriptVM *vm) {
     static const luaL_Reg fns[] = {
         { "find", l_find }, { "text", l_text }, { "set_text", l_set_text },
@@ -424,7 +442,7 @@ void Gui_OpenLua(ScriptVM *vm) {
         { "connect", l_connect }, { "tween", l_tween }, { "stop_tweens", l_stop_tweens },
         { "translate", l_tr }, { "set_language", l_set_language }, { "language", l_language }, { "languages", l_languages },
         { "load_strings", l_load_strings }, { "navigation_focus", l_nav_focus },
-        { "set_row_count", l_set_row_count }, { "set_cells", l_set_cells }, { "view", l_view }, { "sort", l_sort },
+        { "entities_in_rect", l_entities_in_rect }, { "set_row_count", l_set_row_count }, { "set_cells", l_set_cells }, { "view", l_view }, { "sort", l_sort },
         { "set_nodes", l_set_nodes }, { "frame_nodes", l_frame_nodes }, { "set_series", l_set_series },
         { "open", l_open }, { "selected", l_selected }, { "select", l_select }, { "items", l_items }, { "set_items", l_set_items }, { NULL, NULL },
     };

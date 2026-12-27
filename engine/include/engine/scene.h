@@ -75,6 +75,13 @@ SceneIds Scene_Register(World *world);
 // marked main, else the first Camera, else any Camera2D, placed by its WorldTransform (call Scene_UpdateTransforms first). ENTITY_NULL (and *out
 // untouched) if the world has no Camera.
 Entity Scene_MainCamera(const World *world, Camera3D *out);
+// Where a world point is on a screen of width x height pixels, seen through the main camera (call
+// Scene_UpdateTransforms first). False (and *out untouched) when there is no camera or the point is behind it.
+EB_SCRIPT bool Scene_WorldToScreen(const World *world, Vector3 point, int width, int height, Vector2 *out);
+// The entities with the component 'with' (a name; NULL or "": a Model) whose world position is inside a screen
+// rectangle (pixels, any corner order), for dragging a box over units. Up to 'max' are written to out; returns how
+// many there are in all. Works at any zoom and with perspective or orthographic cameras.
+int Scene_EntitiesInRect(const World *world, int width, int height, Rectangle rect, const char *with, Entity *out, int max);
 // The scene's terrain file (the first Terrain component's path), "" if it has none.
 const char *Scene_TerrainPath(const World *world, Entity *out_entity);
 

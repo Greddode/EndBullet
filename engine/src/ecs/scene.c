@@ -997,3 +997,56 @@ bool Scene_Load(World *world, const char *path) {
     Profiler_End(z);
     return true;
 }
+
+// ---------- Screen points ----------
+
+static bool camera_matrices(const World *world, int width, int height, Matrix *view, Matrix *proj) {
+    Camera3D cam;
+    if (width <= 0 || height <= 0 || !Scene_MainCamera(world, &cam)) return false;
+    double aspect = (double)width / (double)height;
+    *view = MatrixLookAt(cam.position, cam.target, cam.up);
+    if (cam.projection == CAMERA_ORTHOGRAPHIC) {
+        double top = cam.fovy * 0.5, right = top * aspect;
+        *proj = MatrixOrtho(-right, right, -top, top, 0.01, 1000.0);
+    } else {
+        *proj = MatrixPerspective(cam.fovy * DEG2RAD, aspect, 0.01, 10000.0);
+    }
+    return true;
+}
+
+static bool to_screen(Matrix vp, Vector3 p, int width, int height, Vector2 *out) {
+    float x = p.x * vp.m0 + p.y * vp.m4 + p.z * vp.m8 + vp.m12;
+    float y = p.x * vp.m1 + p.y * vp.m5 + p.z * vp.m9 + vp.m13;
+    float w = p.x * vp.m3 + p.y * vp.m7 + p.z * vp.m11 + vp.m15;
+    if (w <= 1e-6f) return false;
+    out->x = (x / w * 0.5f + 0.5f) * (float)width;
+    out->y = (1.0f - (y / w * 0.5f + 0.5f)) * (float)height;
+    return true;
+}
+
+bool Scene_WorldToScreen(const World *world, Vector3 point, int width, int height, Vector2 *out) {
+    Matrix view, proj;
+    if (!camera_matrices(world, width, height, &view, &proj)) return false;
+    return to_screen(MatrixMultiply(view, proj), point, width, height, out);
+}
+
+int Scene_EntitiesInRect(const World *world, int width, int height, Rectangle rect, const char *with, Entity *out, int max) {
+    Matrix view, proj;
+    ComponentId filter = World_FindComponent(world, with && with[0] ? with : "Model");
+    ComponentId wt = World_FindComponent(world, "WorldTransform");
+    if (filter == COMPONENT_NONE || wt == COMPONENT_NONE || !camera_matrices(world, width, height, &view, &proj)) return 0;
+    Matrix vp = MatrixMultiply(view, proj);
+    float x0 = fminf(rect.x, rect.x + rect.width), x1 = fmaxf(rect.x, rect.x + rect.width);
+    float y0 = fminf(rect.y, rect.y + rect.height), y1 = fmaxf(rect.y, rect.y + rect.height);
+    int found = 0;
+    ComponentId ids[2] = { filter, wt };
+    for (Query q = World_Query((World *)world, ids, 2); Query_Next(&q);) {
+        const Matrix *m = &((const CWorldTransform *)q.data[1])->matrix;
+        Vector2 s;
+        if (!to_screen(vp, (Vector3){ m->m12, m->m13, m->m14 }, width, height, &s)) continue;
+        if (s.x < x0 || s.x > x1 || s.y < y0 || s.y > y1) continue;
+        if (out && found < max) out[found] = q.entity;
+        found++;
+    }
+    return found;
+}

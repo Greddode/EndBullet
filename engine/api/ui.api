@@ -32,6 +32,7 @@ selected(element: entity): integer                          // a ListBox's, Drop
 select(element: entity, index: integer)
 items(element: entity): string[]
 set_items(element: entity, items: string[])
+entities_in_rect(x: number, y: number, w: number, h: number, component?: string): entity[]   // entities (with a Model, or that component) whose position is in a screen rectangle: a box dragged over units
 set_row_count(table: entity, rows: integer)                 // a DataTable: how many rows the game has
 set_cells(table: entity, first: integer, rows: any[][])     // the rows from 'first' (0-based, up to 512), each a list of values
 view(table: entity): (integer, integer)                     // the first row showing and how many
