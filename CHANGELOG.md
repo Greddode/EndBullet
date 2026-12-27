@@ -5,6 +5,15 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Terrain
+
+- **Overlays and decals** ([docs/terrain-overlays.md](docs/terrain-overlays.md)). A terrain can show up to two **overlays**, grids of numbers (up to 4096 x 4096) laid
+  over a rectangle of the world and coloured through a ramp, and up to 64 **decals**, rings, discs, squares, frames or pictures projected straight
+  down. Both are drawn by the terrain's own shader, so they follow the hills, take the light and fog and cost nothing while unchanged. Changing a part of
+  an overlay converts only that part and uploads the picture once at the next draw (`bench_overlay`: 32 rows of a 1024 x 1024 overlay a frame
+  cost 0.26 ms of CPU). C: `Terrain_SetOverlay`, `Terrain_UpdateOverlay`, `Terrain_SetOverlayRamp`, `Terrain_OverlayAt`, `Terrain_SetDecals`; Lua:
+  `Terrain.SetOverlay`, `SetOverlayColors`, `FillOverlay`, `PaintOverlay`, `OverlayAt`, `SetDecal`, `ClearDecals`. The D3D11 shader is written but not run.
+
 ### Large worlds
 
 - **World cells** ([docs/world-cells.md](docs/world-cells.md)). A **WorldCells** component cuts a big world into a grid of scene

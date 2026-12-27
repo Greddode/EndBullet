@@ -26,6 +26,8 @@
 static RenderShader shader;
 static bool     shader_ready;
 static int      loc_tint, loc_tiling, loc_morph;
+static int      loc_ov_rect, loc_ov_on, loc_decal_a, loc_decal_b, loc_decal_c;
+static int      tex_overlay[2], tex_decal;     // where the overlays' and the decal picture's textures bind
 static LightingLocs locs;
 static int      tex_index[TERRAIN_LAYERS];   // where layer i's texture binds (texture0..3)
 static Vector3  sun_dir   = { -0.4f, -1.0f, -0.3f };
@@ -57,6 +59,10 @@ static const char *FS_HEAD =
     "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
     "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
     "Texture2D texture3 : register(t3); SamplerState texture3_smp : register(s3);\n"
+    "Texture2D overlayMap0 : register(t4); SamplerState overlayMap0_smp : register(s4);\n"
+    "Texture2D overlayMap1 : register(t5); SamplerState overlayMap1_smp : register(s5);\n"
+    "Texture2D decalMap : register(t6); SamplerState decalMap_smp : register(s6);\n"
+    "cbuffer eb_overlays : register(b2) { float4 overlayRect[2]; float4 overlayOn; float4 decalA[64]; float4 decalB[64]; float4 decalC[64]; };\n"
     "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; };\n";
 static const char *FS_MAIN =
     "float4 main(ps_in i) : SV_Target0 {\n"
@@ -67,6 +73,27 @@ static const char *FS_MAIN =
     "             + texture2.Sample(texture2_smp, i.uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "             + texture3.Sample(texture3_smp, i.uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
     "    float3 lit = eb_lit(c, 0.0, 0.9, normalize(i.normal), i.world);\n"
+    "    float2 xz = i.world.xz;\n"
+    "    if (overlayOn.x > 0.5) { float2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
+    "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { float4 t = overlayMap0.SampleLevel(overlayMap0_smp, uv, 0); lit = lerp(lit, t.rgb, t.a); } }\n"
+    "    if (overlayOn.y > 0.5) { float2 uv = (xz - overlayRect[1].xy) * overlayRect[1].zw;\n"
+    "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { float4 t = overlayMap1.SampleLevel(overlayMap1_smp, uv, 0); lit = lerp(lit, t.rgb, t.a); } }\n"
+    "    int nd = (int)(overlayOn.z + 0.5);\n"
+    "    [loop] for (int k = 0; k < nd; k++) {\n"
+    "        float4 A = decalA[k], B = decalB[k], C = decalC[k];\n"
+    "        float2 l = xz - A.xy;\n"
+    "        float2 q = float2(B.x * l.x + B.y * l.y, -B.y * l.x + B.x * l.y) / A.zw;\n"
+    "        float shape = B.z;\n"
+    "        float dist = shape < 1.5 ? length(q) : max(abs(q.x), abs(q.y));\n"
+    "        float aa = max(fwidth(dist), 0.002) * 1.2;\n"
+    "        float edge = 1.0 - smoothstep(1.0 - aa, 1.0, dist);\n"
+    "        float inner = 1.0 - B.w;\n"
+    "        float ring = smoothstep(inner - aa, inner, dist) * edge;\n"
+    "        float a = (shape < 0.5 || (shape > 1.5 && shape < 2.5)) ? edge : ((shape < 1.5 || shape < 3.5) ? ring : 0.0);\n"
+    "        float3 col = C.rgb;\n"
+    "        if (shape > 3.5) { float2 uv = q * 0.5 + 0.5; float4 t = decalMap.SampleLevel(decalMap_smp, uv, 0); a = (dist <= 1.0 ? 1.0 : 0.0) * t.a; col = t.rgb * C.rgb; }\n"
+    "        lit = lerp(lit, col, a * C.a);\n"
+    "    }\n"
     "    return float4(eb_fog(lit, i.world), 1.0);\n"
     "}\n";
 #else
@@ -88,6 +115,14 @@ static const char *FS_HEAD =
     "uniform sampler2D texture1;\n"
     "uniform sampler2D texture2;\n"
     "uniform sampler2D texture3;\n"
+    "uniform sampler2D overlayMap0;\n"
+    "uniform sampler2D overlayMap1;\n"
+    "uniform sampler2D decalMap;\n"
+    "uniform vec4 overlayRect[2];\n"
+    "uniform vec4 overlayOn;\n"
+    "uniform vec4 decalA[64];\n"
+    "uniform vec4 decalB[64];\n"
+    "uniform vec4 decalC[64];\n"
     "uniform vec4 layerTint[4];\n"
     "uniform vec4 layerTiling;\n"
     "out vec4 finalColor;\n";
@@ -100,6 +135,27 @@ static const char *FS_MAIN =
     "           + texture(texture2, uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "           + texture(texture3, uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
     "    vec3 lit = eb_lit(c, 0.0, 0.9, normalize(normal), world);\n"
+    "    vec2 xz = world.xz;\n"
+    "    if (overlayOn.x > 0.5) { vec2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
+    "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { vec4 t = textureLod(overlayMap0, uv, 0.0); lit = mix(lit, t.rgb, t.a); } }\n"
+    "    if (overlayOn.y > 0.5) { vec2 uv = (xz - overlayRect[1].xy) * overlayRect[1].zw;\n"
+    "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { vec4 t = textureLod(overlayMap1, uv, 0.0); lit = mix(lit, t.rgb, t.a); } }\n"
+    "    int nd = int(overlayOn.z + 0.5);\n"
+    "    for (int k = 0; k < nd; k++) {\n"
+    "        vec4 A = decalA[k], B = decalB[k], C = decalC[k];\n"
+    "        vec2 l = xz - A.xy;\n"
+    "        vec2 q = vec2(B.x * l.x + B.y * l.y, -B.y * l.x + B.x * l.y) / A.zw;\n"
+    "        float shape = B.z;\n"
+    "        float dist = shape < 1.5 ? length(q) : max(abs(q.x), abs(q.y));\n"
+    "        float aa = max(fwidth(dist), 0.002) * 1.2;\n"
+    "        float edge = 1.0 - smoothstep(1.0 - aa, 1.0, dist);\n"
+    "        float inner = 1.0 - B.w;\n"
+    "        float ring = smoothstep(inner - aa, inner, dist) * edge;\n"
+    "        float a = (shape < 0.5 || (shape > 1.5 && shape < 2.5)) ? edge : ((shape < 1.5 || shape < 3.5) ? ring : 0.0);\n"
+    "        vec3 col = C.rgb;\n"
+    "        if (shape > 3.5) { vec2 uv = q * 0.5 + 0.5; vec4 t = textureLod(decalMap, uv, 0.0); a = (dist <= 1.0 ? 1.0 : 0.0) * t.a; col = t.rgb * C.rgb; }\n"
+    "        lit = mix(lit, col, a * C.a);\n"
+    "    }\n"
     "    finalColor = vec4(eb_fog(lit, world), 1.0);\n"
     "}\n";
 #endif
@@ -120,6 +176,14 @@ static void shader_init(void) {
     loc_tint        = Render_ShaderLocation(shader, "layerTint");
     loc_tiling      = Render_ShaderLocation(shader, "layerTiling");
     loc_morph       = Render_ShaderLocation(shader, "morph");
+    loc_ov_rect     = Render_ShaderLocation(shader, "overlayRect");
+    loc_ov_on       = Render_ShaderLocation(shader, "overlayOn");
+    loc_decal_a     = Render_ShaderLocation(shader, "decalA");
+    loc_decal_b     = Render_ShaderLocation(shader, "decalB");
+    loc_decal_c     = Render_ShaderLocation(shader, "decalC");
+    tex_overlay[0]  = Render_ShaderLocation(shader, "overlayMap0") - RENDER_IMAGE_LOC;
+    tex_overlay[1]  = Render_ShaderLocation(shader, "overlayMap1") - RENDER_IMAGE_LOC;
+    tex_decal       = Render_ShaderLocation(shader, "decalMap") - RENDER_IMAGE_LOC;
 
     shader_ready = true;
 }
@@ -237,6 +301,7 @@ Terrain *terrain_new_shell(int cells, float spacing) {
 
 void Terrain_Free(Terrain *terrain) {
     if (!terrain) return;
+    terrain_overlay_free(terrain);
     if (terrain->sw) { ts_free(terrain); return; }
     if (terrain->tile) for (int i = 0; i < terrain->tiles * terrain->tiles; i++) tile_unload(&terrain->tile[i]);
     free(terrain->tile);
@@ -1002,6 +1067,7 @@ RenderShader terrain_shader(void) { return shader; }
 void terrain_reset_drawn(void) { tiles_drawn = 0; }
 
 void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, RenderShader with) {
+    TerrainOverlayDraw overlay_images = { 0 };
     p->own = with.id == shader.id;
     float tint[TERRAIN_LAYERS * 4], tiling[TERRAIN_LAYERS];
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
@@ -1013,12 +1079,25 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, Ren
         Render_SetUniform(shader, loc_tint, tint, (int)sizeof tint);
         Render_SetUniform(shader, loc_tiling, tiling, (int)sizeof tiling);
         Lighting_Apply(shader, &locs, eye);
+        TerrainOverlayDraw ov;
+        bool have = terrain_overlay_prepare((Terrain *)terrain, &ov);
+        if (!have) memset(&ov, 0, sizeof ov);
+        static const float none[TERRAIN_MAX_DECALS * 4];
+        if (loc_ov_rect >= 0) Render_SetUniform(shader, loc_ov_rect, ov.rect, (int)sizeof ov.rect);
+        if (loc_ov_on >= 0) Render_SetUniform(shader, loc_ov_on, ov.on, (int)sizeof ov.on);
+        if (loc_decal_a >= 0) Render_SetUniform(shader, loc_decal_a, ov.decal_a ? ov.decal_a : none, (int)sizeof none);
+        if (loc_decal_b >= 0) Render_SetUniform(shader, loc_decal_b, ov.decal_b ? ov.decal_b : none, (int)sizeof none);
+        if (loc_decal_c >= 0) Render_SetUniform(shader, loc_decal_c, ov.decal_c ? ov.decal_c : none, (int)sizeof none);
+        overlay_images = ov;
     }
     memset(&p->d, 0, sizeof p->d);
     p->d.shader = with;
     p->d.model = MatrixIdentity();
     for (int i = 0; i < TERRAIN_LAYERS && p->own; i++)
         if (tex_index[i] >= 0 && tex_index[i] < RENDER_MAX_IMAGES) p->d.images[tex_index[i]].id = terrain->layer_tex[i].id;   // 0: white
+    for (int i = 0; i < 2 && p->own; i++)
+        if (tex_overlay[i] >= 0 && tex_overlay[i] < RENDER_MAX_IMAGES) p->d.images[tex_overlay[i]] = overlay_images.image[i];
+    if (p->own && tex_decal >= 0 && tex_decal < RENDER_MAX_IMAGES) p->d.images[tex_decal] = overlay_images.decal_image;
     // The four side planes of the view. A point behind the camera fails the left and right ones together.
     Matrix m = MatrixMultiply(Render_View(), Render_Projection());
     const float r0[4] = { m.m0, m.m4, m.m8, m.m12 }, r1[4] = { m.m1, m.m5, m.m9, m.m13 }, r3[4] = { m.m3, m.m7, m.m11, m.m15 };
