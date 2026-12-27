@@ -100,7 +100,7 @@ static const CCamera camera_defaults = { 60.0f, true };
 static const CTerrain terrain_defaults = { "terrain/main.terrain" };
 
 static const CTransform transform_defaults = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
-static const CWorldTransform world_defaults = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
+static const CWorldTransform world_defaults = { .matrix = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };
 static const CModel model_defaults = { .tint = { 255, 255, 255, 255 } };
 
 const TypeInfo CNameType           = REFLECT_NAMED_TYPE(CName, "Name", name_fields, NULL);
@@ -505,47 +505,68 @@ void Scene_SetWorldPosition(World *world, Entity entity, Vector3 p) {
     t->position = Vector3Transform(p, inv);
 }
 
+static const CTransform identity_transform = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
+
 // One entity to update with everything under it
-typedef struct { Entity entity, parent; Matrix parent_world; } TransformTask;
+typedef struct { Entity entity, parent; Matrix parent_world; bool parent_moved; } TransformTask;
 
 typedef struct {
     World         *world;
     ComponentId    hierarchy, transform, world_transform, socket;
+    bool           sockets;                 // some entity has a Socket
     TransformTask *tasks;
 } TransformPass;
 
-// Writes one entity's world matrix; returns its Hierarchy
-static const CHierarchy *update_one(const TransformPass *p, Entity entity, Entity parent, const Matrix *parent_world, Matrix *out) {
+// Writes one entity's world matrix; returns its Hierarchy. An entity whose Transform and parent are
+// as they were last time, under a parent that did not move, keeps its matrix: *moved says which.
+static const CHierarchy *update_one(const TransformPass *p, Entity entity, Entity parent, const Matrix *parent_world,
+                                    bool parent_moved, Matrix *out, bool *moved, const CHierarchy *h) {
     const CTransform *t = World_GetRaw(p->world, entity, p->transform);
-    Matrix local = t ? Scene_LocalMatrix(t) : MatrixIdentity();
-    if (parent) {
-        const CSocket *sk = p->socket != COMPONENT_NONE ? World_GetRaw(p->world, entity, p->socket) : NULL;
-        Matrix bone;
-        if (sk && sk->bone[0] && bone_fn && bone_fn(p->world, parent, sk->bone, &bone, bone_user)) local = MatrixMultiply(local, bone);
-        *out = MatrixMultiply(local, *parent_world);
-    } else {
-        *out = local;
-    }
     CWorldTransform *wt = World_GetRaw(p->world, entity, p->world_transform);
-    if (wt) wt->matrix = *out;
-    return World_GetRaw(p->world, entity, p->hierarchy);
+    const CSocket *sk = parent && p->socket != COMPONENT_NONE && p->sockets ? World_GetRaw(p->world, entity, p->socket) : NULL;
+    bool same = wt && wt->seen_valid && !parent_moved && !sk && wt->seen_parent == parent &&
+                (t ? memcmp(&wt->seen, t, sizeof *t) == 0 : memcmp(&wt->seen, &identity_transform, sizeof *t) == 0);
+    if (same) {
+        *out = wt->matrix;
+        *moved = false;
+    } else {
+        Matrix local = t ? Scene_LocalMatrix(t) : MatrixIdentity();
+        if (parent) {
+            Matrix bone;
+            if (sk && sk->bone[0] && bone_fn && bone_fn(p->world, parent, sk->bone, &bone, bone_user)) local = MatrixMultiply(local, bone);
+            *out = MatrixMultiply(local, *parent_world);
+        } else {
+            *out = local;
+        }
+        if (wt) {
+            wt->matrix = *out;
+            wt->seen = t ? *t : identity_transform;
+            wt->seen_parent = parent;
+            wt->seen_valid = true;
+        }
+        *moved = true;
+    }
+    return h;
 }
 
-static void update_tree(const TransformPass *p, Entity entity, Entity parent, const Matrix *parent_world, int depth) {
+static void update_tree(const TransformPass *p, Entity entity, const CHierarchy *h, Entity parent, const Matrix *parent_world,
+                        bool parent_moved, int depth) {
     Matrix m;
-    const CHierarchy *h = update_one(p, entity, parent, parent_world, &m);
+    bool moved;
+    update_one(p, entity, parent, parent_world, parent_moved, &m, &moved, h);
     if (!h || depth >= 4096) return;
-    for (Entity c = h->first_child, next; c; c = next) {
+    for (Entity c = h->first_child; c;) {
         const CHierarchy *ch = World_GetRaw(p->world, c, p->hierarchy);
-        next = ch ? ch->next_sibling : ENTITY_NULL;
-        update_tree(p, c, entity, &m, depth + 1);
+        Entity next = ch ? ch->next_sibling : ENTITY_NULL;
+        update_tree(p, c, ch, entity, &m, moved, depth + 1);
+        c = next;
     }
 }
 
 static void update_range(void *data, int begin, int end, int thread) {
     (void)thread;
     const TransformPass *p = data;
-    for (int i = begin; i < end; i++) update_tree(p, p->tasks[i].entity, p->tasks[i].parent, &p->tasks[i].parent_world, 0);
+    for (int i = begin; i < end; i++) update_tree(p, p->tasks[i].entity, World_GetRaw(p->world, p->tasks[i].entity, p->hierarchy), p->tasks[i].parent, &p->tasks[i].parent_world, p->tasks[i].parent_moved, 0);
 }
 
 static bool push_task(TransformTask **tasks, int *n, int *cap, TransformTask task) {
@@ -563,29 +584,93 @@ static bool push_task(TransformTask **tasks, int *n, int *cap, TransformTask tas
 #define PARALLEL_FROM 2000      // entities: below this the threads cost more than they save
 #define TASKS_WANTED  256       // a scene with few roots is split at their children until it has this many
 
+static int by_entity_id(const void *a, const void *b) {
+    Entity x = *(const Entity *)a, y = *(const Entity *)b;
+    return x < y ? -1 : x > y;
+}
+
+// The entities whose matrix may be out of date: a Transform or a parent that is not the one the matrix
+// was made from, or a Socket (a bone moves it). Each is marked, so the pass below recomputes it.
+static int find_changed(World *world, const SceneIds *ids, Entity **list, int *cap, ComponentId socket) {
+    int n = 0;
+    ComponentId q_ids[3] = { ids->hierarchy, ids->transform, ids->world_transform };
+    for (Query q = World_Query(world, q_ids, 3); Query_Next(&q);) {
+        const CHierarchy *h = q.data[0];
+        CWorldTransform *wt = q.data[2];
+        if (wt->seen_valid && wt->seen_parent == h->parent && memcmp(&wt->seen, q.data[1], sizeof wt->seen) == 0) continue;
+        wt->seen_valid = false;
+        if (n == *cap) {
+            int next = *cap ? *cap * 2 : 256;
+            Entity *grown = realloc(*list, sizeof **list * (size_t)next);
+            if (!grown) continue;
+            *list = grown;
+            *cap = next;
+        }
+        (*list)[n++] = q.entity;
+    }
+    if (socket != COMPONENT_NONE && World_ComponentCount(world, socket) > 0) {
+        ComponentId s_ids[2] = { socket, ids->world_transform };
+        for (Query q = World_Query(world, s_ids, 2); Query_Next(&q);) {
+            CWorldTransform *wt = q.data[1];
+            if (!wt->seen_valid) continue;          // already in the list
+            wt->seen_valid = false;
+            if (n == *cap) {
+                int next = *cap ? *cap * 2 : 256;
+                Entity *grown = realloc(*list, sizeof **list * (size_t)next);
+                if (!grown) continue;
+                *list = grown;
+                *cap = next;
+            }
+            (*list)[n++] = q.entity;
+        }
+    }
+    return n;
+}
+
 void Scene_UpdateTransforms(World *world) {
     SceneIds ids = ids_of(world);
     if (ids.hierarchy == COMPONENT_NONE) return;
     PROFILE_ZONE(z, "Transforms");
     Profiler_Begin(z);
-    TransformPass p = { world, ids.hierarchy, ids.transform, ids.world_transform, World_FindComponent(world, "Socket"), NULL };
+    TransformPass p = { world, ids.hierarchy, ids.transform, ids.world_transform, World_FindComponent(world, "Socket"), false, NULL };
+    p.sockets = p.socket != COMPONENT_NONE && World_ComponentCount(world, p.socket) > 0;
     static TransformTask *tasks;              // kept between frames (main thread only)
     static int cap;
-    int n = 0;
-    for (Query q = World_Query(world, &ids.hierarchy, 1); Query_Next(&q);) {
-        const CHierarchy *h = q.data[0];
-        if (!h->parent) push_task(&tasks, &n, &cap, (TransformTask){ q.entity, ENTITY_NULL, MatrixIdentity() });
+    static Entity *changed;
+    static int changed_cap;
+    int changed_n = find_changed(world, &ids, &changed, &changed_cap, p.socket);
+    if (!changed_n) { Profiler_End(z); return; }
+    // Of the entities that changed, those with none above them that did; everything under them is redone
+    int n = 0, tops = 0;
+    for (int i = 0; i < changed_n; i++) {
+        Entity top = changed[i];
+        int depth = 0;
+        for (Entity e = Scene_Parent(world, changed[i]); e && depth < 4096; e = Scene_Parent(world, e), depth++) {
+            const CWorldTransform *wt = World_GetRaw(world, e, ids.world_transform);
+            if (wt && !wt->seen_valid) top = e;
+        }
+        changed[tops++] = top;
+    }
+    qsort(changed, (size_t)tops, sizeof *changed, by_entity_id);
+    for (int i = 0; i < tops; i++) {
+        if (i && changed[i] == changed[i - 1]) continue;
+        Entity parent = Scene_Parent(world, changed[i]);
+        const CWorldTransform *pw = parent ? World_GetRaw(world, parent, ids.world_transform) : NULL;
+        Matrix m = pw ? pw->matrix : parent ? Scene_WorldMatrix(world, parent) : MatrixIdentity();
+        push_task(&tasks, &n, &cap, (TransformTask){ changed[i], parent, m, false });
     }
     // Finding a socket's bone poses a model, which only one thread may do
-    bool parallel = Jobs_Running() && World_ComponentCount(world, ids.hierarchy) >= PARALLEL_FROM &&
-                    (p.socket == COMPONENT_NONE || World_ComponentCount(world, p.socket) == 0);
+    bool parallel = Jobs_Running() && World_ComponentCount(world, ids.hierarchy) >= PARALLEL_FROM && !p.sockets;
     int first = 0;
     while (parallel && first < n && n - first < TASKS_WANTED) {      // update one here, queue its children
         TransformTask task = tasks[first++];
         Matrix m;
-        const CHierarchy *h = update_one(&p, task.entity, task.parent, &task.parent_world, &m);
+        bool moved;
+        const CHierarchy *h = World_GetRaw(world, task.entity, ids.hierarchy);
+        update_one(&p, task.entity, task.parent, &task.parent_world, task.parent_moved, &m, &moved, h);
         for (Entity c = h ? h->first_child : ENTITY_NULL; c; c = Scene_NextSibling(world, c))
-            if (!push_task(&tasks, &n, &cap, (TransformTask){ c, task.entity, m })) update_tree(&p, c, task.entity, &m, 0);
+            if (!push_task(&tasks, &n, &cap, (TransformTask){ c, task.entity, m, moved }))
+                update_tree(&p, c, World_GetRaw(world, c, ids.hierarchy), task.entity, &m, moved, 0);
     }
     p.tasks = tasks + first;
     int count = n - first;

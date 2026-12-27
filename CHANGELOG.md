@@ -5,6 +5,13 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Speed
+
+- **Transforms skip what did not change.** `Scene_UpdateTransforms` finds the entities whose Transform or parent differs from what their world matrix
+  was last made from (a Socket always counts) and redoes only those and what hangs under them. 50,000 entities standing still cost about
+  0.5 ms per call on one thread, down from about 3 ms; in the stress scene the Transforms zone fell from 18 ms to under 4 ms. A world matrix written by
+  hand is kept until the Transform changes; `WorldTransform.seen_valid = false` makes it be worked out again.
+
 ### Large worlds
 
 - **World cells** ([docs/world-cells.md](docs/world-cells.md)). A **WorldCells** component cuts a big world into a grid of scene
