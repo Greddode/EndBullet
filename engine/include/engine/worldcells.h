@@ -78,9 +78,18 @@ EB_SCRIPT bool WorldCells_Restore(World *world, const char *state);
 EB_SCRIPT void WorldCells_Forget(void);
 
 // Cuts a scene file into cells: each top-level entity (with everything under it) goes into the cell its
-// position is in. Writes <folder>/c<x>_<z>.scene for every cell that gets something, and returns how many (-1 on
+// position is in (entities for the whole scene, such as the camera and lights, are left out; see WorldCells_CutScene). Writes <folder>/c<x>_<z>.scene for every cell that gets something, and returns how many (-1 on
 // an error). Paths are in the project. axis: 0 for x and z, 1 for x and y.
 EB_SCRIPT int  WorldCells_Split(const char *scene, const char *folder, float cell_size, int axis);
+
+// Things that belong to the whole scene stay out of the cells when a scene is cut: entities with a WorldCells, Camera,
+// Camera2D, Light, Sky, PostFx, PostEffect, Terrain, VoxelWorld or AudioListener (and what is under them).
+// Cuts a live scene the same way (the editor's button). With 'remove' the entities that went into cells are
+// destroyed afterwards. Returns the number of files written, -1 on an error.
+int  WorldCells_CutScene(World *world, const char *folder, float cell_size, int axis, bool remove);
+// How many entities each cell of a scene would get: fn(x, z, count) once per top-level entity (a cell can come up many times)
+typedef void (*WorldCellsCensusFn)(int x, int z, int count, void *user);
+void WorldCells_Census(const World *world, float cell_size, int axis, WorldCellsCensusFn fn, void *user);
 
 // Settings of the project's folder for the functions that read files (set by the game runtime and the tools)
 void WorldCells_SetRoot(const char *root);

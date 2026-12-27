@@ -95,6 +95,8 @@ void Viewport_FrameSelection(void);              // glide to the selection, or t
 void NavEdit_Register(void);                    // the NavSurface Bake button (Inspector)
 void NavEdit_Draw(void);                        // the NavSurface box and baked mesh (inside BeginMode3D)
 void NavEdit_Shutdown(void);
+void CellView_Draw(void);                       // the world-cell grid (inside BeginMode3D)
+bool CellView_Stats(Entity owner, int *cells_used, int *densest, int *x, int *z);   // what cutting the scene would give
 void JointView_Draw(void);                      // joints as orange drawings (inside BeginMode3D)
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
 bool Viewport_Hovered(void);                      // the mouse is over the 3D view, nothing in front

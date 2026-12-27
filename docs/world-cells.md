@@ -25,7 +25,10 @@ player changed is the only thing a save has to keep.
    empty cell. A cell file is an ordinary scene: open it in the editor and edit it like any other. Entities in it sit at their
    real world positions.
 
-To turn an existing big scene into cells, call `WorldCells.Split("big.scene", "world/cells", 512, 0)` from a script (or
+In the editor, the viewport draws the cell grid around the camera (a tint by how many entities fall in each cell, red when a cell holds
+too many) and the **World Cells** panel has a **Cut this scene into cells** button: build the world as one scene, cut it, and
+the cell files are written to the folder (entities of the whole scene, such as the camera, lights and sky, stay in the scene). To do
+the same from a script, call `WorldCells.Split("big.scene", "world/cells", 512, 0)` from a script (or
 `WorldCells_Split` from C). Every top-level entity, with everything under it, goes into the cell its position is in.
 
 You can have more than one WorldCells component: a 512 m one for open land and a 128 m one with its own folder for a

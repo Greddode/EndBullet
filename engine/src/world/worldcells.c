@@ -802,20 +802,51 @@ static void project_file(const char *rel, char *out, size_t cap) {
     else snprintf(out, cap, "%s", rel);
 }
 
-int WorldCells_Split(const char *scene, const char *folder, float cell_size, int axis) {
-    if (!scene || !folder || !(cell_size >= 4)) return -1;
-    char path[600];
-    project_file(scene, path, sizeof path);
-    cJSON *json = VirtualFiles_LoadJSON(path);
-    if (!json) return -1;
+// Things that belong to the whole scene, not to a place: they stay out of the cells
+static const char *const scene_wide[] = { "WorldCells", "Camera", "Camera2D", "Light", "Sky", "PostFx", "PostEffect", "Terrain", "VoxelWorld", "AudioListener" };
+
+static bool root_is_scene_wide(const World *world, Entity e) {
+    for (size_t i = 0; i < sizeof scene_wide / sizeof *scene_wide; i++) {
+        ComponentId id = World_FindComponent(world, scene_wide[i]);
+        if (id != COMPONENT_NONE && World_GetRaw(world, e, id)) return true;
+    }
+    return false;
+}
+
+static bool json_is_scene_wide(const cJSON *je) {
+    const cJSON *comps = cJSON_GetObjectItemCaseSensitive(je, "components");
+    for (size_t i = 0; i < sizeof scene_wide / sizeof *scene_wide; i++)
+        if (cJSON_GetObjectItemCaseSensitive(comps, scene_wide[i])) return true;
+    return false;
+}
+
+static int count_tree(const World *world, Entity e) {
+    int n = 1;
+    for (Entity c = Scene_FirstChild(world, e); c; c = Scene_NextSibling(world, c)) n += count_tree(world, c);
+    return n;
+}
+
+void WorldCells_Census(const World *world, float cell_size, int axis, WorldCellsCensusFn fn, void *user) {
+    if (!fn || !(cell_size >= 4)) return;
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) {
+        if (root_is_scene_wide(world, r)) continue;
+        Vector3 p = Scene_WorldPosition(world, r);
+        fn(cell_of(p.x, cell_size), cell_of(axis == WORLDCELLS_XY ? p.y : p.z, cell_size), count_tree(world, r), user);
+    }
+}
+
+// Writes the cell files for a scene's JSON
+static int split_json(const cJSON *json, const char *folder, float cell_size, int axis) {
     const cJSON *ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
-    if (!cJSON_IsArray(ents)) { cJSON_Delete(json); return -1; }
+    if (!cJSON_IsArray(ents)) return -1;
     int count = cJSON_GetArraySize(ents);
     // The cell of every entity: a top-level one by its position, the others with their parent (entities follow their parents)
     int *cx = calloc((size_t)(count ? count : 1), sizeof *cx);
     int *cz = calloc((size_t)(count ? count : 1), sizeof *cz);
     uint32_t *ids = calloc((size_t)(count ? count : 1), sizeof *ids);
-    if (!cx || !cz || !ids) { free(cx); free(cz); free(ids); cJSON_Delete(json); return -1; }
+    bool *skip = calloc((size_t)(count ? count : 1), sizeof *skip);
+    bool *done = calloc((size_t)(count ? count : 1), sizeof *done);
+    if (!cx || !cz || !ids || !skip || !done) { free(cx); free(cz); free(ids); free(skip); free(done); return -1; }
     int i = 0;
     for (const cJSON *je = ents->child; je; je = je->next, i++) {
         ids[i] = entity_id(je);
@@ -823,7 +854,8 @@ int WorldCells_Split(const char *scene, const char *folder, float cell_size, int
         uint32_t pid = cJSON_IsNumber(parent) ? (uint32_t)parent->valuedouble : 0;
         int pj = -1;
         if (pid) for (int k = 0; k < i; k++) if (ids[k] == pid) { pj = k; break; }
-        if (pj >= 0) { cx[i] = cx[pj]; cz[i] = cz[pj]; continue; }
+        if (pj >= 0) { cx[i] = cx[pj]; cz[i] = cz[pj]; skip[i] = skip[pj]; continue; }
+        skip[i] = json_is_scene_wide(je);
         float px = 0, pb = 0;
         const cJSON *tf = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(je, "components"), "Transform");
         const cJSON *pos = cJSON_GetObjectItemCaseSensitive(tf, "position");
@@ -838,14 +870,13 @@ int WorldCells_Split(const char *scene, const char *folder, float cell_size, int
     project_file(folder, dir, sizeof dir);
     SaveFile_MakeFolder(dir);
     int written = 0;
-    bool *done = calloc((size_t)(count ? count : 1), sizeof *done);
-    for (int a = 0; done && a < count; a++) {
-        if (done[a]) continue;
+    for (int a = 0; a < count; a++) {
+        if (done[a] || skip[a]) continue;
         cJSON *out = empty_scene();
         cJSON *list = cJSON_GetObjectItemCaseSensitive(out, "entities");
         int b = a;
         for (const cJSON *je = cJSON_GetArrayItem(ents, a); je; je = je->next, b++) {
-            if (cx[b] != cx[a] || cz[b] != cz[a] || done[b]) continue;
+            if (skip[b] || cx[b] != cx[a] || cz[b] != cz[a] || done[b]) continue;
             done[b] = true;
             cJSON_AddItemToArray(list, cJSON_Duplicate(je, true));
         }
@@ -856,7 +887,31 @@ int WorldCells_Split(const char *scene, const char *folder, float cell_size, int
         cJSON_free(text);
         cJSON_Delete(out);
     }
-    free(done); free(cx); free(cz); free(ids);
-    cJSON_Delete(json);
+    free(done); free(skip); free(cx); free(cz); free(ids);
     return written;
+}
+
+int WorldCells_Split(const char *scene, const char *folder, float cell_size, int axis) {
+    if (!scene || !folder || !(cell_size >= 4)) return -1;
+    char path[600];
+    project_file(scene, path, sizeof path);
+    cJSON *json = VirtualFiles_LoadJSON(path);
+    if (!json) return -1;
+    int n = split_json(json, folder, cell_size, axis);
+    cJSON_Delete(json);
+    return n;
+}
+
+int WorldCells_CutScene(World *world, const char *folder, float cell_size, int axis, bool remove) {
+    if (!world || !folder || !(cell_size >= 4)) return -1;
+    cJSON *json = Scene_ToJSON(world, NULL, 0);
+    if (!json) return -1;
+    int n = split_json(json, folder, cell_size, axis);
+    cJSON_Delete(json);
+    if (n > 0 && remove)
+        for (Entity r = Scene_FirstRoot(world), next; r; r = next) {
+            next = Scene_NextSibling(world, r);
+            if (!root_is_scene_wide(world, r)) Scene_DestroyTree(world, r);
+        }
+    return n;
 }
