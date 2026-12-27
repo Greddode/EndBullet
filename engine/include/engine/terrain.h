@@ -180,6 +180,49 @@ void     Terrain_GetFog(Vector3 *color, float *density);   // 0..1 colour
 void     Terrain_SetFogStart(float metres);                // the distance before the fog begins (0: at the eye)
 float    Terrain_FogStart(void);
 
+// ---------- Overlays and decals ----------
+
+// Things drawn on the ground in the terrain's own shader, so they follow every hill with no z-fighting,
+// light and fog like the ground, and cost nothing per frame while nothing changes. All of it works without
+// a window (the picture is made on the first draw).
+//
+// An OVERLAY is a grid of numbers (mana, danger, who owns what, a heat map) laid over a rectangle of the
+// world and shown through a colour ramp. There are TERRAIN_OVERLAYS of them (0 and 1), drawn in order.
+//   Terrain_SetOverlay      the world rectangle (x, z, size_x, size_z) and the grid's size (up to 4096 x 4096); all values 0
+//   Terrain_SetOverlayRamp  value 'lo' is the first colour, 'hi' the last, the rest blend between (alpha too: a
+//                           clear first colour leaves the ground alone); a value outside is the nearest end, NaN is clear
+//   Terrain_UpdateOverlay   rows of w values into the rectangle (x, y) of the grid; only that part is converted again, and the
+//                           picture is sent to the GPU once at the next draw (4 MB at 1024 x 1024), so a big overlay can be
+//                           refreshed a slice a frame
+//   Terrain_OverlayAt       the value at a world point (nearest cell), NaN outside
+// width 0 removes an overlay.
+#define TERRAIN_OVERLAYS 2
+EB_SCRIPT bool Terrain_SetOverlay(Terrain *terrain, int slot, int width, int height, float x, float z, float size_x, float size_z);   // width 0 removes it
+void  Terrain_SetOverlayRamp(Terrain *terrain, int slot, const Color *colors, int count, float lo, float hi);
+void  Terrain_UpdateOverlay(Terrain *terrain, int slot, int x, int y, int w, int h, const float *values);
+EB_SCRIPT float Terrain_OverlayAt(const Terrain *terrain, int slot, float x, float z);   // NaN outside
+
+// A DECAL is a shape or a picture projected straight down onto the ground: a selection ring, a border line, a
+// target mark. The list is replaced as a whole (up to TERRAIN_MAX_DECALS; the rest are ignored), so set it each
+// frame from what is selected; drawing them costs one pass of a loop per decal.
+//   center, size   world x / z, and the half width and half length (a circle's radius when both are equal)
+//   angle          radians, turning it about its centre
+//   shape          DISC, RING (thickness: the share of the radius it takes, 0..1), SQUARE, FRAME (a square's
+//                  outline, the same thickness) or IMAGE (the picture from Terrain_SetDecalImage, tinted by color)
+#define TERRAIN_MAX_DECALS 64
+typedef enum { TERRAIN_DECAL_DISC, TERRAIN_DECAL_RING, TERRAIN_DECAL_SQUARE, TERRAIN_DECAL_FRAME, TERRAIN_DECAL_IMAGE } TerrainDecalShape;
+typedef struct { Vector2 center, size; float angle; int shape; Color color; float thickness; } TerrainDecal;
+void  Terrain_SetDecals(Terrain *terrain, const TerrainDecal *decals, int count);
+void  Terrain_SetDecalImage(Terrain *terrain, Texture2D image);     // not owned: unload it after Terrain_Free
+
+// The same for scripts, with plain arguments (Lua: Terrain.SetOverlayColors(0, low, mid, high, 0, 100) ...)
+EB_SCRIPT void Terrain_SetOverlayColors(Terrain *terrain, int slot, Color low, Color mid, Color high, float lo, float hi);   // a three-colour ramp
+EB_SCRIPT void Terrain_FillOverlay(Terrain *terrain, int slot, float value);                       // every cell
+EB_SCRIPT void Terrain_PaintOverlay(Terrain *terrain, int slot, float x, float z, float radius, float value);   // the cells whose centre is within radius
+// Decal number 'index' (0 up; at most one past the last set); Terrain.ClearDecals() removes them all. shape: 0 disc, 1 ring, 2 square, 3 frame, 4 image
+EB_SCRIPT void Terrain_SetDecal(Terrain *terrain, int index, Vector2 center, Vector2 size, float angle, int shape, Color color, float thickness);
+EB_SCRIPT void Terrain_ClearDecals(Terrain *terrain);
+
 // ---------- Drawing ----------
 
 // Draw inside BeginMode3D. 'eye' picks each tile's level of detail.

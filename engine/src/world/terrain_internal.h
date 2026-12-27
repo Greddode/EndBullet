@@ -73,6 +73,8 @@ struct Terrain {
     bool     evict_lods;                // keep only the level of detail in use (streamed regions)
     int      unload_at;                 // terrain_unload_some: where it stopped
 
+    struct TerrainOverlays *overlays;    // overlays and decals (terrain_overlay.c); NULL until used
+
     // A streamed world: no samples of its own, only regions (cells = the whole world)
     StreamWorld *sw;
 };
@@ -98,6 +100,15 @@ typedef struct {
     bool        cull;             // skip what is outside the view (only for the terrain's own pass)
     float       plane[4][4];      // left, right, bottom, top of the view: a point is inside when a*x + b*y + c*z + d >= 0
 } TerrainPass;
+// terrain_overlay.c: what the terrain's shader is given each frame
+typedef struct {
+    RenderImage image[2], decal_image;
+    float       rect[8];            // per overlay: x, z, 1 / size_x, 1 / size_z
+    float       on[4];              // overlay 0, overlay 1, decal count, 0
+    const float *decal_a, *decal_b, *decal_c;   // TERRAIN_MAX_DECALS vec4 each
+} TerrainOverlayDraw;
+void    terrain_overlay_free(Terrain *terrain);
+bool    terrain_overlay_prepare(Terrain *terrain, TerrainOverlayDraw *out);   // uploads what changed; false: nothing to draw
 void    terrain_pass_begin(TerrainPass *p, const Terrain *layers, Vector3 eye, RenderShader with);
 void    terrain_pass_end(TerrainPass *p);
 // Geomorphing: the height change that moves a vertex (sample ix, iz) of a tile at 'step' onto the next coarser level's surface
