@@ -5,6 +5,7 @@
 #include "engine/script_bind.h"
 #include "engine/ecs.h"
 #include "engine/reflect.h"
+#include "engine/physics.h"
 
 // World cells: a big world kept as many small scene files, with only the ones near the viewer loaded.
 //
@@ -90,6 +91,14 @@ int  WorldCells_CutScene(World *world, const char *folder, float cell_size, int 
 // How many entities each cell of a scene would get: fn(x, z, count) once per top-level entity (a cell can come up many times)
 typedef void (*WorldCellsCensusFn)(int x, int z, int count, void *user);
 void WorldCells_Census(const World *world, float cell_size, int axis, WorldCellsCensusFn fn, void *user);
+
+// Navigation per cell: a cell's baked mesh is the file c<x>_<z>.navmesh next to its scene. It is read with the cell and
+// becomes one of the navigation tiles (navmesh.h) while the cell is loaded, so agents can walk across cells. This bakes
+// every loaded cell (XZ worlds) from the physics world, with the settings of the first NavSurface (only its cell size, agent size, slopes,
+// layers and height range are used: the box is the cell), writes the files and uses the new meshes at once. A cell that already
+// has a file is skipped unless 'overwrite'. Returns the number baked. Bake while the cells around the area are loaded, so
+// colliders at the edges are there. Slow for big cells: use a cell size of 1 m or more for the mesh.
+int  WorldCells_BakeNav(World *world, PhysicsWorld *physics, bool overwrite);
 
 // Settings of the project's folder for the functions that read files (set by the game runtime and the tools)
 void WorldCells_SetRoot(const char *root);

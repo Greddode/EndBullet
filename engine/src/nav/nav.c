@@ -238,11 +238,11 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
     CTransform *t = World_GetRaw(world, entity, World_FindComponent(world, "Transform"));
     if (!t || !a->has_target) return;
     Vector3 pos = t->position;
-    if (!active) { finish(world, vm, entity, a, NAV_FAILED); return; }
-    float cell = NavigationMesh_Settings(active).cell;
+    if (!Navigation_Ready()) { finish(world, vm, entity, a, NAV_FAILED); return; }
+    float cell = Navigation_CellSize();
     if (flat_dist(pos, a->target) <= a->stopping_distance && fabsf(pos.y - a->target.y) < 2.0f) { finish(world, vm, entity, a, NAV_ARRIVED); return; }
     bool fresh = false;
-    if (a->path_count > 0 && a->block_version != NavigationMesh_BlockVersion(active)) a->path_count = a->path_index = 0;   // an obstacle moved: look again
+    if (a->path_count > 0 && a->block_version != Navigation_BlockVersion()) a->path_count = a->path_index = 0;   // an obstacle moved: look again
     if (a->path_index >= a->path_count) {         // no path yet, or the walked one ran out
         if (path_budget > 0 && path_spent >= path_budget) {      // this frame's searching is used up
             CCharacter *wait = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
@@ -250,12 +250,13 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
             path_waiting = true;
             return;
         }
-        int n = NavigationMesh_FindPath(active, pos, a->target, a->partial, a->path, NAV_AGENT_PATH);
-        path_spent += NavigationMesh_LastSearchSize(active) + 1;
+        int searched = 0;
+        int n = Navigation_FindPath(pos, a->target, a->partial, a->path, NAV_AGENT_PATH, &searched);
+        path_spent += searched + 1;
         if (n < 1) { finish(world, vm, entity, a, NAV_FAILED); return; }
         a->path_count = n;
         a->path_index = 0;
-        a->block_version = NavigationMesh_BlockVersion(active);
+        a->block_version = Navigation_BlockVersion();
         a->best_dist = 1e9f;
         a->stuck_time = 0;
         fresh = true;
@@ -308,6 +309,7 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
 static void update_agents(World *world, float dt, struct ScriptVM *vm) {
     ComponentId id = World_FindComponent(world, "NavAgent");
     if (active) Navigation_ApplyObstacles(world, active);
+    NavTiles_ApplyObstacles(world);
     if (id == COMPONENT_NONE || dt <= 0) return;
     static Entity list[MAX_AGENTS];
     int n = 0;

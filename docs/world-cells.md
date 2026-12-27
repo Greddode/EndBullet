@@ -58,13 +58,26 @@ difference is kept: entities that are gone, new, or changed. When the cell loads
   was saved, even if you deleted it from the file since.
 - In C: `WorldCells_State` gives the changes as text and `WorldCells_Restore` takes them back.
 
+## Navigation per cell
+
+Give a cell its own baked navigation mesh: `c0_0.navmesh` beside `c0_0.scene`. It is read with the cell and kept while the cell is loaded.
+While tiles are loaded, `NavAgent`s and `Navigation.find`, `nearest` and `blocked` use them instead of the level's single mesh.
+
+- **Bake:** run the game with the cells around the area loaded and call `Navigation.bake_cells()` from a script (or `WorldCells_BakeNav` in C).
+  Each loaded cell is baked over its own box, with the first NavSurface's agent size, slope, cell size, layers and height range. Cells that already
+  have a file are skipped unless you pass `true`. A big cell at a fine cell size takes seconds: use 1 m or more for big cells.
+- **Paths** across cells go tile by tile, crossing where two neighbouring meshes meet. Because the choice is made tile by tile, a path can be a
+  little longer than the best one over a single mesh. A target in a cell that is not loaded ends where the loaded tiles end (the agent walks there,
+  and goes on once the next cell arrives).
+- `Navigation.walkable` tests a straight line inside one tile only.
+
 ## Limits
 
 - Entities in a cell file may refer to each other, but not to entities in another cell.
 - Cells only load while the game runs, not in the editor's viewport: open a cell file to edit it.
 - Physics colliders of a new cell are added to the physics world together; the broadphase tree is rebuilt when that happens
   (a few milliseconds with thousands of colliders).
-- The navigation mesh is still one per level, not per cell.
+- Navigation can be per cell (below). Agents' obstacles (NavObstacle) are applied to every loaded tile.
 - Cell size and folder cannot change while the game runs without reloading every cell.
 
 ## Numbers
