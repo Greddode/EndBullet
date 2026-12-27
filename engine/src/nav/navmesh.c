@@ -288,6 +288,25 @@ static float default_reach(const NavigationMesh *navigation_mesh, float max_dist
     return max_dist > 0 ? max_dist : 4 * navigation_mesh->s.cell + 1.0f;
 }
 
+void NavigationMesh_Bounds(const NavigationMesh *m, Vector3 *min, Vector3 *max) {
+    *min = (Vector3){ m->ox, m->s.min.y, m->oz };
+    *max = (Vector3){ m->ox + (float)m->w * m->s.cell, m->s.max.y, m->oz + (float)m->d * m->s.cell };
+}
+
+int NavigationMesh_Border(const NavigationMesh *m, int side, Vector3 *out, int max) {
+    int n = 0;
+    int len = side < 2 ? m->d : m->w;
+    for (int k = 0; k < len; k++) {
+        int cx = side == 0 ? m->w - 1 : side == 1 ? 0 : k;
+        int cz = side == 2 ? m->d - 1 : side == 3 ? 0 : k;
+        int c = cz * m->w + cx;
+        for (int i = m->col_start[c]; i < m->col_start[c + 1] && n < max; i++) out[n++] = span_pos(m, i);
+    }
+    return n;
+}
+
+float NavigationMesh_MaxRise(const NavigationMesh *m) { return max_rise(&m->s, 0); }
+
 bool NavigationMesh_Nearest(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist, Vector3 *out) {
     if (!navigation_mesh) return false;
     int i = nearest_span(navigation_mesh, p, default_reach(navigation_mesh, max_dist));

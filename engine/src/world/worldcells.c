@@ -6,6 +6,7 @@
 #include "engine/log.h"
 #include "engine/profiler.h"
 #include "engine/savefile.h"
+#include "engine/navmesh.h"
 #include "cJSON.h"
 #include <raylib.h>
 #include <math.h>
@@ -151,7 +152,9 @@ typedef enum { CELL_READING, CELL_READY, CELL_BASELINE, CELL_LOADED, CELL_DIFF, 
 
 typedef struct {
     char    path[600];
+    char    nav_path[600];
     cJSON   *json;
+    NavigationMesh *nav;       // the cell's baked navigation, if it has one
     atomic_int done;
 } ReadJob;
 
@@ -160,6 +163,7 @@ typedef struct {
     CellState state;
     Entity    root;
     ReadJob   *job;
+    NavigationMesh *nav;       // this cell's navigation tile, while it is loaded (the tiles own it)
     IdHash    *base;           // what the cell held when it was made (or last compared): id and a hash of its entity
     int       n_base;
     // A pass over the cell's entities (the baseline after loading, or a comparison for unloading)
@@ -204,7 +208,8 @@ static Cell *layer_find(const Layer *l, int x, int z) {
 }
 
 static void cell_free(Cell *c) {
-    if (c->job) { cJSON_Delete(c->job->json); free(c->job); }
+    if (c->nav) NavTiles_Remove(c->nav);
+    if (c->job) { cJSON_Delete(c->job->json); NavigationMesh_Free(c->job->nav); free(c->job); }
     free(c->base); free(c->roots); free(c->live);
     cJSON_Delete(c->changed);
     free(c);
@@ -239,6 +244,7 @@ static uint64_t fnv(const char *s) {
 static void read_job(void *data) {
     ReadJob *j = data;
     if (VirtualFiles_Exists(j->path)) j->json = VirtualFiles_LoadJSON(j->path);
+    if (VirtualFiles_Exists(j->nav_path)) j->nav = NavigationMesh_Load(j->nav_path);
     atomic_store(&j->done, 1);
 }
 
@@ -262,6 +268,8 @@ static Cell *cell_start(Layer *l, int x, int z, bool inline_now) {
     if (!c || !j) { free(c); free(j); return NULL; }
     c->x = x; c->z = z; c->job = j; c->state = CELL_READING;
     cell_path(l, x, z, j->path, sizeof j->path);
+    snprintf(j->nav_path, sizeof j->nav_path, "%.*s", (int)strlen(j->path) - 6, j->path);       // c<x>_<z>.navmesh beside the scene
+    strncat(j->nav_path, ".navmesh", sizeof j->nav_path - strlen(j->nav_path) - 1);
     l->cells[l->n++] = c;
     if (inline_now) read_job(j);
     else Jobs_Run(read_job, j, &l->inflight);             // no Jobs_Init: runs now
@@ -285,6 +293,7 @@ static void cell_make(Layer *l, World *world, Cell *c) {
     c->root = Scene_Create(world, name, ENTITY_NULL);
     Scene_FromJSON(world, json, c->root, NULL, 0);
     cJSON_Delete(json);
+    if (c->job->nav) { c->nav = c->job->nav; if (!NavTiles_Add(c->nav)) c->nav = NULL; }
     free(c->job);
     c->job = NULL;
     c->state = l->s.keep_changes ? CELL_BASELINE : CELL_LOADED;
@@ -802,20 +811,51 @@ static void project_file(const char *rel, char *out, size_t cap) {
     else snprintf(out, cap, "%s", rel);
 }
 
-int WorldCells_Split(const char *scene, const char *folder, float cell_size, int axis) {
-    if (!scene || !folder || !(cell_size >= 4)) return -1;
-    char path[600];
-    project_file(scene, path, sizeof path);
-    cJSON *json = VirtualFiles_LoadJSON(path);
-    if (!json) return -1;
+// Things that belong to the whole scene, not to a place: they stay out of the cells
+static const char *const scene_wide[] = { "WorldCells", "Camera", "Camera2D", "Light", "Sky", "PostFx", "PostEffect", "Terrain", "VoxelWorld", "AudioListener" };
+
+static bool root_is_scene_wide(const World *world, Entity e) {
+    for (size_t i = 0; i < sizeof scene_wide / sizeof *scene_wide; i++) {
+        ComponentId id = World_FindComponent(world, scene_wide[i]);
+        if (id != COMPONENT_NONE && World_GetRaw(world, e, id)) return true;
+    }
+    return false;
+}
+
+static bool json_is_scene_wide(const cJSON *je) {
+    const cJSON *comps = cJSON_GetObjectItemCaseSensitive(je, "components");
+    for (size_t i = 0; i < sizeof scene_wide / sizeof *scene_wide; i++)
+        if (cJSON_GetObjectItemCaseSensitive(comps, scene_wide[i])) return true;
+    return false;
+}
+
+static int count_tree(const World *world, Entity e) {
+    int n = 1;
+    for (Entity c = Scene_FirstChild(world, e); c; c = Scene_NextSibling(world, c)) n += count_tree(world, c);
+    return n;
+}
+
+void WorldCells_Census(const World *world, float cell_size, int axis, WorldCellsCensusFn fn, void *user) {
+    if (!fn || !(cell_size >= 4)) return;
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) {
+        if (root_is_scene_wide(world, r)) continue;
+        Vector3 p = Scene_WorldPosition(world, r);
+        fn(cell_of(p.x, cell_size), cell_of(axis == WORLDCELLS_XY ? p.y : p.z, cell_size), count_tree(world, r), user);
+    }
+}
+
+// Writes the cell files for a scene's JSON
+static int split_json(const cJSON *json, const char *folder, float cell_size, int axis) {
     const cJSON *ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
-    if (!cJSON_IsArray(ents)) { cJSON_Delete(json); return -1; }
+    if (!cJSON_IsArray(ents)) return -1;
     int count = cJSON_GetArraySize(ents);
     // The cell of every entity: a top-level one by its position, the others with their parent (entities follow their parents)
     int *cx = calloc((size_t)(count ? count : 1), sizeof *cx);
     int *cz = calloc((size_t)(count ? count : 1), sizeof *cz);
     uint32_t *ids = calloc((size_t)(count ? count : 1), sizeof *ids);
-    if (!cx || !cz || !ids) { free(cx); free(cz); free(ids); cJSON_Delete(json); return -1; }
+    bool *skip = calloc((size_t)(count ? count : 1), sizeof *skip);
+    bool *done = calloc((size_t)(count ? count : 1), sizeof *done);
+    if (!cx || !cz || !ids || !skip || !done) { free(cx); free(cz); free(ids); free(skip); free(done); return -1; }
     int i = 0;
     for (const cJSON *je = ents->child; je; je = je->next, i++) {
         ids[i] = entity_id(je);
@@ -823,7 +863,8 @@ int WorldCells_Split(const char *scene, const char *folder, float cell_size, int
         uint32_t pid = cJSON_IsNumber(parent) ? (uint32_t)parent->valuedouble : 0;
         int pj = -1;
         if (pid) for (int k = 0; k < i; k++) if (ids[k] == pid) { pj = k; break; }
-        if (pj >= 0) { cx[i] = cx[pj]; cz[i] = cz[pj]; continue; }
+        if (pj >= 0) { cx[i] = cx[pj]; cz[i] = cz[pj]; skip[i] = skip[pj]; continue; }
+        skip[i] = json_is_scene_wide(je);
         float px = 0, pb = 0;
         const cJSON *tf = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(je, "components"), "Transform");
         const cJSON *pos = cJSON_GetObjectItemCaseSensitive(tf, "position");
@@ -838,14 +879,13 @@ int WorldCells_Split(const char *scene, const char *folder, float cell_size, int
     project_file(folder, dir, sizeof dir);
     SaveFile_MakeFolder(dir);
     int written = 0;
-    bool *done = calloc((size_t)(count ? count : 1), sizeof *done);
-    for (int a = 0; done && a < count; a++) {
-        if (done[a]) continue;
+    for (int a = 0; a < count; a++) {
+        if (done[a] || skip[a]) continue;
         cJSON *out = empty_scene();
         cJSON *list = cJSON_GetObjectItemCaseSensitive(out, "entities");
         int b = a;
         for (const cJSON *je = cJSON_GetArrayItem(ents, a); je; je = je->next, b++) {
-            if (cx[b] != cx[a] || cz[b] != cz[a] || done[b]) continue;
+            if (skip[b] || cx[b] != cx[a] || cz[b] != cz[a] || done[b]) continue;
             done[b] = true;
             cJSON_AddItemToArray(list, cJSON_Duplicate(je, true));
         }
@@ -856,7 +896,71 @@ int WorldCells_Split(const char *scene, const char *folder, float cell_size, int
         cJSON_free(text);
         cJSON_Delete(out);
     }
-    free(done); free(cx); free(cz); free(ids);
-    cJSON_Delete(json);
+    free(done); free(skip); free(cx); free(cz); free(ids);
     return written;
+}
+
+int WorldCells_Split(const char *scene, const char *folder, float cell_size, int axis) {
+    if (!scene || !folder || !(cell_size >= 4)) return -1;
+    char path[600];
+    project_file(scene, path, sizeof path);
+    cJSON *json = VirtualFiles_LoadJSON(path);
+    if (!json) return -1;
+    int n = split_json(json, folder, cell_size, axis);
+    cJSON_Delete(json);
+    return n;
+}
+
+int WorldCells_CutScene(World *world, const char *folder, float cell_size, int axis, bool remove) {
+    if (!world || !folder || !(cell_size >= 4)) return -1;
+    cJSON *json = Scene_ToJSON(world, NULL, 0);
+    if (!json) return -1;
+    int n = split_json(json, folder, cell_size, axis);
+    cJSON_Delete(json);
+    if (n > 0 && remove)
+        for (Entity r = Scene_FirstRoot(world), next; r; r = next) {
+            next = Scene_NextSibling(world, r);
+            if (!root_is_scene_wide(world, r)) Scene_DestroyTree(world, r);
+        }
+    return n;
+}
+
+// ---------- Navigation per cell ----------
+
+int WorldCells_BakeNav(World *world, PhysicsWorld *physics, bool overwrite) {
+    if (!world || !physics) return -1;
+    NavigationBakeSettings b = NavBakeSettings_Default();
+    ComponentId nid = World_FindComponent(world, "NavSurface");
+    float y0 = -50, y1 = 150;
+    for (Query q = nid == COMPONENT_NONE ? (Query){ 0 } : World_Query(world, &nid, 1); nid != COMPONENT_NONE && Query_Next(&q);) {
+        const CNavSurface *ns = q.data[0];
+        b.cell = ns->cell; b.agent_radius = ns->agent_radius; b.agent_height = ns->agent_height;
+        b.step_height = ns->step_height; b.max_slope = ns->max_slope * 0.01745329252f; b.mask = ns->mask;
+        y0 = ns->center.y - ns->size.y * 0.5f;
+        y1 = ns->center.y + ns->size.y * 0.5f;
+        break;
+    }
+    Scene_UpdateTransforms(world);
+    Physics_Sync(physics);
+    int baked = 0;
+    for (int i = 0; i < n_layers; i++) {
+        Layer *l = layers[i];
+        if (l->s.axis != WORLDCELLS_XZ) continue;
+        for (int k = 0; k < l->n; k++) {
+            Cell *c = l->cells[k];
+            if (c->state != CELL_LOADED && c->state != CELL_BASELINE) continue;
+            char file[640];
+            cell_path(l, c->x, c->z, file, sizeof file);
+            snprintf(file + strlen(file) - 6, sizeof file - strlen(file) + 6, ".navmesh");
+            if (!overwrite && VirtualFiles_Exists(file)) continue;
+            b.min = (Vector3){ c->x * l->s.cell_size, y0, c->z * l->s.cell_size };
+            b.max = (Vector3){ (c->x + 1) * l->s.cell_size, y1, (c->z + 1) * l->s.cell_size };
+            NavigationMesh *m = NavigationMesh_Bake(physics, &b);
+            if (!m) continue;                                   // nothing to walk on in this cell
+            if (NavigationMesh_Save(m, file)) baked++;
+            if (c->nav) NavTiles_Remove(c->nav);
+            c->nav = NavTiles_Add(m) ? m : NULL;
+        }
+    }
+    return baked;
 }

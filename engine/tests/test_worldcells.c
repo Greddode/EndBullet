@@ -299,6 +299,8 @@ TEST(a_scene_can_be_cut_into_cells) {
     set_pos(w, b, 250, 0, -40);
     Entity c = Scene_Create(w, "c", ENTITY_NULL);
     set_pos(w, c, 20, 0, 30);
+    Entity sun = Scene_Create(w, "sun", ENTITY_NULL);               // the whole scene's: stays out of the cells
+    World_AddRaw(w, sun, World_FindComponent(w, "Light"));
     SaveFile_MakeFolder(ROOT);
     Scene_Save(w, ROOT "/big.scene");
     World_Destroy(w);
@@ -308,6 +310,16 @@ TEST(a_scene_can_be_cut_into_cells) {
     CHECK(f && cJSON_GetArraySize(cJSON_GetObjectItem(f, "entities")) == 3);
     cJSON_Delete(f);
     CHECK(FileExists(ROOT "/cells/c2_-1.scene"));
+    // The same scene cut while it is open: what goes into cells is taken out of it
+    w = World_Create();
+    Scene_Register(w);
+    Entity p1 = Scene_Create(w, "p1", ENTITY_NULL);
+    set_pos(w, p1, 5, 0, 5);
+    Entity lamp = Scene_Create(w, "lamp", ENTITY_NULL);
+    World_AddRaw(w, lamp, World_FindComponent(w, "Light"));
+    CHECK_EQ_INT(WorldCells_CutScene(w, "live", SIZE, 0, true), 1);
+    CHECK(!World_IsAlive(w, p1) && World_IsAlive(w, lamp));
+    World_Destroy(w);
     CHECK_EQ_INT(WorldCells_Split("missing.scene", "cells", SIZE, 0), -1);
 }
 

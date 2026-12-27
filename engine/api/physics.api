@@ -40,6 +40,7 @@ walkable(from: vector3, to: vector3): boolean               // whether the strai
 blocked(point: vector3): boolean                            // whether a NavObstacle blocks the mesh there
 ready(): boolean                                            // a mesh is loaded
 bake(): (boolean, integer?)                                 // bakes the colliders now; also the number of spans
+bake_cells(overwrite?: boolean): integer?                    // bakes each loaded world cell to its own .navmesh (worldcells.h); agents then walk across cells
 load(path: string): boolean                                 // a .navmesh file in the project
 save(path: string): boolean
 
