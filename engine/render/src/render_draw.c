@@ -33,6 +33,7 @@ sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch,
         int slot = batch ? i + 1 : i;
         d.layout.attrs[i] = (sg_vertex_attr_state){ .buffer_index = slot, .format = R_ATTR_FORMATS[a] };
         if (batch || (missing & (1u << a))) d.layout.buffers[slot].step_func = SG_VERTEXSTEP_PER_INSTANCE;
+        if (!batch && (missing & (1u << a))) d.layout.buffers[slot].step_rate = 0x7fffffff;      // a constant: it never moves on to the next instance's value
     }
     if (batch) d.layout.buffers[0].stride = (int)sizeof(RenderVertex);
     sg_pipeline p = sg_make_pipeline(&d);
@@ -102,7 +103,9 @@ void Render_Draw(const RenderDraw *d) {
     sg_bindings bind = { 0 };
     unsigned missing = 0;
     for (int i = 0; i < s->na; i++) {
-        RBuf *b = r_buffer(d->attrs[s->attr[i]].id);
+        // sokol draws instances only when the pipeline has a per-instance attribute, so a shader that is drawn
+        // many times declares vertexTangent (unused) and it is always the constant one then
+        RBuf *b = d->instances > 1 && s->attr[i] == RENDER_ATTR_TANGENT ? NULL : r_buffer(d->attrs[s->attr[i]].id);
         if (b) bind.vertex_buffers[i] = r_bindable(b);
         else { bind.vertex_buffers[i] = r_default_attr(s->attr[i]); missing |= 1u << s->attr[i]; }
     }

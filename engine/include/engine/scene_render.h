@@ -95,6 +95,10 @@ typedef struct { int drawn, culled; } SceneCullStats;    // models, in the last 
 void           Scene_SetCulling(bool on);
 bool           Scene_Culling(void);
 SceneCullStats Scene_CullStats(void);
+// Meshes sent to the GPU in the last Scene_Draw. Opaque, still models with the same mesh and material are drawn together,
+// up to 128 copies a call, so a city of 5,000 props takes a few hundred.
+int Scene_DrawCalls(void);
+void Scene_SetBatching(bool on);      // false: one call for every mesh (to compare, or to find a problem); on by default
 // The models' visibility test on its own, drawing nothing (works on a cache made with gpu
 // false): for measuring what culling costs. Profiler zone "Cull", as in Scene_Draw.
 SceneCullStats Scene_Cull(const World *world, ModelCache *c, const Frustum *view, Vector3 eye);

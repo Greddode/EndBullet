@@ -4,7 +4,7 @@
 //
 //   ./bench_stress [--stress 10000,50000,200000] [--frames 300] [--report out.json]
 //                  [--load 1000,5000,10000,20000] [--window] [--dir folder] [--threads n]
-//                  [--draw-distance metres] [--lod]
+//                  [--draw-distance metres] [--lod] [--no-batching]
 //
 // By default no window is opened: every system runs and the models are culled, nothing is drawn.
 // --window draws the world too (one --stress count per run; needs a display). No sound is made:
@@ -600,6 +600,7 @@ static void run_headless(cJSON *report) {
 
 // ---------- In a window ----------
 
+static int last_calls;           // meshes sent to the GPU in the last frame
 static Stress shown;
 static cJSON *window_report;
 
@@ -627,6 +628,8 @@ static void on_draw(World *w) {
     Terrain_Draw(shown.terrain, cam.position);
     Scene_Draw(w, shown.host.models);
     last_drawn = Scene_CullStats().drawn;
+    last_calls = Scene_DrawCalls();
+    if (shown.frame == WARMUP + frames / 2) printf("Frame %d: %d models drawn in %d mesh draw calls\n", shown.frame, last_drawn, last_calls);
     Particles_Draw(w, cam, dir);
     EndMode3D();
     if (shown.frame == WARMUP + frames / 2) TakeScreenshot("bench_stress.png");
@@ -664,6 +667,7 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "--dir") == 0) { snprintf(dir, sizeof dir, "%s", v); i++; }
         else if (strcmp(a, "--draw-distance") == 0) { draw_distance = (float)atof(v); i++; }
         else if (strcmp(a, "--lod") == 0) lods = true;
+        else if (strcmp(a, "--no-batching") == 0) Scene_SetBatching(false);
         else if (strcmp(a, "--threads") == 0) { threads = atoi(v); i++; }
         else if (strcmp(a, "--window") == 0) window_mode = true;
         else { printf("Unknown option %s (see the top of bench_stress.c)\n", a); return 1; }
