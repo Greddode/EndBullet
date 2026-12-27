@@ -150,6 +150,8 @@ void Navigation_Register(World *world);                      // harmless if alre
 // The mesh agents and Lua queries use (the runtime sets it when a game starts). The module owns it.
 void           Navigation_SetActive(NavigationMesh *navigation_mesh);
 const NavigationMesh *Navigation_Active(void);
+// Hands the active mesh (with its blocked cells) to the caller, who now owns it; nothing is active afterwards. Navigation_SetActive puts it back.
+NavigationMesh *Navigation_TakeActive(void);
 // Loads the first NavSurface's file from the project folder into the active mesh; false if none
 bool           Navigation_LoadScene(World *world, const char *root);
 // Bakes the physics world with the first NavSurface's settings (or the defaults around the

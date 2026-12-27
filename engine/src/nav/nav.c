@@ -72,6 +72,7 @@ void Navigation_SetActive(NavigationMesh *navigation_mesh) {
     active = navigation_mesh;
 }
 const NavigationMesh *Navigation_Active(void) { return active; }
+NavigationMesh *Navigation_TakeActive(void) { NavigationMesh *m = active; active = NULL; return m; }
 
 static const CNavSurface *first_surface(World *world, Entity *owner) {
     ComponentId id = World_FindComponent(world, "NavSurface");

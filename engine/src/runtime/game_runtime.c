@@ -16,6 +16,7 @@
 #include "engine/animgraph.h"
 #include "engine/project.h"
 #include "engine/prefab.h"
+#include "cJSON.h"
 #include "engine/character.h"
 #include "engine/gui.h"
 #include "engine/app.h"
@@ -313,6 +314,31 @@ static const char *level_path(lua_State *L, int idx) {
 
 static int level_build_ref = LUA_NOREF;     // Level.load's build function, run when the level has nothing remembered
 
+// ---- Parked levels: Level.load(path, { park = "key" }) keeps the level being left (its entities, ground and navigation
+// mesh) and Level.resume("key") brings it back. Entities are written out and made again, so a parked level's entity handles
+// change, and its scripts stop and start again; what the components hold is exactly as it was.
+#define LEVEL_PARKED 8
+typedef struct {
+    char key[64], name[512], terrain_path[256];
+    struct cJSON *entities;
+    Terrain *terrain;
+    NavigationMesh *navigation;
+} ParkedLevel;
+static ParkedLevel parked[LEVEL_PARKED];
+static char level_park_key[64], level_resume_key[64];     // asked for by Level.load / Level.resume, done at the next frame
+
+static ParkedLevel *parked_find(const char *key) {
+    for (int i = 0; i < LEVEL_PARKED; i++) if (parked[i].entities && strcmp(parked[i].key, key) == 0) return &parked[i];
+    return NULL;
+}
+static void parked_free(ParkedLevel *p) {
+    if (p->entities) cJSON_Delete(p->entities);
+    Terrain_Free(p->terrain);
+    NavigationMesh_Free(p->navigation);
+    memset(p, 0, sizeof *p);
+}
+static void parked_free_all(void) { for (int i = 0; i < LEVEL_PARKED; i++) parked_free(&parked[i]); }
+
 // Level.load(path [, { keep = {...}, build = fn }]). With build, 'path' is only the level's name (no scene file): the level
 // starts empty and fn(name) fills it the first time; later visits get what was remembered.
 static int l_level_load(lua_State *L) {
@@ -338,9 +364,62 @@ static int l_level_load(lua_State *L) {
         }
     }
     lua_settop(L, 2);
+    level_park_key[0] = level_resume_key[0] = 0;
+    if (lua_istable(L, 2) && lua_getfield(L, 2, "park") == LUA_TSTRING) {
+        const char *key = lua_tostring(L, -1);
+        if (strlen(key) >= sizeof level_park_key) return luaL_error(L, "Level.load: the park name is too long");
+        if (!parked_find(key)) {
+            int free_slots = 0;
+            for (int i = 0; i < LEVEL_PARKED; i++) if (!parked[i].entities) free_slots++;
+            if (!free_slots) return luaL_error(L, "Level.load: %d levels are parked already", LEVEL_PARKED);
+        }
+        snprintf(level_park_key, sizeof level_park_key, "%s", key);
+    }
+    lua_settop(L, 2);
     snprintf(level_pending, sizeof level_pending, "%s", path);
     snprintf(level_pending_name, sizeof level_pending_name, "%s", given);
     return 0;
+}
+
+// Level.resume(key [, { keep = {...}, park = "other" }]): the parked level comes back at the start of the next frame, as it was
+// left. With park the level now running is parked first, so two levels can swap places.
+static int l_level_resume(lua_State *L) {
+    const char *key = luaL_checkstring(L, 1);
+    if (!parked_find(key)) return luaL_error(L, "Level.resume: no level is parked as \"%s\"", key);
+    luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
+    level_build_ref = LUA_NOREF;
+    level_keep_n = 0;
+    level_park_key[0] = 0;
+    if (lua_istable(L, 2)) {
+        if (lua_getfield(L, 2, "keep") == LUA_TTABLE) {
+            for (int i = 1; i <= LEVEL_KEEP; i++) {
+                if (lua_rawgeti(L, -1, i) == LUA_TNIL) { lua_pop(L, 1); break; }
+                level_keep[level_keep_n++] = Script_CheckEntity(L, -1);
+                lua_pop(L, 1);
+            }
+        }
+        lua_settop(L, 2);
+        if (lua_getfield(L, 2, "park") == LUA_TSTRING) snprintf(level_park_key, sizeof level_park_key, "%s", lua_tostring(L, -1));
+        lua_settop(L, 2);
+    }
+    snprintf(level_resume_key, sizeof level_resume_key, "%s", key);
+    snprintf(level_pending, sizeof level_pending, "%s", "<resume>");
+    snprintf(level_pending_name, sizeof level_pending_name, "%s", parked_find(key)->name);
+    return 0;
+}
+
+// Level.parked() -> the keys of the parked levels;  Level.discard(key) -> true: forgets one, freeing its ground and navigation
+static int l_level_parked(lua_State *L) {
+    lua_newtable(L);
+    int n = 0;
+    for (int i = 0; i < LEVEL_PARKED; i++) if (parked[i].entities) { lua_pushstring(L, parked[i].key); lua_rawseti(L, -2, ++n); }
+    return 1;
+}
+static int l_level_discard(lua_State *L) {
+    ParkedLevel *p = parked_find(luaL_checkstring(L, 1));
+    if (p) parked_free(p);
+    lua_pushboolean(L, p != NULL);
+    return 1;
 }
 
 static int l_level_add(lua_State *L) {
@@ -392,9 +471,40 @@ static void swap_terrain(GameHost *h) {
     Terrain_Free(old);
 }
 
+static void set_terrain(GameHost *h, Terrain *terrain, const char *path) {
+    h->terrain = terrain;
+    snprintf(terrain_path, sizeof terrain_path, "%s", path);
+    if (h->physics) Physics_SetTerrain(h->physics, terrain, PHYS_LAYER_DEFAULT);
+    if (h->scripts) ScriptVM_SetTerrain(h->scripts, terrain);
+}
+
+// Level.load's park option: the level being left is written out, with its ground and navigation mesh taken along
+static void park_current(GameHost *h) {
+    World *world = h->world;
+    ParkedLevel *slot = parked_find(level_park_key);
+    if (slot) parked_free(slot);
+    for (int i = 0; !slot && i < LEVEL_PARKED; i++) if (!parked[i].entities) slot = &parked[i];
+    if (!slot) { Log_Error("Level: no room to park \"%s\"", level_park_key); return; }
+    Entity roots[1024];
+    int n = 0;
+    for (Entity r = Scene_FirstRoot(world); r && n < 1024; r = Scene_NextSibling(world, r)) if (!level_kept(world, r)) roots[n++] = r;
+    Scene_UpdateTransforms(world);
+    struct cJSON *json = Scene_ToJSON(world, roots, n);
+    if (!json) { Log_Error("Level: could not park \"%s\"", level_park_key); return; }
+    snprintf(slot->key, sizeof slot->key, "%s", level_park_key);
+    snprintf(slot->name, sizeof slot->name, "%s", level_current);
+    snprintf(slot->terrain_path, sizeof slot->terrain_path, "%s", terrain_path);
+    slot->entities = json;
+    slot->terrain = h->terrain;
+    slot->navigation = Navigation_TakeActive();
+    set_terrain(h, NULL, "");                              // the ground goes with it, not freed
+}
+
 static void apply_level(GameHost *h) {
     World *world = h->world;
-    if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);
+    bool resuming = level_resume_key[0] != 0, parking = level_park_key[0] != 0;
+    if (parking) park_current(h);
+    if (h->scripts && !parking) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);
     WorldCells_LevelLeave(world);                          // what changed in the loaded cells is kept
     PROFILE_ZONE(z_unload, "Scene unload");
     Profiler_Begin(z_unload);
@@ -407,20 +517,44 @@ static void apply_level(GameHost *h) {
     char path[512];
     snprintf(path, sizeof path, "%s", level_pending);
     level_pending[0] = 0;
-    bool built = level_build_ref != LUA_NOREF;
-    bool loaded = built || Scene_Load(world, path);
-    if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
-    else Log_Error("Level.load: could not load %s", path);
-    if (loaded) { Navigation_SetActive(NULL); Navigation_LoadScene(world, h->project ? h->project->root : ""); }   // each level has its own navigation mesh
-    if (loaded) swap_terrain(h);                         // a level made by code starts with no ground, like an empty scene
-    WorldCells_LoadNow(world);                           // this level's cells, before its scripts start
+    level_park_key[0] = 0;
+    bool built = !resuming && level_build_ref != LUA_NOREF;
+    bool loaded;
+    if (resuming) {
+        ParkedLevel *p = parked_find(level_resume_key);
+        level_resume_key[0] = 0;
+        loaded = p != NULL;
+        if (p) {
+            Navigation_SetActive(p->navigation);           // frees the level just left's mesh
+            p->navigation = NULL;
+            Terrain *old = h->terrain;
+            set_terrain(h, p->terrain, p->terrain_path);
+            p->terrain = NULL;
+            Terrain_Free(old);
+            Scene_FromJSON(world, p->entities, ENTITY_NULL, NULL, 0);
+            snprintf(level_current, sizeof level_current, "%s", p->name);
+            snprintf(level_pending_name, sizeof level_pending_name, "%s", p->name);
+            parked_free(p);
+        }
+    } else {
+        loaded = built || Scene_Load(world, path);
+        if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
+        else Log_Error("Level.load: could not load %s", path);
+        if (loaded) { Navigation_SetActive(NULL); Navigation_LoadScene(world, h->project ? h->project->root : ""); }   // each level has its own navigation mesh
+        if (loaded) swap_terrain(h);                     // a level made by code starts with no ground, like an empty scene
+        WorldCells_LoadNow(world);                       // this level's cells, before its scripts start
+    }
     Network_LevelHere(level_current);                    // before scripts add to it: what they place is sent as new
     if (h->scripts) {
         lua_State *L = ScriptVM_Lua(h->scripts);
-        if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
-        Content_LevelEnter(L, level_pending_name);       // remembered state, or the build function (pops it)
-        luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
-        level_build_ref = LUA_NOREF;
+        if (resuming) {
+            Content_ApplyPending(L);
+        } else {
+            if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
+            Content_LevelEnter(L, level_pending_name);   // remembered state, or the build function (pops it)
+            luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
+            level_build_ref = LUA_NOREF;
+        }
         if (loaded) GameCore_EmitString("level.loaded", level_pending_name);
     }
     memset(&touches, 0, sizeof touches);
@@ -445,7 +579,8 @@ static bool follow_host(const char *name, void *user) {
 
 static void open_level(ScriptVM *vm) {
     static const luaL_Reg fns[] = {
-        { "load", l_level_load }, { "add", l_level_add }, { "current", l_level_current }, { NULL, NULL },
+        { "load", l_level_load }, { "add", l_level_add }, { "current", l_level_current }, { "resume", l_level_resume },
+        { "parked", l_level_parked }, { "discard", l_level_discard }, { NULL, NULL },
     };
     Script_OpenModule(ScriptVM_Lua(vm), "Level", fns);
 }
@@ -649,6 +784,8 @@ void GameRuntime_Stop(GameHost *h) {
     WorldCells_Reset();
     GameCore_Close();
     Navigation_SetActive(NULL);
+    parked_free_all();
+    level_park_key[0] = level_resume_key[0] = 0;
     Audio_StopAll();
     TileMaps_Clear();                                         // what scripts changed goes
     Scene_SetDrawDistance(0);                                 // the editor's own view has no default limit
