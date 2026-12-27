@@ -1,4 +1,5 @@
 #include "undo/entity_record.h"
+#include "engine/scene.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -81,7 +82,9 @@ bool EntityRecord_Same(const World *a, const World *b, Entity entity) {
         if (ia[i] != ib[i]) return false;
         const TypeInfo *t = World_ComponentType(b, ib[i]);
         const void *da = World_GetRaw(a, entity, ia[i]), *db = World_GetRaw(b, entity, ib[i]);
-        if (t && t->size && memcmp(da, db, t->size) != 0) return false;
+        size_t size = t ? t->size : 0;
+        if (t && strcmp(t->name, "WorldTransform") == 0) size = sizeof(Matrix);    // what follows it is only a cache
+        if (size && memcmp(da, db, size) != 0) return false;
     }
     return true;
 }

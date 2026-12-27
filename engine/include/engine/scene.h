@@ -32,7 +32,9 @@
 // they are called Name, Transform, WorldTransform, Hierarchy and Model.
 typedef struct { char text[64]; } CName;
 typedef struct { Vector3 position; Quaternion rotation; Vector3 scale; } CTransform;
-typedef struct { Matrix matrix; } CWorldTransform;
+// matrix is where the entity is in the world. The rest is what Scene_UpdateTransforms last worked
+// it out from, so an entity whose Transform, parent and parent's matrix are the same is skipped.
+typedef struct { Matrix matrix; CTransform seen; Entity seen_parent; bool seen_valid; } CWorldTransform;
 // last_child is a shortcut for adding children; kept by the Scene_ functions (as the other links are)
 // id: the entity's id in scene files (Scene_Id); not a link, kept here because every scene entity has one
 typedef struct { Entity parent, first_child, next_sibling, prev_sibling, last_child; uint32_t id; } CHierarchy;

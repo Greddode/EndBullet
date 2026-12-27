@@ -192,6 +192,32 @@ TEST(appending_after_removals) {
 }
 
 // The same matrices with the job threads as without them
+// An entity that did not change is skipped, but whatever moved it or what it hangs on still shows
+TEST(unchanged_transforms_are_skipped) {
+    World *w = World_Create();
+    SceneIds ids = Scene_Register(w);
+    Entity root = Scene_Create(w, "root", ENTITY_NULL), mid = Scene_Create(w, "mid", root);
+    Entity leaf = Scene_Create(w, "leaf", mid), other = Scene_Create(w, "other", ENTITY_NULL);
+    ((CTransform *)World_GetRaw(w, mid, ids.transform))->position = (Vector3){ 1, 0, 0 };
+    ((CTransform *)World_GetRaw(w, leaf, ids.transform))->position = (Vector3){ 0, 2, 0 };
+    Scene_UpdateTransforms(w);
+    CHECK_NEAR(Scene_WorldPosition(w, leaf).x, 1, 1e-5);
+    ((CTransform *)World_GetRaw(w, root, ids.transform))->position = (Vector3){ 10, 0, 0 };   // moves what is under it
+    Scene_UpdateTransforms(w);
+    CHECK_NEAR(((CWorldTransform *)World_GetRaw(w, leaf, ids.world_transform))->matrix.m12, 11, 1e-5);
+    ((CTransform *)World_GetRaw(w, leaf, ids.transform))->position = (Vector3){ 0, 5, 0 };    // only the leaf
+    Scene_UpdateTransforms(w);
+    CHECK_NEAR(((CWorldTransform *)World_GetRaw(w, leaf, ids.world_transform))->matrix.m13, 5, 1e-5);
+    Scene_SetParent(w, leaf, other, ENTITY_NULL, false);                                       // a new parent, same Transform
+    Scene_UpdateTransforms(w);
+    CHECK_NEAR(((CWorldTransform *)World_GetRaw(w, leaf, ids.world_transform))->matrix.m12, 0, 1e-5);
+    CWorldTransform *wt = World_GetRaw(w, other, ids.world_transform);      // nothing changed: the matrix is left as it is
+    wt->matrix.m12 = 99;
+    Scene_UpdateTransforms(w);
+    CHECK_NEAR(wt->matrix.m12, 99, 1e-5);
+    World_Destroy(w);
+}
+
 TEST(transforms_on_threads) {
     World *w = World_Create();
     SceneIds ids = Scene_Register(w);
@@ -211,6 +237,7 @@ TEST(transforms_on_threads) {
         CWorldTransform *wt = World_GetRaw(w, made[i], ids.world_transform);
         serial[i] = wt->matrix;
         memset(&wt->matrix, 0, sizeof wt->matrix);
+        wt->seen_valid = false;                  // as if something else had written the matrices
     }
     Jobs_Init(3);
     Scene_UpdateTransforms(w);
@@ -229,6 +256,7 @@ int main(void) {
     RUN(transforms_on_threads);
     RUN(tree_building);
     RUN(transforms);
+    RUN(unchanged_transforms_are_skipped);
     RUN(json_round_trip);
     RUN(stable_ids_and_text);
     return TEST_RESULT();
