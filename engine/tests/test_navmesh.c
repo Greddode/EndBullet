@@ -294,7 +294,7 @@ TEST(squads_cross_without_overlapping) {
     }
     Scene_UpdateTransforms(r.w);
     for (int sq = 0; sq < SQUADS; sq++)
-        CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, sq + 1, (Vector3){ sq % 2 == 0 ? 17 : -17, 0, -19.0f + (float)(sq / 2) * 2.0f }), PER);
+        CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, sq + 1, (Vector3){ sq % 2 == 0 ? 17.0f : -17.0f, 0, -19.0f + (float)(sq / 2) * 2.0f }), PER);
     double total = 0, worst_frame = 0;
     int frames = 0, moving = N;
     float worst_overlap = 0;
