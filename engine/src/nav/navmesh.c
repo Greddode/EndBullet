@@ -29,12 +29,17 @@ struct NavigationMesh {
     int     *col_start;          // w*d+1: the spans of column c are col_start[c] .. col_start[c+1]-1
     float   *y;                  // per span: the floor height
     uint8_t *links;              // per span: bit k set = it connects to direction k
-    uint8_t *blocked;            // per span: runtime obstacle layer (not saved; NULL = none)
+    uint8_t *blocked;            // per span: how many obstacles block it (runtime layer, not saved; NULL = none)
     int      blocked_n;
     bool     from_level;         // the one the level's NavSurface names (nav.c); false: made or loaded while the game ran
     uint32_t block_version;
     uint64_t block_sig;          // what the obstacle layer was built from (0 = nothing yet)
     int     *col_of;             // per span: its column
+    NavBlock *applied;           // the obstacles the blocked layer was built from (NavigationMesh_SetBlocks), with a key each
+    uint64_t *applied_key;
+    int      applied_n, applied_cap;
+    struct { uint32_t version; float x0, z0, x1, z1; } dirty[16];     // where the last changes of the blocked layer were (a ring)
+    int      dirty_n;
     int     *nbr;                // per span and direction: the span across the link, -1 for none (made the first time a flow field needs it)
     // Scratch for paths: one per thread, so searches may run on job threads at the same time
     struct NavScratch *scratch[NAV_THREADS];
@@ -79,7 +84,7 @@ int NavigationMesh_LinkCount(const NavigationMesh *navigation_mesh) {
 
 void NavigationMesh_Free(NavigationMesh *navigation_mesh) {
     if (!navigation_mesh) return;
-    free(navigation_mesh->col_start); free(navigation_mesh->y); free(navigation_mesh->links); free(navigation_mesh->blocked); free(navigation_mesh->col_of); free(navigation_mesh->nbr);
+    free(navigation_mesh->col_start); free(navigation_mesh->y); free(navigation_mesh->links); free(navigation_mesh->blocked); free(navigation_mesh->col_of); free(navigation_mesh->nbr); free(navigation_mesh->applied); free(navigation_mesh->applied_key);
     for (int i = 0; i < NAV_THREADS; i++) scratch_free(navigation_mesh->scratch[i]);
     free(navigation_mesh);
 }
@@ -207,11 +212,19 @@ NavigationMesh *NavigationMesh_Bake(const PhysicsWorld *physics, const Navigatio
 static Vector3 span_pos(const NavigationMesh *navigation_mesh, int i);
 static int nearest_span_ex(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist, bool free_only);
 
+// The blocked layer changed in this rectangle (world x and z): a new version, kept in a short ring so an agent can tell whether a change touched its path
+static void note_change(NavigationMesh *m, float x0, float z0, float x1, float z1) {
+    uint32_t v = ++m->block_version;
+    int i = m->dirty_n++ % 16;
+    m->dirty[i].version = v; m->dirty[i].x0 = x0; m->dirty[i].z0 = z0; m->dirty[i].x1 = x1; m->dirty[i].z1 = z1;
+}
+
 void NavigationMesh_ClearBlocked(NavigationMesh *navigation_mesh) {
     if (!navigation_mesh) return;
     if (navigation_mesh->blocked) memset(navigation_mesh->blocked, 0, (size_t)navigation_mesh->n);
     navigation_mesh->blocked_n = 0;
-    navigation_mesh->block_version++;
+    navigation_mesh->applied_n = 0;
+    note_change(navigation_mesh, -1e30f, -1e30f, 1e30f, 1e30f);
 }
 int NavigationMesh_BlockedCount(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->blocked_n : 0; }
 uint32_t NavigationMesh_BlockVersion(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->block_version : 0; }
@@ -224,7 +237,8 @@ static Vector3 rot_inv(Quaternion q, Vector3 v) {          // rotate v by the in
     return (Vector3){ v.x + w * tx + (y * tz - z * ty), v.y + w * ty + (z * tx - x * tz), v.z + w * tz + (x * ty - y * tx) };
 }
 
-int NavigationMesh_Block(NavigationMesh *navigation_mesh, const NavBlock *b) {
+// Adds (delta +1) or takes away (-1) one obstacle's hold on the cells it touches. Returns how many cells went from free to blocked (or back).
+static int block_apply(NavigationMesh *navigation_mesh, const NavBlock *b, int delta) {
     if (!navigation_mesh || !b) return 0;
     if (!navigation_mesh->blocked) { navigation_mesh->blocked = calloc((size_t)navigation_mesh->n, 1); if (!navigation_mesh->blocked) return 0; }
     float m = b->margin + navigation_mesh->s.agent_radius + navigation_mesh->s.cell * 0.35f;
@@ -237,23 +251,97 @@ int NavigationMesh_Block(NavigationMesh *navigation_mesh, const NavBlock *b) {
     if (z0 < 0) z0 = 0;
     if (x1 >= navigation_mesh->w) x1 = navigation_mesh->w - 1;
     if (z1 >= navigation_mesh->d) z1 = navigation_mesh->d - 1;
-    int added = 0;
+    int changed = 0;
     for (int cz = z0; cz <= z1; cz++)
         for (int cx = x0; cx <= x1; cx++) {
             int c = cz * navigation_mesh->w + cx;
             for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) {
-                if (navigation_mesh->blocked[i]) continue;
+                if (delta < 0 && !navigation_mesh->blocked[i]) continue;
                 Vector3 p = span_pos(navigation_mesh, i);
                 Vector3 d = { p.x - b->center.x, p.y + ah - b->center.y, p.z - b->center.z };
                 Vector3 q = rot_inv(b->rotation, d);
                 bool hit;
                 if (b->shape == NAV_BLOCK_CYLINDER) hit = q.x * q.x + q.z * q.z <= (b->half.x + m) * (b->half.x + m) && fabsf(q.y) <= b->half.y + ah;
                 else hit = fabsf(q.x) <= b->half.x + m && fabsf(q.z) <= b->half.z + m && fabsf(q.y) <= b->half.y + ah;
-                if (hit) { navigation_mesh->blocked[i] = 1; added++; }
+                if (!hit) continue;
+                if (delta > 0) { if (navigation_mesh->blocked[i] < 255 && navigation_mesh->blocked[i]++ == 0) changed++; }
+                else if (--navigation_mesh->blocked[i] == 0) changed++;
             }
         }
-    navigation_mesh->blocked_n += added;
-    return added;
+    navigation_mesh->blocked_n += delta > 0 ? changed : -changed;
+    float cell = navigation_mesh->s.cell;
+    note_change(navigation_mesh, navigation_mesh->ox + (float)x0 * cell, navigation_mesh->oz + (float)z0 * cell,
+                navigation_mesh->ox + (float)(x1 + 1) * cell, navigation_mesh->oz + (float)(z1 + 1) * cell);
+    return changed;
+}
+
+int NavigationMesh_Block(NavigationMesh *navigation_mesh, const NavBlock *b) { return block_apply(navigation_mesh, b, 1); }
+int NavigationMesh_Unblock(NavigationMesh *navigation_mesh, const NavBlock *b) { return block_apply(navigation_mesh, b, -1); }
+
+typedef struct { uint64_t key; int index; } KeyIdx;
+static int by_key(const void *pa, const void *pb) {
+    const KeyIdx *a = pa, *b = pb;
+    return a->key < b->key ? -1 : a->key > b->key ? 1 : a->index - b->index;
+}
+
+// Makes the blocked layer hold exactly these obstacles, touching only the ones that came or went (an obstacle is its key: the same key is the same obstacle).
+int NavigationMesh_SetBlocks(NavigationMesh *m, const NavBlock *list, const uint64_t *keys, int n) {
+    if (!m) return 0;
+    KeyIdx *nw = malloc(sizeof *nw * (size_t)(n + 1)), *old = malloc(sizeof *old * (size_t)(m->applied_n + 1));
+    if (!nw || !old) { free(nw); free(old); return 0; }
+    for (int i = 0; i < n; i++) nw[i] = (KeyIdx){ keys[i], i };
+    for (int i = 0; i < m->applied_n; i++) old[i] = (KeyIdx){ m->applied_key[i], i };
+    qsort(nw, (size_t)n, sizeof *nw, by_key);
+    qsort(old, (size_t)m->applied_n, sizeof *old, by_key);
+    int changes = 0, a = 0, b = 0, on = m->applied_n;
+    NavBlock *gone = malloc(sizeof *gone * (size_t)(on + 1));
+    int gone_n = 0;
+    NavBlock *prev = m->applied;                                 // read before it is replaced
+    for (; a < n || b < on;) {
+        if (a < n && b < on && nw[a].key == old[b].key) { a++; b++; continue; }
+        if (b < on && (a >= n || old[b].key < nw[a].key)) { gone[gone_n++] = prev[old[b].index]; b++; }
+        else { changes++; NavigationMesh_Block(m, &list[nw[a].index]); a++; }
+    }
+    for (int i = 0; i < gone_n; i++) { changes++; NavigationMesh_Unblock(m, &gone[i]); }
+    if (changes || m->applied_n != n) {
+        if (m->applied_cap < n) {
+            int cap = n < 16 ? 16 : n * 2;
+            NavBlock *g1 = realloc(m->applied, sizeof *g1 * (size_t)cap);
+            uint64_t *g2 = realloc(m->applied_key, sizeof *g2 * (size_t)cap);
+            if (g1) m->applied = g1;
+            if (g2) m->applied_key = g2;
+            if (g1 && g2) m->applied_cap = cap;
+        }
+        if (m->applied_cap >= n) { memcpy(m->applied, list, sizeof *list * (size_t)n); memcpy(m->applied_key, keys, sizeof *keys * (size_t)n); m->applied_n = n; }
+    }
+    free(nw); free(old); free(gone);
+    return changes;
+}
+
+// Did the blocked layer change, since `version`, anywhere near the walk from `from` along pts? (A change older than the ring remembers counts as yes.)
+bool NavigationMesh_ChangedAlong(const NavigationMesh *m, uint32_t version, Vector3 from, const Vector3 *pts, int n) {
+    if (!m || version == m->block_version) return false;
+    uint32_t newest = m->block_version, count = newest - version;
+    if (count > 16 || count > (uint32_t)m->dirty_n) return true;
+    float pad = m->s.cell;
+    for (int k = 0; k < 16; k++) {
+        if (m->dirty[k].version == 0 || (int32_t)(m->dirty[k].version - version) <= 0) continue;
+        float x0 = m->dirty[k].x0 - pad, z0 = m->dirty[k].z0 - pad, x1 = m->dirty[k].x1 + pad, z1 = m->dirty[k].z1 + pad;
+        Vector3 a = from;
+        for (int i = 0; i < n; i++) {
+            Vector3 b = pts[i];
+            float lo = 0, hi = 1, dx = b.x - a.x, dz = b.z - a.z;           // the segment against the rectangle (slab test)
+            bool miss = false;
+            float p[4] = { -dx, dx, -dz, dz }, q[4] = { a.x - x0, x1 - a.x, a.z - z0, z1 - a.z };
+            for (int e = 0; e < 4 && !miss; e++) {
+                if (p[e] == 0) { if (q[e] < 0) miss = true; }
+                else { float t = q[e] / p[e]; if (p[e] < 0) { if (t > hi) miss = true; else if (t > lo) lo = t; } else { if (t < lo) miss = true; else if (t < hi) hi = t; } }
+            }
+            if (!miss && lo <= hi) return true;
+            a = b;
+        }
+    }
+    return false;
 }
 
 bool NavigationMesh_IsBlocked(const NavigationMesh *navigation_mesh, Vector3 p) {
@@ -412,6 +500,9 @@ bool NavigationMesh_Walkable(const NavigationMesh *navigation_mesh, Vector3 a, V
     return true;
 }
 
+// The estimate counts a little more than the real distance (weighted A*): the search heads for the goal instead of fanning out over a whole open map; the straightening afterwards takes the bends out
+#define HEURISTIC_WEIGHT 1.15f
+
 int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to, bool partial, Vector3 *out, int max) {
     const NavigationMesh *navigation_mesh = cnm;
     if (!navigation_mesh || !out || max < 1) return 0;
@@ -434,7 +525,7 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
     Vector3 gp = span_pos(navigation_mesh, goal);
     int hn = 0, found = -1, closest = start;
     float closest_h = dist3(span_pos(navigation_mesh, start), gp);
-    sc->stamp[start] = sc->generation; sc->g[start] = 0; sc->parent[start] = -1; fv[start] = closest_h;
+    sc->stamp[start] = sc->generation; sc->g[start] = 0; sc->parent[start] = -1; fv[start] = closest_h * HEURISTIC_WEIGHT;
     heap_push(sc, &hn, start, fv);
     while (hn > 0) {
         int cur = heap_pop(sc, &hn, fv);
@@ -451,7 +542,7 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
             float ng = sc->g[cur] + dist3(cp, np);
             if (sc->stamp[nb] == sc->generation && sc->g[nb] <= ng) continue;
             sc->stamp[nb] = sc->generation; sc->g[nb] = ng; sc->parent[nb] = cur;
-            fv[nb] = ng + dist3(np, gp);
+            fv[nb] = ng + dist3(np, gp) * HEURISTIC_WEIGHT;
             if (!heap_push(sc, &hn, nb, fv)) return 0;
         }
     }

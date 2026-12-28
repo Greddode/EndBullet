@@ -12,6 +12,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   whose position falls inside a screen rectangle: drag a box over units.
 ### Navigation
 
+- **Placing an obstacle no longer rebuilds the blocked layer.** Only the obstacles that came, went or moved are applied or taken back (`NavigationMesh_SetBlocks`, `NavigationMesh_Unblock`; blocked cells now count how many obstacles hold them),
+  so a change costs the same on a 4-million-cell map as on a small one: about 0.1 ms with 300 obstacles (it was 2.4 ms at 640,000 cells and 4.2 ms at 2.5 million). Agents keep a path that no change touched
+  (`NavigationMesh_ChangedAlong`) and look again only if one did.
+- **Paths are found much faster on open ground.** The search leans a little toward the goal (weighted A*), so it no longer fans out over the whole map: 1,000 agents walking long routes across a 400 m map cost about 0.15 ms a frame (about 19 ms before).
+  Routes can be a little longer than the shortest; the straightening afterwards takes out the bends. The default path budget is 3000 spans a frame (about 2 ms). `bench_nav [size] [obstacles] [agents]` measures it.
 - **Squad flow fields are searched over several frames and faster.** A field no longer costs a whole frame to start: the search goes on each frame within the path budget,
   and an agent waits only until the search has reached it. The mesh's links are looked up once (not per search). The first frames of a 1000-agent crossing drop from about 6 ms to about 3 ms.
   `NavFlow_Advance`, `NavFlow_Done`, `NavFlow_Reaches` are new.

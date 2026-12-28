@@ -261,6 +261,45 @@ TEST(paths_can_be_searched_on_job_threads) {
 }
 
 // 1,000 agents in 40 squads cross a 40 x 40 m field in two streams
+TEST(obstacles_come_and_go_one_at_a_time) {
+    Rig r = make();
+    NavigationMesh *m = bake(&r, PHYS_LAYER_ALL);
+    CHECK(m != NULL);
+    if (!m) return;
+    NavBlock a = { .shape = NAV_BLOCK_BOX, .center = { -3, 0.5f, 0 }, .rotation = { 0, 0, 0, 1 }, .half = { 1, 1, 1 } };
+    NavBlock b = { .shape = NAV_BLOCK_BOX, .center = { -2.5f, 0.5f, 0 }, .rotation = { 0, 0, 0, 1 }, .half = { 1, 1, 1 } };      // overlaps a
+    NavBlock far_away = { .shape = NAV_BLOCK_BOX, .center = { 6, 0.5f, 6 }, .rotation = { 0, 0, 0, 1 }, .half = { 1, 1, 1 } };
+    NavBlock list[3] = { a, b, far_away };
+    uint64_t keys[3] = { 1, 2, 3 };
+    uint32_t v0 = NavigationMesh_BlockVersion(m);
+    CHECK_EQ_INT(NavigationMesh_SetBlocks(m, list, keys, 3), 3);
+    CHECK(NavigationMesh_BlockVersion(m) != v0);
+    CHECK(NavigationMesh_IsBlocked(m, (Vector3){ -3, 0, 0 }));
+    CHECK_EQ_INT(NavigationMesh_SetBlocks(m, list, keys, 3), 0);                           // nothing changed, nothing touched
+    uint32_t v1 = NavigationMesh_BlockVersion(m);
+    uint64_t keys2[2] = { 2, 3 };
+    NavBlock list2[2] = { b, far_away };
+    CHECK_EQ_INT(NavigationMesh_SetBlocks(m, list2, keys2, 2), 1);                         // a left; the cells b also holds stay blocked
+    CHECK(NavigationMesh_IsBlocked(m, (Vector3){ -2.5f, 0, 0 }));
+    CHECK(!NavigationMesh_IsBlocked(m, (Vector3){ -4.2f, 0, 0 }));
+    CHECK(NavigationMesh_BlockVersion(m) != v1);
+    // A path across the map is only told to look again when the change was near it
+    Vector3 way[1] = { { 8, 0, -8 } };
+    uint32_t v2 = NavigationMesh_BlockVersion(m);
+    NavBlock near_way = { .shape = NAV_BLOCK_BOX, .center = { 0, 0.5f, -8 }, .rotation = { 0, 0, 0, 1 }, .half = { 1, 1, 1 } };
+    NavBlock list3[3] = { b, far_away, near_way };
+    uint64_t keys3[3] = { 2, 3, 4 };
+    CHECK_EQ_INT(NavigationMesh_SetBlocks(m, list3, keys3, 3), 1);
+    CHECK(NavigationMesh_ChangedAlong(m, v2, (Vector3){ -8, 0, -8 }, way, 1));            // it stands on the way
+    CHECK(!NavigationMesh_ChangedAlong(m, v2, (Vector3){ -8, 0, 8 }, (Vector3[]){ { 8, 0, 8 } }, 1));   // the other side of the map
+    CHECK(!NavigationMesh_ChangedAlong(m, NavigationMesh_BlockVersion(m), (Vector3){ -8, 0, -8 }, way, 1));
+    CHECK_EQ_INT(NavigationMesh_SetBlocks(m, NULL, NULL, 0), 3);
+    CHECK_EQ_INT(NavigationMesh_BlockedCount(m), 0);
+    NavigationMesh_Free(m);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
 TEST(squads_cross_without_overlapping) {
     Rig r = { .w = World_Create() };
     r.p = Physics_Create(r.w);
@@ -338,6 +377,7 @@ int main(void) {
     RUN(agent_walks_the_path);
     RUN(agent_steers_a_character_controller);
     RUN(paths_can_be_searched_on_job_threads);
+    RUN(obstacles_come_and_go_one_at_a_time);
     RUN(squads_cross_without_overlapping);
     return TEST_RESULT();
 }
