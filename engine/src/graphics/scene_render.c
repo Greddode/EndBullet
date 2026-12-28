@@ -1724,6 +1724,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                 }
             }
             if (gpu) {
+                if (e->posed) rest_pose(e);
                 sc.world = world;
                 sc.tint[0] = m->tint.r / 255.0f; sc.tint[1] = m->tint.g / 255.0f; sc.tint[2] = m->tint.b / 255.0f; sc.tint[3] = m->tint.a / 255.0f;
                 CModel plain = *m;
@@ -1880,6 +1881,7 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
             const CAnimator *a = World_GetRaw(w, q.entity, anim_id);
             SkinCopy sc = { .world = world };
             if (e && e->loaded && e->anim_count >= skin_min && skin_ready(e) && skin_pose(e, a, sc.a, sc.b)) {
+                if (e->posed) rest_pose(e);
                 for (int i = 0; i < model->meshCount; i++) {
                     if (model->meshes[i].boneWeights && model->meshes[i].vboId && model->meshes[i].vboId[7]) {
                         if (sq_n == sq_cap) {
