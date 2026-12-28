@@ -5,6 +5,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+## 0.4.2 (2026-12-28)
+
+- **Fixed: a game with terrain could crash at startup.** Vertices on the far edge of a terrain tile (used for the smooth change between levels of detail) read heights past the edge of the tile, and on the last row of tiles past the end of the height data. The reads now stay inside the terrain. Play in the editor shared this code.
+
 ## 0.4.1 (2026-12-28)
 
 - **Fixed: a game could only use 16 different model files.** The 17th was refused with "Too many models". The list of loaded models now grows as needed, so there is no fixed limit.

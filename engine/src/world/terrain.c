@@ -967,7 +967,9 @@ float terrain_morph_dy(const Terrain *terrain, int bx, int bz, int ix, int iz, i
     if (x % s2 == 0 && z % s2 == 0) return 0.0f;                                  // on the coarse grid already
     int x0 = x - x % s2, z0 = z - z % s2;
     float u = (float)(x - x0) / (float)s2, vv = (float)(z - z0) / (float)s2;
-    #define H_(dx_, dz_) terrain->h[(bz + z0 + (dz_)) * terrain->n + bx + x0 + (dx_)]
+    // A vertex on the tile's far edge has x0 or z0 == TILE, so the + s2 corners lie outside the tile (past the row,
+    // or past the array on the last tile row). Their weight is 0 there; clamp so the read stays inside the grid.
+    #define H_(dx_, dz_) terrain->h[imin(bz + z0 + (dz_), terrain->n - 1) * terrain->n + imin(bx + x0 + (dx_), terrain->n - 1)]
     float a = H_(0, 0), b = H_(0, s2), c = H_(s2, 0), d = H_(s2, s2);
     #undef H_
     float coarse = u + vv <= 1.0f ? a + u * (c - a) + vv * (b - a)
