@@ -42,6 +42,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 - **City and Battle scenes in `bench_stress`.** `--scene city` is 5,000 props, 200 walkers and an open 10,000-row table; `--scene battle` is 1,000 animated soldiers in 40 squads crossing a map with 300 obstacles. `--max-ms` makes the run fail when a frame's average work is over the limit, and CI runs both in the Release builds on Linux.
 
+### Dedicated server
+
+- **Fixed: the windowless loop drifted on Windows.** It slept to a fixed gap after each frame, so a long sleep added up and the rate fell behind; it now paces to fixed deadlines.
+
 ### Multiplayer
 
 - **Shared data blocks.** The host can share named blobs of bytes (up to 32 of 512 MB): `Network.SetData`, `PatchData`, `GetData`, `DataReady`, `VerifyData` and the `network.data` event (and the C functions in `network.h`).
