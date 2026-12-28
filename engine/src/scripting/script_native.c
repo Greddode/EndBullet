@@ -358,6 +358,25 @@ static int running_index(const Native *n, int instance) {
     return -1;
 }
 
+static void forget_kept(Instance *in) { while (in->kept) { Kept *k = in->kept; in->kept = k->next; free(k); } }
+
+// Without a reload() that sets up what the library had given to the engine (its functions), start() does it.
+// The object's fields are those it kept (Instance.kept), before and after.
+static void go_on(Native *n, int i, int index) {
+    if (ScriptVM_CallInstance(n->vm, index, "reload", NULL, 0) != SCRIPT_CALL_MISSING) return;
+    ScriptVM_CallInstance(n->vm, index, "start", NULL, 0);
+    if (n->instances[i].self) keep(&n->instances[i], false);
+}
+
+void ScriptNative_Again(void *state, int instance) {
+    Native *n = state;
+    int i = instance - 1, index = running_index(n, i);
+    if (index < 0 || !n->instances[i].self) return;
+    keep(&n->instances[i], true);
+    go_on(n, i, index);
+    forget_kept(&n->instances[i]);
+}
+
 static bool poll(void *state) {
     Native *n = state;
     if (Pack_MountedCount() || n->running) return false;      // not from inside one of its scripts
@@ -376,8 +395,7 @@ static bool poll(void *state) {
     bool loaded = load(n, path);
     if (loaded) Log_Info("Script: the %s scripts were built again and are in use", n->runtime->name);
 
-    // Those that ran: a new object with the old one's kept fields. Without a reload() that sets up what the
-    // library had given to the engine (its functions), start() does it.
+    // Those that ran: a new object with the old one's kept fields
     for (int i = 0; i < n->instance_count; i++) {
         if (!n->instances[i].used) continue;
         int index = running_index(n, i);
@@ -391,19 +409,18 @@ static bool poll(void *state) {
             continue;
         }
         keep(&n->instances[i], false);
-        if (ScriptVM_CallInstance(n->vm, index, "reload", NULL, 0) == SCRIPT_CALL_MISSING) {
-            ScriptVM_CallInstance(n->vm, index, "start", NULL, 0);
-            if (n->instances[i].self) keep(&n->instances[i], false);
-        }
+        if (r->parked) r->reloaded = true;                    // it goes on when its level is resumed
+        else go_on(n, i, index);
     }
-    for (int i = 0; i < n->instance_count; i++)
-        while (n->instances[i].kept) { Kept *k = n->instances[i].kept; n->instances[i].kept = k->next; free(k); }
+    for (int i = 0; i < n->instance_count; i++) forget_kept(&n->instances[i]);
 
     // Those that could not start before
     for (int i = 0; loaded && i < n->vm->run_count; i++) {
-        const ScriptInstance *r = &n->vm->run[i];
+        ScriptInstance *r = &n->vm->run[i];
         const ScriptRuntime *runtime = r->failed && !r->object ? Script_RuntimeOf(ScriptVM_ShownName(n->vm, r->path)) : NULL;
-        if (runtime == n->runtime && runtime) ScriptVM_RestartInstance(n->vm, i);
+        if (runtime != n->runtime || !runtime) continue;
+        if (r->parked) { r->failed = false; r->reloaded = true; }
+        else ScriptVM_RestartInstance(n->vm, i);
     }
     return true;
 }

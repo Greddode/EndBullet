@@ -27,6 +27,11 @@ void NavTiles_Remove(NavigationMesh *m) {
         if (tiles[i].mesh == m) { tiles[i] = tiles[--n_tiles]; NavigationMesh_Free(m); generation++; return; }
 }
 
+void NavTiles_Take(NavigationMesh *m) {
+    for (int i = 0; i < n_tiles; i++)
+        if (tiles[i].mesh == m) { tiles[i] = tiles[--n_tiles]; generation++; return; }
+}
+
 void NavTiles_Clear(void) {
     for (int i = 0; i < n_tiles; i++) NavigationMesh_Free(tiles[i].mesh);
     n_tiles = 0;

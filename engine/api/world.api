@@ -45,6 +45,8 @@ on_animation_event(name: string)                            // its SpriteAnimato
 on_animation_end(clip: string)                              // a clip that does not loop finished
 on_timeline_event(name: string)                           // its Timeline passed an event key
 on_timeline_end()                                           // its Timeline reached its end (one that loops never does)
+on_parked()                                                 // its level is about to be parked (Level.load's park option); nothing is called until it is resumed
+on_resumed()                                                // its level is back: every variable and entity is as it was
 on_nav_arrived()                                            // its NavAgent arrived
 on_nav_failed()                                             // its NavAgent found no way
 on_pressed()                                                // UI: a button was pressed

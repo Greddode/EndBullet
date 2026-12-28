@@ -1,6 +1,7 @@
 // Random, Clock, Events and Stats for Lua: thin bindings over rng.h, gameclock.h and stats.h.
 #include "gameplay/game_core.h"
 #include "scripting/script_internal.h"
+#include "scripting/script_vm.h"
 #include "engine/rng.h"
 #include "engine/gameclock.h"
 #include "engine/stats.h"
@@ -14,6 +15,7 @@
 
 static lua_State *core_L;
 static World     *core_w;
+static ScriptVM  *core_vm;                 // knows whose script runs now
 static ComponentId stats_id;
 
 // ---------- Helpers ----------
@@ -158,7 +160,7 @@ static void open_rng(lua_State *L) {
 // ---------- Events ----------
 
 #define EVENT_NAME 48
-typedef struct { uint32_t id; char name[EVENT_NAME]; int ref; Entity owner; bool once, dead; } Handler;
+typedef struct { uint32_t id; char name[EVENT_NAME]; int ref; Entity owner, maker; bool once, dead; } Handler;     // maker: whose script added it
 typedef struct { char name[EVENT_NAME]; int args_ref; } Posted;
 
 static Handler *handlers;
@@ -194,7 +196,7 @@ static uint32_t add_handler(lua_State *L, const char *name, int fn_idx, Entity o
         handler_cap = handler_cap ? handler_cap * 2 : 64;
         handlers = realloc(handlers, sizeof(Handler) * (size_t)handler_cap);
     }
-    Handler h = { .id = next_handler++, .owner = owner, .once = once };
+    Handler h = { .id = next_handler++, .owner = owner, .maker = core_vm->current, .once = once };
     strcpy(h.name, name);
     lua_pushvalue(L, fn_idx);
     h.ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -221,13 +223,17 @@ static int emit(lua_State *L, const char *name, int first, int nargs) {
         Handler *h = NULL;
         for (int i = 0; i < handler_count; i++) if (handlers[i].id == ids[k]) { h = &handlers[i]; break; }
         if (!h || h->dead) continue;
+        if (World_IsParked(core_w, h->owner) || World_IsParked(core_w, h->maker)) continue;      // quiet until its level is resumed
         if (h->owner && !World_IsAlive(core_w, h->owner)) { kill_handler(L, h); continue; }
         int ref = h->ref;
+        Entity before = core_vm->current;
+        core_vm->current = h->maker;                          // what it adds is its maker's too
         lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
         if (h->once) kill_handler(L, h);                      // the function stays on the stack; the ref is freed
         for (int i = 0; i < nargs; i++) lua_pushvalue(L, first + i);
         called++;
         safe_call(L, nargs, 0);
+        core_vm->current = before;
     }
     if (--emit_depth == 0) compact_handlers();
     if (ids != local_ids) free(ids);
@@ -650,6 +656,7 @@ static void open_stats(lua_State *L) {
 
 static uint32_t running_id;
 static bool     cancel_running;
+static int      parked_jobs;               // in all CoreParks
 
 static void job_drop(void *user, ClockJob *j) {
     lua_State *L = user;
@@ -669,12 +676,15 @@ static int64_t job_run(void *user, ClockJob *j, int64_t tick) {
         lua_pushinteger(L, tick);
         emit(L, j->event, top + 1, 2);
     } else {
+        Entity before = core_vm->current;
+        core_vm->current = j->owner;
         lua_rawgeti(L, LUA_REGISTRYINDEX, j->ref);
         lua_pushinteger(L, tick);
         if (safe_call(L, 1, 1)) {
             if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) again = 0;          // false: stop repeating
             else if (lua_isnumber(L, -1)) again = (int64_t)lua_tonumber(L, -1);    // a delay until the next run
         } else again = 0;                                                          // an error ends the job
+        core_vm->current = before;
     }
     lua_settop(L, top);
     running_id = 0;
@@ -702,6 +712,7 @@ static uint32_t schedule(lua_State *L, int64_t delay, int64_t repeat, int fn_or_
         if (!id) luaL_unref(L, LUA_REGISTRYINDEX, data);
     }
     if (!id) luaL_error(L, "%s: too many scheduled jobs (%d)", fn_name, CLOCK_MAX_JOBS);
+    Clock_SetOwner(&clk, id, core_vm->current);
     return id;
 }
 
@@ -762,7 +773,7 @@ static int ck_pause(lua_State *L) { clk.paused = lua_isnoneornil(L, 1) ? true : 
 static int ck_paused(lua_State *L) { lua_pushboolean(L, clk.paused); return 1; }
 
 // Clock.state() -> { tick, mode, rate, scale, paused, jobs = { {id, due, period, event, data} ... }, skipped = n }
-// Jobs that run a Lua function cannot be saved; they are counted in 'skipped'. Schedule an event instead
+// Jobs that run a Lua function, or belong to a parked level, cannot be saved; they are counted in 'skipped'. Schedule an event instead
 // and the job survives a save. Clock.restore(t) puts it back (all current jobs are dropped).
 static int ck_state(lua_State *L) {
     lua_createtable(L, 0, 7);
@@ -772,7 +783,7 @@ static int ck_state(lua_State *L) {
     lua_pushnumber(L, clk.scale); lua_setfield(L, -2, "scale");
     lua_pushboolean(L, clk.paused); lua_setfield(L, -2, "paused");
     lua_newtable(L);
-    int n = 0, skipped = 0;
+    int n = 0, skipped = parked_jobs;
     for (int i = 0; i < clk.count; i++) {
         const ClockJob *j = &clk.jobs[i];
         if (!j->event[0]) { skipped++; continue; }
@@ -833,6 +844,8 @@ void GameCore_Open(GameHost *h) {
     lua_State *L = ScriptVM_Lua(h->scripts);
     core_L = L;
     core_w = h->world;
+    core_vm = h->scripts;
+    parked_jobs = 0;
     stats_id = World_RegisterComponent(h->world, &CStatsType);
     Clock_Init(&clk);
     next_expiry = -1;
@@ -848,7 +861,52 @@ void GameCore_Close(void) {
     free(handlers); handlers = NULL; handler_count = handler_cap = 0;
     free(posted); posted = NULL; posted_count = posted_cap = 0;
     core_L = NULL;
+    core_vm = NULL;
     core_w = NULL;
+}
+
+// ---------- Parked levels ----------
+
+struct CorePark { ClockJob *jobs; int count; int64_t tick; };
+
+static bool job_parked(void *user, const ClockJob *job) { (void)user; return World_IsParked(core_w, job->owner); }
+
+CorePark *GameCore_Park(void) {
+    CorePark *park = core_L ? calloc(1, sizeof *park) : NULL;
+    if (!park) return NULL;
+    park->tick = clk.tick;
+    park->jobs = Clock_Take(&clk, job_parked, NULL, &park->count);
+    parked_jobs += park->count;
+    return park;
+}
+
+void GameCore_DropPark(CorePark *park) {
+    if (!park) return;
+    for (int i = 0; core_L && i < park->count; i++) job_drop(core_L, &park->jobs[i]);      // (without core_L the Lua state goes too)
+    parked_jobs -= park->count;
+    free(park->jobs);
+    free(park);
+}
+
+void GameCore_Return(CorePark *park, const Entity *entities, int count) {
+    if (!park) return;
+    for (int i = 0; i < park->count; i++) {
+        if (Clock_Return(&clk, park->jobs[i], park->jobs[i].due - park->tick)) continue;
+        Log_Error("Clock: too many scheduled jobs (%d): one of the resumed level's is lost", CLOCK_MAX_JOBS);
+        job_drop(core_L, &park->jobs[i]);
+    }
+    int64_t away = clk.tick - park->tick;
+    for (int k = 0; k < count; k++) {
+        CStats *s = stats_of(entities[k]);
+        for (int i = 0; s && i < STATS_MODS; i++) {
+            if (!s->mods[i].id || s->mods[i].expires < 0) continue;
+            s->mods[i].expires += away;
+            if (next_expiry < 0 || s->mods[i].expires < next_expiry) next_expiry = s->mods[i].expires;
+        }
+    }
+    parked_jobs -= park->count;
+    free(park->jobs);
+    free(park);
 }
 
 void GameCore_Update(float dt) {

@@ -124,6 +124,9 @@ static int l_exists(lua_State *L) {
     return 1;
 }
 
+// Content._parked(entity) -> true if it is with a parked level: not alive now, but not gone either
+static int l_parked(lua_State *L) { lua_pushboolean(L, World_IsParked(Script_ContextWorld(L), Script_CheckEntity(L, 1))); return 1; }
+
 static char g_start_scene[512];
 
 // Content._start_scene() -> the project's main scene ("" if none): where a game saved before any Level.load goes back to
@@ -136,7 +139,7 @@ void Content_Open(GameHost *h) {
     g_root = h->project ? h->project->root : "";
     snprintf(g_start_scene, sizeof g_start_scene, "%s", h->project ? Project_GetString(h->project, "main_scene", "") : "");
     static const luaL_Reg fns[] = { { "_file", l_file }, { "_text", l_text }, { "_exists", l_exists }, { "_start_scene", l_start_scene },
-                                    { NULL, NULL } };
+                                    { "_parked", l_parked },                                    { NULL, NULL } };
     Script_OpenModule(L, "Content", fns);
     if (luaL_loadbuffer(L, (const char *)content_lua, content_lua_size, "=content.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         Log_Error("Content: %s", lua_tostring(L, -1));
@@ -229,11 +232,9 @@ void Content_LevelLeave(lua_State *L, const char *name, const Entity *keep, int 
     call_content(L, "_level_leave", 2);
 }
 
-void Content_LevelResume(lua_State *L, const char *name, const Entity *keep, int keep_count) {
+void Content_LevelResume(lua_State *L, const char *name) {
     lua_pushstring(L, name);
-    lua_createtable(L, keep_count, 0);
-    for (int i = 0; i < keep_count; i++) { Script_PushEntity(L, keep[i]); lua_rawseti(L, -2, i + 1); }
-    call_content(L, "_level_resume", 2);
+    call_content(L, "_level_resume", 1);
 }
 
 // The build function (or nil) is on the stack's top; it is taken off.

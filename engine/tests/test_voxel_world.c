@@ -304,6 +304,30 @@ TEST(a_cave_in_a_round_world_is_dark_with_the_sky_outwards) {
     World_Destroy(w);
 }
 
+TEST(a_parked_world_keeps_what_was_dug) {
+    World *w = World_Create();
+    Scene_Register(w);
+    Entity e = Scene_Create(w, "Ground", ENTITY_NULL);
+    CVoxelWorld *c = World_Add(w, e, CVoxelWorld, World_FindComponent(w, "VoxelWorld"));
+    *c = make(VOXELGEN_FLAT);
+    c->ground_height = 10; c->water = false; c->view_chunks = 2; c->height_chunks = 2; c->depth_chunks = 1; c->background = false;
+    VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(VoxelWorld_Dig(w, e, 4, 10, 4, 3) > 0);
+    WorldPark *park = World_Park(w, &e, 1);
+    VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(VoxelWorld_Map(e) == NULL);
+    CHECK(World_Unpark(w, park));
+    VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(!VoxelWorld_IsSolid(w, e, 4, 10, 4) && VoxelWorld_IsSolid(w, e, 20, 5, 20));
+    park = World_Park(w, &e, 1);                              // forgotten: freed with it
+    VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    World_DropPark(w, park);
+    VoxelWorlds_Update(w, (Vector3){ 8, 8, 8 });
+    CHECK(VoxelWorld_Map(e) == NULL);
+    VoxelWorlds_FreeAll();
+    World_Destroy(w);
+}
+
 int main(void) {
     RUN(the_component_is_registered_and_saves_round_trip);
     RUN(a_scene_knows_the_component);
@@ -319,5 +343,6 @@ int main(void) {
     RUN(a_grid_moves_with_its_entity);
     RUN(a_turned_grid_turns_its_ground);
     RUN(scripts_read_dig_and_build_the_loaded_world);
+    RUN(a_parked_world_keeps_what_was_dug);
     return TEST_RESULT();
 }

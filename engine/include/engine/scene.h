@@ -96,6 +96,11 @@ Entity Scene_Create(World *world, const char *name, Entity parent);
 bool   Scene_SetParent(World *world, Entity child, Entity parent, Entity before, bool keep_world);
 EB_SCRIPT void   Scene_DestroyTree(World *world, Entity root);        // it and everything under it
 
+// Takes these root entities and everything under them out of the world for a while (World_Park in ecs.h). Scene_UnparkTrees puts
+// them back as the last roots, in the same order, under the same handles. World_DropPark forgets them instead.
+WorldPark *Scene_ParkTrees(World *world, const Entity *roots, int count);
+bool       Scene_UnparkTrees(World *world, WorldPark *park);
+
 EB_SCRIPT Entity Scene_Parent(const World *world, Entity entity);
 EB_SCRIPT Entity Scene_FirstChild(const World *world, Entity entity);
 EB_SCRIPT Entity Scene_NextSibling(const World *world, Entity entity);

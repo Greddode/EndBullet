@@ -296,7 +296,7 @@ bool GuiData_Pointer(World *world, GuiIds *g, const GuiPointer *p) {
     if (g->datatable == COMPONENT_NONE && g->nodeview == COMPONENT_NONE) return false;
     if (world != state_world) { GuiData_Reset(); state_world = world; }
     for (int i = store_n - 1; i >= 0; i--)               // the data of elements that went away
-        if (!World_IsAlive(world, stores[i]->e)) { free_store(stores[i]); stores[i] = stores[--store_n]; }
+        if (!World_IsAlive(world, stores[i]->e) && !World_IsParked(world, stores[i]->e)) { free_store(stores[i]); stores[i] = stores[--store_n]; }
     if (g->datatable != COMPONENT_NONE)
         for (Query q = World_Query(world, &g->datatable, 1); Query_Next(&q);) table_frame(world, g, q.entity, q.data[0]);
     if (g->nodeview != COMPONENT_NONE)

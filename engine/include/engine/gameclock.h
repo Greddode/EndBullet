@@ -30,6 +30,7 @@ typedef struct {
     int64_t  period;                       // > 0: repeats this often
     int      ref, data_ref;                // the binding's handles (Lua registry references; -1 none)
     char     event[CLOCK_EVENT_NAME];      // an event to emit instead of calling a function
+    uint32_t owner;                        // the binding's: whose job it is (0: nobody's)
 } ClockJob;
 
 // Returns the ticks until the job should run again, 0 or less to drop it.
@@ -56,6 +57,11 @@ void     Clock_SetMode(Clock *c, ClockMode mode);
 uint32_t Clock_Schedule(Clock *c, int64_t delay, int64_t repeat, int ref, int data_ref, const char *event);
 bool     Clock_Cancel(Clock *c, uint32_t id, ClockDropFn drop, void *user);
 void     Clock_Clear(Clock *c, ClockDropFn drop, void *user);
+void     Clock_SetOwner(Clock *c, uint32_t id, uint32_t owner);
+// Takes out the jobs that 'want' says yes to, without dropping them, in the order they are due: a malloc'd list and its length
+// (NULL, 0 if there are none). Clock_Return puts one back, due 'delay' ticks from now; false if the table is full.
+ClockJob *Clock_Take(Clock *c, bool (*want)(void *user, const ClockJob *job), void *user, int *count);
+bool     Clock_Return(Clock *c, ClockJob job, int64_t delay);
 // Moves time on by 'ticks' running every due job on the way. Safe to call from a job's callback
 // only through the scheduler itself (a nested call is ignored).
 void     Clock_Advance(Clock *c, int64_t ticks, ClockRunFn run, ClockDropFn drop, void *user);

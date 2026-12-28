@@ -239,7 +239,7 @@ end
 local function others_block(self)
     return function(x, y)
         for e, b in pairs(AI.brains) do
-            if e ~= self.entity then
+            if e ~= self.entity and world:alive(e) then
                 local cx, cy = b:cell()
                 if cx == x and cy == y then return true end
             end
@@ -319,7 +319,7 @@ function AI.take_turns()
     for _, e in ipairs(snapshot) do
         local b = AI.brains[e]
         if b then
-            if not world:alive(e) then AI.detach(e) else think(b) end
+            if world:alive(e) then think(b) elseif not Content._parked(e) then AI.detach(e) end      -- (a parked level's brains wait)
         end
     end
     AI._zone(false)
@@ -332,7 +332,8 @@ Events.on("frame", function(dt)
     for _, e in ipairs({ table.unpack(AI.order) }) do
         local b = AI.brains[e]
         if b then
-            if not world:alive(e) then AI.detach(e)
+            if not world:alive(e) then
+                if not Content._parked(e) then AI.detach(e) end      -- (a parked level's brains wait)
             else
                 walk_route(b, dt)
                 b.clock = b.clock + dt

@@ -557,6 +557,197 @@ TEST(parked_levels_keep_their_content_data) {
     remove_tree(DIR);
 }
 
+// Everything a script can hold is there again when its level is resumed, and nothing of it runs meanwhile
+static const char *KEEPER =
+    "local M = {}\n"
+    "local module_count = 0\n"
+    "function M.start(self)\n"
+    "  starts = (starts or 0) + 1; module_count = module_count + 1; me = self\n"
+    "  self.n = 1; self.updates = 0; self.enters = 0; self.pings = 0; self.ticks = 0; self.owned = 0\n"
+    "  self.friend = world:spawn('friend'); world:add(self.friend, 'Light').intensity = 7\n"
+    "  self.view = world:get(self.friend, 'Light')\n"
+    "  self.loop = { name = 'loop' }; self.loop.me = self.loop\n"                      // a table that holds itself
+    "  self.bag = Inventory.new(3); self.bag:set(1, 'potion', 2)\n"                    // an object with a class
+    "  self.dice = Random.new(5); self.dice:int(1, 100)\n"
+    "  local secret = 41; self.secret = function() secret = secret + 1; return secret end\n"
+    "  self.co = coroutine.wrap(function() for i = 1, 10 do coroutine.yield(i) end end); self.co()\n"
+    "  Events.on('ping', function() self.pings = self.pings + 1 end)\n"
+    "  Events.on('ping', function() self.owned = self.owned + 1 end, self.friend)\n"
+    "  Events.once('later', function() self.later = true end)\n"
+    "  Clock.every(10, function() self.ticks = self.ticks + 1 end)\n"
+    "  Clock.schedule(50, 'fifty', 'data')\n"
+    "  Events.on('fifty', function(d) self.fifty = d end)\n"
+    "end\n"
+    "function M.update(self, dt) self.updates = self.updates + 1 end\n"
+    "function M.on_trigger_enter(self, other) self.enters = self.enters + 1 end\n"
+    "function M.on_trigger_exit(self, other) self.exits = (self.exits or 0) + 1 end\n"
+    "function M.on_parked(self) self.parked_seen = world:alive(self.friend) and world:position(self.entity).x end\n"
+    "function M.on_resumed(self) self.resumed = (self.resumed or 0) + 1; self.friend_there = world:alive(self.friend) end\n"
+    "function M.stop(self) stops = (stops or 0) + 1; last_n = self.n end\n"
+    "return M\n";
+
+typedef struct { World *world; GameHost *h; Entity keeper, mover, player; } Keeping;
+
+static Keeping keeping_start(Project *pr) {
+    static GameHost h;
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_text(DIR "/keeper.lua", KEEPER);
+    put_text(DIR "/player.lua", "local P = {}\nfunction P.start(self) player_starts = (player_starts or 0) + 1 end\n"
+                                "function P.update(self) player_updates = (player_updates or 0) + 1 end\nreturn P\n");
+    snprintf(pr->root, sizeof pr->root, "%s", DIR);
+    Keeping k = { World_Create(), &h, 0, 0, 0 };
+    Scene_Register(k.world);
+    PhysicsIds pids = Physics_Register(k.world);
+    ComponentId script = Script_Register(k.world);
+    k.player = Scene_Create(k.world, "player", ENTITY_NULL);
+    strcpy(((CScript *)World_AddRaw(k.world, k.player, script))->path, "player.lua");
+    Scene_SetWorldPosition(k.world, k.player, (Vector3){ 90, 0, 0 });
+    Entity parent = Scene_Create(k.world, "parent", ENTITY_NULL);
+    k.keeper = Scene_Create(k.world, "keeper", parent);
+    Scene_SetWorldPosition(k.world, k.keeper, (Vector3){ 3, 0, 0 });
+    strcpy(((CScript *)World_AddRaw(k.world, k.keeper, script))->path, "keeper.lua");
+    *(CCollider *)World_AddRaw(k.world, k.keeper, pids.collider) = (CCollider){
+        .shape = PHYS_SHAPE_BOX, .half_extents = { 1, 1, 1 }, .is_trigger = true, .layer = 1, .mask = PHYS_LAYER_ALL };
+    k.mover = Scene_Create(k.world, "mover", ENTITY_NULL);
+    Scene_SetWorldPosition(k.world, k.mover, (Vector3){ 3, 0, 0 });
+    *(CCollider *)World_AddRaw(k.world, k.mover, pids.collider) = (CCollider){ .shape = PHYS_SHAPE_SPHERE, .radius = 0.4f, .layer = 1, .mask = PHYS_LAYER_ALL };
+    h = (GameHost){ .api_version = GAME_API_VERSION, .project = pr, .world = k.world, .in_editor = true };
+    GameRuntime_Start(&h, NULL);
+    CHECK(ScriptVM_RunString(h.scripts, "Clock.set_mode('turn')\nEvents.on('level.loaded', function() loaded = (loaded or 0) + 1 end)\n"
+        "Events.on('level.resumed', function(name) resumed = (resumed or 0) + 1 end)\n"
+        "function away(keep) Level.load('battle', { park = 'map', keep = keep, build = function() battle = world:spawn('battle') end }) end\n", "setup"));
+    frames(&h, 3);
+    return k;
+}
+
+TEST(parked_scripts_keep_everything) {
+    Project pr = { 0 };
+    Keeping k = keeping_start(&pr);
+    GameHost *h = k.h;
+    CHECK(ScriptVM_RunString(h->scripts, "assert(starts == 1 and me.enters == 1 and me.updates == 3)\n"
+        "Clock.advance(12); assert(me.ticks == 1)\nEvents.emit('ping'); assert(me.pings == 1 and me.owned == 1)\n"
+        "me.n = 99; me.other = me.friend; me.mover = world:parent(me.entity)\n"
+        "Stats.define(me.friend, 'speed', 10); Stats.add_modifier(me.friend, 'speed', 'flat', 5, { duration = 30 })\n"
+        "Content.data(me.friend).mood = 'calm'; first = me", "before"));
+    CHECK(ScriptVM_RunString(h->scripts, "away({ world:children()[1] })", "away"));              // the player stays
+    frames(h, 1);
+
+    // In the other level: the map's entities are not there, and nothing of its scripts runs
+    CHECK(!World_IsAlive(k.world, k.keeper) && World_IsParked(k.world, k.keeper) && World_IsAlive(k.world, k.player));
+    CHECK_EQ_INT(ScriptVM_RunningCount(h->scripts), 1);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me.parked_seen == 3 and stops == nil and me.updates == 3 and loaded == 1)\n"
+        "assert(not world:alive(me.friend) and not pcall(function() return me.view.intensity end))\n"
+        "Events.emit('ping'); assert(me.pings == 1 and me.owned == 1)\n"
+        "Events.emit('later'); assert(me.later == nil)\n"
+        "Clock.advance(1000); assert(me.ticks == 1 and me.fifty == nil)\n"
+        "for i = 1, 100 do local e = world:spawn('b' .. i); assert(e ~= me.entity and e ~= me.friend) end", "during"));
+    frames(h, 5);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me.updates == 3 and player_starts == 1 and player_updates == 9, player_updates)\n"
+        "Level.resume('map', { keep = { world:children()[1] } })", "back"));
+    frames(h, 1);
+
+    // Back: the same entities, the same table, everything in it
+    CHECK(World_IsAlive(k.world, k.keeper) && World_IsAlive(k.world, k.mover) && !World_IsParked(k.world, k.keeper));
+    CHECK(strcmp(Scene_Name(k.world, Scene_Parent(k.world, k.keeper)), "parent") == 0);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me == first and starts == 1 and stops == nil and player_starts == 1)\n"
+        "assert(me.n == 99 and me.updates == 4 and me.resumed == 1 and me.friend_there and resumed == 1 and loaded == 1)\n"
+        "assert(me.loop.me == me.loop and me.bag:count('potion') == 2 and me.secret() == 42 and me.co() == 2)\n"
+        "assert(world:alive(me.friend) and me.view.intensity == 7 and world:parent(me.entity) == me.mover)\n"
+        "assert(Content.data(me.friend).mood == 'calm')\n"
+        "Events.emit('ping'); assert(me.pings == 2 and me.owned == 2)\n"
+        "Events.emit('later'); assert(me.later == true)", "after"));
+    frames(h, 3);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me.enters == 1 and me.exits == nil, 'what was inside is still inside')\n"
+        "assert(Stats.get(me.friend, 'speed') == 15)\n"                      // 18 of its 30 ticks are left
+        "Clock.advance(7); assert(me.ticks == 1); Clock.advance(1); assert(me.ticks == 2)\n"            // and 8 of the timer's 10
+        "Clock.advance(21); assert(Stats.get(me.friend, 'speed') == 15); Clock.advance(1); assert(Stats.get(me.friend, 'speed') == 10)\n"
+        "Clock.advance(7); assert(me.fifty == nil); Clock.advance(1); assert(me.fifty == 'data')", "time"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+
+    // Again and again, with garbage collected in between
+    for (int i = 0; i < 20; i++) {
+        CHECK(ScriptVM_RunString(h->scripts, "away({})", "away"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, "collectgarbage(); Level.resume('map')", "back"));
+        frames(h, 2);
+    }
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me == first and starts == 1 and me.resumed == 21 and me.secret() == 43 and me.enters == 1)\n"
+        "Events.emit('ping'); assert(me.pings == 3)", "many"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(k.world);
+    remove_tree(DIR);
+}
+
+TEST(parked_levels_can_be_forgotten) {
+    Project pr = { 0 };
+    Keeping k = keeping_start(&pr);
+    GameHost *h = k.h;
+    CHECK(ScriptVM_RunString(h->scripts, "me.n = 7; pending = Clock.pending(); away()", "away"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(stops == nil and Clock.pending() == pending - 2 and Clock.state().skipped == 2)\n"
+        "assert(Level.discard('map') and not Level.discard('map') and #Level.parked() == 0)", "discard"));
+    CHECK(!World_IsParked(k.world, k.keeper) && !World_IsAlive(k.world, k.keeper));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(stops == 1 and last_n == 7 and Clock.state().skipped == 0)\n"
+        "away()", "stopped"));                                        // (the same name again: a level without scripts)
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "stay = world:spawn('stay'); Level.resume('map'); Level.discard('map')", "resume and discard"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(world:alive(stay), 'the level that runs stays')", "stays"));
+    // A game that ends with a level parked stops its scripts too
+    CHECK(ScriptVM_RunString(h->scripts, "local e = world:spawn('again'); world:add(e, 'Script').path = 'keeper.lua'", "again"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "away()", "away"));
+    frames(h, 2);
+    GameRuntime_Stop(h);
+    World_Destroy(k.world);
+    remove_tree(DIR);
+}
+
+TEST(two_levels_with_scripts_swap) {
+    Project pr = { 0 };
+    Keeping k = keeping_start(&pr);
+    GameHost *h = k.h;
+    put_text(DIR "/side.lua", "local M = {}\nfunction M.start(self) side = self; side_starts = (side_starts or 0) + 1; self.n = 0; self.sum = function() self.n = self.n + 1; return self.n end end\n"
+                              "function M.update(self) self.sum() end\nreturn M\n");
+    CHECK(ScriptVM_RunString(h->scripts, "map_me = me; away()", "away"));
+    frames(h, 1);
+    CHECK(ScriptVM_RunString(h->scripts, "local e = world:spawn('side'); world:add(e, 'Script').path = 'side.lua'", "side"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "side_n = side.n; assert(side_n > 0)", "count"));
+    for (int i = 0; i < 6; i++) {                                  // each goes on from where it was, the other rests
+        CHECK(ScriptVM_RunString(h->scripts, i % 2 ? "was = map_me.updates; Level.resume('side', { park = 'map' })" : "was = side.n; Level.resume('map', { park = 'side' })", "swap"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, i % 2 ? "assert(map_me.updates == was and world:alive(side.entity) and not world:alive(map_me.entity) and side.n > side_n); side_n = side.n"
+                                                   : "assert(side.n == was and world:alive(map_me.entity) and not world:alive(side.entity) and #Level.parked() == 1)", "swapped"));
+    }
+    CHECK(ScriptVM_RunString(h->scripts, "assert(starts == 1 and side_starts == 1 and stops == nil and me == map_me)", "once"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(k.world);
+    remove_tree(DIR);
+}
+
+TEST(parked_scripts_hear_of_a_reload_later) {
+    Project pr = { 0 };
+    Keeping k = keeping_start(&pr);
+    GameHost *h = k.h;
+    CHECK(ScriptVM_RunString(h->scripts, "me.n = 5; away()", "away"));
+    frames(h, 2);
+    put_text(DIR "/keeper.lua", "local M = {}\nfunction M.reload(self) reloads = (reloads or 0) + 1; self.alive = world:alive(self.entity) end\n"
+                                "function M.update(self) self.new = self.n end\nreturn M\n");
+    CHECK(ScriptVM_ReloadFile(h->scripts, "keeper.lua"));
+    CHECK(ScriptVM_RunString(h->scripts, "assert(reloads == nil); Level.resume('map')", "back"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(reloads == 1 and me.alive and me.new == 5 and starts == 1)", "reloaded"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(k.world);
+    remove_tree(DIR);
+}
+
 TEST(game_save_and_load_restores_everything) {
     remove_tree(DIR);
     MakeDirectory(DIR);
@@ -1500,6 +1691,10 @@ int main(void) {
     RUN(water_from_lua);
     RUN(levels_can_be_parked_and_resumed);
     RUN(parked_levels_keep_their_content_data);
+    RUN(parked_scripts_keep_everything);
+    RUN(parked_levels_can_be_forgotten);
+    RUN(two_levels_with_scripts_swap);
+    RUN(parked_scripts_hear_of_a_reload_later);
     RUN(lua_navigation);
     RUN(paths_are_spread_over_frames);
     RUN(nav_obstacles_block_and_unblock);

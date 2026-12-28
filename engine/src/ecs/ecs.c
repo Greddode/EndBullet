@@ -21,6 +21,7 @@
 #define PAGE_MASK   (PAGE_SIZE - 1)
 #define PAGE_COUNT  ((ENTITY_MAX >> PAGE_BITS) + 1)
 #define GEN_MASK    ((1u << (32 - ENTITY_INDEX_BITS)) - 1)
+#define GEN_PARKED  0x8000u               // in World.gens: the slot is kept for a parked entity of that generation
 
 typedef struct {
     const TypeInfo *type;
@@ -46,6 +47,8 @@ struct World {
     Entity     *pending;              // World_QueueDestroy
     uint32_t    pending_count, pending_cap;
     atomic_flag pending_lock;
+
+    WorldPark  *parks;                // World_Park: the ones that are not back yet
 };
 
 static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem) {
@@ -132,6 +135,28 @@ static void pool_free(Pool *p) {
     memset(p, 0, sizeof *p);
 }
 
+// Gives a component described by 'from' to one described by 'to': field by field, by name (kept where the name and kind still
+// match; new fields start from the defaults)
+static void convert(const TypeInfo *from, const void *src, const TypeInfo *to, void *dst) {
+    Reflect_SetDefaults(to, dst);
+    cJSON *json = Reflect_ToJSON(from, src, NULL, NULL);
+    if (json) Reflect_FromJSON(to, dst, json, NULL, NULL);
+    cJSON_Delete(json);
+}
+
+// The same for 'count' components in an array with room for 'cap' (their size changes with the type). False: out of memory
+static bool convert_all(unsigned char **data, uint32_t count, uint32_t cap, uint32_t *size, const TypeInfo *from, const TypeInfo *to) {
+    uint32_t next = to->size ? to->size : 1;
+    if (!cap) { *size = next; return true; }
+    unsigned char *out = malloc((size_t)cap * next);
+    if (!out) return false;
+    for (uint32_t i = 0; i < count; i++) convert(from, *data + (size_t)i * *size, to, out + (size_t)i * next);
+    free(*data);
+    *data = out;
+    *size = next;
+    return true;
+}
+
 static bool pool_copy(Pool *dst, const Pool *src) {
     *dst = (Pool){ .type = src->type, .size = src->size, .hash = src->hash };
     if (src->count == 0) return true;
@@ -187,7 +212,7 @@ void World_Clear(World *world) {
     // Generations carry on, so handles from before the clear never come back to life
     world->free_count = 0;
     for (uint32_t i = world->slot_count; i-- > 1;) {
-        if (world->slots[i]) world->gens[i] = (uint16_t)((world->gens[i] + 1) & GEN_MASK);
+        if (world->slots[i] || (world->gens[i] & GEN_PARKED)) world->gens[i] = (uint16_t)((world->gens[i] + 1) & GEN_MASK);
         world->slots[i] = ENTITY_NULL;
         if (!grow((void **)&world->free_slots, &world->free_cap, world->free_count + 1, sizeof *world->free_slots)) break;
         world->free_slots[world->free_count++] = i;
@@ -264,7 +289,7 @@ bool World_CreateEntityAt(World *world, Entity entity) {
         }
         world->slot_count = index + 1;
     } else {
-        if (world->slots[index] != ENTITY_NULL) return false;
+        if (world->slots[index] != ENTITY_NULL || (world->gens[index] & GEN_PARKED)) return false;
         uint32_t k = 0;
         while (k < world->free_count && world->free_slots[k] != index) k++;
         if (k < world->free_count) {             // (not there if growing the free list once failed)
@@ -299,6 +324,125 @@ uint32_t World_SlotCount(const World *world)   { return world->slot_count; }
 
 Entity World_EntityInSlot(const World *world, uint32_t slot) {
     return slot < world->slot_count ? world->slots[slot] : ENTITY_NULL;
+}
+
+// ---------- Parking ----------
+
+// One component type's part of a park, in the order it had in the pool
+typedef struct {
+    ComponentId     id;
+    uint32_t        size, count;
+    Entity         *entities;
+    unsigned char  *data;
+} ParkedPool;
+
+struct WorldPark {
+    Entity     *entities;
+    int         count;
+    ParkedPool *pools;
+    int         pool_count;
+    WorldPark  *next;                      // the world's other parks
+};
+
+static bool slot_parked(const World *world, uint32_t index) { return (world->gens[index] & GEN_PARKED) != 0; }
+
+bool World_IsParked(const World *world, Entity entity) {
+    uint32_t i = Entity_Index(entity);
+    return entity != ENTITY_NULL && i < world->slot_count && world->gens[i] == (GEN_PARKED | Entity_Generation(entity));
+}
+
+const Entity *World_ParkedEntities(const WorldPark *park, int *count) {
+    if (count) *count = park ? park->count : 0;
+    return park ? park->entities : NULL;
+}
+
+static void park_free(World *world, WorldPark *park) {
+    for (WorldPark **p = &world->parks; *p; p = &(*p)->next) if (*p == park) { *p = park->next; break; }
+    for (int i = 0; i < park->pool_count; i++) { free(park->pools[i].entities); free(park->pools[i].data); }
+    free(park->pools);
+    free(park->entities);
+    free(park);
+}
+
+WorldPark *World_Park(World *world, const Entity *entities, int count) {
+    World_Flush(world);                                    // what is about to go does not come along
+    WorldPark *park = calloc(1, sizeof *park);
+    if (!park) return NULL;
+    park->entities = malloc(sizeof *park->entities * (size_t)(count > 0 ? count : 1));
+    park->pools = calloc((size_t)(world->pool_count ? world->pool_count : 1), sizeof *park->pools);
+    if (!park->entities || !park->pools) { park_free(world, park); return NULL; }
+    for (int i = 0; i < count; i++) {
+        uint32_t index = Entity_Index(entities[i]);
+        if (!World_IsAlive(world, entities[i]) || slot_parked(world, index)) continue;      // (or it is in the list twice)
+        world->gens[index] |= GEN_PARKED;                  // marks them for the copies below
+        park->entities[park->count++] = entities[i];
+    }
+    bool ok = true;
+    for (int k = 0; k < world->pool_count && ok; k++) {
+        const Pool *p = &world->pools[k];
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < p->count; i++) n += slot_parked(world, Entity_Index(p->dense[i]));
+        if (!n) continue;
+        ParkedPool *out = &park->pools[park->pool_count++];
+        *out = (ParkedPool){ .id = (ComponentId)k, .size = p->size };
+        out->entities = malloc(sizeof *out->entities * n);
+        out->data = malloc((size_t)n * p->size);
+        ok = out->entities && out->data;
+        for (uint32_t i = 0; i < p->count && ok; i++) {
+            if (!slot_parked(world, Entity_Index(p->dense[i]))) continue;
+            out->entities[out->count] = p->dense[i];
+            memcpy(out->data + (size_t)out->count++ * p->size, p->data + (size_t)i * p->size, p->size);
+        }
+    }
+    if (!ok) {
+        for (int i = 0; i < park->count; i++) world->gens[Entity_Index(park->entities[i])] &= GEN_MASK;
+        park_free(world, park);
+        Log_Error("World_Park: out of memory");
+        return NULL;
+    }
+    for (int k = 0; k < park->pool_count; k++)
+        for (uint32_t i = 0; i < park->pools[k].count; i++) pool_remove(&world->pools[park->pools[k].id], park->pools[k].entities[i]);
+    for (int i = 0; i < park->count; i++) world->slots[Entity_Index(park->entities[i])] = ENTITY_NULL;      // (not among the free ones)
+    world->alive -= (uint32_t)park->count;
+    park->next = world->parks;
+    world->parks = park;
+    return park;
+}
+
+bool World_Unpark(World *world, WorldPark *park) {
+    if (!park) return false;
+    bool ok = true;
+    for (int i = 0; i < park->count; i++) {
+        Entity e = park->entities[i];
+        if (!World_IsParked(world, e)) { ok = false; continue; }       // (the world was cleared)
+        world->gens[Entity_Index(e)] = (uint16_t)Entity_Generation(e);
+        world->slots[Entity_Index(e)] = e;
+        world->alive++;
+    }
+    for (int k = 0; k < park->pool_count; k++) {
+        const ParkedPool *from = &park->pools[k];
+        Pool *p = &world->pools[from->id];
+        for (uint32_t i = 0; i < from->count; i++) {
+            if (!World_IsAlive(world, from->entities[i])) continue;
+            void *c = pool_add(p, from->entities[i]);
+            if (c) memcpy(c, from->data + (size_t)i * from->size, from->size); else ok = false;
+        }
+    }
+    if (!ok) Log_Error("World_Unpark: not everything could be brought back");
+    park_free(world, park);
+    return ok;
+}
+
+void World_DropPark(World *world, WorldPark *park) {
+    if (!park) return;
+    for (int i = 0; i < park->count; i++) {
+        uint32_t index = Entity_Index(park->entities[i]);
+        if (!World_IsParked(world, park->entities[i])) continue;
+        world->gens[index] = (uint16_t)((Entity_Generation(park->entities[i]) + 1) & GEN_MASK);
+        if (grow((void **)&world->free_slots, &world->free_cap, world->free_count + 1, sizeof *world->free_slots))
+            world->free_slots[world->free_count++] = index;
+    }
+    park_free(world, park);
 }
 
 // ---------- Component types ----------
@@ -344,21 +488,11 @@ bool World_RetypeComponent(World *world, ComponentId id, const TypeInfo *type) {
     if (!p || !type) return false;
     if (p->type == type) return true;
     if (Reflect_SameLayout(p->type, type)) { p->type = type; return true; }
-    // A new layout: each component goes through its fields by name (kept where the name
-    // and kind still match; new fields start from the defaults)
-    uint32_t size = type->size ? type->size : 1;
-    unsigned char *data = malloc((size_t)(p->cap ? p->cap : 1) * size);
-    if (!data) return false;
-    for (uint32_t i = 0; i < p->count; i++) {
-        void *dst = data + (size_t)i * size;
-        Reflect_SetDefaults(type, dst);
-        cJSON *json = Reflect_ToJSON(p->type, p->data + (size_t)i * p->size, NULL, NULL);
-        if (json) Reflect_FromJSON(type, dst, json, NULL, NULL);
-        cJSON_Delete(json);
-    }
-    free(p->data);
-    p->data = data;
-    p->size = size;
+    // A new layout. Parked entities take part: the old description may be gone when they come back
+    for (WorldPark *park = world->parks; park; park = park->next)
+        for (int i = 0; i < park->pool_count; i++)
+            if (park->pools[i].id == id && !convert_all(&park->pools[i].data, park->pools[i].count, park->pools[i].count, &park->pools[i].size, p->type, type)) return false;
+    if (!convert_all(&p->data, p->count, p->cap, &p->size, p->type, type)) return false;
     p->type = type;
     return true;
 }

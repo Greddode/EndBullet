@@ -257,6 +257,27 @@ static const char *error_of(const char *path, const char *code) {
 }
 #define CHECK_TEXT(got, want) do { const char *g = (got); if (strncmp(g, want, strlen(want)) != 0) printf("  got: %s\n", g); CHECK(strncmp(g, want, strlen(want)) == 0); } while (0)
 
+TEST(parked_levels) {
+    begin();
+    put_text(DIR "/keep.py", "class Keep(EntityScript):\n    def start(self):\n        Lua.starts = (Lua.starts or 0) + 1\n        self.n = 1\n        self.pings = 0\n        self.back = 0\n"
+        "        self.friend = world.spawn('friend')\n        self.light = world.add(self.friend, 'Light', {'intensity': 7})\n        self.kept = {'a': self}\n"
+        "        Events.on('ping', self.ping)\n        Events.on('look', self.look)\n"
+        "    def ping(self):\n        self.pings += 1\n"
+        "    def look(self):\n        Lua.seen = [self.n, self.kept['a'] is self, self.light.intensity if world.alive(self.friend) else 0, self.pings, self.back]\n"
+        "    def on_resumed(self):\n        self.n += 1\n        self.back = self.n\n");
+    Entity e = scripted("keep.py");
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(lua("Events.emit('ping'); Level.load('b', { park = 'a', build = function() end })"));
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(!World_IsAlive(world, e));
+    CHECK(lua("Events.emit('ping'); Events.emit('look'); assert(seen == nil); Level.resume('a')"));
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(World_IsAlive(world, e));
+    CHECK(lua("Events.emit('ping'); Events.emit('look'); assert(starts == 1 and seen[1] == 2 and seen[2] == true and seen[3] == 7 and seen[4] == 2 and seen[5] == 2)"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(vm), 0);
+    end();
+}
+
 TEST(errors_and_limits) {
     begin();
     CHECK_TEXT(error_of("e1.py", "def update(self, dt):\n    a = 1\n    self.nothing.x = 1\n"), "e1.py:3: AttributeError:");
@@ -316,6 +337,7 @@ int main(void) {
     RUN(vectors);
     RUN(entity_scripts);
     RUN(imports_and_reload);
+    RUN(parked_levels);
     RUN(errors_and_limits);
     RUN(many_times);
     return TEST_RESULT();

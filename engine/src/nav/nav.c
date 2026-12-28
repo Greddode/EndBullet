@@ -254,6 +254,30 @@ static Group *group_find(int id, bool make) {
     return free_slot;
 }
 
+struct NavGroups { Group list[MAX_GROUPS]; };
+
+NavGroups *Navigation_TakeGroups(void) {
+    bool any = false;
+    for (int i = 0; i < MAX_GROUPS; i++) any = any || groups[i].used;
+    NavGroups *taken = any ? malloc(sizeof *taken) : NULL;
+    if (!taken) return NULL;
+    memcpy(taken->list, groups, sizeof groups);
+    memset(groups, 0, sizeof groups);
+    return taken;
+}
+
+void Navigation_FreeGroups(NavGroups *taken) {
+    if (!taken) return;
+    for (int i = 0; i < MAX_GROUPS; i++) NavFlow_Free(taken->list[i].flow);
+    free(taken);
+}
+
+void Navigation_SetGroups(NavGroups *put) {
+    for (int i = 0; i < MAX_GROUPS; i++) NavFlow_Free(groups[i].flow);
+    if (put) memcpy(groups, put->list, sizeof groups); else memset(groups, 0, sizeof groups);
+    free(put);
+}
+
 static Vector3 slot_point(const Group *g, const CNavAgent *a) {
     // side = (-fz, fx), ahead = (fx, fz)
     return (Vector3){ g->target.x - g->fz * a->slot.x + g->fx * a->slot.y, g->target.y, g->target.z + g->fx * a->slot.x + g->fz * a->slot.y };

@@ -143,6 +143,23 @@ static bool has_pair(const Pairs *p, const Pair *x) {
 
 void Physics2D_Reset(void) { touching.n = before.n = 0; }
 
+struct Physics2DTouches { int n; Pair list[]; };
+
+Physics2DTouches *Physics2D_TakeTouches(void) {
+    Physics2DTouches *t = before.n ? malloc(sizeof *t + sizeof(Pair) * (size_t)before.n) : NULL;
+    if (t) { t->n = before.n; memcpy(t->list, before.list, sizeof(Pair) * (size_t)before.n); }
+    before.n = 0;
+    return t;
+}
+
+void Physics2D_FreeTouches(Physics2DTouches *t) { free(t); }
+
+void Physics2D_SetTouches(Physics2DTouches *t) {
+    before.n = 0;
+    for (int i = 0; t && i < t->n; i++) add_pair(&before, t->list[i].a, t->list[i].b, t->list[i].trigger);
+    free(t);
+}
+
 // ---------- Moving ----------
 
 typedef struct { bool floor, wall, ceiling; } Hits;

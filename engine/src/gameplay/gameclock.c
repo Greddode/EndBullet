@@ -1,5 +1,6 @@
 #include "engine/gameclock.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 void Clock_Init(Clock *c) {
@@ -51,6 +52,31 @@ void Clock_Clear(Clock *c, ClockDropFn drop, void *user) {
         ClockJob j = c->jobs[--c->count];
         if (drop) drop(user, &j);
     }
+}
+
+void Clock_SetOwner(Clock *c, uint32_t id, uint32_t owner) {
+    for (int i = 0; i < c->count; i++) if (c->jobs[i].id == id) c->jobs[i].owner = owner;
+}
+
+ClockJob *Clock_Take(Clock *c, bool (*want)(void *user, const ClockJob *job), void *user, int *count) {
+    int n = 0, kept = 0;
+    for (int i = 0; i < c->count; i++) n += want(user, &c->jobs[i]);
+    ClockJob *taken = n ? malloc(sizeof *taken * (size_t)n) : NULL;
+    *count = taken ? n : 0;
+    if (!taken) return NULL;
+    n = 0;
+    for (int i = 0; i < c->count; i++) {
+        if (want(user, &c->jobs[i])) taken[n++] = c->jobs[i];
+        else c->jobs[kept++] = c->jobs[i];
+    }
+    c->count = kept;
+    return taken;
+}
+
+bool Clock_Return(Clock *c, ClockJob job, int64_t delay) {
+    job.due = c->tick + (delay > 0 ? delay : 0);
+    job.seq = c->next_seq++;
+    return insert(c, job);
 }
 
 void Clock_Advance(Clock *c, int64_t ticks, ClockRunFn run, ClockDropFn drop, void *user) {

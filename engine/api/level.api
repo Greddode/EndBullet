@@ -6,9 +6,9 @@ spawn(path: string, position?: vector3, parent?: entity): entity            // p
 module Level
 load(path: string, options?: LevelOptions)                  // next frame: the scene replaces everything but the kept entities
 add(path: string): entity[]                                 // adds a scene now and returns its roots
-resume(key: string, options?: LevelOptions)                 // next frame: a parked level comes back as it was left (its entities, ground and navigation mesh)
+resume(key: string, options?: LevelOptions)                 // next frame: a parked level goes on as it was left: the same entities, script variables, ground and timers
 parked(): string[]                                          // the keys of the parked levels
-discard(key: string): boolean                               // forgets a parked level, freeing its ground and navigation mesh
+discard(key: string): boolean                               // forgets a parked level; its scripts are stopped
 current(): string                                           // the path given to the last Level.load
 
 record LevelOptions
@@ -18,3 +18,4 @@ field build?: function(name: string)                        // makes the level i
 
 events
 level.loaded(path: string)
+level.resumed(path: string)                                 // a parked level is back (level.loaded is not emitted again)

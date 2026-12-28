@@ -16,7 +16,7 @@
 #include "engine/animgraph.h"
 #include "engine/project.h"
 #include "engine/prefab.h"
-#include "cJSON.h"
+#include "engine/network.h"
 #include "engine/character.h"
 #include "engine/gui.h"
 #include "engine/app.h"
@@ -314,15 +314,24 @@ static const char *level_path(lua_State *L, int idx) {
 
 static int level_build_ref = LUA_NOREF;     // Level.load's build function, run when the level has nothing remembered
 
-// ---- Parked levels: Level.load(path, { park = "key" }) keeps the level being left (its entities, ground and navigation
-// mesh) and Level.resume("key") brings it back. Entities are written out and made again, so a parked level's entity handles
-// change, and its scripts stop and start again; what the components hold is exactly as it was.
+// ---- Parked levels: Level.load(path, { park = "key" }) keeps the level being left and Level.resume("key") brings it back. Nothing
+// is written out: the entities are set aside as they are (Scene_ParkTrees) and return under their own handles, and their scripts
+// keep their objects in memory, so all variables of every language are there again. What the engine's parts know about the level
+// (its cells, ground, navigation, squads, timers, who touches whom) is set aside with it.
 #define LEVEL_PARKED 8
+typedef struct { int n; TriggerState list[]; } TriggersKept;
 typedef struct {
     char key[64], name[512], terrain_path[256];
-    struct cJSON *entities;
+    WorldPark *entities;
+    CorePark *core;
+    WorldCellsPark *cells;
     Terrain *terrain;
     NavigationMesh *navigation;
+    NavGroups *squads;
+    Touches *touches;                                      // of the last frame, so that what still touches does not begin to again
+    TriggersKept *triggers;
+    Physics2DTouches *touches_2d;
+    Entity focused;
 } ParkedLevel;
 static ParkedLevel parked[LEVEL_PARKED];
 static char level_park_key[64], level_resume_key[64];     // asked for by Level.load / Level.resume, done at the next frame
@@ -331,8 +340,15 @@ static ParkedLevel *parked_find(const char *key) {
     for (int i = 0; i < LEVEL_PARKED; i++) if (parked[i].entities && strcmp(parked[i].key, key) == 0) return &parked[i];
     return NULL;
 }
+// Forgets it. Its scripts are stopped at the next ScriptVM_Update, as when their entities are destroyed.
 static void parked_free(ParkedLevel *p) {
-    if (p->entities) cJSON_Delete(p->entities);
+    if (p->entities && level_host && level_host->world) World_DropPark(level_host->world, p->entities);
+    GameCore_DropPark(p->core);
+    WorldCells_ParkedFree(p->cells);
+    Navigation_FreeGroups(p->squads);
+    free(p->touches);
+    free(p->triggers);
+    Physics2D_FreeTouches(p->touches_2d);
     Terrain_Free(p->terrain);
     NavigationMesh_Free(p->navigation);
     memset(p, 0, sizeof *p);
@@ -478,39 +494,104 @@ static void set_terrain(GameHost *h, Terrain *terrain, const char *path) {
     if (h->scripts) ScriptVM_SetTerrain(h->scripts, terrain);
 }
 
-static bool is_cell_root(World *world, Entity e) {          // "Cell x,z": made by WorldCells; its changes are kept with the cell, not in the park
-    const char *name = Scene_Name(world, e);
-    return name && strncmp(name, "Cell ", 5) == 0 && Scene_Parent(world, e) == ENTITY_NULL && WorldCells_Loaded(world) > 0;
+// Tells the scripts of the level that is about to be parked (on_parked). They can still reach everything.
+static void tell_parked(GameHost *h) {
+    ScriptVM *vm = h->scripts;
+    for (int i = 0; vm && i < vm->run_count; i++) {
+        if (vm->run[i].parked) continue;
+        Entity root = vm->run[i].e;
+        for (Entity p = Scene_Parent(h->world, root); p; p = Scene_Parent(h->world, p)) root = p;
+        if (World_IsAlive(h->world, root) && !level_kept(h->world, root)) ScriptVM_CallInstance(vm, i, "on_parked", NULL, 0);
+    }
 }
 
-// Level.load's park option: the level being left is written out, with its ground and navigation mesh taken along
-static void park_current(GameHost *h) {
+// Level.load's park option: the level being left is set aside. False (reported) if it cannot be; it is left as usual then.
+static bool park_current(GameHost *h) {
     World *world = h->world;
     ParkedLevel *slot = parked_find(level_park_key);
     if (slot) parked_free(slot);
     for (int i = 0; !slot && i < LEVEL_PARKED; i++) if (!parked[i].entities) slot = &parked[i];
-    if (!slot) { Log_Error("Level: no room to park \"%s\"", level_park_key); return; }
-    Entity roots[1024];
-    int n = 0;
-    for (Entity r = Scene_FirstRoot(world); r && n < 1024; r = Scene_NextSibling(world, r)) if (!level_kept(world, r) && !is_cell_root(world, r)) roots[n++] = r;     // (a cell's entities are kept as what changed in it)
-    Scene_UpdateTransforms(world);
-    struct cJSON *json = Scene_ToJSON(world, roots, n);
-    if (!json) { Log_Error("Level: could not park \"%s\"", level_park_key); return; }
+    if (!slot) { Log_Error("Level: no room to park \"%s\"", level_park_key); return false; }
+    WorldCellsPark *cells = WorldCells_LevelPark(world);
+    Entity *roots = NULL;
+    int n = 0, cap = 0;
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) {
+        if (level_kept(world, r)) continue;
+        if (n == cap) {
+            Entity *more = realloc(roots, sizeof *more * (size_t)(cap ? cap * 2 : 256));
+            if (!more) break;
+            roots = more;
+            cap = cap ? cap * 2 : 256;
+        }
+        roots[n++] = r;
+    }
+    Entity focused = Gui_Focused();
+    WorldPark *entities = Scene_ParkTrees(world, roots, n);
+    free(roots);
+    if (!entities) { WorldCells_LevelReturn(cells); Log_Error("Level: could not park \"%s\"", level_park_key); return false; }
+    *slot = (ParkedLevel){ .entities = entities, .cells = cells, .focused = focused };
+    if (h->scripts) ScriptVM_Parked(h->scripts);
+    slot->core = GameCore_Park();
+    slot->squads = Navigation_TakeGroups();
+    slot->touches_2d = Physics2D_TakeTouches();
+    slot->touches = malloc(sizeof *slot->touches);
+    if (slot->touches) *slot->touches = touches;
+    slot->triggers = malloc(sizeof *slot->triggers + sizeof(TriggerState) * (size_t)trig_old_n);
+    if (slot->triggers) { slot->triggers->n = trig_old_n; memcpy(slot->triggers->list, trig_old, sizeof(TriggerState) * (size_t)trig_old_n); }
     snprintf(slot->key, sizeof slot->key, "%s", level_park_key);
     snprintf(slot->name, sizeof slot->name, "%s", level_current);
     snprintf(slot->terrain_path, sizeof slot->terrain_path, "%s", terrain_path);
-    slot->entities = json;
     slot->terrain = h->terrain;
     slot->navigation = Navigation_TakeActive();
     set_terrain(h, NULL, "");                              // the ground goes with it, not freed
+    return true;
+}
+
+// Level.resume: the parked level is the running one again
+static void unpark(GameHost *h, ParkedLevel *p) {
+    World *world = h->world;
+    Navigation_SetActive(p->navigation);                   // frees the level just left's mesh
+    Navigation_SetGroups(p->squads);
+    Terrain *old = h->terrain;
+    set_terrain(h, p->terrain, p->terrain_path);
+    Terrain_Free(old);
+    int count = 0;
+    const Entity *list = World_ParkedEntities(p->entities, &count);
+    Entity *back = malloc(sizeof *back * (size_t)(count ? count : 1));
+    if (back) memcpy(back, list, sizeof *back * (size_t)count);
+    Scene_UnparkTrees(world, p->entities);
+    GameCore_Return(p->core, back, back ? count : 0);
+    ComponentId network = World_FindComponent(world, "NetworkEntity");
+    for (int i = 0; back && i < count && network != COMPONENT_NONE; i++) {      // shared anew with the other players, as a new level's are
+        CNetworkEntity *n = World_GetRaw(world, back[i], network);
+        if (n) { n->id = 0; n->owner = 0; n->remote = false; }
+    }
+    free(back);
+    WorldCells_LevelReturn(p->cells);
+    Physics2D_SetTouches(p->touches_2d);
+    if (p->touches) touches = *p->touches;
+    if (p->triggers) { trig_old_n = p->triggers->n; memcpy(trig_old, p->triggers->list, sizeof(TriggerState) * (size_t)trig_old_n); }
+    Gui_Focus(world, World_IsAlive(world, p->focused) ? p->focused : ENTITY_NULL);
+    free(p->touches);
+    free(p->triggers);
+    snprintf(level_current, sizeof level_current, "%s", p->name);
+    snprintf(level_pending_name, sizeof level_pending_name, "%s", p->name);
+    memset(p, 0, sizeof *p);
+    WorldCells_LoadNow(world);                             // the cells around where the focus is now
 }
 
 static void apply_level(GameHost *h) {
     World *world = h->world;
-    bool resuming = level_resume_key[0] != 0, parking = level_park_key[0] != 0;
-    if (parking) park_current(h);
-    if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);      // (a parked level too: its Content.data goes with its record)
-    WorldCells_LevelLeave(world);                          // what changed in the loaded cells is kept
+    bool resuming = level_resume_key[0] != 0, was_parked = false;
+    if (resuming && !parked_find(level_resume_key)) {
+        Log_Error("Level.resume: \"%s\" is not parked any more", level_resume_key);
+        level_pending[0] = level_park_key[0] = level_resume_key[0] = 0;
+        return;
+    }
+    if (level_park_key[0]) tell_parked(h);
+    if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);      // (a parked level too: a game saved meanwhile has it)
+    if (level_park_key[0]) was_parked = park_current(h);
+    if (!was_parked) WorldCells_LevelLeave(world);         // what changed in the loaded cells is kept
     PROFILE_ZONE(z_unload, "Scene unload");
     Profiler_Begin(z_unload);
     for (Entity r = Scene_FirstRoot(world), next; r; r = next) {
@@ -519,53 +600,46 @@ static void apply_level(GameHost *h) {
     }
     Profiler_End(z_unload);
     Network_LevelGone();
-    char path[512];
+    memset(&touches, 0, sizeof touches);
+    trig_old_n = 0;                                        // new level: everything entering counts as new
+    Gui_Focus(world, ENTITY_NULL);
+    char path[512], key[64];
     snprintf(path, sizeof path, "%s", level_pending);
-    level_pending[0] = 0;
-    level_park_key[0] = 0;
+    snprintf(key, sizeof key, "%s", level_resume_key);
+    level_pending[0] = level_park_key[0] = level_resume_key[0] = 0;
     bool built = !resuming && level_build_ref != LUA_NOREF;
     bool loaded;
     if (resuming) {
-        ParkedLevel *p = parked_find(level_resume_key);
-        level_resume_key[0] = 0;
+        ParkedLevel *p = parked_find(key);                 // (it may be the one parked just now)
         loaded = p != NULL;
-        if (p) {
-            Navigation_SetActive(p->navigation);           // frees the level just left's mesh
-            p->navigation = NULL;
-            Terrain *old = h->terrain;
-            set_terrain(h, p->terrain, p->terrain_path);
-            p->terrain = NULL;
-            Terrain_Free(old);
-            Scene_FromJSON(world, p->entities, ENTITY_NULL, NULL, 0);
-            WorldCells_LoadNow(world);                     // the cells, with what changed in them
-            snprintf(level_current, sizeof level_current, "%s", p->name);
-            snprintf(level_pending_name, sizeof level_pending_name, "%s", p->name);
-            parked_free(p);
-        }
+        if (p) unpark(h, p);
     } else {
         loaded = built || Scene_Load(world, path);
         if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
         else Log_Error("Level.load: could not load %s", path);
-        if (loaded) { Navigation_SetActive(NULL); Navigation_LoadScene(world, h->project ? h->project->root : ""); }   // each level has its own navigation mesh
+        if (loaded) {                                      // each level has its own navigation mesh and squads
+            Navigation_SetActive(NULL);
+            Navigation_SetGroups(NULL);
+            Navigation_LoadScene(world, h->project ? h->project->root : "");
+        }
         if (loaded) swap_terrain(h);                     // a level made by code starts with no ground, like an empty scene
         WorldCells_LoadNow(world);                       // this level's cells, before its scripts start
     }
     Network_LevelHere(level_current);                    // before scripts add to it: what they place is sent as new
-    if (h->scripts) {
-        lua_State *L = ScriptVM_Lua(h->scripts);
-        if (resuming) {
-            Content_LevelResume(L, level_current, level_keep, level_keep_n);
-        } else {
-            if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
-            Content_LevelEnter(L, level_pending_name);   // remembered state, or the build function (pops it)
-            luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
-            level_build_ref = LUA_NOREF;
-        }
-        if (loaded) GameCore_EmitString("level.loaded", level_pending_name);
+    if (!h->scripts) return;
+    lua_State *L = ScriptVM_Lua(h->scripts);
+    if (resuming) {
+        if (!loaded) return;
+        Content_LevelResume(L, level_current);
+        ScriptVM_Resumed(h->scripts);                    // its scripts go on where they were: on_resumed, not start
+        GameCore_EmitString("level.resumed", level_current);
+        return;
     }
-    memset(&touches, 0, sizeof touches);
-    trig_old_n = 0;                                        // new level: everything entering counts as new
-    Gui_Focus(world, ENTITY_NULL);
+    if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
+    Content_LevelEnter(L, level_pending_name);           // remembered state, or the build function (pops it)
+    luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
+    level_build_ref = LUA_NOREF;
+    if (loaded) GameCore_EmitString("level.loaded", level_pending_name);
 }
 
 // A multiplayer host is on another level: go there as Level.load would ("" is the project's main scene)

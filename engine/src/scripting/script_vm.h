@@ -25,6 +25,8 @@ typedef struct {
     int    language;          // index into ScriptVM.states, once there is an object
     int    object;            // the language's instance; 0 until started
     bool   started, failed;
+    bool   parked;            // its entity is with a parked level (World_IsParked): nothing is called until it is back
+    bool   reloaded;          // its file changed meanwhile: it is told on its return
     char   error[256];        // why it failed
 } ScriptInstance;
 
@@ -44,6 +46,7 @@ struct ScriptVM {
     int             file_count, file_cap;
     ScriptInstance *run;
     int             run_count, run_cap;
+    Entity          current;                          // whose script runs now (event handlers and timers belong to it), or ENTITY_NULL
 };
 
 extern const ScriptLanguage script_lua;               // script_lua.c
@@ -72,6 +75,12 @@ const char *ScriptVM_ShownName(const ScriptVM *vm, const char *path);
 void ScriptVM_RestartInstance(ScriptVM *vm, int index);
 // A full instruction budget for a call from another language into Lua, unless Lua is waiting for it
 void ScriptVM_ResetBudget(ScriptVM *vm);
+// The level's entities have been parked: their scripts rest, keeping their objects and with them every variable. They go on
+// when the entities are back (Resumed: tells each on_resumed), or are stopped by the next update when those are forgotten.
+void ScriptVM_Parked(ScriptVM *vm);
+void ScriptVM_Resumed(ScriptVM *vm);
+// script_native.c: an object that was made anew while it could not be called starts again, with the fields it keeps
+void ScriptNative_Again(void *state, int instance);
 // Calls a function of a running script, marking it failed on an error
 ScriptCallResult ScriptVM_CallInstance(ScriptVM *vm, int index, const char *function, const ScriptValue *args, int arg_count);
 

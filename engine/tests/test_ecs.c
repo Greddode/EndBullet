@@ -8,6 +8,7 @@ typedef struct { float x, y, z; } Pos;
 typedef struct { float x, y, z; } Vel;
 typedef struct { int hp; float scale; } Stats;
 typedef struct { char unused; } Tag;
+typedef struct { int extra; float scale; int hp; } MoreStats;
 
 static const FieldInfo pos_fields[] = { REFLECT_FIELD(Pos, x, FIELD_F32), REFLECT_FIELD(Pos, y, FIELD_F32), REFLECT_FIELD(Pos, z, FIELD_F32) };
 static const FieldInfo vel_fields[] = { REFLECT_FIELD(Vel, x, FIELD_F32), REFLECT_FIELD(Vel, y, FIELD_F32), REFLECT_FIELD(Vel, z, FIELD_F32) };
@@ -229,8 +230,74 @@ TEST(create_at_brings_handles_back) {
     CHECK(!World_CreateEntityAt(w, ENTITY_NULL));
 }
 
+TEST(parking) {
+    fresh();
+    enum { N = 50 };
+    Entity e[N];
+    for (int i = 0; i < N; i++) {
+        e[i] = World_CreateEntity(w);
+        *World_Add(w, e[i], Pos, POS) = (Pos){ (float)i, 1, 2 };
+        if (i % 2) World_Add(w, e[i], Stats, STATS)->hp = i;
+    }
+    Entity out[N], order[N];
+    int n = 0, seen = 0;
+    for (Query q = World_Query(w, &POS, 1); Query_Next(&q);) if (Entity_Index(q.entity) > 10) order[seen++] = q.entity;
+    for (int i = 0; i < N; i++) if (Entity_Index(e[i]) > 10) out[n++] = e[i];
+    out[n++] = out[0];                                              // twice: counted once
+    World_QueueDestroy(w, out[3]);                                  // was about to go: goes
+    Entity gone = out[3];
+    seen--;                                                         // (loops run backwards: the last one, seen first, takes its place)
+    Entity last = order[0];
+    for (int i = 0; i < seen; i++) order[i] = order[i + 1] == gone ? last : order[i + 1];
+    WorldPark *park = World_Park(w, out, n);
+    int count = 0;
+    CHECK(park && World_ParkedEntities(park, &count) && count == n - 2);
+    CHECK_EQ_INT(World_EntityCount(w), 10);
+    CHECK(!World_IsAlive(w, out[0]) && World_IsParked(w, out[0]) && !World_IsParked(w, e[0]) && !World_IsParked(w, gone) && !World_IsParked(w, ENTITY_NULL));
+    CHECK(World_GetRaw(w, out[0], POS) == NULL);
+    CHECK(!World_CreateEntityAt(w, out[0]));
+    for (int i = 0; i < 200; i++) {                                 // none of the new ones gets a parked handle or slot
+        Entity x = World_CreateEntity(w);
+        World_AddRaw(w, x, POS);
+        CHECK(!World_IsParked(w, x));
+        for (int k = 0; k < n; k++) CHECK(out[k] == gone || Entity_Index(x) != Entity_Index(out[k]));
+        World_DestroyEntity(w, x);
+    }
+    CHECK(World_Unpark(w, park));
+    CHECK_EQ_INT(World_EntityCount(w), N - 1);
+    for (int i = 0; i < N; i++) {
+        if (e[i] == gone) continue;
+        CHECK(World_IsAlive(w, e[i]) && !World_IsParked(w, e[i]));
+        CHECK_NEAR(World_Get(w, e[i], Pos, POS)->x, i, 0);
+        CHECK(World_Has(w, e[i], STATS) == (i % 2 == 1) && (i % 2 == 0 || World_Get(w, e[i], Stats, STATS)->hp == i));
+    }
+    int at = 0;                                                     // loops see them in the same order
+    for (Query q = World_Query(w, &POS, 1); Query_Next(&q);) {
+        if (Entity_Index(q.entity) <= 10) continue;
+        CHECK(at < seen && order[at++] == q.entity);
+    }
+    // Forgotten: the handle is never alive again, its slot is used again
+    park = World_Park(w, &e[20], 1);
+    World_DropPark(w, park);
+    CHECK(!World_IsParked(w, e[20]) && !World_IsAlive(w, e[20]));
+    Entity next = World_CreateEntity(w);
+    CHECK(Entity_Index(next) == Entity_Index(e[20]) && next != e[20]);
+    // A type that changed meanwhile, and a world that was cleared
+    static const FieldInfo more_fields[] = { REFLECT_FIELD(MoreStats, extra, FIELD_I32), REFLECT_FIELD(MoreStats, scale, FIELD_F32), REFLECT_FIELD(MoreStats, hp, FIELD_I32) };
+    static const TypeInfo more = REFLECT_NAMED_TYPE(MoreStats, "Stats", more_fields, NULL);
+    park = World_Park(w, &e[21], 1);
+    CHECK(World_RetypeComponent(w, STATS, &more));
+    CHECK(World_Unpark(w, park));
+    CHECK_EQ_INT(((MoreStats *)World_GetRaw(w, e[21], STATS))->hp, 21);
+    park = World_Park(w, &e[22], 1);
+    World_Clear(w);
+    CHECK(!World_Unpark(w, park) && World_EntityCount(w) == 0);
+    for (int i = 0; i < N * 5; i++) CHECK(World_CreateEntity(w) != e[22]);
+}
+
 int main(void) {
     RUN(registration);
+    RUN(parking);
     RUN(entities_and_generations);
     RUN(create_at_brings_handles_back);
     RUN(add_get_remove_defaults);
