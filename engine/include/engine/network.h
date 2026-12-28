@@ -117,4 +117,23 @@ bool   Network_SendData(int player, const char *name, const void *data, int size
 // Places a prefab (path or "guid:...", relative to the project) for everyone. Host only: ENTITY_NULL elsewhere.
 Entity Network_SpawnPrefab(const char *prefab, Vector3 position, Quaternion rotation, int owner);
 
+// ---------- Shared data blocks ----------
+// Named blobs of bytes that the host owns and every player holds a copy of: a simulation's state, a map, anything too big for
+// Network.Set (4 KB) or that is not entities. Up to 32 blocks of 512 MB. The host sets or patches one; the engine cuts it into 4 KB chunks with a checksum each
+// and sends each player only the chunks that differ from what they hold, a little every network tick (1 MB/s to each player by default,
+// Network_SetDataRate), so a player who joins late is brought up to date without a stall and a changed block costs what changed.
+// Players read it with Network_GetData once Network_DataReady (everything the host had when they joined is here) or the
+// event "network.data" (a block's name) says it is complete. Offline everything works on this machine alone.
+bool             Network_SetData(const char *name, const void *data, int size);          // host: makes or replaces a block
+bool             Network_PatchData(const char *name, int offset, const void *data, int size);   // host: changes bytes inside it (only the chunks touched are sent)
+EB_SCRIPT bool   Network_RemoveData(const char *name);                                   // host
+const void      *Network_GetData(const char *name, int *size);                           // NULL if there is none; valid until the block next changes
+bool             Network_DataComplete(const char *name);                                 // a client's copy has all of the host's latest version
+EB_SCRIPT int    Network_DataVersion(const char *name);                                  // goes up with every change; 0 if there is no such block
+EB_SCRIPT bool   Network_DataReady(void);                                                // everything the host shared is here (always true on the host)
+EB_SCRIPT void   Network_VerifyData(void);                                               // client: tell the host what is held; it sends whatever differs
+EB_SCRIPT void   Network_SetDataRate(int bytes_per_second);                              // host: what each player is sent a second
+// A checksum of a block's whole content, to compare machines (0 if there is none)
+uint64_t         Network_DataChecksum(const char *name);
+
 #endif

@@ -95,6 +95,7 @@ void Session_Destroy(NetSession *s) {
     s->transport = NULL;
     Objects_Clear(s);
     for (int i = 0; i < TRANSPORT_MAX_PEERS; i++) Objects_PeerReset(s, i);
+    Data_Free(s);
     Values_Clear(&s->named);
     free(s->objects);
     free(s->table);
@@ -129,7 +130,7 @@ static void set_player(NetSession *s, int player, const char *name) {
 }
 
 static void reset_connection(NetSession *s) {
-    for (int i = 0; i < TRANSPORT_MAX_PEERS; i++) Objects_PeerReset(s, i);
+    for (int i = 0; i < TRANSPORT_MAX_PEERS; i++) { Objects_PeerReset(s, i); Data_PeerReset(s, i); }
     memset(s->players, 0, sizeof s->players);
     s->inbox_size = 0;
     s->generation++;
@@ -150,6 +151,7 @@ void Session_Leave(NetSession *s, const char *reason) {
     close_transport(s, reason);
     s->mode = SESSION_OFFLINE;
     reset_connection(s);
+    if (was == SESSION_CLIENT || was == SESSION_JOINING) Data_ClientReset(s);      // what the host shared goes with it
     if (was != SESSION_JOINING) Objects_AfterLeaving(s, was == SESSION_CLIENT);
 }
 
@@ -287,6 +289,7 @@ static void host_connected(NetSession *s, int peer, ByteReader *r) {
     int player = peer + 1;
     if (!Net_ReadText(r, name, sizeof name) || !name[0] || strcmp(name, NO_NAME) == 0) snprintf(name, sizeof name, NO_NAME " %d", player + 1);
     Objects_PeerReset(s, peer);
+    Data_PeerReset(s, peer);
     set_player(s, player, name);
     ByteWriter w = begin(s, MSG_WELCOME);
     Bytes_PutU8(&w, (uint8_t)player);
@@ -316,6 +319,7 @@ static void host_disconnected(NetSession *s, int peer, const char *reason) {
     snprintf(name, sizeof name, "%s", s->players[player].name);
     s->players[player].used = false;
     Objects_PeerReset(s, peer);
+    Data_PeerReset(s, peer);
     ByteWriter w = begin(s, MSG_PLAYER_LEFT);
     Bytes_PutU8(&w, (uint8_t)player);
     put_text(&w, reason);
@@ -352,6 +356,7 @@ static void host_message(NetSession *s, int peer, ByteReader *r) {
         break;
     case MSG_MESSAGE: read_message(s, peer + 1, r); break;
     case MSG_CALL:    if (p->ready) read_call(s, peer + 1, r); break;
+    case MSG_DATA:    if (p->ready) Data_Read(s, peer, r); break;
     default: break;
     }
 }
@@ -446,6 +451,7 @@ static void client_message(NetSession *s, ByteReader *r) {
     case MSG_MESSAGE:  read_message(s, 0, r); break;
     case MSG_CALL:     read_call(s, 0, r); break;
     case MSG_TELEPORT: Objects_ReadTeleport(s, r); break;
+    case MSG_DATA:     Data_Read(s, -1, r); break;
     default: break;
     }
 }
@@ -523,6 +529,7 @@ void Session_Send(NetSession *s, double now) {
         double tick = 1.0 / s->tick_rate;
         s->next_tick = s->next_tick + tick > now ? s->next_tick + tick : now + tick;     // steady, but never a burst
         Objects_Tick(s);
+        Data_Tick(s);
     }
     Transport_Flush(s->transport, now);
     Transport_Flush(s->searcher, now);

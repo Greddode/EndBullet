@@ -24,6 +24,7 @@ typedef enum {
     NET_EVENT_LEVEL,              // client: the host is on level 'text', which is no scene file: load it yourself
     NET_EVENT_SPAWNED,            // entity, player: owner. Client: the host's prefab appeared here
     NET_EVENT_OWNER,              // entity, player: its new owner
+    NET_EVENT_DATA,               // client: a data block (text: its name) is complete and as the host has it
 } NetEventType;
 typedef struct { NetEventType type; int player; Entity entity; const char *text, *text2; } NetEvent;
 
@@ -161,6 +162,31 @@ typedef struct {
     double   second;
 } NetPeer;
 
+// ---------- Shared data blocks (netdata.c) ----------
+#define NET_DATA_CHUNK   4096           // the unit that is checksummed and sent
+#define NET_DATA_BLOCKS  32
+#define NET_DATA_MAX     (512u * 1024 * 1024)    // one block
+typedef struct {
+    bool      used;
+    char      name[NET_KEY_MAX];
+    uint32_t  id;                       // unique per block made (a removed name made again is a new one)
+    uint8_t  *bytes;
+    uint32_t  size, version, chunks;
+    uint64_t *sums;                     // per chunk, never 0
+    uint64_t  total;
+    bool      complete;                 // client: all of this version has come
+} NetBlock;
+typedef struct { uint32_t block_id, version, cursor; uint64_t *sums; uint32_t chunks; bool begun, ended; } NetDataPeerBlock;
+typedef struct { NetDataPeerBlock b[NET_DATA_BLOCKS]; bool synced; } NetDataPeer;
+typedef struct {
+    NetBlock    blocks[NET_DATA_BLOCKS];
+    uint32_t    next_id;
+    int         bytes_per_second;       // what the host spends on each client
+    double      budget, budget_time;
+    NetDataPeer *peers;                 // host: TRANSPORT_MAX_PEERS of them, made when needed
+    bool        ready;                  // client: everything the host has is here
+} NetData;
+
 typedef enum { SESSION_OFFLINE, SESSION_HOST, SESSION_JOINING, SESSION_CLIENT } SessionMode;
 
 struct NetSession {
@@ -199,6 +225,7 @@ struct NetSession {
     int         bytes_per_second;
     uint8_t    *scratch;                          // NET_SCRATCH bytes to build a message in
     uint32_t    warned;                           // the last warning about a component, not to repeat it
+    NetData     data;
 };
 #define NET_SCRATCH TRANSPORT_MAX_MESSAGE
 #define NET_MAX_VALUES 240              // in one place; all of them fit in a message
@@ -206,8 +233,9 @@ struct NetSession {
 // Messages: the first byte. Fast ones: SNAPSHOT.
 enum {
     MSG_WELCOME = 1, MSG_PLAYER_JOINED, MSG_PLAYER_LEFT, MSG_LEVEL, MSG_READY, MSG_OBJECTS, MSG_OBJECTS_END,
-    MSG_DESPAWN, MSG_VALUE, MSG_MESSAGE, MSG_CALL, MSG_TELEPORT, MSG_SNAPSHOT,
+    MSG_DESPAWN, MSG_VALUE, MSG_MESSAGE, MSG_CALL, MSG_TELEPORT, MSG_SNAPSHOT, MSG_DATA,
 };
+enum { DATA_BEGIN = 1, DATA_CHUNK, DATA_END, DATA_REMOVE, DATA_SYNCED, DATA_REQUEST };
 
 void       Net_Emit(NetSession *s, NetEventType type, int player, Entity entity, const char *text, const char *text2);
 bool       Net_ReadText(ByteReader *r, char *out, int size);     // printable, no control characters
@@ -229,6 +257,22 @@ void       Objects_ReadTeleport(NetSession *s, ByteReader *r);
 void       Objects_PeerReset(NetSession *s, int peer);
 NetObject *Objects_Of(NetSession *s, Entity entity);             // host: shares it if need be; NULL if it cannot be
 NetObject *Objects_Find(const NetSession *s, uint32_t id);
+// Shared data blocks (netdata.c). The host owns them; a client gets them in pieces, a few KB a tick.
+bool       Data_Set(NetSession *s, const char *name, const void *data, int size);        // host
+bool       Data_Patch(NetSession *s, const char *name, int offset, const void *data, int size);   // host
+bool       Data_Remove(NetSession *s, const char *name);                               // host
+const void *Data_Get(NetSession *s, const char *name, int *size);                       // NULL if there is none; a client's may be half way (Data_Complete)
+bool       Data_Complete(NetSession *s, const char *name);
+uint32_t   Data_Version(NetSession *s, const char *name);
+uint64_t   Data_Checksum(NetSession *s, const char *name);
+bool       Data_Ready(NetSession *s);                                                   // host: always; client: everything the host had at the join is here
+void       Data_SetRate(NetSession *s, int bytes_per_second);
+void       Data_Verify(NetSession *s);                                                  // client: tell the host what we hold; it sends what differs
+void       Data_Tick(NetSession *s);                                                    // host: sends the next pieces (once a network tick)
+void       Data_Read(NetSession *s, int peer, ByteReader *r);                           // peer: -1 on a client (from the host)
+void       Data_PeerReset(NetSession *s, int peer);
+void       Data_ClientReset(NetSession *s);                                             // client: back to playing alone
+void       Data_Free(NetSession *s);
 bool       Values_Set(NetValues *v, const char *key, const void *data, int size);
 NetValue  *Values_Find(const NetValues *v, const char *key);
 void       Values_Clear(NetValues *v);

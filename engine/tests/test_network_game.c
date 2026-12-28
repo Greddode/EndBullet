@@ -165,7 +165,11 @@ TEST(playing_alone) {
               "fails('cannot be sent', Network.SendHost, 'hit', print)\n"
               "fails('no player', Network.Spawn, 'hero.prefab', nil, { owner = 4 })\n"
               "fails('could not place', Network.Spawn, 'none.prefab')\n"
-              "is(Network.EntityFromId(Network.EntityId(hero)), hero)\n") == true);
+              "is(Network.EntityFromId(Network.EntityId(hero)), hero)\n"
+              "is(Network.DataReady(), true); is(Network.GetData('sim'), nil); is(Network.DataVersion('sim'), 0)\n"
+              "is(Network.SetData('sim', 'a\\0bcd'), true); is(Network.GetData('sim'), 'a\\0bcd'); is(Network.DataVersion('sim'), 1)\n"
+              "is(Network.PatchData('sim', 2, 'XY'), true); is(Network.GetData('sim'), 'a\\0XYd'); is(Network.PatchData('sim', 4, 'XY'), false)\n"
+              "is(Network.RemoveData('sim'), true); is(Network.GetData('sim'), nil)\n") == true);
     end();
 }
 

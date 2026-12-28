@@ -4,6 +4,9 @@ module Network
 Spawn(prefab: string, position?: vector3, options?: NetworkSpawnOptions): entity      // host: places a prefab for every player, those who join later too
 Players(): NetworkPlayer[]                                  // everyone in the game, the host (0) first; when playing alone, just you
 Set(entity: entity?, name: string, value: any)              // host: a named value every player can Get, on a shared entity or (no entity) on the game; plain data up to 4 KB; nothing removes it
+SetData(name: string, bytes: string): boolean               // host: a block of bytes every player holds a copy of (a simulation's state; up to 512 MB). Only what changed is sent, a little each tick; a late joiner is brought up to date
+PatchData(name: string, offset: integer, bytes: string): boolean   // host: change bytes inside a block (offset from 0); only the chunks it touches are sent
+GetData(name: string): string?                              // the block's bytes (a copy), nil if there is none. Check Network.DataReady() on a client first
 Get(entity: entity?, name: string, default?: any): any      // the value the host set
 On(name: string, handler: function(sender: integer, ...: any)?)   // what to do with a message of that name; one handler each, a new one replaces it
 SendHost(name: string, ...: any): boolean                   // a message to the host; the host's own come straight back. Plain data, up to 64 KB, always arrives and in order
@@ -37,6 +40,7 @@ on_network_changed(name: string, value: any, old: any)      // the host set or c
 
 events
 network.connected()                                         // joined: the level and everything on it are here
+network.data(name: string)                                  // a shared data block is complete here, as the host has it
 network.disconnected(reason: string)                        // could not join, left, was kicked, or the host is gone; playing alone again
 network.joined(player: integer, name: string)               // someone else came
 network.left(player: integer, name: string, reason: string) // before their entities go

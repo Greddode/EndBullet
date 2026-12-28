@@ -75,6 +75,7 @@ static void on_event(const NetEvent *e, void *user) {
     case NET_EVENT_LEVEL:        name = "network.level"; lua_pushstring(L, e->text); break;
     case NET_EVENT_SPAWNED:      name = "network.spawned"; Script_PushEntity(L, e->entity); lua_pushinteger(L, e->player); break;
     case NET_EVENT_OWNER:        name = "network.owner"; Script_PushEntity(L, e->entity); lua_pushinteger(L, e->player); break;
+    case NET_EVENT_DATA:         name = "network.data"; lua_pushstring(L, e->text); break;
     }
     GameCore_EmitStack(name, lua_gettop(L) - top);
 }
@@ -264,10 +265,34 @@ static int l_call_host(lua_State *L)  { return send_call(L, 0); }
 static int l_call_all(lua_State *L)   { return send_call(L, NETWORK_ALL); }
 static int l_call_owner(lua_State *L) { return send_call(L, Session_OwnerOf(session(L), Script_CheckEntity(L, 1))); }
 
+// Network.SetData(name, bytes), Network.PatchData(name, offset, bytes), Network.GetData(name) -> bytes | nil, ...: shared data blocks (Lua strings are plain bytes)
+static int l_set_data(lua_State *L) {
+    size_t n;
+    const char *name = luaL_checkstring(L, 1), *bytes = luaL_checklstring(L, 2, &n);
+    if (!Session_IsHost(session(L))) return luaL_error(L, "Network.SetData: only the host shares data; send it a message");
+    lua_pushboolean(L, n <= INT32_MAX && Data_Set(net, name, bytes, (int)n));
+    return 1;
+}
+static int l_patch_data(lua_State *L) {
+    size_t n;
+    const char *name = luaL_checkstring(L, 1), *bytes = luaL_checklstring(L, 3, &n);
+    lua_Integer at = luaL_checkinteger(L, 2);
+    if (!Session_IsHost(session(L))) return luaL_error(L, "Network.PatchData: only the host shares data");
+    lua_pushboolean(L, at >= 0 && at <= INT32_MAX && n <= INT32_MAX && Data_Patch(net, name, (int)at, bytes, (int)n));
+    return 1;
+}
+static int l_get_data(lua_State *L) {
+    int size;
+    const void *p = Data_Get(session(L), luaL_checkstring(L, 1), &size);
+    if (!p) lua_pushnil(L); else lua_pushlstring(L, p, (size_t)size);
+    return 1;
+}
+
 static void open_lua(struct ScriptVM *vm) {
     static const luaL_Reg fns[] = {
         { "Spawn", l_spawn }, { "Players", l_players }, { "Set", l_set }, { "Get", l_get }, { "On", l_on },
         { "SendHost", l_send_host }, { "SendAll", l_send_all }, { "SendTo", l_send_to },
+        { "SetData", l_set_data }, { "PatchData", l_patch_data }, { "GetData", l_get_data },
         { "CallHost", l_call_host }, { "CallAll", l_call_all }, { "CallOwner", l_call_owner }, { NULL, NULL },
     };
     net_vm = vm;
@@ -406,3 +431,15 @@ bool Network_SendData(int player, const char *name, const void *data, int size) 
 Entity Network_SpawnPrefab(const char *prefab, Vector3 position, Quaternion rotation, int owner) {
     return net ? Session_Spawn(net, prefab, ENTITY_NULL, position, rotation, owner) : ENTITY_NULL;
 }
+
+// ---------- Shared data blocks ----------
+bool Network_SetData(const char *name, const void *data, int size)   { return net && name && Data_Set(net, name, data, size); }
+bool Network_PatchData(const char *name, int offset, const void *data, int size) { return net && name && Data_Patch(net, name, offset, data, size); }
+bool Network_RemoveData(const char *name)                            { return net && name && Data_Remove(net, name); }
+const void *Network_GetData(const char *name, int *size)             { if (size) *size = 0; return net && name ? Data_Get(net, name, size) : NULL; }
+bool Network_DataComplete(const char *name)                          { return net && name && Data_Complete(net, name); }
+int  Network_DataVersion(const char *name)                           { return net && name ? (int)Data_Version(net, name) : 0; }
+bool Network_DataReady(void)                                         { return !net || Data_Ready(net); }
+void Network_VerifyData(void)                                        { if (net) Data_Verify(net); }
+void Network_SetDataRate(int bytes_per_second)                       { if (net) Data_SetRate(net, bytes_per_second); }
+uint64_t Network_DataChecksum(const char *name)                      { return net && name ? Data_Checksum(net, name) : 0; }

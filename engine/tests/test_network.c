@@ -601,6 +601,152 @@ TEST(a_quiet_game_sends_little) {
     end();
 }
 
+// ---------- Shared data blocks ----------
+
+static void fill_bytes(uint8_t *p, size_t n, uint32_t seed) {
+    for (size_t i = 0; i < n; i++) { seed = seed * 1664525u + 1013904223u; p[i] = (uint8_t)(seed >> 24); }
+}
+
+TEST(a_late_player_gets_a_big_block_in_pieces) {
+    begin(0);
+    enum { SIZE = 10 * 1024 * 1024 };
+    uint8_t *big = malloc(SIZE);
+    fill_bytes(big, SIZE, 7);
+    CHECK(Session_IsHost(host.net));
+    CHECK(Data_Set(host.net, "empire", big, SIZE));
+    CHECK(Data_Set(host.net, "small", "hello", 5));
+    Data_SetRate(host.net, 4 * 1024 * 1024);
+    frames(30);
+    open_side(&client[0]);
+    CHECK(Session_Join(client[0].net, "127.0.0.1", port));
+    frames(20);
+    CHECK_EQ_INT(client[0].events[NET_EVENT_CONNECTED], 1);                 // joined at once: the data is no part of joining
+    CHECK(!Data_Ready(client[0].net));
+    int f = 0;
+    while (!Data_Ready(client[0].net) && f++ < 900) frames(1);
+    printf("    10 MB reached a late player in %d frames (4 MB/s)\n", f);
+    CHECK(Data_Ready(client[0].net));
+    int size;
+    const void *got = Data_Get(client[0].net, "empire", &size);
+    CHECK(got && size == SIZE && memcmp(got, big, SIZE) == 0);
+    CHECK(Data_Checksum(client[0].net, "empire") == Data_Checksum(host.net, "empire"));
+    CHECK(client[0].events[NET_EVENT_DATA] >= 2);
+    got = Data_Get(client[0].net, "small", &size);
+    CHECK(got && size == 5 && memcmp(got, "hello", 5) == 0);
+    free(big);
+    end();
+}
+
+TEST(only_what_changed_is_sent) {
+    begin(2);
+    enum { SIZE = 2 * 1024 * 1024 };
+    uint8_t *big = malloc(SIZE);
+    fill_bytes(big, SIZE, 9);
+    Data_SetRate(host.net, 8 * 1024 * 1024);
+    CHECK(Data_Set(host.net, "state", big, SIZE));
+    frames(400);
+    CHECK(Data_Ready(client[0].net) && Data_Ready(client[1].net));
+    uint32_t v = Data_Version(client[0].net, "state");
+    uint64_t before = Transport_PeerStats(host.net->transport, 0).bytes_sent;
+    uint8_t patch[100];
+    memset(patch, 0xAB, sizeof patch);
+    CHECK(Data_Patch(host.net, "state", 1000000, patch, sizeof patch));
+    memcpy(big + 1000000, patch, sizeof patch);
+    frames(60);
+    uint64_t spent = Transport_PeerStats(host.net->transport, 0).bytes_sent - before;
+    printf("    patching 100 bytes of 2 MB cost %d bytes to a player\n", (int)spent);
+    CHECK(spent < 12000);
+    CHECK(Data_Version(client[0].net, "state") == v + 1);
+    for (int c = 0; c < 2; c++) {
+        int size;
+        const void *got = Data_Get(client[c].net, "state", &size);
+        CHECK(got && size == SIZE && memcmp(got, big, SIZE) == 0);
+    }
+    // The block grows and shrinks
+    uint8_t *more = malloc(SIZE + 5000);
+    memcpy(more, big, SIZE);
+    fill_bytes(more + SIZE, 5000, 3);
+    CHECK(Data_Set(host.net, "state", more, SIZE + 5000));
+    frames(100);
+    int size;
+    const void *got = Data_Get(client[1].net, "state", &size);
+    CHECK(got && size == SIZE + 5000 && memcmp(got, more, SIZE + 5000) == 0);
+    CHECK(Data_Remove(host.net, "state"));
+    frames(20);
+    CHECK(Data_Get(client[0].net, "state", &size) == NULL);
+    free(big); free(more);
+    end();
+}
+
+TEST(a_checksum_finds_what_differs) {
+    begin(1);
+    enum { SIZE = 300 * 1024 };
+    uint8_t *data = malloc(SIZE);
+    fill_bytes(data, SIZE, 5);
+    CHECK(Data_Set(host.net, "map", data, SIZE));
+    frames(300);
+    CHECK(Data_Ready(client[0].net));
+    // Break the client's copy in three places, as a bug or a bad packet might
+    NetBlock *b = NULL;
+    for (int i = 0; i < NET_DATA_BLOCKS; i++) if (client[0].net->data.blocks[i].used) b = &client[0].net->data.blocks[i];
+    CHECK(b != NULL);
+    if (b) { b->bytes[10] ^= 1; b->bytes[100000] ^= 1; b->bytes[SIZE - 1] ^= 1; }
+    CHECK(memcmp(Data_Get(client[0].net, "map", &(int){ 0 }), data, SIZE) != 0);
+    uint64_t before = Transport_PeerStats(host.net->transport, 0).bytes_sent;
+    Data_Verify(client[0].net);
+    frames(120);
+    CHECK(Data_Ready(client[0].net));
+    CHECK(memcmp(Data_Get(client[0].net, "map", &(int){ 0 }), data, SIZE) == 0);
+    uint64_t spent = Transport_PeerStats(host.net->transport, 0).bytes_sent - before;
+    printf("    repairing 3 chunks of 300 KB cost %d bytes\n", (int)spent);
+    CHECK(spent < 20000);
+    free(data);
+    end();
+}
+
+TEST(data_is_the_same_over_a_bad_network) {
+    begin(2);
+    for (int c = 0; c < 2; c++) Transport_Simulate(client[c].net->transport, 0.04f, 0.03f, 0.2f);
+    enum { SIZE = 1024 * 1024 };
+    uint8_t *data = malloc(SIZE);
+    fill_bytes(data, SIZE, 11);
+    Data_SetRate(host.net, 8 * 1024 * 1024);
+    CHECK(Data_Set(host.net, "world", data, SIZE));
+    for (int round = 0; round < 5; round++) {
+        frames(240);
+        uint8_t patch[64];
+        fill_bytes(patch, sizeof patch, (uint32_t)round);
+        int at = round * 150000 + 77;
+        CHECK(Data_Patch(host.net, "world", at, patch, sizeof patch));
+        memcpy(data + at, patch, sizeof patch);
+    }
+    frames(600);
+    for (int c = 0; c < 2; c++) {
+        CHECK(Data_Ready(client[c].net));
+        int size;
+        const void *got = Data_Get(client[c].net, "world", &size);
+        CHECK(got && size == SIZE && memcmp(got, data, SIZE) == 0);
+    }
+    free(data);
+    end();
+}
+
+TEST(data_works_alone) {
+    open_side(&host);
+    CHECK(Data_Ready(host.net));
+    CHECK(Data_Set(host.net, "x", "abc", 3));
+    int size;
+    CHECK(memcmp(Data_Get(host.net, "x", &size), "abc", 3) == 0 && size == 3);
+    CHECK(Data_Patch(host.net, "x", 1, "Z", 1));
+    CHECK(memcmp(Data_Get(host.net, "x", &size), "aZc", 3) == 0);
+    CHECK(!Data_Patch(host.net, "x", 3, "Z", 1));               // past the end
+    CHECK(!Data_Set(host.net, "", "a", 1));
+    CHECK_EQ_INT((int)Data_Version(host.net, "x"), 2);
+    CHECK(Data_Remove(host.net, "x"));
+    CHECK(Data_Get(host.net, "x", &size) == NULL);
+    close_side(&host);
+}
+
 int main(void) {
     write_prefabs();
     RUN(scene_entities_follow_the_host);
@@ -616,6 +762,11 @@ int main(void) {
     RUN(bad_networks_end_up_the_same);
     RUN(nonsense_does_no_harm);
     RUN(a_quiet_game_sends_little);
+    RUN(a_late_player_gets_a_big_block_in_pieces);
+    RUN(only_what_changed_is_sent);
+    RUN(a_checksum_finds_what_differs);
+    RUN(data_is_the_same_over_a_bad_network);
+    RUN(data_works_alone);
     remove_tree(DIR);
     return TEST_RESULT();
 }

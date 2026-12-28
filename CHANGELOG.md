@@ -5,6 +5,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Multiplayer
+
+- **Shared data blocks.** The host can share named blobs of bytes (up to 32 of 512 MB): `Network.SetData`, `PatchData`, `GetData`, `DataReady`, `VerifyData` and the `network.data` event (and the C functions in `network.h`).
+  Only the 4 KB chunks that differ are sent, a little each tick, so a changed block costs what changed and a late joiner is brought up to date without a stall (10 MB in about 150 frames at 4 MB/s). Checksums find and repair differences. See docs/shared-data.md.
+
 ### Game UI
 
 - **Box selection and screen points.** `Scene_WorldToScreen` gives the pixel a world point lands on (perspective or orthographic main camera, false when it
