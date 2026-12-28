@@ -356,6 +356,20 @@ const Entity *World_ParkedEntities(const WorldPark *park, int *count) {
     return park ? park->entities : NULL;
 }
 
+int World_ComponentData(const World *world, const WorldPark *park, ComponentId id, const Entity **entities, const void **data) {
+    for (int i = 0; park && i < park->pool_count; i++) {
+        if (park->pools[i].id != id) continue;
+        *entities = park->pools[i].entities;
+        *data = park->pools[i].data;
+        return (int)park->pools[i].count;
+    }
+    const Pool *p = park ? NULL : pool_of(world, id);
+    if (!p) return 0;
+    *entities = p->dense;
+    *data = p->data;
+    return (int)p->count;
+}
+
 static void park_free(World *world, WorldPark *park) {
     for (WorldPark **p = &world->parks; *p; p = &(*p)->next) if (*p == park) { *p = park->next; break; }
     for (int i = 0; i < park->pool_count; i++) { free(park->pools[i].entities); free(park->pools[i].data); }

@@ -120,7 +120,7 @@ static bool overlaps(const Shape *a, const Shape *b) {
 
 // ---------- Who touched whom ----------
 
-typedef struct { Entity a, b; bool trigger; } Pair;
+typedef Physics2DPair Pair;
 typedef struct { Pair *list; int n, cap; } Pairs;
 static Pairs touching, before;
 
@@ -158,6 +158,17 @@ void Physics2D_SetTouches(Physics2DTouches *t) {
     before.n = 0;
     for (int i = 0; t && i < t->n; i++) add_pair(&before, t->list[i].a, t->list[i].b, t->list[i].trigger);
     free(t);
+}
+
+int Physics2D_ListTouches(const Physics2DTouches *t, const Physics2DPair **list) {
+    *list = t ? t->list : before.list;
+    return t ? t->n : before.n;
+}
+
+Physics2DTouches *Physics2D_MakeTouches(const Physics2DPair *list, int count) {
+    Physics2DTouches *t = count > 0 ? malloc(sizeof *t + sizeof *list * (size_t)count) : NULL;
+    if (t) { t->n = count; memcpy(t->list, list, sizeof *list * (size_t)count); }
+    return t;
 }
 
 // ---------- Moving ----------

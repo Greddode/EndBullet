@@ -72,6 +72,8 @@ bool       World_Unpark(World *world, WorldPark *park);        // puts them back
 void       World_DropPark(World *world, WorldPark *park);      // they never come back: frees the park and lets go of the handles
 const Entity *World_ParkedEntities(const WorldPark *park, int *count);
 bool       World_IsParked(const World *world, Entity entity);
+// Every component of one type, as they lie in memory: the parked ones, or the world's own with park = NULL. Returns how many.
+int        World_ComponentData(const World *world, const WorldPark *park, ComponentId id, const Entity **entities, const void **data);
 
 // ---------- Component types ----------
 

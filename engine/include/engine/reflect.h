@@ -169,5 +169,8 @@ struct cJSON *Reflect_ToJSON(const TypeInfo *t, const void *obj, ReflectEntityMa
 // a value of the wrong kind is skipped with a log line. False if json is not an object.
 bool          Reflect_FromJSON(const TypeInfo *t, void *obj, const struct cJSON *json,
                                ReflectEntityMap map, void *user);
+// The same with the TRANSIENT fields too, and entities as they are: a running game's state, for its save file.
+struct cJSON *Reflect_StateToJSON(const TypeInfo *t, const void *obj);
+bool          Reflect_StateFromJSON(const TypeInfo *t, void *obj, const struct cJSON *json);
 
 #endif

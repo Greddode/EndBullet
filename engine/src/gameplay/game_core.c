@@ -143,6 +143,18 @@ static int rng_new(lua_State *L) {
     return 1;
 }
 
+bool GameCore_RandomState(lua_State *L, int idx, uint64_t state[2]) {
+    const Random *r = luaL_testudata(L, idx, RANDOM_META);
+    if (r) Random_GetState(r, state);
+    return r != NULL;
+}
+
+void GameCore_PushRandom(lua_State *L, const uint64_t state[2]) {
+    Random *r = lua_newuserdatauv(L, sizeof(Random), 0);
+    Random_SetState(r, state);
+    luaL_setmetatable(L, RANDOM_META);
+}
+
 static void open_rng(lua_State *L) {
     if (luaL_newmetatable(L, RANDOM_META)) {
         luaL_newlib(L, rng_fns);
@@ -775,6 +787,30 @@ static int ck_paused(lua_State *L) { lua_pushboolean(L, clk.paused); return 1; }
 // Clock.state() -> { tick, mode, rate, scale, paused, jobs = { {id, due, period, event, data} ... }, skipped = n }
 // Jobs that run a Lua function, or belong to a parked level, cannot be saved; they are counted in 'skipped'. Schedule an event instead
 // and the job survives a save. Clock.restore(t) puts it back (all current jobs are dropped).
+static void push_job(lua_State *L, const ClockJob *j) {
+    lua_createtable(L, 0, 6);
+    lua_pushinteger(L, j->id); lua_setfield(L, -2, "id");
+    lua_pushinteger(L, j->due); lua_setfield(L, -2, "due");
+    lua_pushinteger(L, j->period); lua_setfield(L, -2, "period");
+    lua_pushstring(L, j->event); lua_setfield(L, -2, "event");
+    if (j->owner) { lua_pushinteger(L, j->owner); lua_setfield(L, -2, "owner"); }
+    if (j->data_ref >= 0) { lua_rawgeti(L, LUA_REGISTRYINDEX, j->data_ref); lua_setfield(L, -2, "data"); }
+}
+
+// Schedules the job in the table on the stack's top (as push_job made it), under its old id: a script may have kept that
+static void take_job(lua_State *L, int64_t delay) {
+    lua_getfield(L, -1, "event"); lua_getfield(L, -2, "data"); lua_getfield(L, -3, "period"); lua_getfield(L, -4, "id"); lua_getfield(L, -5, "owner");
+    const char *event = lua_tostring(L, -5);
+    int data = LUA_REFNIL;
+    if (!lua_isnil(L, -4)) { lua_pushvalue(L, -4); data = luaL_ref(L, LUA_REGISTRYINDEX); }
+    uint32_t id = event && event[0] ? Clock_Schedule(&clk, delay, (int64_t)lua_tointeger(L, -3), LUA_REFNIL, data, event) : 0;
+    if (id) {
+        Clock_SetOwner(&clk, id, (uint32_t)lua_tointeger(L, -1));
+        Clock_Rename(&clk, id, (uint32_t)lua_tointeger(L, -2));
+    } else luaL_unref(L, LUA_REGISTRYINDEX, data);
+    lua_pop(L, 5);
+}
+
 static int ck_state(lua_State *L) {
     lua_createtable(L, 0, 7);
     lua_pushinteger(L, clk.tick); lua_setfield(L, -2, "tick");
@@ -787,12 +823,7 @@ static int ck_state(lua_State *L) {
     for (int i = 0; i < clk.count; i++) {
         const ClockJob *j = &clk.jobs[i];
         if (!j->event[0]) { skipped++; continue; }
-        lua_createtable(L, 0, 5);
-        lua_pushinteger(L, j->id); lua_setfield(L, -2, "id");
-        lua_pushinteger(L, j->due); lua_setfield(L, -2, "due");
-        lua_pushinteger(L, j->period); lua_setfield(L, -2, "period");
-        lua_pushstring(L, j->event); lua_setfield(L, -2, "event");
-        if (j->data_ref >= 0) { lua_rawgeti(L, LUA_REGISTRYINDEX, j->data_ref); lua_setfield(L, -2, "data"); }
+        push_job(L, j);
         lua_rawseti(L, -2, ++n);
     }
     lua_setfield(L, -2, "jobs");
@@ -812,14 +843,11 @@ static int ck_restore(lua_State *L) {
     clk.remainder = 0;
     if (lua_getfield(L, 1, "jobs") == LUA_TTABLE) {
         for (int i = 1; lua_rawgeti(L, -1, i) == LUA_TTABLE; i++) {
-            lua_getfield(L, -1, "event"); lua_getfield(L, -2, "data");
-            lua_getfield(L, -3, "due"); lua_getfield(L, -4, "period");
-            const char *ev = luaL_checkstring(L, -4);
-            int data = LUA_REFNIL;
-            if (!lua_isnil(L, -3)) { lua_pushvalue(L, -3); data = luaL_ref(L, LUA_REGISTRYINDEX); }
-            int64_t due = (int64_t)luaL_checkinteger(L, -2), period = (int64_t)luaL_optinteger(L, -1, 0);
-            if (!Clock_Schedule(&clk, due - clk.tick, period, LUA_REFNIL, data, ev)) luaL_unref(L, LUA_REGISTRYINDEX, data);
-            lua_pop(L, 5);
+            lua_getfield(L, -1, "due");
+            int64_t delay = (int64_t)lua_tointeger(L, -1) - clk.tick;
+            lua_pop(L, 1);
+            take_job(L, delay);
+            lua_pop(L, 1);
         }
         lua_pop(L, 1);                                    // the failed rawgeti's value
     }
@@ -907,6 +935,60 @@ void GameCore_Return(CorePark *park, const Entity *entities, int count) {
     parked_jobs -= park->count;
     free(park->jobs);
     free(park);
+}
+
+void GameCore_PushSaved(const CorePark *park, const Entity *entities, int count) {
+    lua_State *L = core_L;
+    lua_createtable(L, 0, 3);
+    lua_pushinteger(L, park ? park->tick : clk.tick);
+    lua_setfield(L, -2, "tick");
+    lua_newtable(L);
+    int n = 0;
+    for (int i = 0; park && i < park->count; i++) {            // (those of the running level are in Clock.state)
+        if (!park->jobs[i].event[0]) continue;
+        push_job(L, &park->jobs[i]);
+        lua_rawseti(L, -2, ++n);
+    }
+    lua_setfield(L, -2, "jobs");
+    lua_newtable(L);                                       // whose functions the engine holds: those are not saved
+    n = 0;
+    for (int k = 0; k < count; k++) {
+        bool holds = false;
+        for (int i = 0; i < handler_count && !holds; i++) holds = !handlers[i].dead && handlers[i].maker == entities[k];
+        const ClockJob *jobs = park ? park->jobs : clk.jobs;
+        for (int i = 0; i < (park ? park->count : clk.count) && !holds; i++) holds = !jobs[i].event[0] && jobs[i].owner == entities[k];
+        if (!holds) continue;
+        lua_pushinteger(L, entities[k]);
+        lua_rawseti(L, -2, ++n);
+    }
+    lua_setfield(L, -2, "holders");
+}
+
+CorePark *GameCore_SavedPark(int64_t tick) {
+    CorePark *park = calloc(1, sizeof *park);
+    if (park) park->tick = tick;
+    return park;
+}
+
+void GameCore_ReturnJobs(int saved) {
+    lua_State *L = core_L;
+    int top = lua_gettop(L);
+    lua_getfield(L, saved, "tick");
+    int64_t tick = (int64_t)lua_tointeger(L, -1);
+    if (lua_getfield(L, saved, "jobs") == LUA_TTABLE)
+        for (int i = 1; lua_rawgeti(L, top + 2, i) == LUA_TTABLE; i++) {
+            lua_getfield(L, -1, "due");
+            int64_t delay = (int64_t)lua_tointeger(L, -1) - tick;
+            lua_pop(L, 1);
+            take_job(L, delay);
+            lua_pop(L, 1);
+        }
+    lua_settop(L, top);
+}
+
+void GameCore_ForgetScripts(void) {
+    for (int i = 0; i < handler_count; i++) if (handlers[i].maker || handlers[i].owner) kill_handler(core_L, &handlers[i]);
+    if (emit_depth == 0) compact_handlers();
 }
 
 void GameCore_Update(float dt) {

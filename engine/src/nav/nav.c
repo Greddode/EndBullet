@@ -278,6 +278,21 @@ void Navigation_SetGroups(NavGroups *put) {
     free(put);
 }
 
+int Navigation_ListGroups(const NavGroups *taken, NavGroupTarget *out, int max) {
+    const Group *list = taken ? taken->list : groups;
+    int n = 0;
+    for (int i = 0; i < MAX_GROUPS && n < max; i++)
+        if (list[i].used) out[n++] = (NavGroupTarget){ list[i].id, list[i].target, { list[i].fx, list[i].fz } };
+    return n;
+}
+
+NavGroups *Navigation_MakeGroups(const NavGroupTarget *list, int count) {
+    NavGroups *made = count > 0 ? calloc(1, sizeof *made) : NULL;
+    for (int i = 0; made && i < count && i < MAX_GROUPS; i++)          // the flow fields are made when they are needed
+        made->list[i] = (Group){ .id = list[i].group, .used = true, .target = list[i].target, .fx = list[i].facing.x, .fz = list[i].facing.y };
+    return made;
+}
+
 static Vector3 slot_point(const Group *g, const CNavAgent *a) {
     // side = (-fz, fx), ahead = (fx, fz)
     return (Vector3){ g->target.x - g->fz * a->slot.x + g->fx * a->slot.y, g->target.y, g->target.z + g->fx * a->slot.x + g->fz * a->slot.y };

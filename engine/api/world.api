@@ -46,6 +46,7 @@ on_animation_end(clip: string)                              // a clip that does 
 on_timeline_event(name: string)                           // its Timeline passed an event key
 on_timeline_end()                                           // its Timeline reached its end (one that loops never does)
 on_parked()                                                 // its level is about to be parked (Level.load's park option); nothing is called until it is resumed
+on_loaded()                                                 // it comes from a saved game (Save.game) with its variables; called instead of start. Add its functions to Events and the Clock again
 on_resumed()                                                // its level is back: every variable and entity is as it was
 on_nav_arrived()                                            // its NavAgent arrived
 on_nav_failed()                                             // its NavAgent found no way

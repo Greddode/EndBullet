@@ -26,6 +26,7 @@
 #include "gameplay/game_core.h"
 #include "gameplay/content.h"
 #include "network/network_runtime.h"
+#include "runtime/level_save.h"
 #include "engine/navmesh.h"
 #include "nav/nav_lua.h"
 #include "scripting/mesh_lua.h"
@@ -332,6 +333,7 @@ typedef struct {
     TriggersKept *triggers;
     Physics2DTouches *touches_2d;
     Entity focused;
+    int saved;                                             // from a saved game: a reference to its part of it (0: none). Its scripts are made from it when it is resumed
 } ParkedLevel;
 static ParkedLevel parked[LEVEL_PARKED];
 static char level_park_key[64], level_resume_key[64];     // asked for by Level.load / Level.resume, done at the next frame
@@ -351,6 +353,7 @@ static void parked_free(ParkedLevel *p) {
     Physics2D_FreeTouches(p->touches_2d);
     Terrain_Free(p->terrain);
     NavigationMesh_Free(p->navigation);
+    if (p->saved && level_host && level_host->scripts) luaL_unref(ScriptVM_Lua(level_host->scripts), LUA_REGISTRYINDEX, p->saved);
     memset(p, 0, sizeof *p);
 }
 static void parked_free_all(void) { for (int i = 0; i < LEVEL_PARKED; i++) parked_free(&parked[i]); }
@@ -580,7 +583,219 @@ static void unpark(GameHost *h, ParkedLevel *p) {
     WorldCells_LoadNow(world);                             // the cells around where the focus is now
 }
 
+// ---- Saved games that hold their levels whole (Save.game when a level is parked, or its whole option): the parked ones and
+// the one running, each a table: its entities, the timers of its scripts and what those hold in their variables.
+
+static int saved_game = LUA_NOREF;          // the game Save.load_game read, put in place at the next frame
+
+static void set_text(lua_State *L, const char *field, const char *text) { lua_pushstring(L, text); lua_setfield(L, -2, field); }
+static void get_text(lua_State *L, int idx, const char *field, char *out, size_t size) {
+    lua_getfield(L, idx, field);
+    snprintf(out, size, "%s", lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "");
+    lua_pop(L, 1);
+}
+static void add_number(lua_State *L, double v) { lua_pushnumber(L, v); lua_rawseti(L, -2, (lua_Integer)lua_rawlen(L, -2) + 1); }
+static double number_at(lua_State *L, int idx, int i) { lua_rawgeti(L, idx, i); double v = lua_tonumber(L, -1); lua_pop(L, 1); return v; }
+
+// Pushes the table of a parked level, or of the running one (p = NULL)
+static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
+    if (p && p->saved) { lua_rawgeti(L, LUA_REGISTRYINDEX, p->saved); return; }        // not resumed since it was loaded: as it was
+    Entity *list;
+    int count;
+    LevelSave_Push(L, h->world, p ? p->entities : NULL, p ? p->cells : NULL, &list, &count);
+    int level = lua_gettop(L);
+    if (p) set_text(L, "key", p->key);
+    set_text(L, "name", p ? p->name : level_current);
+    set_text(L, "terrain", p ? p->terrain_path : terrain_path);
+    lua_pushinteger(L, p ? p->focused : Gui_Focused());
+    lua_setfield(L, level, "focused");
+    GameCore_PushSaved(p ? p->core : NULL, list, count);
+    lua_setfield(L, level, "timers");
+    Content_PushKnown(L, list, count);                     // Content.data and AI brains, which may share tables with the scripts
+    ScriptVM_PushSaved(h->scripts, list, count, lua_gettop(L));
+    lua_setfield(L, level, "scripts");
+    lua_pop(L, 1);
+    free(list);
+    NavGroupTarget squads[256];
+    int n = Navigation_ListGroups(p ? p->squads : NULL, squads, 256);
+    if (p && !p->squads) n = 0;
+    lua_newtable(L);
+    for (int i = 0; i < n; i++) {
+        add_number(L, squads[i].group);
+        add_number(L, squads[i].target.x); add_number(L, squads[i].target.y); add_number(L, squads[i].target.z);
+        add_number(L, squads[i].facing.x); add_number(L, squads[i].facing.y);
+    }
+    lua_setfield(L, level, "squads");
+    const Touches *t = p ? p->touches : &touches;
+    lua_newtable(L);
+    for (int i = 0; t && i < t->n_before; i++) { add_number(L, t->before[i].a); add_number(L, t->before[i].b); add_number(L, t->before[i].terrain); }
+    lua_setfield(L, level, "touches");
+    const Physics2DPair *pairs = NULL;
+    n = p && !p->touches_2d ? 0 : Physics2D_ListTouches(p ? p->touches_2d : NULL, &pairs);
+    lua_newtable(L);
+    for (int i = 0; i < n; i++) { add_number(L, pairs[i].a); add_number(L, pairs[i].b); add_number(L, pairs[i].trigger); }
+    lua_setfield(L, level, "touches_2d");
+    const TriggerState *in = p ? (p->triggers ? p->triggers->list : NULL) : trig_old;
+    n = p ? (p->triggers ? p->triggers->n : 0) : trig_old_n;
+    lua_newtable(L);
+    for (int i = 0; i < n; i++) {
+        add_number(L, in[i].trigger);
+        add_number(L, in[i].n);
+        for (int k = 0; k < in[i].n; k++) add_number(L, in[i].in[k]);
+    }
+    lua_setfield(L, level, "triggers");
+}
+
+// Level._save(whole) -> a list with the table of every level, the running one last; nil if none is parked and whole is not true
+static int l_level_save(lua_State *L) {
+    int n = 0;
+    for (int i = 0; i < LEVEL_PARKED; i++) if (parked[i].entities) n++;
+    if (!n && !lua_toboolean(L, 1)) return 0;
+    lua_newtable(L);
+    int list = lua_gettop(L);
+    n = 0;
+    for (int i = 0; i < LEVEL_PARKED; i++) if (parked[i].entities) { push_level(L, level_host, &parked[i]); lua_rawseti(L, list, ++n); }
+    push_level(L, level_host, NULL);
+    lua_rawseti(L, list, ++n);
+    return 1;
+}
+
+// Level._load_saved(game): put in place at the start of the next frame
+static int l_level_load_saved(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_settop(L, 1);
+    luaL_unref(L, LUA_REGISTRYINDEX, saved_game);
+    saved_game = luaL_ref(L, LUA_REGISTRYINDEX);
+    level_park_key[0] = level_resume_key[0] = 0;
+    snprintf(level_pending, sizeof level_pending, "%s", "<saved>");
+    return 0;
+}
+
+// Makes the level of the table at 'level': its entities, ground and navigation. All but its scripts, which 'p' gets the rest for
+static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
+    World *world = h->world;
+    Entity *list;
+    int count;
+    LevelSave_Make(L, level, world, &list, &count);
+    get_text(L, level, "key", p->key, sizeof p->key);
+    get_text(L, level, "name", p->name, sizeof p->name);
+    get_text(L, level, "terrain", p->terrain_path, sizeof p->terrain_path);
+    lua_getfield(L, level, "focused"); p->focused = (Entity)lua_tointeger(L, -1); lua_pop(L, 1);
+    int top = lua_gettop(L), at = top + 1, n = 0;
+    lua_getfield(L, level, "timers");
+    if (lua_istable(L, at)) { lua_getfield(L, at, "tick"); p->core = GameCore_SavedPark((int64_t)lua_tointeger(L, -1)); }
+    lua_settop(L, top);
+    if (lua_getfield(L, level, "squads") == LUA_TTABLE) {
+        NavGroupTarget squads[256];
+        for (int i = 1; i + 5 <= (int)lua_rawlen(L, at) && n < 256; i += 6)
+            squads[n++] = (NavGroupTarget){ (int32_t)number_at(L, at, i), { (float)number_at(L, at, i + 1), (float)number_at(L, at, i + 2), (float)number_at(L, at, i + 3) },
+                                            { (float)number_at(L, at, i + 4), (float)number_at(L, at, i + 5) } };
+        p->squads = Navigation_MakeGroups(squads, n);
+    }
+    lua_settop(L, top);
+    p->touches = calloc(1, sizeof *p->touches);
+    if (lua_getfield(L, level, "touches") == LUA_TTABLE && p->touches)
+        for (int i = 1; i + 2 <= (int)lua_rawlen(L, at) && p->touches->n_before < MAX_TOUCHES; i += 3)
+            p->touches->before[p->touches->n_before++] = (PhysicsTouch){ (Entity)number_at(L, at, i), (Entity)number_at(L, at, i + 1), number_at(L, at, i + 2) != 0 };
+    if (p->touches) { p->touches->n_now = p->touches->n_before; memcpy(p->touches->now, p->touches->before, sizeof p->touches->now); }
+    lua_settop(L, top);
+    if (lua_getfield(L, level, "touches_2d") == LUA_TTABLE) {
+        n = (int)lua_rawlen(L, at) / 3;
+        Physics2DPair *pairs = malloc(sizeof *pairs * (size_t)(n + 1));
+        for (int i = 0; pairs && i < n; i++) pairs[i] = (Physics2DPair){ (Entity)number_at(L, at, i * 3 + 1), (Entity)number_at(L, at, i * 3 + 2), number_at(L, at, i * 3 + 3) != 0 };
+        if (pairs) p->touches_2d = Physics2D_MakeTouches(pairs, n);
+        free(pairs);
+    }
+    lua_settop(L, top);
+    p->triggers = calloc(1, sizeof *p->triggers + sizeof(TriggerState) * MAX_TRIGGERS);
+    if (lua_getfield(L, level, "triggers") == LUA_TTABLE && p->triggers)
+        for (int i = 1, size = (int)lua_rawlen(L, at); i + 1 <= size && p->triggers->n < MAX_TRIGGERS;) {
+            TriggerState *t = &p->triggers->list[p->triggers->n++];
+            t->trigger = (Entity)number_at(L, at, i++);
+            int in = (int)number_at(L, at, i++);
+            for (int k = 0; k < in && i <= size; k++, i++) if (t->n < TRIGGER_IN) t->in[t->n++] = (Entity)number_at(L, at, i);
+        }
+    lua_settop(L, top);
+    Navigation_SetActive(NULL);
+    Navigation_LoadScene(world, h->project ? h->project->root : "");
+    p->navigation = Navigation_TakeActive();
+    if (p->terrain_path[0]) {
+        p->terrain = Terrain_Load(h->project ? Project_Path(h->project, p->terrain_path) : p->terrain_path);
+        if (!p->terrain) Log_Error("Level: could not load the terrain %s", p->terrain_path);
+    }
+    int root_count = 0;                                    // all of it is set aside, the level that will run too: it comes back like a resumed one
+    for (int i = 0; i < count; i++) if (World_IsAlive(world, list[i]) && !Scene_Parent(world, list[i])) list[root_count++] = list[i];
+    p->entities = Scene_ParkTrees(world, list, root_count);
+    free(list);
+    lua_pushvalue(L, level);
+    p->saved = luaL_ref(L, LUA_REGISTRYINDEX);
+}
+
+// The scripts of a level that came from a saved game, once it is running (its table is on the stack's top; popped)
+static void return_scripts(lua_State *L, GameHost *h, bool resumed) {
+    int level = lua_gettop(L);
+    lua_getfield(L, level, "scripts");
+    ScriptVM_LoadSaved(h->scripts, level + 1);
+    Content_TakeKnown(L);
+    lua_getfield(L, level, "timers");
+    int timers = lua_gettop(L);
+    if (lua_istable(L, timers)) {
+        GameCore_ReturnJobs(timers);
+        lua_getfield(L, timers, "holders");
+        ScriptVM_Loaded(h->scripts, timers + 1, resumed);
+    } else ScriptVM_Loaded(h->scripts, 0, resumed);
+    lua_settop(L, level - 1);
+}
+
+// Save.load_game with a game whose levels were saved whole: everything there is goes, and the game's levels take its place
+static void apply_saved_game(GameHost *h) {
+    World *world = h->world;
+    lua_State *L = ScriptVM_Lua(h->scripts);
+    lua_settop(L, 0);
+    ScriptVM_StopAll(h->scripts);
+    GameCore_ForgetScripts();
+    parked_free_all();
+    level_pending[0] = level_park_key[0] = level_resume_key[0] = 0;       // (what a stop asked for)
+    luaL_unref(L, LUA_REGISTRYINDEX, level_build_ref);
+    level_build_ref = LUA_NOREF;
+    level_keep_n = 0;
+    WorldCells_LevelLeave(world);
+    for (uint32_t i = 0; i < World_SlotCount(world); i++) {               // every one, so that the saved ones can have their handles
+        Entity e = World_EntityInSlot(world, i);
+        if (e) World_DestroyEntity(world, e);
+    }
+    VoxelWorlds_FreeAll();
+    Network_LevelGone();
+    Navigation_SetGroups(NULL);
+    Physics2D_Reset();
+    Terrain *ground = h->terrain;
+    set_terrain(h, NULL, "");
+    Terrain_Free(ground);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, saved_game);
+    luaL_unref(L, LUA_REGISTRYINDEX, saved_game);
+    saved_game = LUA_NOREF;
+    lua_getfield(L, 1, "whole");
+    ParkedLevel running = { 0 };
+    int n = lua_istable(L, 2) ? (int)lua_rawlen(L, 2) : 0;
+    for (int i = 1, slot = 0; i <= n; i++) {
+        lua_rawgeti(L, 2, i);
+        if (lua_istable(L, 3) && (i == n || slot < LEVEL_PARKED)) make_level(L, h, 3, i == n ? &running : &parked[slot++]);
+        lua_settop(L, 2);
+    }
+    lua_pushvalue(L, 1);
+    Content_GameState(L, "_game_state");                   // the clock, Random, what changed in cells, the registered sections
+    if (!running.entities) return;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, running.saved);
+    luaL_unref(L, LUA_REGISTRYINDEX, running.saved);
+    unpark(h, &running);
+    Network_LevelHere(level_current);
+    return_scripts(L, h, false);
+    lua_settop(L, 1);
+    Content_GameState(L, "_game_loaded");                  // "game.loaded"
+}
+
 static void apply_level(GameHost *h) {
+    if (saved_game != LUA_NOREF && h->scripts) { apply_saved_game(h); return; }
     World *world = h->world;
     bool resuming = level_resume_key[0] != 0, was_parked = false;
     if (resuming && !parked_find(level_resume_key)) {
@@ -609,9 +824,11 @@ static void apply_level(GameHost *h) {
     level_pending[0] = level_park_key[0] = level_resume_key[0] = 0;
     bool built = !resuming && level_build_ref != LUA_NOREF;
     bool loaded;
+    int saved = 0;                                         // of a level that came from a saved game
     if (resuming) {
         ParkedLevel *p = parked_find(key);                 // (it may be the one parked just now)
         loaded = p != NULL;
+        if (p) saved = p->saved;
         if (p) unpark(h, p);
     } else {
         loaded = built || Scene_Load(world, path);
@@ -631,6 +848,11 @@ static void apply_level(GameHost *h) {
     if (resuming) {
         if (!loaded) return;
         Content_LevelResume(L, level_current);
+        if (saved) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, saved);
+            luaL_unref(L, LUA_REGISTRYINDEX, saved);
+            return_scripts(L, h, true);
+        }
         ScriptVM_Resumed(h->scripts);                    // its scripts go on where they were: on_resumed, not start
         GameCore_EmitString("level.resumed", level_current);
         return;
@@ -660,7 +882,7 @@ static bool follow_host(const char *name, void *user) {
 static void open_level(ScriptVM *vm) {
     static const luaL_Reg fns[] = {
         { "load", l_level_load }, { "add", l_level_add }, { "current", l_level_current }, { "resume", l_level_resume },
-        { "parked", l_level_parked }, { "discard", l_level_discard }, { NULL, NULL },
+        { "parked", l_level_parked }, { "discard", l_level_discard }, { "_save", l_level_save }, { "_load_saved", l_level_load_saved }, { NULL, NULL },
     };
     Script_OpenModule(ScriptVM_Lua(vm), "Level", fns);
 }
@@ -715,7 +937,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         Navigation_LoadScene(h->world, root);
         level_pending[0] = 0;
         level_keep_n = 0;
-        level_build_ref = LUA_NOREF;                       // a reference of the last session's Lua state, now gone
+        level_build_ref = saved_game = LUA_NOREF;          // references of the last session's Lua state, now gone
         open_level(h->scripts);
         Save_OpenLua(h->scripts, in_project(h) ? root : NULL);
         GameCore_Open(h);

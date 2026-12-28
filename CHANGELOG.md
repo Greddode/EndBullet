@@ -58,6 +58,11 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   and coroutine, in all scripting languages; `start` and `stop` are not called. Timers, stat modifiers, event handlers, squads, dug voxels, world cell
   changes, `Content.data()` and what was inside a trigger wait and go on too. New script functions `on_parked` and `on_resumed`, and the event
   `level.resumed` (`level.loaded` is no longer emitted on a return). See docs/parking-levels.md.
+- **Save while a level is parked.** `Save.game` in the middle of a battle now holds every level whole: the parked map and the battle, with all entities
+  under the same handles, the scripts' variables in every language, timers that emit events, AI brains, squads and dug voxels. `Save.load_game` brings all
+  of it back, in a later session too. Functions are not saved: scripts get the new `on_loaded` instead of `start` and add their event handlers again.
+  `Save.game(slot, meta, { whole = true })` saves the running level like this when none is parked. Saves may be up to 512 MB (8 MB before). `Clock.restore`
+  gives jobs the ids they had. See docs/parking-levels.md.
 - **Suspend and resume a level.** `Level.load(path, { park = "key" })` keeps the level being left (entities, terrain and navigation mesh) and
   `Level.resume("key")` brings it back as it was left, so a side level (a battle, an interior) can run and end without changing the one
   underneath. `Level.parked()` lists them and `Level.discard(key)` frees one; up to 8 at once.

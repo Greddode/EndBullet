@@ -10,8 +10,10 @@
 #include <string.h>
 
 #define MAX_DEPTH   32
-#define MAX_BYTES   (8 * 1024 * 1024)
+#define FIRST_BYTES (8 * 1024 * 1024)
+#define MAX_BYTES   (512 * 1024 * 1024)
 #define SLOT_MAX    64
+#define TOO_BIG     "it is too big to save"
 
 enum { T_NIL, T_FALSE, T_TRUE, T_INT, T_NUM, T_STR, T_TABLE, T_END };
 #define FORMAT 1
@@ -63,7 +65,7 @@ int SaveLua_Encode(lua_State *L, int idx, uint8_t *out, int cap, char *err, int 
     Enc e = { &w, err, err_size, 0 };
     if (err_size) err[0] = 0;
     if (!enc_value(L, idx, &e)) {
-        if (err_size && !err[0]) snprintf(err, (size_t)err_size, "it is too big to save");
+        if (err_size && !err[0]) snprintf(err, (size_t)err_size, "%s", TOO_BIG);
         return -1;
     }
     return w.len;
@@ -128,9 +130,15 @@ static const char *slot_path(lua_State *L, int idx) {
 static int l_write(lua_State *L) {
     const char *path = slot_path(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
-    uint8_t *buf = malloc(MAX_BYTES);
     char err[200];
-    int n = buf ? SaveLua_Encode(L, 2, buf, MAX_BYTES, err, sizeof err) : -1;
+    uint8_t *buf = NULL;
+    int n = -1;
+    for (size_t size = FIRST_BYTES; n < 0 && size <= MAX_BYTES; size *= 4) {      // (a game with whole levels in it can be big)
+        free(buf);
+        buf = malloc(size);
+        n = buf ? SaveLua_Encode(L, 2, buf, (int)size, err, sizeof err) : -1;
+        if (!buf || (n < 0 && strcmp(err, TOO_BIG) != 0)) break;
+    }
     if (!buf) snprintf(err, sizeof err, "out of memory");
     bool ok = false;
     if (n >= 0 && SaveFile_MakeFolder(saves_dir)) {

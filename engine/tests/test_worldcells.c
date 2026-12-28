@@ -328,6 +328,27 @@ TEST(parked_levels_keep_their_cell_changes) {
     CHECK_EQ_INT(count_prefix(world, "t"), 44);                  // each thing once (45 in the files, one killed), and the killed one still gone
     CHECK_EQ_INT(WorldCells_Loaded(world), 9);
     CHECK_NEAR(lua_num(&h, "function q() return has('t0_0_1') and 1 or 0 end"), 0, 0);
+
+    // A game saved in the other level: what the cells bring is not in it twice, and what was changed in them is
+    lua_num(&h, "function q() kill('t0_0_2') Level.load('other.scene', { park = 'main' }) return 0 end");
+    frames(&h, 2);
+    CHECK_NEAR(lua_num(&h, "function q() return Save.game('cells') and 1 or 0 end"), 1, 0);
+    lua_num(&h, "function q() Level.resume('main') return 0 end");
+    frames(&h, 3);
+    lua_num(&h, "function q() kill('t0_0_0') return Save.load_game('cells') and 1 or 0 end");
+    frames(&h, 3);
+    CHECK_EQ_INT(count_prefix(world, "t"), 0);
+    CHECK_EQ_INT(count_prefix(world, "other_room"), 1);
+    lua_num(&h, "function q() Level.resume('main') return 0 end");
+    frames(&h, 3);
+    CHECK_EQ_INT(count_prefix(world, "t"), 43);
+    CHECK_EQ_INT(count_prefix(world, "Player"), 1);
+    CHECK_NEAR(lua_num(&h, "function q() return has('t0_0_0') and not has('t0_0_1') and not has('t0_0_2') and 1 or 0 end"), 1, 0);
+    // And while the cells are around the player
+    CHECK_NEAR(lua_num(&h, "function q() return Save.game('cells', nil, { whole = true }) and Save.load_game('cells') and 1 or 0 end"), 1, 0);
+    frames(&h, 3);
+    CHECK_EQ_INT(count_prefix(world, "t"), 43);
+    CHECK_EQ_INT(WorldCells_Loaded(world), 9);
     GameRuntime_Stop(&h);
     World_Destroy(world);
 }

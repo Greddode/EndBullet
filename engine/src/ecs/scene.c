@@ -490,6 +490,20 @@ WorldPark *Scene_ParkTrees(World *world, const Entity *roots, int root_count) {
     return park;
 }
 
+void Scene_PlaceTrees(World *world, const Entity *entities, const Entity *parents, const uint32_t *ids, int count) {
+    ComponentId hid = World_FindComponent(world, "Hierarchy");
+    Entity last = last_root(world, ENTITY_NULL);
+    for (int i = 0; i < count; i++) {
+        if (!World_IsAlive(world, entities[i]) || World_Has(world, entities[i], hid)) continue;
+        CHierarchy *h = World_AddRaw(world, entities[i], hid);
+        if (!h) continue;
+        memset(h, 0, sizeof *h);
+        h->id = ids[i];
+        if (parents[i] && hier(world, parents[i])) link(world, entities[i], parents[i], ENTITY_NULL);
+        else append_root(world, &last, entities[i]);
+    }
+}
+
 bool Scene_UnparkTrees(World *world, WorldPark *park) {
     int count = 0;
     const Entity *list = World_ParkedEntities(park, &count);

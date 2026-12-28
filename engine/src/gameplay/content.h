@@ -13,5 +13,10 @@ void Content_Open(GameHost *h);                          // after Random, Clock,
 void Content_ApplyPending(lua_State *L);                 // entities with a ContentRef not yet given their definition
 void Content_LevelLeave(lua_State *L, const char *name, const Entity *keep, int keep_count);
 void Content_LevelResume(lua_State *L, const char *name);      // a parked level is back, with its entities as they were
+// Saved games: PushKnown pushes a table with what Content and AI know about these entities; TakeKnown gives such a table (on the
+// stack's top; popped) back. GameState calls Content[fn] with the saved game's table on the stack's top (popped).
+void Content_PushKnown(lua_State *L, const Entity *entities, int count);
+void Content_TakeKnown(lua_State *L);
+void Content_GameState(lua_State *L, const char *fn);
 void Content_LevelEnter(lua_State *L, const char *name);
 #endif

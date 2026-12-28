@@ -586,6 +586,7 @@ static const ScriptLanguage python = {
     .new_instance = l_new_instance, .free_instance = l_free_instance, .call = l_call,
     .check_syntax = l_check_syntax, .memory_used = l_memory_used, .affected = Py_Affected,
     .hold_function = l_hold, .drop_function = l_drop, .call_function = l_call_function,
+    .save = Py_SaveState, .load = Py_LoadState,
 };
 
 #if defined(_WIN32)

@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #include "engine/ecs.h"
 #include "engine/reflect.h"
 #include "engine/script.h"
@@ -26,7 +28,7 @@
 //
 // THREADS. Everything here is called on the main thread.
 
-#define SCRIPT_LANGUAGE_VERSION 2
+#define SCRIPT_LANGUAGE_VERSION 3
 
 // A value that goes between a script and the engine.
 //
@@ -70,6 +72,8 @@ typedef enum {
     SCRIPT_CALL_MISSING,             // the script has no function with that name: not an error
     SCRIPT_CALL_FAILED,              // reported
 } ScriptCallResult;
+
+typedef void (*ScriptWriteFn)(void *context, const void *bytes, size_t size);
 
 typedef struct ScriptLanguage {
     int         version;             // SCRIPT_LANGUAGE_VERSION
@@ -118,6 +122,13 @@ typedef struct ScriptLanguage {
     // (scripting/script_native.c): called instead of loading changed files again. Takes up the
     // library if it is a new one, makes the instances anew and says so with true.
     bool  (*poll)(void *state);
+
+    // Saved games. save writes what these instances hold, all in one piece, as they may share things: every value that is data
+    // (entities are numbers and stay the same). What cannot be written (functions) is left out, with a warning if the script
+    // has no on_loaded to set it up again. load gives that to new instances of the same scripts, whose start is not called.
+    // An entity the piece has but the list has not is left out. False (reported) if nothing could be written or read.
+    bool  (*save)(void *state, const int *instances, const Entity *entities, int count, ScriptWriteFn write, void *context);
+    bool  (*load)(void *state, const int *instances, const Entity *entities, int count, const void *bytes, size_t size);
 } ScriptLanguage;
 
 // Makes a language known to every VM from now on. The table is not copied: keep it. False if
@@ -151,6 +162,25 @@ typedef struct ScriptView {
     const TypeInfo  *root, *type;    // the component's, the struct's
     const FieldInfo *field;          // the array's
 } ScriptView;
+
+// Where a view is, for a saved game: "Light", "Transform.position", "Mover.points.2" (elements count from 0). False: no room.
+static inline bool ScriptView_Path(const ScriptView *view, char *out, size_t size) {
+    const TypeInfo *type = view->root;
+    uint32_t offset = view->offset;
+    int n = snprintf(out, size, "%s", type->name);
+    while (n >= 0 && (size_t)n < size && !(view->kind == SCRIPT_VIEW_STRUCT && offset == 0 && type == view->type)) {
+        const FieldInfo *f = NULL;
+        for (int i = 0; i < type->field_count && !f; i++)
+            if (offset >= type->fields[i].offset && offset - type->fields[i].offset < type->fields[i].size) f = &type->fields[i];
+        if (!f) return false;
+        n += snprintf(out + n, size - (size_t)n, ".%s", f->name);
+        offset -= f->offset;
+        if (f->kind == FIELD_STRUCT) { type = f->type; continue; }
+        if (view->kind == SCRIPT_VIEW_VALUE && f->count > 1 && (size_t)n < size) n += snprintf(out + n, size - (size_t)n, ".%u", (unsigned)(offset / (f->size / f->count)));
+        break;
+    }
+    return n >= 0 && (size_t)n < size;
+}
 
 typedef struct ScriptHost {
     int version;                     // SCRIPT_LANGUAGE_VERSION

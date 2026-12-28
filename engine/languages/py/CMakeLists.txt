@@ -19,7 +19,7 @@ else()
     target_compile_options(pocketpy PRIVATE -w -fno-strict-aliasing -ffunction-sections -fdata-sections)
 endif()
 
-add_library(ebscript_py MODULE py.c py_modules.c py_values.c py_vectors.c py_views.c $<TARGET_OBJECTS:pocketpy>)
+add_library(ebscript_py MODULE py.c py_modules.c py_values.c py_vectors.c py_views.c py_state.c $<TARGET_OBJECTS:pocketpy>)
 add_dependencies(ebscript_py engine_script_bindings)
 target_include_directories(ebscript_py SYSTEM PRIVATE ${POCKETPY}/include)
 target_include_directories(ebscript_py PRIVATE ${GENERATED} ${CMAKE_CURRENT_SOURCE_DIR}/../../include

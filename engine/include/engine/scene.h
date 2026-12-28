@@ -100,6 +100,9 @@ EB_SCRIPT void   Scene_DestroyTree(World *world, Entity root);        // it and 
 // them back as the last roots, in the same order, under the same handles. World_DropPark forgets them instead.
 WorldPark *Scene_ParkTrees(World *world, const Entity *roots, int count);
 bool       Scene_UnparkTrees(World *world, WorldPark *park);
+// For a saved game: puts entities that are not in the scene tree yet into it, each under its parent (ENTITY_NULL: a root) and with
+// that scene id, in the order of the list (a parent comes before its children).
+void       Scene_PlaceTrees(World *world, const Entity *entities, const Entity *parents, const uint32_t *ids, int count);
 
 EB_SCRIPT Entity Scene_Parent(const World *world, Entity entity);
 EB_SCRIPT Entity Scene_FirstChild(const World *world, Entity entity);

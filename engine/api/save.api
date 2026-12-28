@@ -7,10 +7,13 @@ exists(slot: string): boolean
 delete(slot: string): boolean
 list(): string[]                                            // the slots, sorted
 folder(): string                                            // where they live
-game(slot: string, meta?: table): (boolean, string?)        // everything: level, content entities, Random, Clock and registered sections
+game(slot: string, meta?: table, options?: SaveOptions): (boolean, string?)       // everything: level, content entities, Random, Clock and registered sections. While a level is parked: every level whole, with its scripts' variables
 load_game(slot: string, options?: LevelOptions): boolean    // takes effect next frame, then "game.loaded"
 info(slot: string): SaveInfo?
 register(name: string, section: SaveSection)                // your own part of a saved game
+
+record SaveOptions
+field whole?: boolean                                       // the running level whole too (all entities, timers, variables of scripts), when no level is parked
 
 record SaveInfo
 field meta?: table

@@ -42,6 +42,12 @@ static bool read_part(Py *py, Vector *v, int i, double *out) {
     return true;
 }
 
+const ScriptView *Py_VectorView(Py *py, py_Ref value) {
+    if (!Py_IsVector(py, value)) return NULL;
+    const Vector *v = py_touserdata(value);
+    return v->in_place ? &v->as.view : NULL;
+}
+
 bool Py_VectorValues(Py *py, py_Ref vector, double *out) {
     Vector *v = py_touserdata(vector);
     for (int i = 0; i < 4; i++) out[i] = 0;

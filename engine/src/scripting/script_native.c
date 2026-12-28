@@ -5,6 +5,7 @@
 // While a game is being made the library is loaded from a copy, so that a build can write a new one. When there
 // is one (poll), every script saves the fields it keeps, the old library goes, and the objects are made
 // anew from the new one, with the kept fields as they were.
+#include "engine/bytes.h"
 #include "engine/script_language.h"
 #include "engine/log.h"
 #include "engine/pack.h"
@@ -425,6 +426,60 @@ static bool poll(void *state) {
     return true;
 }
 
+// ---------- Saved games ----------
+//
+// The fields a script keeps when it is built again (EB_KEEP, keep!), for each: its entity, how many, then name, size and bytes.
+
+static void write_u32(ScriptWriteFn write, void *context, uint32_t v) {
+    const uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+    write(context, b, 4);
+}
+
+static bool save(void *state, const int *instances, const Entity *entities, int count, ScriptWriteFn write, void *context) {
+    Native *n = state;
+    write_u32(write, context, (uint32_t)count);
+    for (int i = 0; i < count; i++) {
+        Instance *in = &n->instances[instances[i] - 1];
+        if (in->self) keep(in, true);
+        uint32_t fields = 0;
+        for (const Kept *k = in->kept; k; k = k->next) fields++;
+        write_u32(write, context, entities[i]);
+        write_u32(write, context, fields);
+        for (const Kept *k = in->kept; k; k = k->next) {
+            write_u32(write, context, (uint32_t)strlen(k->name) + 1);
+            write(context, k->name, strlen(k->name) + 1);
+            write_u32(write, context, (uint32_t)k->size);
+            write(context, k->bytes, k->size);
+        }
+        forget_kept(in);
+    }
+    return true;
+}
+
+static bool restore(void *state, const int *instances, const Entity *entities, int count, const void *bytes, size_t size) {
+    Native *n = state;
+    ByteReader r = Bytes_Reader(bytes, (int)size);
+    for (uint32_t left = Bytes_U32(&r); left && r.ok; left--) {
+        Entity entity = Bytes_U32(&r);
+        Instance *in = NULL;
+        for (int i = 0; i < count; i++) if (entities[i] == entity) in = &n->instances[instances[i] - 1];
+        for (uint32_t fields = Bytes_U32(&r); fields && r.ok; fields--) {
+            const uint8_t *part[2];
+            uint32_t length[2];
+            for (int k = 0; k < 2; k++) {
+                length[k] = Bytes_U32(&r);
+                if (!r.ok || length[k] > (uint32_t)(r.len - r.pos) || (k == 0 && (!length[0] || r.buf[r.pos + (int)length[0] - 1]))) return false;
+                part[k] = r.buf + r.pos;
+                r.pos += (int)length[k];
+            }
+            if (in) save_field(in, (const char *)part[0], part[1], length[1]);
+        }
+        if (in && in->self) keep(in, false);
+        if (in) forget_kept(in);
+    }
+    return r.ok;
+}
+
 // ---------- One table for each language ----------
 
 static void *create_cpp(ScriptVM *vm, const ScriptVMOptions *limits) { (void)limits; return create(vm, "cpp"); }
@@ -434,7 +489,8 @@ static void *create_rust(ScriptVM *vm, const ScriptVMOptions *limits) { (void)li
     .version = SCRIPT_LANGUAGE_VERSION, .name = name_, .extensions = extensions_, .create = create_, .destroy = destroy, .run = run, \
     .load_module = load_module, .new_instance = new_instance, .free_instance = free_instance, .call = call,       \
     .check_syntax = check_syntax, .memory_used = memory_used, .hold_function = hold_function,                     \
-    .drop_function = drop_function, .call_function = call_function, .poll = poll }
+    .drop_function = drop_function, .call_function = call_function, .poll = poll,          \
+    .save = save, .load = restore }
 
 const ScriptLanguage *ScriptNative_Language(const char *id) {
     static const ScriptLanguage cpp = NATIVE("C++", ".cpp;.cc;.cxx", create_cpp);

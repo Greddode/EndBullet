@@ -1,6 +1,7 @@
 // Lua access to a World: the 'world' object, component views through reflection, and the
 // conversions between Lua values and engine values. See script.h for the Lua API.
 #include "scripting/script_internal.h"
+#include "engine/script_language.h"
 #include "engine/scene.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -489,6 +490,33 @@ static void push_component(lua_State *L, Entity entity, ComponentId id) {
     const TypeInfo *t = World_ComponentType(world, id);
     View base = { .e = entity, .cid = id, .root = t, .type = t };
     push_view(L, VIEW_STRUCT, &base, 0);
+}
+
+bool Script_ViewPath(lua_State *L, int idx, Entity *entity, char *out, size_t size) {
+    const View *v = luaL_testudata(L, idx, VIEW_META);
+    if (!v) return false;
+    ScriptView view = { v->tag == VIEW_STRUCT ? SCRIPT_VIEW_STRUCT : v->tag == VIEW_ARRAY ? SCRIPT_VIEW_ARRAY : SCRIPT_VIEW_VALUE,
+                        v->kind, v->e, v->cid, v->offset, v->root, v->type, v->field };
+    *entity = v->e;
+    return ScriptView_Path(&view, out, size);
+}
+
+void Script_PushViewAt(lua_State *L, Entity entity, const char *path) {
+    World *world = Script_ContextWorld(L);
+    char part[96];
+    size_t n = strcspn(path, ".");
+    snprintf(part, sizeof part, "%.*s", (int)n, path);
+    ComponentId id = World_FindComponent(world, part);
+    if (id == COMPONENT_NONE || !World_GetRaw(world, entity, id)) { lua_pushnil(L); return; }
+    push_component(L, entity, id);
+    while (path[n] && lua_isuserdata(L, -1)) {
+        path += n + 1;
+        n = strcspn(path, ".");
+        lua_pushlstring(L, path, n);
+        if (path[0] >= '0' && path[0] <= '9') { lua_Integer i = lua_tointeger(L, -1); lua_pop(L, 1); lua_pushinteger(L, i + 1); }
+        lua_gettable(L, -2);                                  // (an error if the type has no such field any more: the caller's to catch)
+        lua_remove(L, -2);
+    }
 }
 
 static int w_create(lua_State *L) {
