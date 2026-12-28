@@ -45,6 +45,12 @@ bool        ScatterSet_Dirty(const ScatterSet *s);
 bool        ScatterSet_Save(ScatterSet *s);                         // writes its file; false on failure
 int         Scatter_SaveDirty(void);                                // saves every changed set; returns how many
 
+// What a running game changes stays in memory: it is undone when the game stops (the editor's own unsaved copies are as they were).
+// ScatterSet_Save in a game keeps the change. For a saved game: the loaded set number i (0 up) if the game changed it; *more: others follow.
+void        Scatter_SetPlaying(bool on);
+void        Scatter_UndoPlay(void);
+ScatterSet *Scatter_PlayChanged(int i, bool *more);
+
 void ScatterSet_Add(ScatterSet *s, ScatterInstance inst);
 void ScatterSet_Replace(ScatterSet *s, const ScatterInstance *items, int count);   // all of it (undo)
 const char *ScatterSet_Path(const ScatterSet *s);                                  // its file, relative to the project

@@ -11,6 +11,9 @@
 #include "engine/water.h"
 #include "engine/vfs.h"
 #include "engine/terrain.h"
+#include "engine/tilemap.h"
+#include "engine/scatter.h"
+#include "engine/editmesh.h"
 #include "engine/gui.h"
 #include "engine/navmesh.h"
 #include <raylib.h>
@@ -827,6 +830,161 @@ TEST(a_game_can_be_saved_whole) {
         "Events.emit('ping'); assert(me.pings == 1)\nme.n = 10; assert(Save.load_game('whole'))", "loaded"));
     frames(h, 2);
     CHECK(ScriptVM_RunString(h->scripts, "assert(me.n == 9 and map_loaded == 2)", "twice"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+// Ground, buildings, navigation and tile maps that were changed while the game ran, in the parked level and in the one running
+static void ground_scene(const char *name, float height) {
+    char path[128];
+    Terrain *t = Terrain_Create(64, 1.0f);
+    for (int z = 0; z <= 64; z++) for (int x = 0; x <= 64; x++) Terrain_SetSample(t, x, z, height);
+    snprintf(path, sizeof path, DIR "/%s.terrain", name);
+    CHECK(Terrain_Save(t, path));
+    Terrain_Free(t);
+    World *s = World_Create();
+    Scene_Register(s);
+    PhysicsIds pids = Physics_Register(s);
+    Navigation_Register(s);
+    ComponentId tiles = World_RegisterComponent(s, &CTileMapType);
+    Entity ground = Scene_Create(s, "ground", ENTITY_NULL);
+    snprintf(((CTerrain *)World_AddRaw(s, ground, World_FindComponent(s, "Terrain")))->path, 64, "%s.terrain", name);
+    CNavSurface *nav = World_AddRaw(s, ground, World_FindComponent(s, "NavSurface"));
+    Reflect_SetDefaults(&CNavSurfaceType, nav);
+    snprintf(nav->data, sizeof nav->data, "%s.navmesh", name);
+    nav->center = (Vector3){ 32, height, 32 };
+    nav->size = (Vector3){ 40, 40, 40 };
+    strcpy(((CScatter *)World_AddRaw(s, ground, World_RegisterComponent(s, &CScatterType)))->data, "trees.scatter");
+    CTileMap *map = World_AddRaw(s, Scene_Create(s, "tiles", ENTITY_NULL), tiles);
+    strcpy(map->map, "floor.tilemap");
+    map->cell = 1;
+    for (int i = 0; i < 2; i++) {                                               // a tower and a wall
+        Entity e = Scene_Create(s, i ? "wall" : "tower", ENTITY_NULL);
+        Scene_SetWorldPosition(s, e, (Vector3){ i ? 40.0f : 24.0f, height + 1, 32 });
+        *(CCollider *)World_AddRaw(s, e, pids.collider) = (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 2, 2, 2 }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    }
+    snprintf(path, sizeof path, DIR "/%s.scene", name);
+    CHECK(Scene_Save(s, path));
+    World_Destroy(s);
+}
+
+static const char *GROUND_CHECKS =
+    "function find(name) for _, e in ipairs(world:children()) do if world:name(e) == name then return e end end end\n"
+    "function near(a, b) return math.abs(a - b) < 0.01 end\n"
+    "function map_as_left()\n"
+    "  assert(near(Terrain.HeightAt(20, 20), 0) and near(Terrain.HeightAt(12, 12), -3) and near(Terrain.HeightAt(50, 12), 4), 'heights')\n"
+    "  assert(Terrain.IsHole(12.5, 50.5) and Terrain.HoleCount() == holes and Terrain.LayerAt(50, 50) == 2 and Terrain.LayerAt(5, 5) == 0, 'holes and paint')\n"
+    "  assert(Terrain.OverlayAt(0, 10, 10) == 7 and Terrain.OverlayAt(0, 40, 40) == 0, 'overlay')\n"
+    "  assert(not find('tower') and find('wall') and find('fort'), 'buildings')\n"
+    "  assert(Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)), 'the tower is gone')\n"
+    "  assert(not Navigation.walkable(vector3(34, 0, 32), vector3(46, 0, 32)), 'the wall stands')\n"
+    "  assert(not Navigation.walkable(vector3(18, 0, 24), vector3(30, 0, 24)), 'the fort stands')\n"
+    "end\n"
+    "function battle_as_left()\n"
+    "  assert(near(Terrain.HeightAt(20, 20), 9) and near(Terrain.HeightAt(5, 5), 10) and Terrain.HoleCount() == 0, 'battle ground')\n"
+    "  assert(TileMap.Get(find('tiles'), 3, -4) == 5 and TileMap.Get(find('tiles'), 0, 0) == -1, 'tiles')\n"
+    "  assert(Scatter.Count(find('ground')) == 1, 'trees')\n"
+    "end\n";
+
+TEST(a_saved_game_keeps_changed_ground_buildings_and_navigation) {
+    Project pr = { 0 };
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    ground_scene("map", 0);
+    ground_scene("battle", 10);
+    put_text(DIR "/menu.lua", "return {}\n");
+    TileData tiles = { 0 };
+    TileData_Set(&tiles, 0, 0, 1);
+    CHECK(TileData_Save(&tiles, DIR "/floor.tilemap"));
+    TileData_Free(&tiles);
+    Scatter_FreeAll();
+    Scatter_SetRoot(DIR);
+    ScatterSet *trees = Scatter_Get(NULL, "trees.scatter");
+    ScatterSet_Add(trees, (ScatterInstance){ 5, 0, 5, 0, 1 });
+    CHECK(ScatterSet_Save(trees));
+    ScatterSet_Add(trees, (ScatterInstance){ 50, 0, 50, 0, 1 });               // not saved yet, as in the editor
+    World *world;
+    GameHost *h = session_start(&pr, &world, "menu.lua");
+    CHECK(ScriptVM_RunString(h->scripts, GROUND_CHECKS, "checks"));
+    CHECK(ScriptVM_RunString(h->scripts, "Level.load('map.scene')", "map"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Navigation.bake()); assert(not Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)))\n"
+        "assert(Navigation.save('map.navmesh')); \n"
+        "Terrain.Raise(12, 12, 5, -3); Terrain.Flatten(50, 12, 4, 4); Terrain.CutHole(12, 50, 3, true); Terrain.Paint(50, 50, 4, 2, 1); holes = Terrain.HoleCount()\n"
+        "assert(holes > 0)\nTerrain.SetOverlay(0, 64, 64, 0, 0, 64, 64); Terrain.PaintOverlay(0, 10, 10, 3, 7); Terrain.SetDecal(0, vector2(3, 4), vector2(1, 1), 0, 1, color(255, 0, 0), 0.2)\n"
+        "world:destroy(find('tower'))\n"
+        "local fort = world:spawn('fort'); world:set_position(fort, vector3(24, 1, 24)); world:add(fort, 'Collider', { shape = 'Box', half_extents = vector3(2, 2, 2) })", "battered"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Navigation.bake()); map_as_left(); Level.load('battle.scene', { park = 'map' })", "away"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Scatter.Count(find('ground')) == 2 and Scatter.Erase(find('ground'), vector3(5, 0, 5), 2) == 1)\n"
+        "Terrain.Raise(20, 20, 5, -1); TileMap.Set(find('tiles'), 3, -4, 5); TileMap.Set(find('tiles'), 0, 0, -1)\n"
+        "local m = Mesh.Shape('Cube'); m:DeleteFaces(1); faces = m:FaceCount(); m:Show(find('wall')); shown = world:get(find('wall'), 'Model').path\n"
+        "battle_as_left(); assert(Save.game('one'))", "battle"));
+    char holes[64], shown[128];
+    snprintf(holes, sizeof holes, "holes = %d", (int)run_num(h, "function q() return holes end"));
+    CHECK_NEAR(run_num(h, "function q() return shown == '.script_meshes/mesh1.emesh' and 1 or 0 end"), 1, 0);
+    snprintf(shown, sizeof shown, DIR "/.script_meshes/mesh1.emesh");
+    int faces = (int)run_num(h, "function q() return faces end");
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    Terrain_Free(h->terrain);
+    World_Destroy(world);
+    CHECK(ScatterSet_Count(trees) == 2 && ScatterSet_Dirty(trees));             // the game's changes are gone with it
+    for (int pass = 0; pass < 2; pass++) {                                    // the second from a game saved before the map was resumed
+        h = session_start(&pr, &world, "menu.lua");
+        CHECK(ScriptVM_RunString(h->scripts, GROUND_CHECKS, "checks"));
+        CHECK(ScriptVM_RunString(h->scripts, holes, "holes"));
+        CHECK(EditMesh_Live(shown) == NULL);
+        CHECK(ScriptVM_RunString(h->scripts, pass ? "assert(Save.load_game('two'))" : "assert(Save.load_game('one'))", "load"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, "battle_as_left()", "battle"));
+        CHECK(EditMesh_Live(shown) && EditMesh_Live(shown)->face_count == faces);
+        CHECK(Physics_Terrain(h->physics) == h->terrain);
+        if (!pass) CHECK(ScriptVM_RunString(h->scripts, "assert(Save.game('two'))", "again"));
+        CHECK(ScriptVM_RunString(h->scripts, "Level.resume('map')", "resume"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Save.game('three', nil, { whole = true })); Level.load('map.scene')", "map"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and Terrain.HoleCount() == 0 and find('tower'), 'a level that is loaded is as its files')\n"
+            "assert(not Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)))\n"
+            "assert(Save.game('files', nil, { whole = true })); local d = Save.read('files').whole[1]; assert(not d.ground and not d.navigation, 'only changes are saved')\n"
+            "assert(Save.load_game('three'))", "fresh"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Save.load_game('files'))", "third"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and #Level.parked() == 0 and find('tower'))", "files"));
+        CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+        GameRuntime_Stop(h);
+        Terrain_Free(h->terrain);
+        World_Destroy(world);
+        CHECK(ScatterSet_Count(trees) == 2 && ScatterSet_Dirty(trees));
+    }
+    Scatter_FreeAll();
+    Scatter_SetRoot(NULL);
+    remove_tree(DIR);
+}
+
+// A mesh that a script made and holds in its variables
+TEST(a_saved_script_keeps_its_meshes) {
+    Project pr = { 0 };
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    put_text(DIR "/mesh.lua", "local M = {}\nfunction M.start(self) me = self; self.mesh = Mesh.Shape('Cube'); self.same = self.mesh; self.after = { 1 }; self.after_too = self.after; self.mesh:Show(self.entity) end\n"
+        "function M.on_loaded(self) me = self end\nreturn M\n");
+    World *world;
+    GameHost *h = session_start(&pr, &world, "mesh.lua");
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "me.mesh:DeleteFaces(1); me.mesh:Show(me.entity); faces = me.mesh:FaceCount(); assert(Save.game('one', nil, { whole = true })); me.mesh:DeleteFaces(1)\n"
+        "assert(Save.load_game('one'))", "save"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me.mesh == me.same and me.after == me.after_too and me.after[1] == 1 and me.mesh:FaceCount() == faces)\n"
+        "local before = world:get(me.entity, 'Model').path; me.mesh:Show(me.entity); assert(world:get(me.entity, 'Model').path == before)\n"
+        "local other = Mesh.Shape('Cube'); other:Show(me.entity); assert(world:get(me.entity, 'Model').path ~= before)", "loaded"));
     CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
     GameRuntime_Stop(h);
     World_Destroy(world);
@@ -1916,6 +2074,8 @@ int main(void) {
     RUN(parked_scripts_keep_everything);
     RUN(a_game_saved_with_a_level_parked_has_all_of_it);
     RUN(a_game_can_be_saved_whole);
+    RUN(a_saved_game_keeps_changed_ground_buildings_and_navigation);
+    RUN(a_saved_script_keeps_its_meshes);
     RUN(a_saved_level_has_what_the_engine_knows_of_it);
     RUN(a_big_level_can_be_saved);
     RUN(parked_levels_can_be_forgotten);

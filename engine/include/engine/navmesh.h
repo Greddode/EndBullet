@@ -49,6 +49,12 @@ NavigationMesh *NavigationMesh_Bake(const PhysicsWorld *physics, const Navigatio
 void     NavigationMesh_Free(NavigationMesh *navigation_mesh);
 bool     NavigationMesh_Save(const NavigationMesh *navigation_mesh, const char *path);
 NavigationMesh *NavigationMesh_Load(const char *path);               // from a pack or the disk; NULL (logged) if unreadable
+// The same as bytes (free them), for a saved game. 'name' is only for what is logged.
+unsigned char  *NavigationMesh_ToBytes(const NavigationMesh *navigation_mesh, size_t *size);
+NavigationMesh *NavigationMesh_FromBytes(const void *bytes, size_t size, const char *name);
+// Is it the mesh its level's NavSurface names, as Navigation_LoadScene read it? One that was baked or loaded while the game ran is not.
+bool     NavigationMesh_FromLevel(const NavigationMesh *navigation_mesh);
+void     NavigationMesh_SetFromLevel(NavigationMesh *navigation_mesh);
 NavigationBakeSettings NavigationMesh_Settings(const NavigationMesh *navigation_mesh);
 int      NavigationMesh_SpanCount(const NavigationMesh *navigation_mesh);         // walkable floors
 int      NavigationMesh_LinkCount(const NavigationMesh *navigation_mesh);         // links between them

@@ -16,7 +16,7 @@
 static bool has_bytes(const char *type) { return strcmp(type, "Stats") == 0 || strcmp(type, "NavAgent") == 0 || strcmp(type, "Animator") == 0; }
 
 // Any bytes, made smaller, as a list of strings
-static void push_packed(lua_State *L, const char *bytes, size_t size) {
+void LevelSave_PushBytes(lua_State *L, const char *bytes, size_t size) {
     lua_newtable(L);
     for (int i = 1; size; i++) {
         int part = size > PIECE ? PIECE : (int)size, packed = 0;
@@ -30,7 +30,7 @@ static void push_packed(lua_State *L, const char *bytes, size_t size) {
 }
 
 // The bytes of such a list on the stack's top, and a 0 (free it). NULL: damaged
-static char *get_packed(lua_State *L, size_t *size) {
+char *LevelSave_GetBytes(lua_State *L, size_t *size) {
     char *all = NULL;
     int top = lua_gettop(L);
     *size = 0;
@@ -155,7 +155,7 @@ void LevelSave_Push(lua_State *L, const World *world, const WorldPark *park, con
     }
     char *text = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
-    if (text) push_packed(L, text, strlen(text));
+    if (text) LevelSave_PushBytes(L, text, strlen(text));
     else { Log_Error("Save: out of memory"); lua_newtable(L); }
     lua_setfield(L, -2, "entities");
     cJSON_free(text);
@@ -168,7 +168,7 @@ void LevelSave_Push(lua_State *L, const World *world, const WorldPark *park, con
         int size = 0;
         unsigned char *bytes = among(f.list, f.count, whose[i]) ? VoxelWorld_EditBytes(whose[i], &size) : NULL;
         if (!bytes) continue;
-        push_packed(L, (const char *)bytes, (size_t)size);
+        LevelSave_PushBytes(L, (const char *)bytes, (size_t)size);
         lua_rawseti(L, -2, (lua_Integer)whose[i]);
         free(bytes);
     }
@@ -202,7 +202,7 @@ bool LevelSave_Make(lua_State *L, int idx, World *world, Entity **list, int *cou
     *count = 0;
     size_t size;
     lua_getfield(L, idx, "entities");
-    char *text = get_packed(L, &size);
+    char *text = LevelSave_GetBytes(L, &size);
     cJSON *root = text ? cJSON_Parse(text) : NULL;
     free(text);
     lua_settop(L, top);
@@ -259,7 +259,7 @@ bool LevelSave_Make(lua_State *L, int idx, World *world, Entity **list, int *cou
     if (lua_getfield(L, idx, "voxels") == LUA_TTABLE) {
         lua_pushnil(L);
         while (lua_next(L, top + 1)) {
-            char *bytes = get_packed(L, &size);
+            char *bytes = LevelSave_GetBytes(L, &size);
             if (bytes) VoxelWorld_KeepEdits((Entity)lua_tointeger(L, -2), bytes, (int)size);
             free(bytes);
             lua_pop(L, 1);

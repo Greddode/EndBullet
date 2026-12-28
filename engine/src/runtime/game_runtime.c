@@ -32,6 +32,7 @@
 #include "scripting/mesh_lua.h"
 #include "engine/vfs.h"
 #include "engine/terrain.h"
+#include "engine/scatter.h"
 #include "engine/log.h"
 #include <raylib.h>
 #include <raymath.h>
@@ -471,12 +472,14 @@ static bool level_kept(World *world, Entity root) {
 // another one swaps it, so every level can have its own ground.
 static char terrain_path[256];
 
+static const char *full_path(const GameHost *h, const char *path) { return h->project ? Project_Path(h->project, path) : path; }
+
 static void swap_terrain(GameHost *h) {
     const char *want = Scene_TerrainPath(h->world, NULL);
-    if (strcmp(want, terrain_path) == 0) return;
+    if (strcmp(want, terrain_path) == 0 && (!want[0] || !Terrain_IsDirty(h->terrain))) return;        // (one that was changed is read again: a level starts as its files are)
     Terrain *terrain = NULL;
     if (want[0]) {
-        terrain = Terrain_Load(h->project ? Project_Path(h->project, want) : want);
+        terrain = Terrain_Load(full_path(h, want));
         if (!terrain) {
             Log_Error("Level: could not load the terrain %s", want);
             return;                                        // keep the old ground rather than none
@@ -598,6 +601,19 @@ static void add_number(lua_State *L, double v) { lua_pushnumber(L, v); lua_rawse
 static double number_at(lua_State *L, int idx, int i) { lua_rawgeti(L, idx, i); double v = lua_tonumber(L, -1); lua_pop(L, 1); return v; }
 
 // Pushes the table of a parked level, or of the running one (p = NULL)
+// The ground and navigation mesh of the level, where they are not as in its files (nothing if they are)
+static void push_ground(lua_State *L, GameHost *h, const ParkedLevel *p, int level) {
+    size_t size = 0;
+    const char *path = p ? p->terrain_path : terrain_path;
+    unsigned char *bytes = path[0] ? Terrain_SaveChanges(p ? p->terrain : h->terrain, full_path(h, path), &size) : NULL;
+    if (bytes) { LevelSave_PushBytes(L, (const char *)bytes, size); lua_setfield(L, level, "ground"); }
+    free(bytes);
+    const NavigationMesh *mesh = p ? p->navigation : Navigation_Active();
+    bytes = NavigationMesh_FromLevel(mesh) ? NULL : NavigationMesh_ToBytes(mesh, &size);
+    if (bytes) { LevelSave_PushBytes(L, (const char *)bytes, size); lua_setfield(L, level, "navigation"); }
+    free(bytes);
+}
+
 static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
     if (p && p->saved) { lua_rawgeti(L, LUA_REGISTRYINDEX, p->saved); return; }        // not resumed since it was loaded: as it was
     Entity *list;
@@ -644,6 +660,71 @@ static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
         for (int k = 0; k < in[i].n; k++) add_number(L, in[i].in[k]);
     }
     lua_setfield(L, level, "triggers");
+    push_ground(L, h, p, level);
+}
+
+// The tile maps that were changed since their files were read; every level may use them
+static void push_tilemaps(lua_State *L) {
+    lua_newtable(L);
+    bool more = true;
+    for (int i = 0, n = 0; more; i++) {
+        const char *name = "";
+        const TileData *map = TileMaps_Changed(i, &name, &more);
+        TileChunk *chunks = map ? malloc(sizeof *chunks * (size_t)(map->chunk_count + 1)) : NULL;
+        if (!chunks) continue;
+        for (int k = 0; k < map->chunk_count; k++) chunks[k] = *map->chunks[k];
+        lua_newtable(L);
+        set_text(L, "map", name);
+        LevelSave_PushBytes(L, (const char *)chunks, sizeof *chunks * (size_t)map->chunk_count);
+        lua_setfield(L, -2, "cells");
+        lua_rawseti(L, -2, ++n);
+        free(chunks);
+    }
+}
+
+static void take_tilemaps(lua_State *L, int idx) {
+    int top = lua_gettop(L);
+    TileMaps_Reload();
+    for (int i = 1; lua_istable(L, idx) && lua_rawgeti(L, idx, i) == LUA_TTABLE; i++, lua_settop(L, top)) {
+        char name[128];
+        get_text(L, top + 1, "map", name, sizeof name);
+        lua_getfield(L, top + 1, "cells");
+        size_t size = 0;
+        char *chunks = LevelSave_GetBytes(L, &size);
+        TileMaps_Restore(name, (const TileChunk *)(const void *)chunks, (int)(size / sizeof(TileChunk)));      // (none left: an emptied map)
+        free(chunks);
+    }
+    lua_settop(L, top);
+}
+
+// The same for the copies of Scatter components (trees that were cut down)
+static void push_scatter(lua_State *L) {
+    lua_newtable(L);
+    bool more = true;
+    for (int i = 0, n = 0; more; i++) {
+        const ScatterSet *set = Scatter_PlayChanged(i, &more);
+        if (!set) continue;
+        lua_newtable(L);
+        set_text(L, "data", ScatterSet_Path(set));
+        LevelSave_PushBytes(L, (const char *)ScatterSet_Items(set), sizeof(ScatterInstance) * (size_t)ScatterSet_Count(set));
+        lua_setfield(L, -2, "copies");
+        lua_rawseti(L, -2, ++n);
+    }
+}
+
+static void take_scatter(lua_State *L, int idx) {
+    int top = lua_gettop(L);
+    Scatter_UndoPlay();
+    for (int i = 1; lua_istable(L, idx) && lua_rawgeti(L, idx, i) == LUA_TTABLE; i++, lua_settop(L, top)) {
+        char path[192];
+        get_text(L, top + 1, "data", path, sizeof path);
+        lua_getfield(L, top + 1, "copies");
+        size_t size = 0;
+        char *copies = LevelSave_GetBytes(L, &size);
+        ScatterSet_Replace(Scatter_Get(NULL, path), (const ScatterInstance *)(const void *)copies, (int)(size / sizeof(ScatterInstance)));
+        free(copies);
+    }
+    lua_settop(L, top);
 }
 
 // Level._save(whole) -> a list with the table of every level, the running one last; nil if none is parked and whole is not true
@@ -657,6 +738,12 @@ static int l_level_save(lua_State *L) {
     for (int i = 0; i < LEVEL_PARKED; i++) if (parked[i].entities) { push_level(L, level_host, &parked[i]); lua_rawseti(L, list, ++n); }
     push_level(L, level_host, NULL);
     lua_rawseti(L, list, ++n);
+    push_tilemaps(L);
+    lua_setfield(L, list, "tilemaps");
+    push_scatter(L);
+    lua_setfield(L, list, "scatter");
+    Mesh_PushShown(L);
+    lua_setfield(L, list, "meshes");
     return 1;
 }
 
@@ -716,12 +803,25 @@ static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
             for (int k = 0; k < in && i <= size; k++, i++) if (t->n < TRIGGER_IN) t->in[t->n++] = (Entity)number_at(L, at, i);
         }
     lua_settop(L, top);
+    size_t size = 0;
     Navigation_SetActive(NULL);
-    Navigation_LoadScene(world, h->project ? h->project->root : "");
-    p->navigation = Navigation_TakeActive();
+    lua_getfield(L, level, "navigation");                  // baked or loaded while the game ran; else the level's own
+    char *bytes = LevelSave_GetBytes(L, &size);
+    p->navigation = bytes ? NavigationMesh_FromBytes(bytes, size, "the one in the saved game") : NULL;
+    free(bytes);
+    lua_settop(L, top);
+    if (!p->navigation) {
+        Navigation_LoadScene(world, h->project ? h->project->root : "");
+        p->navigation = Navigation_TakeActive();
+    }
     if (p->terrain_path[0]) {
-        p->terrain = Terrain_Load(h->project ? Project_Path(h->project, p->terrain_path) : p->terrain_path);
+        p->terrain = Terrain_Load(full_path(h, p->terrain_path));
         if (!p->terrain) Log_Error("Level: could not load the terrain %s", p->terrain_path);
+        lua_getfield(L, level, "ground");
+        bytes = LevelSave_GetBytes(L, &size);
+        if (p->terrain && bytes && !Terrain_LoadChanges(p->terrain, bytes, size)) Log_Error("Level: what was changed in the terrain %s could not all be put back", p->terrain_path);
+        free(bytes);
+        lua_settop(L, top);
     }
     int root_count = 0;                                    // all of it is set aside, the level that will run too: it comes back like a resumed one
     for (int i = 0; i < count; i++) if (World_IsAlive(world, list[i]) && !Scene_Parent(world, list[i])) list[root_count++] = list[i];
@@ -777,6 +877,15 @@ static void apply_saved_game(GameHost *h) {
     lua_getfield(L, 1, "whole");
     ParkedLevel running = { 0 };
     int n = lua_istable(L, 2) ? (int)lua_rawlen(L, 2) : 0;
+    if (n) {
+        lua_getfield(L, 2, "tilemaps");
+        take_tilemaps(L, 3);
+        lua_getfield(L, 2, "meshes");
+        Mesh_TakeShown(L, 4);
+        lua_getfield(L, 2, "scatter");
+        take_scatter(L, 5);
+        lua_settop(L, 2);
+    }
     for (int i = 1, slot = 0; i <= n; i++) {
         lua_rawgeti(L, 2, i);
         if (lua_istable(L, 3) && (i == n || slot < LEVEL_PARKED)) make_level(L, h, 3, i == n ? &running : &parked[slot++]);
@@ -949,6 +1058,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     Gui_SetRoot(root);
     TileMaps_Clear();                                       // maps as their files have them
     TileMaps_SetRoot(root);
+    Scatter_SetPlaying(true);
     Physics2D_Reset();
     Physics2D_SetGravity((Vector2){ 0, -20 });
     Gui_Focus(h->world, ENTITY_NULL);
@@ -1090,6 +1200,7 @@ void GameRuntime_Stop(GameHost *h) {
     level_park_key[0] = level_resume_key[0] = 0;
     Audio_StopAll();
     TileMaps_Clear();                                         // what scripts changed goes
+    Scatter_SetPlaying(false);
     Scene_SetDrawDistance(0);                                 // the editor's own view has no default limit
     VoxelWorlds_SetScripts(NULL);
     ScriptVM_Destroy(h->scripts);

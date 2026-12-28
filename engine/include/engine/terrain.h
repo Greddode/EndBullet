@@ -62,7 +62,7 @@ EB_SCRIPT bool     Terrain_Raycast(const Terrain *terrain, Ray ray, float max_di
 // ---------- Samples (for tools and generators) ----------
 
 EB_SCRIPT float    Terrain_GetSample(const Terrain *terrain, int ix, int iz);    // 0 outside the grid
-void     Terrain_SetSample(Terrain *terrain, int ix, int iz, float h);
+EB_SCRIPT void     Terrain_SetSample(Terrain *terrain, int ix, int iz, float h);
 // Layer weights 0..255 for layers 0..3 in r, g, b, a. They always add up to 255.
 EB_SCRIPT Color    Terrain_GetSplat(const Terrain *terrain, int ix, int iz);
 void     Terrain_SetSplat(Terrain *terrain, int ix, int iz, Color weights);   // rescaled to 255
@@ -84,7 +84,7 @@ void     Terrain_SetLayerSurface(Terrain *terrain, int layer, const char *name);
 // with the terrain (a ".holes.raw" next to it, only when there are any) and are part of undo.
 EB_SCRIPT bool     Terrain_IsHole(const Terrain *terrain, float x, float z);        // the cell under the point
 bool     Terrain_GetHole(const Terrain *terrain, int ix, int iz);                  // cell ix, iz (0..cells-1)
-void     Terrain_SetHole(Terrain *terrain, int ix, int iz, bool hole);
+EB_SCRIPT void     Terrain_SetHole(Terrain *terrain, int ix, int iz, bool hole);
 EB_SCRIPT int      Terrain_HoleCount(const Terrain *terrain);
 
 // Heights from a picture: black = min_h, white = max_h, stretched over the whole terrain.
@@ -123,6 +123,14 @@ typedef struct {
 void     Terrain_ApplyBrush(Terrain *terrain, const TerrainBrush *b, float dt);
 // How strongly a brush reaches a point 'dist' metres from its centre (0..1).
 float    Terrain_BrushWeight(const TerrainBrush *b, float dist);
+
+// Changing the ground while the game runs, with plain arguments (Lua: Terrain.Raise(x, z, 4, -1.5) for a crater). What is seen, walked
+// on and collided with follows at once; the navigation mesh does when it is baked again (Navigation.bake()). Each reaches 'radius'
+// metres from (x, z). A saved game keeps the changes (docs/parking-levels.md); the terrain's file never changes.
+EB_SCRIPT void Terrain_Raise(Terrain *terrain, float x, float z, float radius, float metres);        // a smooth hill, or a crater when metres is below 0
+EB_SCRIPT void Terrain_Flatten(Terrain *terrain, float x, float z, float radius, float height);      // level ground at that height, easing out over its outer third
+EB_SCRIPT void Terrain_Paint(Terrain *terrain, float x, float z, float radius, int layer, float amount);   // amount 0..1: how much of the layer (0..3) is added
+EB_SCRIPT void Terrain_CutHole(Terrain *terrain, float x, float z, float radius, bool open);         // false closes the holes there
 
 // ---------- Roads and paths ----------
 
@@ -341,6 +349,12 @@ Terrain *Terrain_Read(const SaveFile *sf);                  // NULL if missing o
 // older binary form (a SaveFile holding the sections above), so old .terrain files still
 // open; the next Terrain_Save turns them into JSON.
 bool     Terrain_Save(const Terrain *terrain, const char *path);
+
+// Changes: what is not as in the terrain's file, for a saved game: the blocks of samples that differ from the file (of a world, in its
+// changed regions), overlays and decals. NULL if there is nothing. The bytes are the caller's to free. Load them into the same terrain
+// after reading it from its file. false: damaged, or the terrain has another size now.
+unsigned char *Terrain_SaveChanges(const Terrain *terrain, const char *path, size_t *size);
+bool     Terrain_LoadChanges(Terrain *terrain, const void *bytes, size_t size);
 Terrain *Terrain_Load(const char *path);                    // NULL if missing or damaged
 
 #endif

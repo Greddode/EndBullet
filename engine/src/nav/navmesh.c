@@ -31,6 +31,7 @@ struct NavigationMesh {
     uint8_t *links;              // per span: bit k set = it connects to direction k
     uint8_t *blocked;            // per span: runtime obstacle layer (not saved; NULL = none)
     int      blocked_n;
+    bool     from_level;         // the one the level's NavSurface names (nav.c); false: made or loaded while the game ran
     uint32_t block_version;
     uint64_t block_sig;          // what the obstacle layer was built from (0 = nothing yet)
     int     *col_of;             // per span: its column
@@ -616,17 +617,26 @@ void NavigationMesh_DrawDebug(const NavigationMesh *navigation_mesh, Color floor
 
 typedef struct { uint32_t magic, version; NavigationBakeSettings s; int32_t w, d, n; float ox, oz; } FileHeader;
 
-bool NavigationMesh_Save(const NavigationMesh *navigation_mesh, const char *path) {
-    if (!navigation_mesh || !path) return false;
+unsigned char *NavigationMesh_ToBytes(const NavigationMesh *navigation_mesh, size_t *out) {
+    *out = 0;
+    if (!navigation_mesh) return NULL;
     size_t cols = (size_t)navigation_mesh->w * navigation_mesh->d + 1;
     size_t size = sizeof(FileHeader) + cols * 4 + (size_t)navigation_mesh->n * 4 + (size_t)navigation_mesh->n;
     unsigned char *buf = malloc(size), *q = buf;
-    if (!buf) return false;
+    if (!buf) return NULL;
     FileHeader h = { NAV_MAGIC, NAV_VERSION, navigation_mesh->s, navigation_mesh->w, navigation_mesh->d, navigation_mesh->n, navigation_mesh->ox, navigation_mesh->oz };
     memcpy(q, &h, sizeof h); q += sizeof h;
     memcpy(q, navigation_mesh->col_start, cols * 4); q += cols * 4;
     memcpy(q, navigation_mesh->y, (size_t)navigation_mesh->n * 4); q += (size_t)navigation_mesh->n * 4;
     memcpy(q, navigation_mesh->links, (size_t)navigation_mesh->n);
+    *out = size;
+    return buf;
+}
+
+bool NavigationMesh_Save(const NavigationMesh *navigation_mesh, const char *path) {
+    size_t size = 0;
+    unsigned char *buf = path ? NavigationMesh_ToBytes(navigation_mesh, &size) : NULL;
+    if (!buf) return false;
     char folder[1100];
     snprintf(folder, sizeof folder, "%s", path);
     char *slash = strrchr(folder, '/');
@@ -637,10 +647,20 @@ bool NavigationMesh_Save(const NavigationMesh *navigation_mesh, const char *path
     return ok;
 }
 
+void NavigationMesh_SetFromLevel(NavigationMesh *navigation_mesh) { navigation_mesh->from_level = true; }
+bool NavigationMesh_FromLevel(const NavigationMesh *navigation_mesh) { return navigation_mesh && navigation_mesh->from_level; }
+
 NavigationMesh *NavigationMesh_Load(const char *path) {
     size_t len = 0;
     unsigned char *data = path && VirtualFiles_Exists(path) ? VirtualFiles_ReadFile(path, &len) : NULL;
     if (!data) { Log_Error("NavigationMesh: could not read %s", path ? path : "(none)"); return NULL; }
+    NavigationMesh *navigation_mesh = NavigationMesh_FromBytes(data, len, path);
+    VirtualFiles_Free(data);
+    return navigation_mesh;
+}
+
+NavigationMesh *NavigationMesh_FromBytes(const void *bytes, size_t len, const char *path) {
+    const unsigned char *data = bytes;
     NavigationMesh *navigation_mesh = NULL;
     FileHeader h = { 0 };
     if (len >= sizeof h) memcpy(&h, data, sizeof h);
@@ -665,6 +685,5 @@ NavigationMesh *NavigationMesh_Load(const char *path) {
         for (int i = navigation_mesh->col_start[c]; i < navigation_mesh->col_start[c + 1]; i++) navigation_mesh->col_of[i] = c;
     }
 done:
-    VirtualFiles_Free(data);
     return navigation_mesh;
 }

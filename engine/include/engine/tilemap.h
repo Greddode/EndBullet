@@ -55,7 +55,7 @@ int  TileSet_AutotileOf(const TileSet *set, int tile);    // the group a tile be
 
 #define TILE_CHUNK 32
 typedef struct { int x, y; uint16_t cells[TILE_CHUNK * TILE_CHUNK]; } TileChunk;   // tile + 1, 0 = empty
-typedef struct TileData { TileChunk **chunks; int chunk_count, chunk_cap, last; } TileData;
+typedef struct TileData { TileChunk **chunks; int chunk_count, chunk_cap, last; bool changed; } TileData;   // changed: TileData_Set did something since it was loaded
 
 int  TileData_Get(const TileData *data, int x, int y);              // -1: empty
 bool TileData_Set(TileData *data, int x, int y, int tile);          // -1 clears; true if it changed
@@ -72,6 +72,11 @@ TileSet  *TileMaps_Set(const char *name);       // NULL: no name, or it cannot b
 TileData *TileMaps_Data(const char *name);      // NULL: no name
 const char *TileMaps_FullPath(const char *name);
 void      TileMaps_Clear(void);                 // forget everything loaded
+// For a saved game: the loaded map number i (0 up) if it was changed since it was read, and its name; *more: there are others after it.
+// TileMaps_Restore puts such a map's cells back; TileMaps_Reload has every changed map as its file has it again.
+const TileData *TileMaps_Changed(int i, const char **name, bool *more);
+void      TileMaps_Restore(const char *name, const TileChunk *chunks, int count);
+void      TileMaps_Reload(void);
 
 // The cell a world point is in, for a map placed by the entity's WorldTransform
 bool TileMap_CellAt(const World *world, Entity entity, Vector3 point, int *x, int *y);
