@@ -21,6 +21,16 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Speed
 
+- **Animation on the GPU.** Animated models with 4 or more copies in view (`Scene_SetGpuSkinning`, 0 turns it off) are skinned by the graphics card: the
+  model's clips are baked into one float texture the first time (a row per frame, the bones' matrices across), and each copy is just which rows to read,
+  so copies are drawn together, 64 to a call, each with its **own clip, time, crossfade and tint**. No vertex goes back to the GPU any more, and copies of a
+  model no longer share one pose. In the stress scene, 1,000 animated copies cost 0.1 ms of animation work and 19 draw calls instead of 15.5 ms and 1,003.
+  Far copies use simpler models through `ModelLod`, as before. Renderer: `Render_MakeDataImage` (RGBA32F textures read with `texelFetch`, in either
+  shader stage: name the sampler `data...`), and two more vertex attributes, `vertexBoneIds` and `vertexBoneWeights`. The Direct3D 11 shader is written, not run.
+  What still uses the old CPU pose: models with fewer copies, see-through animated models and first-person models. A crowd's shadows show the last CPU pose.
+
+### Speed
+
 - **Automatic instancing.** Opaque, still models with the same mesh and material are drawn together, up to 128 copies a draw call (the stress scene's
   172 visible models take 4 calls instead of 172). `Scene_DrawCalls()` counts them; `Scene_SetBatching(false)` and `bench_stress --no-batching` turn it off to compare.
   Animated models, see-through ones and first-person models are drawn one by one as before.

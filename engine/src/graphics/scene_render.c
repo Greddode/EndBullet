@@ -235,12 +235,18 @@ typedef struct {
     ModelAnimation *clips;     // loaded when an Animator first asks
     int         clip_count;
     bool        posed;         // the GPU holds an animated pose, not the rest pose
+    RenderImage bone_tex;      // every frame of every clip as bone matrices, for skinning on the GPU (made when first wanted)
+    int        *clip_row;      // per clip: its first row in bone_tex
+    bool        bake_tried;
+    int         anim_count;    // animated copies seen this frame (Scene_SetGpuSkinning)
     // Import settings (its .meta "settings": { "slots": [ { "material", "texture" } ] })
     long        meta_mtime;
     int         slot_n;
     char        (*slot_mat)[128];
     char        (*slot_tex)[128];
 } CacheEntry;
+
+static void skin_free(CacheEntry *e);
 
 struct ModelCache {
     char        *root;
@@ -373,7 +379,7 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     free(e->tris);
     e->tris = NULL;
     e->tri_count = 0;
-    if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+    if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
     e->clips = NULL;
     e->clip_count = 0;
     e->posed = false;
@@ -398,7 +404,7 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
             check_clips(e);
         } else {
             if (m.meshCount > 0 || m.materialCount > 0) UnloadModel(m);
-            if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+            if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
             e->clips = NULL;
             e->clip_count = 0;
         }
@@ -413,6 +419,80 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     }
     if (!bad) e->warned = false;
     if (box_empty(e->bounds)) e->bounds = UNIT_CUBE;       // missing, bad, or unknown without GL
+}
+
+
+// ---------- Skinning on the GPU ----------
+// A model's clips are baked into one texture the first time a crowd wants it: a row per frame, three texels per bone (the rows of the
+// bone's 3 x 4 matrix, as raylib's skinning applies them). A copy then needs only which rows to read, so many animated copies are one
+// instanced draw, each with its own clip, time and crossfade, and no vertex ever goes back to the GPU.
+#define SKIN_MAX_SIDE 16384
+static void skin_free(CacheEntry *e) {
+    if (e->bone_tex.id) Render_FreeImage(e->bone_tex);
+    e->bone_tex = (RenderImage){ 0 };
+    free(e->clip_row);
+    e->clip_row = NULL;
+    e->bake_tried = false;
+}
+
+static Matrix transform_matrix(Transform t) {
+    return MatrixMultiply(MatrixMultiply(MatrixScale(t.scale.x, t.scale.y, t.scale.z), QuaternionToMatrix(t.rotation)),
+                          MatrixTranslate(t.translation.x, t.translation.y, t.translation.z));
+}
+
+static bool skin_ready(CacheEntry *e) {
+    if (e->bone_tex.id) return true;
+    if (e->bake_tried || !e->loaded) return false;
+    e->bake_tried = true;
+    const Model *m = &e->model;
+    int bones = m->skeleton.boneCount, rows = 0;
+    if (bones <= 0 || bones * 3 > SKIN_MAX_SIDE || !m->skeleton.bindPose || e->clip_count <= 0) return false;
+    bool any = false;
+    for (int i = 0; i < m->meshCount; i++) {
+        const Mesh *mesh = &m->meshes[i];
+        if (!mesh->boneWeights || !mesh->boneIndices) continue;
+        if (!mesh->vboId || !mesh->vboId[7] || !mesh->vboId[8]) {            // the bones and weights as floats, for the shader
+            int n = mesh->vertexCount;
+            float *ids = malloc(sizeof(float) * 4 * (size_t)n);
+            if (!ids || !mesh->vboId) { free(ids); return false; }
+            for (int k = 0; k < n * 4; k++) ids[k] = mesh->boneIndices[k];
+            ((Mesh *)mesh)->vboId[7] = Render_MakeBuffer(ids, n * 16, false).id;
+            ((Mesh *)mesh)->vboId[8] = Render_MakeBuffer(mesh->boneWeights, n * 16, false).id;
+            free(ids);
+        }
+        any = true;
+    }
+    if (!any) return false;
+    for (int c = 0; c < e->clip_count; c++) {
+        if (e->clips[c].keyframeCount <= 0 || !e->clips[c].keyframePoses || (int)e->clips[c].boneCount != bones) return false;
+        rows += e->clips[c].keyframeCount;
+    }
+    if (rows <= 0 || rows > SKIN_MAX_SIDE) return false;
+    int width = bones * 3;
+    float *px = malloc(sizeof(float) * 4 * (size_t)width * (size_t)rows);
+    int *first = malloc(sizeof(int) * (size_t)e->clip_count);
+    if (!px || !first) { free(px); free(first); return false; }
+    Matrix *inv = malloc(sizeof(Matrix) * (size_t)bones);
+    if (!inv) { free(px); free(first); return false; }
+    for (int b = 0; b < bones; b++) inv[b] = MatrixInvert(transform_matrix(m->skeleton.bindPose[b]));
+    int row = 0;
+    for (int c = 0; c < e->clip_count; c++) {
+        first[c] = row;
+        for (int f = 0; f < e->clips[c].keyframeCount; f++, row++)
+            for (int b = 0; b < bones; b++) {
+                Matrix k = MatrixMultiply(inv[b], transform_matrix(e->clips[c].keyframePoses[f][b]));
+                float *o = px + ((size_t)row * (size_t)width + (size_t)b * 3) * 4;
+                o[0] = k.m0; o[1] = k.m4; o[2] = k.m8;  o[3] = k.m12;
+                o[4] = k.m1; o[5] = k.m5; o[6] = k.m9;  o[7] = k.m13;
+                o[8] = k.m2; o[9] = k.m6; o[10] = k.m10; o[11] = k.m14;
+            }
+    }
+    free(inv);
+    e->bone_tex = Render_MakeDataImage(width, rows, px);
+    free(px);
+    if (!e->bone_tex.id) { free(first); return false; }
+    e->clip_row = first;
+    return true;
 }
 
 static CacheEntry *entry_of(ModelCache *c, const char *path) {
@@ -457,7 +537,7 @@ void ModelCache_Destroy(ModelCache *c) {
         if (!e) continue;
         if (e->loaded) UnloadModel(e->model);
         free(e->tris);
-        if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+        if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
         free(e->slot_mat);
         free(e->slot_tex);
         free(e->path);
@@ -830,6 +910,112 @@ static bool inst_shader_ready(void) {
     return Render_ShaderValid(inst_shader);
 }
 
+
+// Skinned copies: INST_VS plus the bones. instAnimA = (row, next row, how far between them, how much of B) of the clip a copy plays,
+// instAnimB = the clip it is fading out of, instTint = its own colour. Few copies per draw (64): there is a lot to say about each.
+#define SKIN_INSTANCES 64
+#if defined(RLC_HLSL)
+static const char *SKIN_VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[64]; float4 instAnimA[64]; float4 instAnimB[64]; float4 instTint[64]; };\n"
+    "Texture2D dataBones : register(t0);\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float4 vertexTangent : TANGENT; float4 vertexBoneIds : TEXCOORD2; float4 vertexBoneWeights : TEXCOORD3; uint iid : SV_InstanceID; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
+    "void fetch(int bone, float4 a, out float4 r0, out float4 r1, out float4 r2) {\n"
+    "    int x = bone * 3;\n"
+    "    r0 = lerp(dataBones.Load(int3(x, (int)a.x, 0)), dataBones.Load(int3(x, (int)a.y, 0)), a.z);\n"
+    "    r1 = lerp(dataBones.Load(int3(x + 1, (int)a.x, 0)), dataBones.Load(int3(x + 1, (int)a.y, 0)), a.z);\n"
+    "    r2 = lerp(dataBones.Load(int3(x + 2, (int)a.x, 0)), dataBones.Load(int3(x + 2, (int)a.y, 0)), a.z);\n"
+    "}\n"
+    "vs_out main(vs_in i) {\n"
+    "    vs_out o;\n"
+    "    float4x4 m = instModel[i.iid];\n"
+    "    float4 A = instAnimA[i.iid], B = instAnimB[i.iid];\n"
+    "    float4 p4 = float4(i.vertexPosition, 1.0);\n"
+    "    float3 sp = float3(0, 0, 0), sn = float3(0, 0, 0);\n"
+    "    for (int k = 0; k < 4; k++) {\n"
+    "        float w = i.vertexBoneWeights[k];\n"
+    "        if (w <= 0.0) continue;\n"
+    "        int b = (int)(i.vertexBoneIds[k] + 0.5);\n"
+    "        float4 a0, a1, a2;\n"
+    "        fetch(b, A, a0, a1, a2);\n"
+    "        if (A.w > 0.0) { float4 b0, b1, b2; fetch(b, B, b0, b1, b2); a0 = lerp(a0, b0, A.w); a1 = lerp(a1, b1, A.w); a2 = lerp(a2, b2, A.w); }\n"
+    "        sp += w * float3(dot(a0, p4), dot(a1, p4), dot(a2, p4));\n"
+    "        sn += w * float3(dot(a0.xyz, i.vertexNormal), dot(a1.xyz, i.vertexNormal), dot(a2.xyz, i.vertexNormal));\n"
+    "    }\n"
+    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor * instTint[i.iid];\n"
+    "    o.normal = mul(m, float4(sn, 0.0)).xyz;\n"
+    "    float4 w = mul(m, float4(sp, 1.0));\n"
+    "    o.world = w.xyz + float3(step(1e30, abs(i.vertexTangent.w)), 0.0, 0.0);\n"
+    "    o.pos = mul(mvp, w);\n"
+    "    return o;\n"
+    "}\n";
+#else
+static const char *SKIN_VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor; in vec4 vertexTangent; in vec4 vertexBoneIds; in vec4 vertexBoneWeights;\n"
+    "uniform mat4 mvp; uniform mat4 instModel[64]; uniform vec4 instAnimA[64]; uniform vec4 instAnimB[64]; uniform vec4 instTint[64];\n"
+    "uniform sampler2D dataBones;\n"
+    "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
+    "void fetchBone(int bone, vec4 a, out vec4 r0, out vec4 r1, out vec4 r2) {\n"
+    "    int x = bone * 3;\n"
+    "    r0 = mix(texelFetch(dataBones, ivec2(x, int(a.x)), 0), texelFetch(dataBones, ivec2(x, int(a.y)), 0), a.z);\n"
+    "    r1 = mix(texelFetch(dataBones, ivec2(x + 1, int(a.x)), 0), texelFetch(dataBones, ivec2(x + 1, int(a.y)), 0), a.z);\n"
+    "    r2 = mix(texelFetch(dataBones, ivec2(x + 2, int(a.x)), 0), texelFetch(dataBones, ivec2(x + 2, int(a.y)), 0), a.z);\n"
+    "}\n"
+    "void main() {\n"
+    "    mat4 m = instModel[gl_InstanceID];\n"
+    "    vec4 A = instAnimA[gl_InstanceID], B = instAnimB[gl_InstanceID];\n"
+    "    vec4 p4 = vec4(vertexPosition, 1.0);\n"
+    "    vec3 sp = vec3(0.0), sn = vec3(0.0);\n"
+    "    for (int k = 0; k < 4; k++) {\n"
+    "        float w = vertexBoneWeights[k];\n"
+    "        if (w <= 0.0) continue;\n"
+    "        int b = int(vertexBoneIds[k] + 0.5);\n"
+    "        vec4 a0, a1, a2;\n"
+    "        fetchBone(b, A, a0, a1, a2);\n"
+    "        if (A.w > 0.0) { vec4 b0, b1, b2; fetchBone(b, B, b0, b1, b2); a0 = mix(a0, b0, A.w); a1 = mix(a1, b1, A.w); a2 = mix(a2, b2, A.w); }\n"
+    "        sp += w * vec3(dot(a0, p4), dot(a1, p4), dot(a2, p4));\n"
+    "        sn += w * vec3(dot(a0.xyz, vertexNormal), dot(a1.xyz, vertexNormal), dot(a2.xyz, vertexNormal));\n"
+    "    }\n"
+    "    uv = vertexTexCoord; color = vertexColor * instTint[gl_InstanceID];\n"
+    "    normal = (m * vec4(sn, 0.0)).xyz;\n"
+    "    vec4 w = m * vec4(sp, 1.0);\n"
+    "    world = w.xyz + vec3(step(1e30, abs(vertexTangent.w)), 0.0, 0.0);\n"
+    "    gl_Position = mvp * w;\n"
+    "}\n";
+#endif
+
+static RenderShader skin_shader;
+static bool         skin_shader_failed;
+static LightingLocs skin_locs;
+static int          skin_loc_params, skin_loc_tiling, skin_loc_emission, skin_loc_models, skin_loc_a, skin_loc_b, skin_loc_tint,
+                    skin_loc_bones, skin_tex_albedo, skin_tex_rough;
+
+static bool skin_shader_ready(void) {
+    if (!skin_shader.id && !skin_shader_failed) {
+        size_t n = strlen(MODEL_FS_HEAD) + strlen(LIGHTING_FS) + strlen(MODEL_FS_MAIN) + 1;
+        char *fs = malloc(n);
+        if (fs) {
+            snprintf(fs, n, "%s%s%s", MODEL_FS_HEAD, LIGHTING_FS, MODEL_FS_MAIN);
+            skin_shader = Render_LoadShader(SKIN_VS, fs);
+            free(fs);
+        }
+        skin_shader_failed = !skin_shader.id;
+        Lighting_Locate(skin_shader, &skin_locs);
+        skin_loc_params = Render_ShaderLocation(skin_shader, "matParams");
+        skin_loc_tiling = Render_ShaderLocation(skin_shader, "matTiling");
+        skin_loc_emission = Render_ShaderLocation(skin_shader, "matEmission");
+        skin_loc_models = Render_ShaderLocation(skin_shader, "instModel");
+        skin_loc_a = Render_ShaderLocation(skin_shader, "instAnimA");
+        skin_loc_b = Render_ShaderLocation(skin_shader, "instAnimB");
+        skin_loc_tint = Render_ShaderLocation(skin_shader, "instTint");
+        skin_loc_bones = Render_ShaderLocation(skin_shader, "dataBones") - RENDER_IMAGE_LOC;
+        skin_tex_albedo = Render_ShaderLocation(skin_shader, "texture0") - RENDER_IMAGE_LOC;
+        skin_tex_rough = Render_ShaderLocation(skin_shader, "texture1") - RENDER_IMAGE_LOC;
+    }
+    return Render_ShaderValid(skin_shader);
+}
+
 static Vector3 view_eye(void) {
     Matrix inv = MatrixInvert(Render_View());
     return (Vector3){ inv.m12, inv.m13, inv.m14 };
@@ -914,7 +1100,7 @@ static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
     const Mesh *mesh = &model->meshes[i];
     if (!mesh->vboId || !mesh->vaoId) return;
     RenderDraw d = { .shader = model_shader, .model = MatrixMultiply(model->transform, world) };
-    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
     d.diffuse = s->color;
@@ -935,7 +1121,7 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
     mesh_draw_calls++;
     RenderDraw d = { .shader = inst_shader, .model = MatrixIdentity(), .instances = n };
-    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
     d.diffuse = s->color;
@@ -947,6 +1133,44 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     Render_SetUniform(inst_shader, inst_loc_params, s->params, 16);
     Render_SetUniform(inst_shader, inst_loc_tiling, s->tiling, 16);
     Render_SetUniform(inst_shader, inst_loc_emission, s->emission, 16);
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+}
+
+
+// One copy of a skinned mesh: where it stands and what it is playing
+typedef struct { Matrix world; float a[4], b[4], tint[4]; } SkinCopy;
+
+static void draw_mesh_skinned(const Model *model, int i, RenderImage bones, const SkinCopy *copies, int n, const Shade *s) {
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId || n <= 0 || !mesh->vboId[7] || !mesh->vboId[8]) return;
+    mesh_draw_calls++;
+    RenderDraw d = { .shader = skin_shader, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
+    d.attrs[RENDER_ATTR_BONES].id = mesh->vboId[7];
+    d.attrs[RENDER_ATTR_WEIGHTS].id = mesh->vboId[8];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    d.diffuse = s->color;
+    if (skin_tex_albedo >= 0 && skin_tex_albedo < RENDER_MAX_IMAGES) d.images[skin_tex_albedo].id = s->albedo;
+    if (skin_tex_rough >= 0 && skin_tex_rough < RENDER_MAX_IMAGES) d.images[skin_tex_rough].id = s->rough;
+    if (skin_loc_bones >= 0 && skin_loc_bones < RENDER_MAX_IMAGES) d.images[skin_loc_bones] = bones;
+    float mats[SKIN_INSTANCES * 16], a[SKIN_INSTANCES * 4], b[SKIN_INSTANCES * 4], tint[SKIN_INSTANCES * 4];
+    for (int k = 0; k < n; k++) {
+        memcpy(mats + k * 16, MatrixToFloatV(MatrixMultiply(model->transform, copies[k].world)).v, 64);
+        memcpy(a + k * 4, copies[k].a, 16);
+        memcpy(b + k * 4, copies[k].b, 16);
+        memcpy(tint + k * 4, copies[k].tint, 16);
+    }
+    Render_SetUniform(skin_shader, skin_loc_models, mats, n * 64);
+    Render_SetUniform(skin_shader, skin_loc_a, a, n * 16);
+    Render_SetUniform(skin_shader, skin_loc_b, b, n * 16);
+    Render_SetUniform(skin_shader, skin_loc_tint, tint, n * 16);
+    Render_SetUniform(skin_shader, skin_loc_params, s->params, 16);
+    Render_SetUniform(skin_shader, skin_loc_tiling, s->tiling, 16);
+    Render_SetUniform(skin_shader, skin_loc_emission, s->emission, 16);
     RenderState saved = Render_GetState();
     if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
     Render_Draw(&d);
@@ -988,7 +1212,7 @@ static void draw_mesh_depth_instanced(const Model *model, int i, const Matrix *m
     const Mesh *mesh = &model->meshes[i];
     if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
     RenderDraw d = { .shader = sh, .model = MatrixIdentity(), .instances = n };
-    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
     float packed[INSTANCES * 16];
@@ -1280,6 +1504,63 @@ SceneCullStats Scene_Cull(const World *w, ModelCache *c, const Frustum *view, Ve
     return out;
 }
 
+
+// ---------- Animated copies on the GPU ----------
+
+static int skin_min = 4;                 // copies of one model before they are skinned on the GPU
+static int skin_drawn;                   // copies drawn that way since Scene_Draw began
+void Scene_SetGpuSkinning(int min_copies) { skin_min = min_copies; }
+int  Scene_GpuSkinned(void) { return skin_drawn; }
+
+// The two rows of the baked texture a clip's frame lies between, and how far
+static void skin_rows(const CacheEntry *e, int clip, float frame, bool loop, float *r0, float *r1, float *frac) {
+    int n = e->clips[clip].keyframeCount, f = (int)frame;
+    float t = frame - (float)f;
+    if (f >= n) f %= n;
+    int next = f + 1;
+    if (next >= n) next = loop ? next % n : n - 1;
+    *r0 = (float)(e->clip_row[clip] + f);
+    *r1 = (float)(e->clip_row[clip] + next);
+    *frac = Clamp(t, 0.0f, 1.0f);
+}
+
+// Where a copy's animator says it is, as instAnimA / instAnimB; false if it has no usable clip
+static bool skin_pose(const CacheEntry *e, const CAnimator *a, float A[4], float B[4]) {
+    int clip = find_clip(e, a->clip);
+    if (clip < 0 || e->clips[clip].keyframeCount <= 0) return false;
+    skin_rows(e, clip, Anim_Frame(&e->clips[clip], a->time, a->loop), a->loop, &A[0], &A[1], &A[2]);
+    A[3] = 0;
+    B[0] = B[1] = B[2] = B[3] = 0;
+    int from = a->fade > 0 && a->from[0] ? find_clip(e, a->from) : -1;
+    if (from >= 0 && from != clip && e->clips[from].keyframeCount > 0) {          // crossfading: the clip fading out is B
+        skin_rows(e, from, Anim_Frame(&e->clips[from], a->from_time, a->loop), a->loop, &B[0], &B[1], &B[2]);
+        A[3] = 1.0f - Anim_Ease(a->fade_time / a->fade);
+    }
+    return true;
+}
+
+typedef struct { CacheEntry *entry; const Model *model; int mesh; Shade shade; SkinCopy copy; } SkinQueued;
+
+static int by_skin(const void *pa, const void *pb) {
+    const SkinQueued *a = pa, *b = pb;
+    if (a->entry != b->entry) return a->entry < b->entry ? -1 : 1;
+    if (a->mesh != b->mesh) return a->mesh - b->mesh;
+    return memcmp(&a->shade, &b->shade, sizeof a->shade);
+}
+
+static void draw_skinned(SkinQueued *list, int n, Vector3 eye) {
+    Lighting_Apply(skin_shader, &skin_locs, eye);
+    qsort(list, (size_t)n, sizeof *list, by_skin);
+    SkinCopy copies[SKIN_INSTANCES];
+    for (int i = 0; i < n;) {
+        int j = i + 1;
+        while (j < n && j - i < SKIN_INSTANCES && by_skin(&list[i], &list[j]) == 0) j++;
+        for (int k = i; k < j; k++) copies[k - i] = list[k].copy;
+        draw_mesh_skinned(list[i].model, list[i].mesh, list[i].entry->bone_tex, copies, j - i, &list[i].shade);
+        i = j;
+    }
+}
+
 // view_models: draws only what is in first person (and counts it), else only what is not
 static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (!c || !c->gpu) return 0;
@@ -1302,6 +1583,10 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     Batched *batch = NULL;
     int batch_n = 0, batch_cap = 0;
     bool batch_ok = batching && !view_models && inst_shader_ready();      // first-person models are drawn as they are
+    bool skin_ok = batch_ok && skin_min > 0 && anim_id != COMPONENT_NONE && skin_shader_ready();
+    SkinQueued *skinq = NULL;
+    int skin_n = 0, skin_cap = 0;
+    if (!view_models) skin_drawn = 0;
     PROFILE_ZONE(z_cull, "Cull");
     PROFILE_ZONE(z_anim, "Animation");
     Profiler_Begin(z_cull);
@@ -1310,6 +1595,11 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     int seen_n;
     const Candidate *seen = cull_models(&pass, &seen_n);
     Profiler_End(z_cull);
+    if (skin_ok) {                                         // how many animated copies of each model are in view
+        for (int k = 0; k < seen_n; k++) if (seen[k].entry) seen[k].entry->anim_count = 0;
+        for (int k = 0; k < seen_n; k++)
+            if (seen[k].state == CULL_SEEN && seen[k].entry && seen[k].entry->loaded && World_GetRaw(w, seen[k].entity, anim_id)) seen[k].entry->anim_count++;
+    }
     for (int k = 0; k < seen_n; k++) {
         if (seen[k].state == CULL_SKIP) continue;
         Entity entity = seen[k].entity;
@@ -1324,6 +1614,47 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         if (e && e->loaded) {
             const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, entity, anim_id) : NULL;
             if (a) Profiler_Begin(z_anim);
+            SkinCopy sc;
+            bool gpu = false;
+            if (skin_ok && a && lit && e->anim_count >= skin_min && skin_ready(e) && skin_pose(e, a, sc.a, sc.b)) {
+                gpu = true;                                // opaque only: see-through copies are sorted and drawn one by one
+                for (int i = 0; i < model->meshCount && gpu; i++) {
+                    Shade probe;
+                    shade_of(c, e, model, m, i, &probe);
+                    if (probe.blend == MATERIAL_TRANSPARENT) gpu = false;
+                }
+            }
+            if (gpu) {
+                sc.world = world;
+                sc.tint[0] = m->tint.r / 255.0f; sc.tint[1] = m->tint.g / 255.0f; sc.tint[2] = m->tint.b / 255.0f; sc.tint[3] = m->tint.a / 255.0f;
+                CModel plain = *m;
+                plain.tint = WHITE;                        // the tint is the copy's own, not part of what batches together
+                for (int i = 0; i < model->meshCount; i++) {
+                    Shade s;
+                    if (model->meshes[i].boneWeights && model->meshes[i].vboId && model->meshes[i].vboId[7]) {
+                        shade_of(c, e, model, &plain, i, &s);
+                        if (skin_n == skin_cap) {
+                            int cap = skin_cap ? skin_cap * 2 : 256;
+                            SkinQueued *grown = realloc(skinq, sizeof *skinq * (size_t)cap);
+                            if (!grown) continue;
+                            skinq = grown; skin_cap = cap;
+                        }
+                        skinq[skin_n++] = (SkinQueued){ e, model, i, s, sc };
+                    } else {                               // a part that is not skinned stands where the model does
+                        shade_of(c, e, model, m, i, &s);
+                        if (batch_n == batch_cap) {
+                            int cap = batch_cap ? batch_cap * 2 : 256;
+                            Batched *grown = realloc(batch, sizeof *batch * (size_t)cap);
+                            if (!grown) { draw_mesh(model, i, world, &s); continue; }
+                            batch = grown; batch_cap = cap;
+                        }
+                        batch[batch_n++] = (Batched){ model, i, world, s };
+                    }
+                }
+                skin_drawn++;
+                Profiler_End(z_anim);
+                continue;
+            }
             pose(e, a);
             if (a) Profiler_End(z_anim);
         }
@@ -1355,6 +1686,8 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     }
     if (batch_n) draw_batched(batch, batch_n, eye);
     free(batch);
+    if (skin_n) draw_skinned(skinq, skin_n, eye);
+    free(skinq);
     if (!view_models) {
         scatter_stats = (SceneCullStats){ 0, 0 };
         if (lit) draw_scatter(w, c, &view, eye, NULL);

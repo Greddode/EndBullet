@@ -30,6 +30,7 @@ typedef struct {
     unsigned char *pending;             // RGBA8 pixels not on the GPU yet (see r_image_ready)
     bool want_mipmaps;
     bool cube;
+    bool data;                          // RGBA32F numbers (Render_MakeDataImage)
     bool target;
     sg_pixel_format format;             // a target's colour format
     sg_image depth;
@@ -81,6 +82,7 @@ typedef struct {
     uint32_t image_val[RENDER_MAX_IMAGES];        // Render_SetUniformImage
     sg_shader_stage image_stage[RENDER_MAX_IMAGES];
     bool image_cube[RENDER_MAX_IMAGES];
+    bool image_data[RENDER_MAX_IMAGES];           // a sampler named data...: unfiltered float numbers
     int image_reg[RENDER_MAX_IMAGES];             // HLSL: Texture2D at register tN, its SamplerState at sN
     int ni;
     int attr[RENDER_ATTR_COUNT];                  // sokol attribute i reads RenderAttr attr[i]

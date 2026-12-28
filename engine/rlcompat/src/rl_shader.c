@@ -43,7 +43,7 @@ void rlc_shader_roles(Shader s) {
 int GetShaderLocation(Shader shader, const char *uniformName) { return Render_ShaderLocation(rs(shader.id), uniformName); }
 
 static const char *ATTR_NAMES[RENDER_ATTR_COUNT] = { "vertexPosition", "vertexTexCoord", "vertexNormal",
-                                                     "vertexColor", "vertexTangent", "vertexTexCoord2" };
+                                                     "vertexColor", "vertexTangent", "vertexTexCoord2", "vertexBoneIds", "vertexBoneWeights" };
 
 // The attribute's raylib location (RL_DEFAULT_SHADER_ATTRIB_LOCATION_*, eb_render's RenderAttr order)
 int GetShaderLocationAttrib(Shader shader, const char *attribName) {

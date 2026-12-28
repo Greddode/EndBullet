@@ -69,7 +69,7 @@ void DrawMesh(Mesh mesh, Material material, Matrix transform) {
         .indices = { mesh.indices ? mesh.vboId[RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES] : 0 },
         .model = MatrixMultiply(transform, rlGetMatrixTransform()),
     };
-    for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh.vboId[a];   // raylib's locations are RenderAttr's
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh.vboId[a];   // raylib's locations are RenderAttr's
     d.count = d.indices.id ? mesh.triangleCount * 3 : mesh.vertexCount;
     float diffuse[4] = { 1, 1, 1, 1 }, specular[4];
     if (material.maps) color4(material.maps[MATERIAL_MAP_DIFFUSE].color, diffuse);

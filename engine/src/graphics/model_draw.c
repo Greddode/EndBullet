@@ -44,7 +44,7 @@ void ModelDraw(const Model *m, Matrix world, Color tint, RenderShader shader) {
         const Mesh *mesh = &m->meshes[i];
         if (!mesh->vboId || !mesh->vaoId) continue;
         RenderDraw d = { .shader = shader, .model = model };
-        for (int a = 0; a < RENDER_ATTR_COUNT; a++) d.attrs[a].id = mesh->vboId[a];   // raylib's locations are RenderAttr's
+        for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];   // raylib's locations are RenderAttr's
         if (mesh->indices) d.indices.id = mesh->vboId[6];                           // RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES
         d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
         float color[4] = { tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f };

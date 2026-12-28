@@ -77,6 +77,15 @@ static void halve(const unsigned char *src, int w, int h, unsigned char *dst) {
 bool r_image_ready(uint32_t id) {
     RImage *t = r_image(id);
     if (!t) return false;
+    if (t->pending && t->data) {
+        release_gpu(t);
+        t->image = sg_make_image(&(sg_image_desc){ .width = t->width, .height = t->height, .num_mipmaps = 1,
+            .pixel_format = SG_PIXELFORMAT_RGBA32F, .data = { t->pending, (size_t)t->width * (size_t)t->height * 16 } });
+        t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
+        t->mipmaps = 1;
+        free(t->pending);
+        t->pending = NULL;
+    }
     if (t->pending) {
         int levels = t->want_mipmaps ? mip_count(t->width, t->height) : 1;
         size_t total = 0;
@@ -114,7 +123,7 @@ bool r_image_ready(uint32_t id) {
 
 // The image's pixels as RGBA8 (the caller frees them), from the CPU copy or the GPU
 static unsigned char *read_pixels(const RImage *t) {
-    if (t->cube || (t->target && t->format != SG_PIXELFORMAT_RGBA8)) return NULL;   // only 2D RGBA8 reads back
+    if (t->cube || t->data || (t->target && t->format != SG_PIXELFORMAT_RGBA8)) return NULL;   // only 2D RGBA8 reads back
     size_t size = (size_t)t->width * (size_t)t->height * 4;
     unsigned char *px = malloc(size);
     if (!px) return NULL;
@@ -161,6 +170,24 @@ RenderImage Render_MakeImage(int width, int height, const void *rgba) {
     t->mipmaps = 1;
     t->pending = px;
     t->sampling = (RenderSampling){ .wrap_u = RENDER_WRAP_REPEAT, .wrap_v = RENDER_WRAP_REPEAT, .anisotropy = 1 };
+    return (RenderImage){ id };
+}
+
+RenderImage Render_MakeDataImage(int width, int height, const float *rgba) {
+    if (width <= 0 || height <= 0) return (RenderImage){ 0 };
+    size_t size = (size_t)width * (size_t)height * 16;
+    unsigned char *px = malloc(size);
+    if (!px) return (RenderImage){ 0 };
+    if (rgba) memcpy(px, rgba, size); else memset(px, 0, size);
+    uint32_t id = new_slot();
+    if (!id) { free(px); return (RenderImage){ 0 }; }
+    RImage *t = r_image(id);
+    t->width = width;
+    t->height = height;
+    t->mipmaps = 1;
+    t->data = true;
+    t->pending = px;
+    t->sampling = (RenderSampling){ .wrap_u = RENDER_WRAP_CLAMP, .wrap_v = RENDER_WRAP_CLAMP, .anisotropy = 1 };
     return (RenderImage){ id };
 }
 

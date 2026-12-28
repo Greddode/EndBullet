@@ -98,7 +98,11 @@ SceneCullStats Scene_CullStats(void);
 // Meshes sent to the GPU in the last Scene_Draw. Opaque, still models with the same mesh and material are drawn together,
 // up to 128 copies a call, so a city of 5,000 props takes a few hundred.
 int Scene_DrawCalls(void);
-void Scene_SetBatching(bool on);      // false: one call for every mesh (to compare, or to find a problem); on by default
+void Scene_SetBatching(bool on);
+// Animated models with at least this many copies in view are skinned on the GPU (the clips are baked into a texture once, a copy is
+// a few numbers; default 4, 0 = always on the CPU). Their shadows show the last CPU pose.
+void Scene_SetGpuSkinning(int min_copies);
+int  Scene_GpuSkinned(void);            // animated copies drawn on the GPU since Scene_Draw began      // false: one call for every mesh (to compare, or to find a problem); on by default
 // The models' visibility test on its own, drawing nothing (works on a cache made with gpu
 // false): for measuring what culling costs. Profiler zone "Cull", as in Scene_Draw.
 SceneCullStats Scene_Cull(const World *world, ModelCache *c, const Frustum *view, Vector3 eye);

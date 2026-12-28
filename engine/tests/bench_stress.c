@@ -44,6 +44,7 @@
 static int   counts[MAX_SIZES] = { 10000, 50000, 200000 }, count_n = 3;
 static int   load_counts[MAX_SIZES] = { 1000, 5000, 10000, 20000 }, load_n = 4;
 static int   frames = 300;
+static int crowd_n;                // --crowd: animated soldiers placed where the camera looks at mid-flight
 static float draw_distance;        // --draw-distance: the default for every model (0: no limit)
 static bool  lods;                 // --lod: the bigger models get simpler ones far away
 static int   threads;              // job workers (0: one per core but one, as a game has)
@@ -325,6 +326,24 @@ static bool build(Stress *s, int n) {
     Physics_Register(w);
     fill(w, n, &s->mix);
 
+    if (crowd_n > 0) {                                                  // a crowd of animated copies in view at mid-flight
+        float along = (float)(WARMUP + frames / 2) / (float)(frames + WARMUP), mid = 150.0f + (AREA - 300.0f) * along;     // where the camera is at the screenshot
+        Vector3 fwd = Vector3RotateByQuaternion((Vector3){ 0, 0, -1 }, QuaternionFromEuler(0, -3.0f * PI / 4.0f, 0));
+        int cols = (int)ceilf(sqrtf((float)crowd_n));
+        for (int i = 0; i < crowd_n; i++) {
+            float px = mid + fwd.x * 38 + ((float)(i % cols) - (float)cols / 2) * 1.6f, pz = mid + fwd.z * 38 + ((float)(i / cols) - (float)cols / 2) * 1.6f;
+            Entity e = Scene_Create(w, "soldier", ENTITY_NULL);
+            CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+            t->position = (Vector3){ px, ground(px, pz), pz };
+            t->rotation = QuaternionFromEuler(0, (float)(i % 7), 0);
+            CModel *m = add(w, e, "Model");
+            snprintf(m->path, sizeof m->path, "anim.gltf");
+            m->tint = (Color){ (unsigned char)(120 + (i * 37) % 136), (unsigned char)(120 + (i * 91) % 136), (unsigned char)(120 + (i * 53) % 136), 255 };
+            CAnimator *a = add(w, e, "Animator");
+            *a = (CAnimator){ .speed = 1, .loop = true, .playing = true, .time = (float)(i % 100) * 0.01f };
+            s->mix.animated++;
+        }
+    }
     s->camera = Scene_Create(w, "camera", ENTITY_NULL);
     CCamera *cam = add(w, s->camera, "Camera");
     *cam = (CCamera){ 60.0f, true };
@@ -629,7 +648,7 @@ static void on_draw(World *w) {
     Scene_Draw(w, shown.host.models);
     last_drawn = Scene_CullStats().drawn;
     last_calls = Scene_DrawCalls();
-    if (shown.frame == WARMUP + frames / 2) printf("Frame %d: %d models drawn in %d mesh draw calls\n", shown.frame, last_drawn, last_calls);
+    if (shown.frame == WARMUP + frames / 2) printf("Frame %d: %d models drawn in %d mesh draw calls, %d animated copies skinned on the GPU\n", shown.frame, last_drawn, last_calls, Scene_GpuSkinned());
     Particles_Draw(w, cam, dir);
     EndMode3D();
     if (shown.frame == WARMUP + frames / 2) TakeScreenshot("bench_stress.png");
@@ -667,6 +686,8 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "--dir") == 0) { snprintf(dir, sizeof dir, "%s", v); i++; }
         else if (strcmp(a, "--draw-distance") == 0) { draw_distance = (float)atof(v); i++; }
         else if (strcmp(a, "--lod") == 0) lods = true;
+        else if (strcmp(a, "--crowd") == 0) { crowd_n = atoi(v); i++; }
+        else if (strcmp(a, "--no-gpu-skinning") == 0) Scene_SetGpuSkinning(0);
         else if (strcmp(a, "--no-batching") == 0) Scene_SetBatching(false);
         else if (strcmp(a, "--threads") == 0) { threads = atoi(v); i++; }
         else if (strcmp(a, "--window") == 0) window_mode = true;
