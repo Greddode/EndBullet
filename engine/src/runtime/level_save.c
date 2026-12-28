@@ -165,7 +165,7 @@ void LevelSave_Push(lua_State *L, const World *world, const WorldPark *park, con
     const void *data;
     int n = voxels == COMPONENT_NONE ? 0 : World_ComponentData(world, park, voxels, &whose, &data);
     for (int i = 0; i < n; i++) {
-        int size;
+        int size = 0;
         unsigned char *bytes = among(f.list, f.count, whose[i]) ? VoxelWorld_EditBytes(whose[i], &size) : NULL;
         if (!bytes) continue;
         push_packed(L, (const char *)bytes, (size_t)size);

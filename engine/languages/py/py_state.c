@@ -153,7 +153,7 @@ static bool load(Py *py, void *arg) {
 // As long as it takes: this is not the scripts' doing
 static bool run(Py *py, bool (*body)(Py *, void *), State *s, const char *what) {
     char message[1024], whole[1100];
-    uint64_t limit = py->limits.instruction_limit;
+    uint32_t limit = py->limits.instruction_limit;
     py->limits.instruction_limit = 0;
     bool ok = Py_Run(py, body, s, message, sizeof message);
     py->limits.instruction_limit = limit;

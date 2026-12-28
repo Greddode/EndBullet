@@ -573,7 +573,7 @@ static bool js_save(void *state, const int *instances, const Entity *entities, i
     Js *js = state;
     JSContext *ctx = js->ctx;
     Js_Enter(js);
-    uint64_t limit = js->limits.instruction_limit;
+    uint32_t limit = js->limits.instruction_limit;
     js->limits.instruction_limit = 0;                         // (as long as it takes: this is not the script's doing)
     JSValue list = list_objects(js, instances, entities, count);
     JSValue text = JS_Call(ctx, js->save, JS_UNDEFINED, 1, (JSValueConst *)&list);
@@ -592,7 +592,7 @@ static bool js_load(void *state, const int *instances, const Entity *entities, i
     Js *js = state;
     JSContext *ctx = js->ctx;
     Js_Enter(js);
-    uint64_t limit = js->limits.instruction_limit;
+    uint32_t limit = js->limits.instruction_limit;
     js->limits.instruction_limit = 0;
     JSValue args[2] = { list_objects(js, instances, entities, count), JS_NewStringLen(ctx, bytes, size) };
     JSValue done = JS_Call(ctx, js->load, JS_UNDEFINED, 2, (JSValueConst *)args);
