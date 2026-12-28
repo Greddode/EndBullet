@@ -44,6 +44,10 @@
 static int   counts[MAX_SIZES] = { 10000, 50000, 200000 }, count_n = 3;
 static int   load_counts[MAX_SIZES] = { 1000, 5000, 10000, 20000 }, load_n = 4;
 static int   frames = 300;
+static float cam_height = 30;       // --camera-height: metres above the ground
+static int posts_n;                 // --posts: tall posts along the camera's way at mid-flight, for looking at shadows
+static int cascades_n = 1;          // --cascades: the sun's shadow maps
+static float shadow_dist = 60;      // --shadow-distance
 static float draw_distance;        // --draw-distance: the default for every model (0: no limit)
 static bool  lods;                 // --lod: the bigger models get simpler ones far away
 static int   threads;              // job workers (0: one per core but one, as a game has)
@@ -325,6 +329,22 @@ static bool build(Stress *s, int n) {
     Physics_Register(w);
     fill(w, n, &s->mix);
 
+    if (posts_n > 0) {                                                  // two lines of posts, 6 to 260 m ahead of the camera at the screenshot
+        float along = (float)(WARMUP + frames / 2) / (float)(frames + WARMUP), mid = 150.0f + (AREA - 300.0f) * along;
+        Vector3 fwd = Vector3RotateByQuaternion((Vector3){ 0, 0, -1 }, QuaternionFromEuler(0, -3.0f * PI / 4.0f, 0));
+        Vector3 side = { -fwd.z, 0, fwd.x };
+        for (int i = 0; i < posts_n; i++) {
+            float ahead = 6.0f + 254.0f * powf((float)i / (float)(posts_n > 1 ? posts_n - 1 : 1), 2.0f), lat = (i % 2 ? 6.0f : -6.0f);
+            float px = mid + fwd.x * ahead + side.x * lat, pz = mid + fwd.z * ahead + side.z * lat;
+            Entity e = Scene_Create(w, "post", ENTITY_NULL);
+            CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+            t->position = (Vector3){ px, ground(px, pz) + 3.0f, pz };
+            t->scale = (Vector3){ 0.5f, 3.0f, 0.5f };
+            CModel *m = add(w, e, "Model");
+            snprintf(m->path, sizeof m->path, "large.obj");
+            m->tint = WHITE;
+        }
+    }
     s->camera = Scene_Create(w, "camera", ENTITY_NULL);
     CCamera *cam = add(w, s->camera, "Camera");
     *cam = (CCamera){ 60.0f, true };
@@ -335,7 +355,7 @@ static bool build(Stress *s, int n) {
     CLight *l = add(w, sun, "Light");
     l->type = LIGHT_DIRECTIONAL;
     l->color = WHITE; l->intensity = 1;
-    l->shadows = SHADOWS_SOFT; l->shadow_mode = SHADOWS_REALTIME; l->shadow_strength = 0.7f; l->shadow_distance = 60;
+    l->shadows = SHADOWS_SOFT; l->shadow_mode = SHADOWS_REALTIME; l->shadow_strength = 0.7f; l->shadow_distance = shadow_dist; l->shadow_cascades = cascades_n;
     for (int i = 0; i < 200; i++) {                                     // along the camera's path
         Entity e = Scene_Create(w, "lamp", ENTITY_NULL);
         float d = 100.0f + (AREA - 200) * (float)i / 200;
@@ -439,7 +459,7 @@ static void step(Stress *s) {
     World *w = s->world;
     float along = (float)s->frame / (float)(frames + WARMUP);      // a flight along the diagonal, the same every run
     float d = 150.0f + (AREA - 300.0f) * along;
-    s->eye = (Vector3){ d, ground(d, d) + 30.0f, d };
+    s->eye = (Vector3){ d, ground(d, d) + cam_height, d };
     CTransform *t = World_GetRaw(w, s->camera, World_FindComponent(w, "Transform"));
     t->position = s->eye;
     t->rotation = QuaternionFromEuler(-0.25f, -3.0f * PI / 4.0f, 0);
@@ -667,6 +687,10 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "--dir") == 0) { snprintf(dir, sizeof dir, "%s", v); i++; }
         else if (strcmp(a, "--draw-distance") == 0) { draw_distance = (float)atof(v); i++; }
         else if (strcmp(a, "--lod") == 0) lods = true;
+        else if (strcmp(a, "--camera-height") == 0) { cam_height = (float)atof(v); i++; }
+        else if (strcmp(a, "--posts") == 0) { posts_n = atoi(v); i++; }
+        else if (strcmp(a, "--cascades") == 0) { cascades_n = atoi(v); i++; }
+        else if (strcmp(a, "--shadow-distance") == 0) { shadow_dist = (float)atof(v); i++; }
         else if (strcmp(a, "--no-batching") == 0) Scene_SetBatching(false);
         else if (strcmp(a, "--threads") == 0) { threads = atoi(v); i++; }
         else if (strcmp(a, "--window") == 0) window_mode = true;

@@ -7,6 +7,9 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Speed
 
+- **Cascaded shadow maps.** A directional light has `shadow_cascades` (1 to 3). With 2 or 3, the realtime shadow is drawn into nearer, sharper maps
+  around the camera plus a wide one, so close shadows stay crisp with a long `shadow_distance`. The pixel shader picks the map by distance. Each map costs one more
+  shadow pass (about double the shadow time for 3). Baked shadows stay at 1. `bench_stress --cascades N --shadow-distance D --posts N` compares them.
 - **Automatic instancing.** Opaque, still models with the same mesh and material are drawn together, up to 128 copies a draw call (the stress scene's
   172 visible models take 4 calls instead of 172). `Scene_DrawCalls()` counts them; `Scene_SetBatching(false)` and `bench_stress --no-batching` turn it off to compare.
   Animated models, see-through ones and first-person models are drawn one by one as before.
