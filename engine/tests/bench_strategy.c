@@ -71,7 +71,8 @@ static void on_init(World *w) {
     CControl *c = World_GetRaw(w, mini, World_FindComponent(w, "Control"));
     c->anchor_left = c->anchor_right = 1; c->anchor_top = c->anchor_bottom = 1;
     c->offset_left = -230; c->offset_top = -230; c->offset_right = -20; c->offset_bottom = -20;
-    ScriptVM_RunString(host.scripts, "Selection.enable{ team = 0 }; local list = {}; for u in world:each('Selectable') do list[#list + 1] = u end; mine = {}; for i = 1, 5 do mine[i] = list[i] end; Selection.set(mine)", "demo");
+    if (live) ScriptVM_RunString(host.scripts, "Selection.enable{ team = 0 }; Orders.enable{ team = 0 }; Events.on('orders.started', function(u, o) print('ORDER', o.kind, o.goal and o.goal.x, o.goal and o.goal.z) end); Events.on('selection.changed', function(l) print('SELECTED', #l) end)", "live");
+    else ScriptVM_RunString(host.scripts, "Selection.enable{ team = 0 }; local list = {}; for u in world:each('Selectable') do list[#list + 1] = u end; mine = {}; for i = 1, 5 do mine[i] = list[i] end; Selection.set(mine)", "demo");
     GameSpeed_Set(2);
 }
 
@@ -79,7 +80,7 @@ static void on_update(World *w, float dt) {
     (void)dt;
     double a = GetTime();
     for (int i = 0; i < UNITS; i++) {
-        Vector3 p = where(i, frame);
+        Vector3 p = where(i, live ? 0 : frame);
         p.y = Terrain_HeightAt(terrain, p.x, p.z);
         CTransform *t = World_GetRaw(w, unit[i], World_FindComponent(w, "Transform"));
         t->position = p;
@@ -87,11 +88,18 @@ static void on_update(World *w, float dt) {
     Scene_UpdateTransforms(w);
     COverheadCamera *rig = World_GetRaw(w, camera, World_FindComponent(w, "OverheadCamera"));
     OverheadInput in = { .pan_x = frame < 120 ? 0.12f : -0.08f, .rotate = frame > 200 ? 0.4f : 0, .zoom = frame == 150 ? 2.0f : 0, .view_w = 1280, .view_h = 720 };
-    (void)rig;
     if (!live) OverheadCamera_Step(w, terrain, 1.0f / 60, &in);
+    else if (IsKeyPressed(KEY_HOME)) { rig->focus = (Vector3){ 128, 0, 128 }; rig->yaw = 0; }   // Home puts it back
     GameRuntime_PreUpdate(&host, 1.0f / 60);
     GameRuntime_PostUpdate(&host, 1.0f / 60);
     cost_ms += (GetTime() - a) * 1000;
+    if (live && frame % 20 == 0) {
+        Vector3 g;
+        Vector2 su;
+        Scene_WorldToScreen(w, Scene_WorldPosition(w, unit[0]), 1280, 720, &su);
+        if (OverheadCamera_CursorGround(w, terrain, &g)) printf("G %.2f %.2f unit0 at %.0f %.0f yaw %.1f\n", g.x, g.z, su.x, su.y, ((const COverheadCamera *)World_GetRaw(w, camera, World_FindComponent(w, "OverheadCamera")))->yaw);
+        else printf("G none unit0 at %.0f %.0f\n", su.x, su.y);
+    }
 }
 
 static void on_draw(World *w) {
