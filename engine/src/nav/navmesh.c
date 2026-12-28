@@ -34,6 +34,7 @@ struct NavigationMesh {
     uint32_t block_version;
     uint64_t block_sig;          // what the obstacle layer was built from (0 = nothing yet)
     int     *col_of;             // per span: its column
+    int     *nbr;                // per span and direction: the span across the link, -1 for none (made the first time a flow field needs it)
     // Scratch for paths: one per thread, so searches may run on job threads at the same time
     struct NavScratch *scratch[NAV_THREADS];
 };
@@ -77,7 +78,7 @@ int NavigationMesh_LinkCount(const NavigationMesh *navigation_mesh) {
 
 void NavigationMesh_Free(NavigationMesh *navigation_mesh) {
     if (!navigation_mesh) return;
-    free(navigation_mesh->col_start); free(navigation_mesh->y); free(navigation_mesh->links); free(navigation_mesh->blocked); free(navigation_mesh->col_of);
+    free(navigation_mesh->col_start); free(navigation_mesh->y); free(navigation_mesh->links); free(navigation_mesh->blocked); free(navigation_mesh->col_of); free(navigation_mesh->nbr);
     for (int i = 0; i < NAV_THREADS; i++) scratch_free(navigation_mesh->scratch[i]);
     free(navigation_mesh);
 }
@@ -494,45 +495,77 @@ bool NavigationMesh_NearEdge(const NavigationMesh *m, Vector3 p) {
 // ---------- Flow fields: one search for a whole squad ----------
 
 struct NavFlow {
-    int    n, goal;
-    float *dist;                 // per span: the walking distance to the goal, 1e30 where it cannot be reached
-    uint32_t block_version;
-    int    spans;                // spans the search expanded
+    int       n, goal;
+    float    *dist;               // the cost to the goal; final for every span at or below `settled`
+    uint32_t  block_version;
+    int       spans;              // spans the search expanded so far
+    NavScratch heap;              // the search, kept so it can go on next frame
+    int       hn;
+    float     settled;
+    bool      done;
 };
+
+static const int *nbr_table(const NavigationMesh *cm) {          // (the mesh is only changed here, on the thread that builds flow fields)
+    NavigationMesh *m = (NavigationMesh *)cm;
+    if (!m->nbr) {
+        int *t = malloc((size_t)m->n * 8 * sizeof(int));
+        if (!t) return NULL;
+        for (int i = 0; i < m->n; i++)
+            for (int k = 0; k < 8; k++) t[i * 8 + k] = ((m->links[i] >> k) & 1) ? neighbour(m, i, k) : -1;
+        m->nbr = t;
+    }
+    return m->nbr;
+}
 
 NavFlow *NavFlow_Build(const NavigationMesh *m, Vector3 target) {
     if (!m || m->n < 1) return NULL;
     int goal = nearest_span(m, target, default_reach(m, 0));
-    if (goal < 0) return NULL;
-    NavFlow *fl = malloc(sizeof *fl);
+    if (goal < 0 || !nbr_table(m)) return NULL;
+    NavFlow *fl = calloc(1, sizeof *fl);
     float *dist = malloc((size_t)m->n * sizeof(float));
     if (!fl || !dist) { free(fl); free(dist); return NULL; }
     for (int i = 0; i < m->n; i++) dist[i] = 1e30f;
-    *fl = (NavFlow){ .n = m->n, .goal = goal, .dist = dist, .block_version = m->block_version };
-    NavScratch tmp = { 0 };                       // the heap only: a flow field is made on the caller's thread
-    int hn = 0;
+    fl->n = m->n; fl->goal = goal; fl->dist = dist; fl->block_version = m->block_version;
     dist[goal] = 0;
-    heap_push(&tmp, &hn, goal, dist);
-    while (hn > 0) {
-        int cur = heap_pop(&tmp, &hn, dist);
-        fl->spans++;
+    heap_push(&fl->heap, &fl->hn, goal, dist);
+    return fl;
+}
+
+// Searches on for at most max_spans; returns how many it did. The field is usable, for the spans it has reached, in between.
+int NavFlow_Advance(NavFlow *fl, const NavigationMesh *m, int max_spans) {
+    if (!fl || fl->done || !m || fl->n != m->n) return 0;
+    const int *nbr = m->nbr;
+    float *dist = fl->dist;
+    int done_now = 0;
+    while (fl->hn > 0 && done_now < max_spans) {
+        int cur = heap_pop(&fl->heap, &fl->hn, dist);
+        fl->spans++; done_now++;
+        fl->settled = dist[cur];
         Vector3 cp = span_pos(m, cur);
         for (int k = 0; k < 8; k++) {
-            if (!((m->links[cur] >> k) & 1)) continue;
-            int nb = neighbour(m, cur, k);
+            int nb = nbr[cur * 8 + k];
             if (nb < 0 || (m->blocked && m->blocked[nb])) continue;
             int open = popcount8(m->links[nb]);        // spans at a wall or an obstacle cost more: a crowd keeps off the edges
             float ng = dist[cur] + dist3(cp, span_pos(m, nb)) + (8 - open) * m->s.cell * 0.6f;
             if (ng >= dist[nb]) continue;
             dist[nb] = ng;
-            if (!heap_push(&tmp, &hn, nb, dist)) { hn = 0; break; }
+            if (!heap_push(&fl->heap, &fl->hn, nb, dist)) { fl->hn = 0; break; }
         }
     }
-    free(tmp.heap);
-    return fl;
+    if (fl->hn == 0) { fl->done = true; free(fl->heap.heap); fl->heap.heap = NULL; fl->heap.heap_cap = 0; }
+    return done_now;
 }
 
-void NavFlow_Free(NavFlow *fl) { if (fl) { free(fl->dist); free(fl); } }
+bool NavFlow_Done(const NavFlow *fl) { return !fl || fl->done; }
+// Has the search settled the span under p yet (or is it finished)?
+bool NavFlow_Reaches(const NavFlow *fl, const NavigationMesh *m, Vector3 p) {
+    if (!fl || !m || fl->n != m->n) return false;
+    if (fl->done) return true;
+    int cur = span_under(m, p);
+    return cur >= 0 && fl->dist[cur] <= fl->settled;
+}
+
+void NavFlow_Free(NavFlow *fl) { if (fl) { free(fl->dist); free(fl->heap.heap); free(fl); } }
 int  NavFlow_Spans(const NavFlow *fl) { return fl ? fl->spans : 0; }
 bool NavFlow_Current(const NavFlow *fl, const NavigationMesh *m) { return fl && m && fl->n == m->n && fl->block_version == m->block_version; }
 
