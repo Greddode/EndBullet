@@ -49,4 +49,4 @@ With `auto_range` the vertical range follows the data; otherwise it is `min_y` t
 
 ## Cost
 
-`bench_ui` (a Release build, needs a display) shows a 10,000-row table scrolling fast, 400 nodes and a 100,000-point chart: the table costs about 0.16 ms of CPU a frame.
+`bench_ui` (a Release build, needs a display) shows a 10,000-row table scrolling fast, 400 nodes and a 100,000-point chart: the table costs about 0.6 ms of CPU a frame (measured in a Release build on a laptop).
