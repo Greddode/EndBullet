@@ -9,6 +9,9 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Overhead games (strategy, city builders, tactics)
 
+- **Fixed: the starter game flew the overhead camera.** The built-in game (and the C template) flies the main camera with WASD and the mouse unless it has a `FollowCamera` or `Camera2D`; with an `OverheadCamera` it set the rotation back to level every frame, so the picture looked straight ahead and the keys fought the rig. It now leaves a camera with an `OverheadCamera` alone. A project with its own copy of that code (from the template) needs the same one-line check in its `update`.
+- **Fixed: picking aimed at the wrong place.** `Physics.pick` and `Physics.screen_ray` lost too many digits inverting the projection, so a ray through a point off the middle of the screen could miss by metres; they now work from the camera's axes. `Physics.pick{ models = true }` also hit the camera itself (and any empty) at distance 0, so clicks selected nothing and move orders landed under the camera; it now looks only at models (`Scene_PickModel`), and never at a hidden one.
+
 - **Overhead camera.** `OverheadCamera` on a Camera: WASD, arrows and the screen edges pan (faster when farther away), the wheel zooms toward the mouse, Q/E or a middle-button drag turn it, and the focus stays inside the map and on the ground.
 - **Selecting units.** `Selection.enable{ team }`: click, shift-click, drag a box, double-click for every unit of the same type on screen, Ctrl+number / number for control groups, rings under the selected. Units carry a `Selectable`.
 - **Orders.** `Orders.move / attack / patrol / hold / stop`, shift to queue; many units spread round a point; events when an order starts, ends or is in range to attack. `Orders.enable` gives the right click.
@@ -17,6 +20,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Placing buildings.** `Placement`: a preview that snaps to a grid, turns, goes red where the ground is steep, uneven, outside, taken or unexplored, and blocks navigation once placed.
 - **Game speed.** `GameSpeed.Set / Pause / Step`: scripts, physics, navigation and timers follow it; the UI and the camera keep real time.
 - New: `docs/strategy.md`, `test_strategy`, `bench_strategy` (a window).
+- **Fixed: `Model.hidden` was never obeyed.** Units that fog of war hides (`Vision.hide_in_fog`) were still drawn, cast shadows and could be picked with the mouse (picking is fixed with the mouse-picking change). Hidden models are now skipped by drawing and shadows.
 
 ### Mouse picking
 

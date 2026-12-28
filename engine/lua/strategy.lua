@@ -45,7 +45,7 @@ end
 local Selection = {}
 _G.Selection = Selection
 
-local sel_cfg = { team = 0, enabled = false, click_pixels = 5, drag_pixels = 6, double_click = 0.4, rings = true,
+local sel_cfg = { team = 0, enabled = false, click_pixels = 14, drag_pixels = 6, double_click = 0.4, rings = true,
                   ring_color = { r = 90, g = 255, b = 120, a = 230 }, groups = true }
 local chosen, chosen_set = {}, {}
 local groups = {}
@@ -381,12 +381,14 @@ local function begin(unit, order)
     order.started = true
     order.timer = 0
     order.leg = order.leg or 1
-    Events.emit("orders.started", unit, order)
     if order.kind == "move" then
         local goal = order.point
         if order.offset then goal = vector3(goal.x + order.offset.x, goal.y, goal.z + order.offset.z) end
         order.goal = goal
-        Navigation.SetTarget(unit, goal)
+    end
+    Events.emit("orders.started", unit, order)
+    if order.kind == "move" then
+        Navigation.SetTarget(unit, order.goal)
     elseif order.kind == "patrol" then
         local p = order.points[order.leg]
         Navigation.SetTarget(unit, vector3(p.x, p.y, p.z))

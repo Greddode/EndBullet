@@ -1,6 +1,6 @@
 // @NAME@: the game. Starter code from the EndBullet editor: a 2D camera (Camera2D) is left
 // to the scripts; if the main camera has a FollowCamera, you walk its CharacterController around (the engine moves both, see
-// engine/character.h); otherwise you fly the camera (WASD, Q/E, right mouse to look).
+// engine/character.h); with an OverheadCamera the rig moves it (strategy.h); otherwise you fly the camera (WASD, Q/E, right mouse to look).
 // Make it yours.
 //
 // Hot reload: the editor rebuilds and reloads this code while you play, keeping State.
@@ -57,7 +57,8 @@ static void update(void *state, GameHost *host, float dt) {
     if (!host->in_editor && IsKeyPressed(KEY_ESCAPE) && !Gui_WantsKeyboard()) { host->quit(); return; }
     CTransform *t = World_GetRaw(host->world, s->camera, World_FindComponent(host->world, "Transform"));
     if (!t || World_Has(host->world, s->camera, World_FindComponent(host->world, "FollowCamera")) ||
-        World_Has(host->world, s->camera, World_FindComponent(host->world, "Camera2D"))) {   // 2D: scripts move it
+        World_Has(host->world, s->camera, World_FindComponent(host->world, "Camera2D")) ||     // 2D: scripts move it
+        World_Has(host->world, s->camera, World_FindComponent(host->world, "OverheadCamera"))) {   // overhead: the rig moves it (strategy.h)
         Particles_Update(host->world, dt);                  // smoke, sparks, fog
         Scene_Animate(host->world, dt);             // a FollowCamera moves it (character.h)
         Scene_UpdateTransforms(host->world);

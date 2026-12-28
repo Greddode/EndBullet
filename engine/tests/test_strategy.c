@@ -63,6 +63,19 @@ TEST(camera_pans_with_the_view_and_stays_inside_the_map) {
     Vector3 to_focus = { rig_of(w, cam)->focus.x - tr->position.x, rig_of(w, cam)->focus.y - tr->position.y, rig_of(w, cam)->focus.z - tr->position.z };
     float lf = sqrtf(f.x * f.x + f.y * f.y + f.z * f.z), lt = sqrtf(to_focus.x * to_focus.x + to_focus.y * to_focus.y + to_focus.z * to_focus.z);
     CHECK_NEAR((f.x * to_focus.x + f.y * to_focus.y + f.z * to_focus.z) / (lf * lt), 1.0, 1e-3);   // it really looks at its focus
+    // turning: the view it gives follows the yaw, level (no roll), still looking at the focus
+    for (int quarter = 0; quarter < 4; quarter++) {
+        rig_of(w, cam)->yaw = 90.0f * (float)quarter;
+        in = (OverheadInput){ .view_w = 1280, .view_h = 720 };
+        OverheadCamera_Step(w, t, 0.016f, &in);
+        Scene_UpdateTransforms(w);
+        CHECK(Scene_MainCamera(w, &cam3) == cam);
+        float dx = cam3.target.x - cam3.position.x, dz = cam3.target.z - cam3.position.z, l = sqrtf(dx * dx + dz * dz);
+        CHECK_NEAR(dx / l, sinf(90.0f * (float)quarter * 3.14159265f / 180.0f), 1e-3);
+        CHECK_NEAR(dz / l, -cosf(90.0f * (float)quarter * 3.14159265f / 180.0f), 1e-3);
+        CHECK(cam3.up.y > 0.5f);
+        CHECK_NEAR(cam3.up.x * dx + cam3.up.z * dz, -cam3.up.y * (cam3.target.y - cam3.position.y) , 1e-2);   // up is perpendicular to the way it looks
+    }
     Terrain_Free(t);
     World_Destroy(w);
 }
@@ -503,6 +516,75 @@ TEST(placement_wants_explored_ground) {
     World_Destroy(world);
 }
 
+TEST(picking_through_the_rig_finds_the_ground_under_a_point) {
+    Terrain *t = flat_ground();
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = start(&world, &pr, t);
+    h->width = 1280; h->height = 720;
+    COverheadCamera r = *(const COverheadCamera *)COverheadCameraType.defaults;
+    r.focus = Terrain_Center(t); r.distance = 40; r.yaw = 30;
+    Entity cam = add_camera(world, r);
+    (void)cam;
+    OverheadInput in = { .view_w = 1280, .view_h = 720 };
+    OverheadCamera_Step(world, t, 0.016f, &in);
+    Scene_UpdateTransforms(world);
+    Vector3 mine;
+    CHECK(OverheadCamera_GroundAt(world, t, 900, 600, 1280, 720, &mine));
+    char code[512];
+    snprintf(code, sizeof code,
+        "function q()\n"
+        "  local hit = Physics.pick(900, 600, { models = true })\n"
+        "  if not hit then return -1 end\n"
+        "  if math.abs(hit.point.x - %f) > 0.1 or math.abs(hit.point.z - %f) > 0.1 then return -2 end\n"
+        "  local c = Physics.pick(640, 360)\n"
+        "  if not c or math.abs(c.point.x - %f) > 0.1 or math.abs(c.point.z - %f) > 0.1 then return -3 end\n"
+        "  return 1 end", mine.x, mine.z, r.focus.x, r.focus.z);
+    CHECK_NEAR(run_num(h, code), 1, 0);
+    // turned: the picture and the picking still agree
+    COverheadCamera *rig = rig_of(world, cam);
+    rig->yaw = 140;
+    OverheadCamera_Step(world, t, 0.016f, &in);
+    Scene_UpdateTransforms(world);
+    CHECK(OverheadCamera_GroundAt(world, t, 200, 150, 1280, 720, &mine));
+    snprintf(code, sizeof code,
+        "function q() local hit = Physics.pick(200, 150); return (hit and math.abs(hit.point.x - %f) < 0.1 and math.abs(hit.point.z - %f) < 0.1) and 1 or 0 end", mine.x, mine.z);
+    CHECK_NEAR(run_num(h, code), 1, 0);
+    GameRuntime_Stop(h);
+    Terrain_Free(t);
+    World_Destroy(world);
+}
+
+TEST(a_camera_loaded_from_a_scene_keeps_its_turned_view_while_playing) {
+    Terrain *t = flat_ground();
+    World *src = make_world();
+    COverheadCamera r = *(const COverheadCamera *)COverheadCameraType.defaults;
+    r.focus = Terrain_Center(t); r.distance = 60; r.yaw = 0; r.pitch = 55; r.edge_margin = 12;
+    add_camera(src, r);
+    CHECK(Scene_Save(src, "strategy_cam_tmp.scene"));
+    World_Destroy(src);
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = start(&world, &pr, t);
+    h->width = 853; h->height = 556;
+    CHECK(Scene_Load(world, "strategy_cam_tmp.scene"));
+    Scene_UpdateTransforms(world);
+    CHECK(ScriptVM_RunString(h->scripts, "cam = nil; for e in world:each('OverheadCamera') do cam = e end", "find"));
+    for (int i = 0; i < 40; i++) { GameRuntime_PreUpdate(h, 0.016f); Scene_UpdateTransforms(world); GameRuntime_PostUpdate(h, 0.016f); }
+    CHECK_NEAR(run_num(h, "function q() local r = world:get(cam, 'Transform').rotation; return r.x * r.x + r.y * r.y + r.z * r.z end"), 0.2, 0.2);
+    CHECK(run_num(h, "function q() local r = world:get(cam, 'Transform').rotation; return math.abs(r.x) + math.abs(r.y) + math.abs(r.z) end") > 0.1);
+    Camera3D cam3;
+    CHECK(Scene_MainCamera(world, &cam3) != ENTITY_NULL);
+    CHECK(cam3.target.y < cam3.position.y - 0.3f);                                    // looking down, from the world transform too
+    Vector3 o, d;
+    CHECK(Scene_ScreenRay(world, 853, 556, 426, 278, &o, &d));
+    CHECK(d.y < -0.7f);
+    remove("strategy_cam_tmp.scene");
+    GameRuntime_Stop(h);
+    Terrain_Free(t);
+    World_Destroy(world);
+}
+
 int main(void) {
     RUN(camera_pans_with_the_view_and_stays_inside_the_map);
     RUN(camera_zooms_toward_the_cursor);
@@ -517,5 +599,7 @@ int main(void) {
     RUN(orders_are_saved_with_the_game);
     RUN(placement_snaps_checks_and_blocks);
     RUN(placement_wants_explored_ground);
+    RUN(picking_through_the_rig_finds_the_ground_under_a_point);
+    RUN(a_camera_loaded_from_a_scene_keeps_its_turned_view_while_playing);
     return TEST_RESULT();
 }

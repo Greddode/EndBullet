@@ -1560,6 +1560,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
     *count = 0;
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return NULL;
     for (Query q = World_Query((World *)p->world, ids, 2); Query_Next(&q);) {
+        if (((const CModel *)q.data[0])->hidden) continue;           // fog of war, or a game, says not drawn
         if (n == cap) {
             int next = cap ? cap * 2 : 256;
             Candidate *grown = realloc(items, sizeof *items * (size_t)next);
@@ -1864,6 +1865,7 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
     int sq_n = 0, sq_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
+        if (m->hidden) continue;                                     // no shadow for what is not drawn
         const CViewModel *vm = NULL;
         if (in_view_model(w, q.entity, vm_id, NULL, &vm) && vm && !vm->shadows) continue;
         Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
@@ -1977,7 +1979,7 @@ static float ray_box(Ray r, BoundingBox b, float *enter) {
     return tmin >= 0 ? tmin : tmax;
 }
 
-Entity Scene_Pick(const World *w, ModelCache *c, Ray ray, float *out_dist) {
+static Entity pick_impl(const World *w, ModelCache *c, Ray ray, float *out_dist, bool models_only) {
     Entity best = ENTITY_NULL;
     float best_t = FLT_MAX;
     ComponentId model_id = World_FindComponent(w, "Model");
@@ -1990,10 +1992,13 @@ Entity Scene_Pick(const World *w, ModelCache *c, Ray ray, float *out_dist) {
         ray.direction = Vector3Normalize(ray.direction);
         for (Query q = World_Query((World *)w, ids, 1); Query_Next(&q);) {
             Matrix world = ((const CWorldTransform *)q.data[0])->matrix;
+            const CModel *m0 = World_GetRaw(w, q.entity, model_id);
+            if (m0 && m0->hidden) continue;                // not drawn (fog of war): not there to click
+            if (models_only && !m0 && (sprite_id == COMPONENT_NONE || !World_GetRaw(w, q.entity, sprite_id))) continue;   // a camera or an empty is no model
             BoundingBox box = bounds_with(w, c, q.entity, world, model_id);
             float enter, t = ray_box(ray, box, &enter);
             if (t < 0) continue;
-            const CModel *m = World_GetRaw(w, q.entity, model_id);
+            const CModel *m = m0;
             const CSprite *s = m || sprite_id == COMPONENT_NONE ? NULL : World_GetRaw(w, q.entity, sprite_id);
             if (s && s->texture[0]) {
                 SpriteSortKey key = Sprite_SortKey(s, world, q.entity);
@@ -2027,3 +2032,6 @@ Entity Scene_Pick(const World *w, ModelCache *c, Ray ray, float *out_dist) {
     if (out_dist) *out_dist = best ? best_t : 0;
     return best;
 }
+
+Entity Scene_Pick(const World *w, ModelCache *c, Ray ray, float *out_dist) { return pick_impl(w, c, ray, out_dist, false); }
+Entity Scene_PickModel(const World *w, ModelCache *c, Ray ray, float *out_dist) { return pick_impl(w, c, ray, out_dist, true); }

@@ -24,6 +24,7 @@ static Entity unit[UNITS], camera, mini;
 static int frames = 360, frame;
 static const char *shot;
 static double cost_ms;
+static bool live;                                          // --live: the keys and the mouse move the camera (try it by hand)
 
 static Vector3 where(int i, int f) {
     float t = (float)f * 0.01f + (float)i * 0.9f;
@@ -48,8 +49,9 @@ static void on_init(World *w) {
     rig->distance = 70;
     rig->yaw = 20;
     rig->edge_margin = 0;                                   // the demo moves the camera itself
-    rig->keys = false;
-    rig->zoom_to_cursor = false;
+    rig->keys = live;
+    rig->zoom_to_cursor = live;
+    if (live) rig->edge_margin = 12;
 
     Fog_Setup(terrain, 256, 256, 0, 0, 256, 256, 2);
     Fog_SetViewer(0);
@@ -69,7 +71,8 @@ static void on_init(World *w) {
     CControl *c = World_GetRaw(w, mini, World_FindComponent(w, "Control"));
     c->anchor_left = c->anchor_right = 1; c->anchor_top = c->anchor_bottom = 1;
     c->offset_left = -230; c->offset_top = -230; c->offset_right = -20; c->offset_bottom = -20;
-    ScriptVM_RunString(host.scripts, "Selection.enable{ team = 0 }; local list = {}; for u in world:each('Selectable') do list[#list + 1] = u end; mine = {}; for i = 1, 5 do mine[i] = list[i] end; Selection.set(mine)", "demo");
+    if (live) ScriptVM_RunString(host.scripts, "Selection.enable{ team = 0 }; Orders.enable{ team = 0 }; Events.on('orders.started', function(u, o) print('ORDER', o.kind, o.goal and o.goal.x, o.goal and o.goal.z) end); Events.on('selection.changed', function(l) print('SELECTED', #l) end)", "live");
+    else ScriptVM_RunString(host.scripts, "Selection.enable{ team = 0 }; local list = {}; for u in world:each('Selectable') do list[#list + 1] = u end; mine = {}; for i = 1, 5 do mine[i] = list[i] end; Selection.set(mine)", "demo");
     GameSpeed_Set(2);
 }
 
@@ -77,7 +80,7 @@ static void on_update(World *w, float dt) {
     (void)dt;
     double a = GetTime();
     for (int i = 0; i < UNITS; i++) {
-        Vector3 p = where(i, frame);
+        Vector3 p = where(i, live ? 0 : frame);
         p.y = Terrain_HeightAt(terrain, p.x, p.z);
         CTransform *t = World_GetRaw(w, unit[i], World_FindComponent(w, "Transform"));
         t->position = p;
@@ -85,11 +88,18 @@ static void on_update(World *w, float dt) {
     Scene_UpdateTransforms(w);
     COverheadCamera *rig = World_GetRaw(w, camera, World_FindComponent(w, "OverheadCamera"));
     OverheadInput in = { .pan_x = frame < 120 ? 0.12f : -0.08f, .rotate = frame > 200 ? 0.4f : 0, .zoom = frame == 150 ? 2.0f : 0, .view_w = 1280, .view_h = 720 };
-    (void)rig;
-    OverheadCamera_Step(w, terrain, 1.0f / 60, &in);
+    if (!live) OverheadCamera_Step(w, terrain, 1.0f / 60, &in);
+    else if (IsKeyPressed(KEY_HOME)) { rig->focus = (Vector3){ 128, 0, 128 }; rig->yaw = 0; }   // Home puts it back
     GameRuntime_PreUpdate(&host, 1.0f / 60);
     GameRuntime_PostUpdate(&host, 1.0f / 60);
     cost_ms += (GetTime() - a) * 1000;
+    if (live && frame % 20 == 0) {
+        Vector3 g;
+        Vector2 su;
+        Scene_WorldToScreen(w, Scene_WorldPosition(w, unit[0]), 1280, 720, &su);
+        if (OverheadCamera_CursorGround(w, terrain, &g)) printf("G %.2f %.2f unit0 at %.0f %.0f yaw %.1f\n", g.x, g.z, su.x, su.y, ((const COverheadCamera *)World_GetRaw(w, camera, World_FindComponent(w, "OverheadCamera")))->yaw);
+        else printf("G none unit0 at %.0f %.0f\n", su.x, su.y);
+    }
 }
 
 static void on_draw(World *w) {
@@ -116,7 +126,8 @@ static void on_draw(World *w) {
 }
 
 static void on_shutdown(World *w) {
-    (void)w;
+    const COverheadCamera *r = World_GetRaw(w, camera, World_FindComponent(w, "OverheadCamera"));
+    printf("camera: yaw %.1f, distance %.1f, focus %.1f %.1f\n", r->yaw, r->distance, r->focus.x, r->focus.z);
     Fog_Clear();
     Minimap_Clear();
     GameRuntime_Stop(&host);
@@ -127,6 +138,7 @@ static void on_shutdown(World *w) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc) frames = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--live") == 0) live = true;
         else if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) shot = argv[++i];
         else { printf("Unknown option %s (see the top of bench_strategy.c)\n", argv[i]); return 1; }
     }

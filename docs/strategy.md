@@ -38,6 +38,8 @@ Events.on("selection.changed", function(list) ... end)
 - By hand: `Selection.set`, `add`, `remove`, `toggle`, `clear`, `select_at(x, y)`, `select_rect(x0, y0, x1, y1)`, `select_same_type(unit)`, `assign_group(n)`, `recall_group(n, focus_camera)`.
 - Selection and groups are saved by `Save.game`.
 
+A game's own code must leave that camera alone: the starter game (the editor's built-in game and the C template) flies the main camera itself, but not one that has an `OverheadCamera`. If your `update` moves the camera, skip it when `OverheadCamera` is on the entity.
+
 ## Orders
 
 ```lua
