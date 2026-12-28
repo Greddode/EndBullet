@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "engine/tasks.h"
 #include "engine/game_runtime.h"
 #include "engine/gui.h"
 #include "app/build_runner.h"
@@ -261,7 +262,7 @@ bool Play_InWindow(void) { return in_window != WINDOW_NONE; }
 
 // ---------- Loading and reloading ----------
 
-static void load_module(void) {
+static void load_module_now(void) {
     const char *path = module_path();
     if (!FileExists(path)) {
         snprintf(status, sizeof status, builtin() ? "The built-in game is missing" : "Not built yet");
@@ -299,6 +300,14 @@ static void load_module(void) {
         Log_Info("Game reloaded%s", playing ? " while playing" : "");
     }
     snprintf(status, sizeof status, "Loaded: %s", mod.name);
+}
+
+// Background tasks (tasks.h) stop between steps while the library is swapped; if one is mid-step the swap waits for the next look
+static void load_module(void) {
+    bool held = mod_loaded;
+    if (held && !Tasks_Pause(0)) return;
+    load_module_now();
+    if (held) Tasks_Resume();
 }
 
 static void start_build(void) {

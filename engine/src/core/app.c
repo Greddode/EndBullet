@@ -3,6 +3,7 @@
 #include "engine/crash.h"
 #include "engine/version.h"
 #include "engine/jobs.h"
+#include "engine/tasks.h"
 #include "engine/profiler.h"
 #include <raylib.h>
 #include "rlcompat.h"
@@ -32,7 +33,7 @@ static bool start(void) {
     if (!world) {
         Log_Error("World_Create failed");
         Crash_ShowError("Could not start", "The game world could not be created (out of memory?).");
-        Jobs_Shutdown();
+        Tasks_Shutdown(); Jobs_Shutdown();
         return false;
     }
     if (app->on_init) app->on_init(world);
@@ -64,7 +65,7 @@ static void stop(void) {
     if (app->on_shutdown) app->on_shutdown(world);
     World_Destroy(world);
     world = NULL;
-    Jobs_Shutdown();
+    Tasks_Shutdown(); Jobs_Shutdown();
 }
 
 static double cfg_tick_rate(void) {
