@@ -4,6 +4,7 @@
 #include "engine/physics.h"
 #include "engine/character.h"
 #include "engine/scene.h"
+#include "engine/jobs.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,6 +233,100 @@ TEST(agent_steers_a_character_controller) {
     World_Destroy(r.w);
 }
 
+typedef struct { const NavigationMesh *m; int ok; } ParallelPaths;
+static void parallel_paths(void *user, int begin, int end, int thread) {
+    ParallelPaths *pp = user; (void)thread;
+    for (int i = begin; i < end; i++) {
+        Vector3 pts[16];
+        float z = -9 + (float)(i % 18);
+        int n = NavigationMesh_FindPath(pp->m, (Vector3){ -9, 0, z }, (Vector3){ 9, 0, -z }, false, pts, 16);
+        if (n < 2 || fabsf(pts[n - 1].x - 9) > 0.6f || fabsf(pts[n - 1].z + z) > 0.6f) __atomic_store_n(&pp->ok, 0, __ATOMIC_RELAXED);
+    }
+}
+
+TEST(paths_can_be_searched_on_job_threads) {
+    Rig r = make();
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Jobs_Init(3);
+    ParallelPaths pp = { navigation_mesh, 1 };
+    Jobs_ParallelFor(400, 4, parallel_paths, &pp);
+    CHECK(pp.ok);
+    Jobs_Shutdown();
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+// 1,000 agents in 40 squads cross a 40 x 40 m field in two streams
+TEST(squads_cross_without_overlapping) {
+    Rig r = { .w = World_Create() };
+    r.p = Physics_Create(r.w);
+    r.ids = Physics_Register(r.w);
+    add_box(&r, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 22, 0.5f, 22 }, 1);
+    add_box(&r, (Vector3){ 0, 1, 0 }, (Vector3){ 1.5f, 1, 1.5f }, 1);             // a pillar in the middle
+    Scene_UpdateTransforms(r.w);
+    Physics_Sync(r.p);
+    NavigationBakeSettings bs = NavBakeSettings_Default();
+    bs.min = (Vector3){ -22, -2, -22 }; bs.max = (Vector3){ 22, 5, 22 };
+    NavigationMesh *navigation_mesh = NavigationMesh_Bake(r.p, &bs);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    Navigation_SetActive(navigation_mesh);
+    ComponentId nav_id = World_FindComponent(r.w, "NavAgent"), tid = World_FindComponent(r.w, "Transform");
+    enum { SQUADS = 40, PER = 25, N = SQUADS * PER };
+    static Entity ents[N];
+    for (int sq = 0; sq < SQUADS; sq++) {
+        bool left = sq % 2 == 0;
+        float row = -19.0f + (float)(sq / 2) * 2.0f;
+        for (int k = 0; k < PER; k++) {
+            Entity e = Scene_Create(r.w, "u", ENTITY_NULL);
+            CTransform *t = World_GetRaw(r.w, e, tid);
+            t->position = (Vector3){ (left ? -19.5f : 19.5f) + (left ? 1 : -1) * (float)(k % 5) * 0.7f, 0, row + (float)(k / 5) * 0.34f };
+            CNavAgent *a = World_AddRaw(r.w, e, nav_id);
+            *a = *(const CNavAgent *)CNavAgentType.defaults;
+            a->speed = 4; a->group = sq + 1; a->radius = 0.15f; a->stopping_distance = 0.3f;
+            a->slot = (Vector2){ (float)(k % 5 - 2) * 0.5f, (float)(k / 5) * -0.5f };
+            ents[sq * PER + k] = e;
+        }
+    }
+    Scene_UpdateTransforms(r.w);
+    for (int sq = 0; sq < SQUADS; sq++)
+        CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, sq + 1, (Vector3){ sq % 2 == 0 ? 17 : -17, 0, -19.0f + (float)(sq / 2) * 2.0f }), PER);
+    double total = 0, worst_frame = 0;
+    int frames = 0, moving = N;
+    float worst_overlap = 0;
+    for (int f = 0; f < 60 * 25 && moving > 0; f++, frames++) {
+        double t0 = GetTime();
+        Navigation_Update(r.w, 1.0f / 30, NULL);
+        double ms = (GetTime() - t0) * 1000;
+        total += ms; if (ms > worst_frame) worst_frame = ms;
+        moving = 0;
+        for (int i = 0; i < N; i++) if (Navigation_State(r.w, ents[i]) == NAV_MOVING) moving++;
+        if (f % 4 == 0) {
+            for (int i = 0; i < N; i++) {
+                const CTransform *a = World_GetRaw(r.w, ents[i], tid);
+                for (int j = i + 1; j < N; j++) {
+                    const CTransform *b = World_GetRaw(r.w, ents[j], tid);
+                    float d = hypotf(a->position.x - b->position.x, a->position.z - b->position.z);
+                    if (0.3f - d > worst_overlap) { worst_overlap = 0.3f - d; }
+                }
+            }
+        }
+    }
+    printf("  squads: %d frames, Navigation_Update avg %.2f ms, worst %.2f ms, worst overlap %.3f m, %d still moving\n",
+           frames, total / (frames ? frames : 1), worst_frame, worst_overlap, moving);
+    CHECK_EQ_INT(moving, 0);
+    CHECK(worst_overlap < 0.16f);                              // squeezing past the pillar, two agents get within half a radius, never on top of each other
+    int arrived = 0;
+    for (int i = 0; i < N; i++) if (Navigation_State(r.w, ents[i]) == NAV_ARRIVED) arrived++;
+    CHECK(arrived > N * 95 / 100);
+    Navigation_SetActive(NULL);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
 int main(void) {
     RUN(open_floor);
     RUN(walls_and_gaps);
@@ -241,5 +336,7 @@ int main(void) {
     RUN(file_round_trip);
     RUN(agent_walks_the_path);
     RUN(agent_steers_a_character_controller);
+    RUN(paths_can_be_searched_on_job_threads);
+    RUN(squads_cross_without_overlapping);
     return TEST_RESULT();
 }

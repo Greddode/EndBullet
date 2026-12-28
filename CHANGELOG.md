@@ -5,6 +5,15 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Navigation
+
+- **Crowd movement.** `NavAgent` gets `group`, `radius` and `slot`. `Navigation_SetGroupTarget(group, target)` (Lua `Navigation.set_group_target`)
+  sends a whole squad along one shared flow field instead of a path each, every agent walking to the target plus its formation slot, turned to
+  face the way the squad goes. Agents with a `radius` push each other apart (and keep to the mesh) instead of overlapping. In the test, 1,000 agents in 40
+  squads crossing a 40 m field take 1.6 ms a frame on a 2-core cloud machine, and none gets closer than half a radius to another.
+  Path searches are thread-safe now (each thread has its own scratch), so a game may call `Navigation_FindPath` from job threads.
+  Searches near an agent look in its own column first, which makes agent updates about twice as fast.
+
 ### Speed
 
 - **Automatic instancing.** Opaque, still models with the same mesh and material are drawn together, up to 128 copies a draw call (the stress scene's

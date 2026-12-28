@@ -11,6 +11,7 @@
 #include <raymath.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ---------- Components ----------
@@ -38,6 +39,9 @@ static const FieldInfo agent_fields[] = {
     REFLECT_FIELD(CNavAgent, turn_speed, FIELD_F32, .min = 0, .max = 2000, .step = 10, .tooltip = "Degrees per second it turns to face its way (0: at once)"),
     REFLECT_FIELD(CNavAgent, face_move, FIELD_BOOL, .tooltip = "Turn to face the way it walks"),
     REFLECT_FIELD(CNavAgent, partial, FIELD_BOOL, .tooltip = "A target that cannot be reached: walk to the nearest point instead of failing"),
+    REFLECT_FIELD(CNavAgent, group, FIELD_I32, .min = 0, .max = 100000, .tooltip = "0: finds its own path. Else the squad it walks with (Navigation.set_group_target)"),
+    REFLECT_FIELD(CNavAgent, radius, FIELD_F32, .min = 0, .max = 10, .step = 0.05f, .tooltip = "Above 0: keeps this far from other agents with a radius"),
+    REFLECT_FIELD(CNavAgent, slot, FIELD_VEC2, .tooltip = "Its place in the squad: x to the side, y ahead of the squad's target"),
 };
 static const CNavAgent agent_defaults = { .speed = 3.5f, .stopping_distance = 0.2f, .turn_speed = 540, .face_move = true };
 const TypeInfo CNavAgentType = REFLECT_NAMED_TYPE(CNavAgent, "NavAgent", agent_fields, &agent_defaults,
@@ -218,15 +222,171 @@ NavigationState Navigation_State(const World *world, Entity entity) {
 
 static float flat_dist(Vector3 a, Vector3 b) { return hypotf(a.x - b.x, a.z - b.z); }
 
+static ComponentId c_transform, c_controller, c_agent;      // looked up once a frame
+
 static void finish(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, NavigationState st) {
     a->state = st;
     a->has_target = false;
     a->path_count = a->path_index = 0;
-    CCharacter *cc = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
+    CCharacter *cc = World_GetRaw(world, entity, c_controller);
     if (cc) cc->move = (Vector3){ 0 };
     const char *method = st == NAV_ARRIVED ? "on_nav_arrived" : "on_nav_failed";
     GameCore_EmitEntities(st == NAV_ARRIVED ? "nav.arrived" : "nav.failed", entity, ENTITY_NULL);
     if (vm) ScriptVM_CallMethod(vm, entity, method, ENTITY_NULL);
+}
+
+// ---------- Squads: one flow field each ----------
+
+#define MAX_GROUPS 256
+typedef struct { int id; bool used; Vector3 target; float fx, fz; NavFlow *flow; } Group;
+static Group groups[MAX_GROUPS];
+
+static Group *group_find(int id, bool make) {
+    Group *free_slot = NULL;
+    for (int i = 0; i < MAX_GROUPS; i++) {
+        if (groups[i].used && groups[i].id == id) return &groups[i];
+        if (!groups[i].used && !free_slot) free_slot = &groups[i];
+    }
+    if (!make || !free_slot) return NULL;
+    *free_slot = (Group){ .id = id, .used = true };
+    return free_slot;
+}
+
+static Vector3 slot_point(const Group *g, const CNavAgent *a) {
+    // side = (-fz, fx), ahead = (fx, fz)
+    return (Vector3){ g->target.x - g->fz * a->slot.x + g->fx * a->slot.y, g->target.y, g->target.z + g->fx * a->slot.x + g->fz * a->slot.y };
+}
+
+int Navigation_SetGroupTarget(World *world, int group, Vector3 target) {
+    ComponentId id = World_FindComponent(world, "NavAgent");
+    ComponentId tid = World_FindComponent(world, "Transform");
+    if (id == COMPONENT_NONE || group == 0) return 0;
+    Group *g = group_find(group, true);
+    if (!g) return 0;
+    ComponentId ids[2] = { id, tid };
+    float cx = 0, cz = 0;
+    int n = 0;
+    for (Query q = World_Query(world, ids, 2); Query_Next(&q);) {
+        if (((const CNavAgent *)q.data[0])->group != group) continue;
+        cx += ((const CTransform *)q.data[1])->position.x; cz += ((const CTransform *)q.data[1])->position.z; n++;
+    }
+    if (!n) return 0;
+    float dx = target.x - cx / (float)n, dz = target.z - cz / (float)n, len = hypotf(dx, dz);
+    g->fx = len > 1e-3f ? dx / len : 0; g->fz = len > 1e-3f ? dz / len : 1;     // the squad faces the way it goes
+    g->target = target;
+    NavFlow_Free(g->flow);
+    g->flow = NULL;                                  // made when the first agent needs it, inside the frame's search budget
+    for (Query q = World_Query(world, ids, 2); Query_Next(&q);) {
+        CNavAgent *a = q.data[0];
+        if (a->group != group) continue;
+        a->target = slot_point(g, a);
+        a->has_target = true;
+        a->state = NAV_MOVING;
+        a->path_count = a->path_index = 0;
+        a->stuck_time = 0;
+    }
+    return n;
+}
+
+// ---------- Keeping agents apart ----------
+
+typedef struct { Entity e; CTransform *t; CNavAgent *a; bool moving, edge; } Body;
+#define MAX_BODIES 8192
+
+// A grid of the bodies' positions, rebuilt each pass
+typedef struct { int *start, *items; int w, h; float x0, z0, size; } Grid;
+
+static bool grid_build(Grid *gr, const Body *b, int n, float size, int **buf_start, int **buf_items, int *cap_start, int *cap_items) {
+    float x0 = 1e30f, z0 = 1e30f, x1 = -1e30f, z1 = -1e30f;
+    for (int i = 0; i < n; i++) {
+        float x = b[i].t->position.x, z = b[i].t->position.z;
+        x0 = fminf(x0, x); x1 = fmaxf(x1, x); z0 = fminf(z0, z); z1 = fmaxf(z1, z);
+    }
+    gr->size = size;
+    while ((int)((x1 - x0) / gr->size) + 1 > 512 || (int)((z1 - z0) / gr->size) + 1 > 512) gr->size *= 2;
+    gr->x0 = x0; gr->z0 = z0;
+    gr->w = (int)((x1 - x0) / gr->size) + 1; gr->h = (int)((z1 - z0) / gr->size) + 1;
+    int cells = gr->w * gr->h;
+    if (*cap_start < cells + 1) { free(*buf_start); *buf_start = malloc(sizeof(int) * (size_t)(cells + 1)); *cap_start = *buf_start ? cells + 1 : 0; }
+    if (*cap_items < n) { free(*buf_items); *buf_items = malloc(sizeof(int) * (size_t)n); *cap_items = *buf_items ? n : 0; }
+    if (!*buf_start || !*buf_items) return false;
+    gr->start = *buf_start; gr->items = *buf_items;
+    memset(gr->start, 0, sizeof(int) * (size_t)(cells + 1));
+    for (int i = 0; i < n; i++) {
+        int cx = (int)((b[i].t->position.x - x0) / gr->size), cz = (int)((b[i].t->position.z - z0) / gr->size);
+        gr->start[cz * gr->w + cx + 1]++;
+    }
+    for (int c = 0; c < cells; c++) gr->start[c + 1] += gr->start[c];
+    static int fill[512 * 512];
+    memcpy(fill, gr->start, sizeof(int) * (size_t)cells);
+    for (int i = 0; i < n; i++) {
+        int cx = (int)((b[i].t->position.x - x0) / gr->size), cz = (int)((b[i].t->position.z - z0) / gr->size);
+        gr->items[fill[cz * gr->w + cx]++] = i;
+    }
+    return true;
+}
+
+// Agents with a radius that overlap are pushed apart: two walkers share the push, a walker and one standing still 70 / 30.
+// A push that would leave the mesh is dropped.
+static void separate_pass(const Body *b, int n, float max_radius, const NavigationMesh *m) {
+    static int *bs, *bi, cs, ci;
+    Grid gr;
+    if (n < 2 || !grid_build(&gr, b, n, fmaxf(2 * max_radius, 0.25f), &bs, &bi, &cs, &ci)) return;
+    for (int i = 0; i < n; i++) {
+        CTransform *ti = b[i].t;
+        int cx = (int)((ti->position.x - gr.x0) / gr.size), cz = (int)((ti->position.z - gr.z0) / gr.size);
+        for (int oz = -1; oz <= 1; oz++) for (int ox = -1; ox <= 1; ox++) {
+            int x = cx + ox, z = cz + oz;
+            if (x < 0 || z < 0 || x >= gr.w || z >= gr.h) continue;
+            for (int k = gr.start[z * gr.w + x]; k < gr.start[z * gr.w + x + 1]; k++) {
+                int j = gr.items[k];
+                if (j <= i) continue;
+                CTransform *tj = b[j].t;
+                float dx = ti->position.x - tj->position.x, dz = ti->position.z - tj->position.z;
+                float want = b[i].a->radius + b[j].a->radius, d2 = dx * dx + dz * dz;
+                if (d2 >= want * want || fabsf(ti->position.y - tj->position.y) > 2.0f) continue;
+                float d = sqrtf(d2), over = want - d;
+                if (d < 1e-4f) { dx = 1; dz = 0; d = 1; }          // exactly together: any way apart
+                float ux = dx / d, uz = dz / d;
+                float wi = b[i].moving == b[j].moving ? 0.5f : (b[i].moving ? 0.7f : 0.3f);
+                Vector3 pi = { ti->position.x + ux * over * wi, ti->position.y, ti->position.z + uz * over * wi };
+                Vector3 pj = { tj->position.x - ux * over * (1 - wi), tj->position.y, tj->position.z - uz * over * (1 - wi) };
+                if (b[i].edge || b[j].edge) {             // beside a wall: a push must not leave the mesh
+                    float reach = Navigation_CellSize() * 0.75f;
+                    Vector3 q;
+                    bool oki = NavigationMesh_Nearest(m, pi, reach, &q), okj = NavigationMesh_Nearest(m, pj, reach, &q);
+                    if (oki && !okj) { pi = (Vector3){ ti->position.x + ux * over, ti->position.y, ti->position.z + uz * over }; oki = NavigationMesh_Nearest(m, pi, reach, &q); }
+                    else if (okj && !oki) { pj = (Vector3){ tj->position.x - ux * over, tj->position.y, tj->position.z - uz * over }; okj = NavigationMesh_Nearest(m, pj, reach, &q); }
+                    if (oki) { ti->position.x = pi.x; ti->position.z = pi.z; }
+                    if (okj) { tj->position.x = pj.x; tj->position.z = pj.z; }
+                } else {
+                    ti->position.x = pi.x; ti->position.z = pi.z;
+                    tj->position.x = pj.x; tj->position.z = pj.z;
+                }
+            }
+        }
+    }
+}
+
+// Agents with a radius that overlap are pushed apart, in a few passes (a push ripples through a dense crowd). Where the
+// result would leave the mesh the agent is put back on its edge.
+static void separate(const Body *b, int n, float max_radius) {
+    static Vector3 before[MAX_BODIES];
+    const NavigationMesh *m = Navigation_Active();
+    for (int i = 0; i < n; i++) { before[i] = b[i].t->position; ((Body *)b)[i].edge = m ? NavigationMesh_NearEdge(m, before[i]) : false; }
+    for (int pass = 0; pass < 6; pass++) separate_pass(b, n, max_radius, m);
+    if (!m) return;
+    float cell = Navigation_CellSize();
+    for (int i = 0; i < n; i++) {
+        Vector3 p = b[i].t->position, q;
+        if (p.x == before[i].x && p.z == before[i].z) continue;
+        if (NavigationMesh_Nearest(m, p, cell * 0.5f, &q)) continue;          // still on the mesh
+        if (NavigationMesh_Nearest(m, p, cell * 3, &q)) {                    // pushed off it: back to its edge (not onto one point)
+            float dx = p.x - q.x, dz = p.z - q.z, L = hypotf(dx, dz), k = L > cell * 0.45f ? cell * 0.45f / L : 1;
+            b[i].t->position.x = q.x + dx * k; b[i].t->position.z = q.z + dz * k;
+        }
+        else { b[i].t->position.x = before[i].x; b[i].t->position.z = before[i].z; }
+    }
 }
 
 static int path_budget = 15000, path_spent;
@@ -234,9 +394,68 @@ static bool path_waiting;               // an agent was turned away this frame
 
 void Navigation_SetPathBudget(int spans) { path_budget = spans; }
 
+static float walk_dt;
+// One step of an agent along a flat unit direction; 'dist' is how far the point it heads for is, 'to_y' that point's height
+static void walk(World *world, Entity entity, CNavAgent *a, CTransform *t, float dx, float dz, float dist, float to_y) {
+    CCharacter *cc = World_GetRaw(world, entity, c_controller);
+    if (cc) {                                     // the controller does the walking
+        float f = cc->walk_speed > 0 ? fminf(1.0f, a->speed / cc->walk_speed) : 1.0f;
+        cc->move = (Vector3){ dx * f, 0, dz * f };
+        cc->run = false;
+        return;
+    }
+    float dt = walk_dt;
+    float step = fminf(a->speed * dt, dist);
+    float k = dist > 1e-5f ? step / dist : 1.0f;
+    float py = t->position.y;
+    t->position.x += dx * step;
+    t->position.z += dz * step;
+    t->position.y += (to_y - py) * k;
+    if (a->face_move) {
+        Quaternion to = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, atan2f(-dx, -dz));
+        if (a->turn_speed <= 0) t->rotation = to;
+        else {
+            float ang = 2.0f * acosf(fminf(1.0f, fabsf(t->rotation.x * to.x + t->rotation.y * to.y + t->rotation.z * to.z + t->rotation.w * to.w)));
+            float max_turn = a->turn_speed * 0.01745329252f * dt;
+            t->rotation = ang <= max_turn ? to : QuaternionSlerp(t->rotation, to, max_turn / ang);
+        }
+    }
+}
+
+static void update_grouped(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, CTransform *t, Group *g) {
+    Vector3 pos = t->position;
+    const NavigationMesh *m = Navigation_Active();
+    if (!m) { finish(world, vm, entity, a, NAV_FAILED); return; }
+    float dist = flat_dist(pos, a->target);
+    if (dist <= a->stopping_distance && fabsf(pos.y - a->target.y) < 2.0f) { finish(world, vm, entity, a, NAV_ARRIVED); return; }
+    if (!NavFlow_Current(g->flow, m)) {
+        if (path_budget > 0 && path_spent >= path_budget) {      // this frame's searching is used up: stand
+            path_waiting = true;
+            return;
+        }
+        NavFlow_Free(g->flow);
+        g->flow = NavFlow_Build(m, g->target);
+        if (!g->flow) { finish(world, vm, entity, a, NAV_FAILED); return; }
+        path_spent += NavFlow_Spans(g->flow) + 1;
+    }
+    Vector3 dir = { 0 };
+    bool direct = dist <= 6.0f && Navigation_WalkableLine(pos, a->target);      // near its slot: straight there
+    if (!direct) {
+        if (!NavFlow_Direction(g->flow, m, pos, &dir)) { finish(world, vm, entity, a, NAV_FAILED); return; }
+        direct = dir.x == 0 && dir.z == 0;                                      // already at the goal's own span
+    }
+    float dx = a->target.x - pos.x, dz = a->target.z - pos.z, d = hypotf(dx, dz);
+    if (direct) { if (d < 1e-5f) return; dir = (Vector3){ dx / d, 0, dz / d }; }
+    Vector3 ahead = { pos.x + dir.x * 0.4f, pos.y, pos.z + dir.z * 0.4f }, q;
+    float to_y = NavigationMesh_Nearest(m, ahead, Navigation_CellSize() * 1.5f, &q) ? q.y : pos.y;
+    walk(world, entity, a, t, dir.x, dir.z, direct ? d : 1e9f, to_y);
+}
+
 static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, float dt) {
-    CTransform *t = World_GetRaw(world, entity, World_FindComponent(world, "Transform"));
+    CTransform *t = World_GetRaw(world, entity, c_transform);
     if (!t || !a->has_target) return;
+    Group *grp = a->group ? group_find(a->group, false) : NULL;
+    if (grp) { update_grouped(world, vm, entity, a, t, grp); return; }
     Vector3 pos = t->position;
     if (!Navigation_Ready()) { finish(world, vm, entity, a, NAV_FAILED); return; }
     float cell = Navigation_CellSize();
@@ -245,7 +464,7 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
     if (a->path_count > 0 && a->block_version != Navigation_BlockVersion()) a->path_count = a->path_index = 0;   // an obstacle moved: look again
     if (a->path_index >= a->path_count) {         // no path yet, or the walked one ran out
         if (path_budget > 0 && path_spent >= path_budget) {      // this frame's searching is used up
-            CCharacter *wait = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
+            CCharacter *wait = World_GetRaw(world, entity, c_controller);
             if (wait) wait->move = (Vector3){ 0 };
             path_waiting = true;
             return;
@@ -281,27 +500,7 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
     }
     if (dist < 1e-5f) return;
     dx /= dist; dz /= dist;
-    CCharacter *cc = World_GetRaw(world, entity, World_FindComponent(world, "CharacterController"));
-    if (cc) {                                     // the controller does the walking
-        float f = cc->walk_speed > 0 ? fminf(1.0f, a->speed / cc->walk_speed) : 1.0f;
-        cc->move = (Vector3){ dx * f, 0, dz * f };
-        cc->run = false;
-        return;
-    }
-    float step = fminf(a->speed * dt, dist);
-    float k = dist > 1e-5f ? step / dist : 1.0f;
-    t->position.x += dx * step;
-    t->position.z += dz * step;
-    t->position.y += (wp.y - pos.y) * k;
-    if (a->face_move) {
-        Quaternion to = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, atan2f(-dx, -dz));
-        if (a->turn_speed <= 0) t->rotation = to;
-        else {
-            float ang = 2.0f * acosf(fminf(1.0f, fabsf(t->rotation.x * to.x + t->rotation.y * to.y + t->rotation.z * to.z + t->rotation.w * to.w)));
-            float max_turn = a->turn_speed * 0.01745329252f * dt;
-            t->rotation = ang <= max_turn ? to : QuaternionSlerp(t->rotation, to, max_turn / ang);
-        }
-    }
+    walk(world, entity, a, t, dx, dz, dist, wp.y);
 }
 
 #define MAX_AGENTS 2048
@@ -317,18 +516,35 @@ static void update_agents(World *world, float dt, struct ScriptVM *vm) {
     for (Query q = World_Query(world, ids, 1); Query_Next(&q) && n < MAX_AGENTS;)
         if (((const CNavAgent *)q.data[0])->has_target) list[n++] = q.entity;
     static int first;                             // where the last frame ran out of searching
+    walk_dt = dt;
+    c_transform = World_FindComponent(world, "Transform");
+    c_controller = World_FindComponent(world, "CharacterController");
+    c_agent = id;
     path_spent = 0;
     path_waiting = false;
     int start = n ? first % n : 0, next = 0;
     for (int k = 0; k < n; k++) {                 // scripts may destroy entities, so look each one up again
         int i = (start + k) % n;
-        CNavAgent *a = agent_of(world, list[i]);
+        CNavAgent *a = World_IsAlive(world, list[i]) ? World_GetRaw(world, list[i], c_agent) : NULL;
         if (!a || Network_IsRemote(world, list[i])) continue;
         bool waited = path_waiting;
         update_agent(world, vm, list[i], a, dt);
         if (path_waiting && !waited) next = i;    // that one goes first next frame
     }
     first = next;
+    // Agents with a radius keep apart (after everyone has moved)
+    static Body bodies[MAX_BODIES];
+    int nb = 0;
+    float max_r = 0;
+    ComponentId tid = c_transform, cid = c_controller;
+    ComponentId bids[2] = { id, tid };
+    for (Query q = World_Query(world, bids, 2); Query_Next(&q) && nb < MAX_BODIES;) {
+        CNavAgent *a = q.data[0];
+        if (a->radius <= 0 || (cid != COMPONENT_NONE && World_Has(world, q.entity, cid))) continue;
+        bodies[nb++] = (Body){ .e = q.entity, .t = q.data[1], .a = a, .moving = a->has_target };
+        if (a->radius > max_r) max_r = a->radius;
+    }
+    if (nb > 1) separate(bodies, nb, max_r);
 }
 
 void Navigation_Update(World *world, float dt, struct ScriptVM *vm) {

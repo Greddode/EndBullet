@@ -2,6 +2,7 @@
 #include "engine/navmesh.h"
 #include "engine/draw3d.h"
 #include "engine/log.h"
+#include "engine/jobs.h"
 #include "engine/savefile.h"
 #include "engine/vfs.h"
 #include <math.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NAV_THREADS 64
 #define MAX_CELLS   4000000
 #define MAX_LAYERS  8
 #define NAV_MAGIC   0x56414E45u    // "ENAV"
@@ -32,7 +34,11 @@ struct NavigationMesh {
     uint32_t block_version;
     uint64_t block_sig;          // what the obstacle layer was built from (0 = nothing yet)
     int     *col_of;             // per span: its column
-    // Scratch for paths
+    // Scratch for paths: one per thread, so searches may run on job threads at the same time
+    struct NavScratch *scratch[NAV_THREADS];
+};
+
+typedef struct NavScratch {
     uint32_t *stamp;
     float    *g;
     int      *parent;
@@ -41,7 +47,20 @@ struct NavigationMesh {
     int       heap_cap;
     float    *f;                 // the search's estimates
     int       searched;          // spans the last FindPath expanded
-};
+} NavScratch;
+
+static void scratch_free(NavScratch *sc) {
+    if (!sc) return;
+    free(sc->stamp); free(sc->g); free(sc->parent); free(sc->heap); free(sc->f);
+    free(sc);
+}
+static NavScratch *scratch_of(const NavigationMesh *cnm) {
+    NavigationMesh *m = (NavigationMesh *)cnm;     // the scratch is the only thing changed
+    int t = Jobs_ThreadIndex();
+    if (t < 0 || t >= NAV_THREADS) t = 0;
+    if (!m->scratch[t]) m->scratch[t] = calloc(1, sizeof(NavScratch));
+    return m->scratch[t];
+}
 
 NavigationBakeSettings NavBakeSettings_Default(void) {
     return (NavigationBakeSettings){ .min = { -20, -10, -20 }, .max = { 20, 30, 20 }, .cell = 0.5f, .agent_radius = 0.4f,
@@ -59,7 +78,7 @@ int NavigationMesh_LinkCount(const NavigationMesh *navigation_mesh) {
 void NavigationMesh_Free(NavigationMesh *navigation_mesh) {
     if (!navigation_mesh) return;
     free(navigation_mesh->col_start); free(navigation_mesh->y); free(navigation_mesh->links); free(navigation_mesh->blocked); free(navigation_mesh->col_of);
-    free(navigation_mesh->stamp); free(navigation_mesh->g); free(navigation_mesh->parent); free(navigation_mesh->heap); free(navigation_mesh->f);
+    for (int i = 0; i < NAV_THREADS; i++) scratch_free(navigation_mesh->scratch[i]);
     free(navigation_mesh);
 }
 
@@ -282,6 +301,21 @@ static int nearest_span_ex(const NavigationMesh *navigation_mesh, Vector3 p, flo
     return best;
 }
 
+// The span in p's own column that is nearest in height (within 1.2 m), else the nearest span around: the quick lookup for agents on the mesh
+static int span_under(const NavigationMesh *m, Vector3 p) {
+    int cx = (int)floorf((p.x - m->ox) / m->s.cell), cz = (int)floorf((p.z - m->oz) / m->s.cell);
+    if (cx >= 0 && cz >= 0 && cx < m->w && cz < m->d) {
+        int c = cz * m->w + cx, best = -1;
+        float bd = 1.2f;
+        for (int i = m->col_start[c]; i < m->col_start[c + 1]; i++) {
+            float d = fabsf(m->y[i] - p.y);
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) return best;
+    }
+    return nearest_span_ex(m, p, m->s.cell * 2.5f, false);
+}
+
 static int nearest_span(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist) { return nearest_span_ex(navigation_mesh, p, max_dist, true); }
 
 static float default_reach(const NavigationMesh *navigation_mesh, float max_dist) {
@@ -316,33 +350,33 @@ bool NavigationMesh_Nearest(const NavigationMesh *navigation_mesh, Vector3 p, fl
 }
 
 // A binary min-heap of spans by f = g + h
-static bool heap_push(NavigationMesh *navigation_mesh, int *n, int span, const float *fv) {
-    if (*n == navigation_mesh->heap_cap) {
-        int nc = navigation_mesh->heap_cap ? navigation_mesh->heap_cap * 2 : 256;
-        int *nh = realloc(navigation_mesh->heap, (size_t)nc * sizeof(int));
+static bool heap_push(NavScratch *sc, int *n, int span, const float *fv) {
+    if (*n == sc->heap_cap) {
+        int nc = sc->heap_cap ? sc->heap_cap * 2 : 256;
+        int *nh = realloc(sc->heap, (size_t)nc * sizeof(int));
         if (!nh) return false;
-        navigation_mesh->heap = nh; navigation_mesh->heap_cap = nc;
+        sc->heap = nh; sc->heap_cap = nc;
     }
     int i = (*n)++;
-    navigation_mesh->heap[i] = span;
+    sc->heap[i] = span;
     while (i > 0) {
         int pa = (i - 1) / 2;
-        if (fv[navigation_mesh->heap[pa]] <= fv[navigation_mesh->heap[i]]) break;
-        int t = navigation_mesh->heap[pa]; navigation_mesh->heap[pa] = navigation_mesh->heap[i]; navigation_mesh->heap[i] = t;
+        if (fv[sc->heap[pa]] <= fv[sc->heap[i]]) break;
+        int t = sc->heap[pa]; sc->heap[pa] = sc->heap[i]; sc->heap[i] = t;
         i = pa;
     }
     return true;
 }
-static int heap_pop(NavigationMesh *navigation_mesh, int *n, const float *fv) {
-    int top = navigation_mesh->heap[0];
-    navigation_mesh->heap[0] = navigation_mesh->heap[--(*n)];
+static int heap_pop(NavScratch *sc, int *n, const float *fv) {
+    int top = sc->heap[0];
+    sc->heap[0] = sc->heap[--(*n)];
     int i = 0;
     for (;;) {
         int l = 2 * i + 1, r = l + 1, m = i;
-        if (l < *n && fv[navigation_mesh->heap[l]] < fv[navigation_mesh->heap[m]]) m = l;
-        if (r < *n && fv[navigation_mesh->heap[r]] < fv[navigation_mesh->heap[m]]) m = r;
+        if (l < *n && fv[sc->heap[l]] < fv[sc->heap[m]]) m = l;
+        if (r < *n && fv[sc->heap[r]] < fv[sc->heap[m]]) m = r;
         if (m == i) break;
-        int t = navigation_mesh->heap[m]; navigation_mesh->heap[m] = navigation_mesh->heap[i]; navigation_mesh->heap[i] = t;
+        int t = sc->heap[m]; sc->heap[m] = sc->heap[i]; sc->heap[i] = t;
         i = m;
     }
     return top;
@@ -356,7 +390,7 @@ static float dist3(Vector3 a, Vector3 b) {
 // Walks the straight line a..b over the mesh, column by column, along links
 bool NavigationMesh_Walkable(const NavigationMesh *navigation_mesh, Vector3 a, Vector3 b) {
     if (!navigation_mesh) return false;
-    int cur = nearest_span_ex(navigation_mesh, a, default_reach(navigation_mesh, 0), false);    // the start may be inside an obstacle
+    int cur = span_under(navigation_mesh, a);    // the start may be inside an obstacle
     if (cur < 0) return false;
     float len = sqrtf((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z));
     int steps = (int)ceilf(len / (navigation_mesh->s.cell * 0.5f));
@@ -377,31 +411,33 @@ bool NavigationMesh_Walkable(const NavigationMesh *navigation_mesh, Vector3 a, V
 }
 
 int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to, bool partial, Vector3 *out, int max) {
-    NavigationMesh *navigation_mesh = (NavigationMesh *)cnm;     // the scratch memory is the only thing changed
+    const NavigationMesh *navigation_mesh = cnm;
     if (!navigation_mesh || !out || max < 1) return 0;
+    NavScratch *sc = scratch_of(cnm);
+    if (!sc) return 0;
     float reach = default_reach(navigation_mesh, 0);
     int start = nearest_span_ex(navigation_mesh, from, reach, false), goal = nearest_span(navigation_mesh, to, reach);
     if (start < 0 || goal < 0) return 0;
-    if (!navigation_mesh->stamp) {
-        navigation_mesh->stamp = calloc((size_t)navigation_mesh->n, sizeof(uint32_t));
-        navigation_mesh->g = malloc((size_t)navigation_mesh->n * sizeof(float));
-        navigation_mesh->parent = malloc((size_t)navigation_mesh->n * sizeof(int));
-        if (!navigation_mesh->stamp || !navigation_mesh->g || !navigation_mesh->parent) return 0;
+    if (!sc->stamp) {
+        sc->stamp = calloc((size_t)navigation_mesh->n, sizeof(uint32_t));
+        sc->g = malloc((size_t)navigation_mesh->n * sizeof(float));
+        sc->parent = malloc((size_t)navigation_mesh->n * sizeof(int));
+        if (!sc->stamp || !sc->g || !sc->parent) return 0;
     }
-    navigation_mesh->searched = 0;
-    if (!navigation_mesh->f) navigation_mesh->f = malloc((size_t)navigation_mesh->n * sizeof(float));   // kept: a big one is slow to make
-    float *fv = navigation_mesh->f;
+    sc->searched = 0;
+    if (!sc->f) sc->f = malloc((size_t)navigation_mesh->n * sizeof(float));   // kept: a big one is slow to make
+    float *fv = sc->f;
     if (!fv) return 0;
-    if (++navigation_mesh->generation == 0) { memset(navigation_mesh->stamp, 0, (size_t)navigation_mesh->n * sizeof(uint32_t)); navigation_mesh->generation = 1; }
+    if (++sc->generation == 0) { memset(sc->stamp, 0, (size_t)navigation_mesh->n * sizeof(uint32_t)); sc->generation = 1; }
     Vector3 gp = span_pos(navigation_mesh, goal);
     int hn = 0, found = -1, closest = start;
     float closest_h = dist3(span_pos(navigation_mesh, start), gp);
-    navigation_mesh->stamp[start] = navigation_mesh->generation; navigation_mesh->g[start] = 0; navigation_mesh->parent[start] = -1; fv[start] = closest_h;
-    heap_push(navigation_mesh, &hn, start, fv);
+    sc->stamp[start] = sc->generation; sc->g[start] = 0; sc->parent[start] = -1; fv[start] = closest_h;
+    heap_push(sc, &hn, start, fv);
     while (hn > 0) {
-        int cur = heap_pop(navigation_mesh, &hn, fv);
+        int cur = heap_pop(sc, &hn, fv);
         if (cur == goal) { found = cur; break; }
-        navigation_mesh->searched++;
+        sc->searched++;
         Vector3 cp = span_pos(navigation_mesh, cur);
         float h = dist3(cp, gp);
         if (h < closest_h) { closest_h = h; closest = cur; }
@@ -410,11 +446,11 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
             int nb = neighbour(navigation_mesh, cur, k);
             if (nb < 0 || (navigation_mesh->blocked && navigation_mesh->blocked[nb])) continue;
             Vector3 np = span_pos(navigation_mesh, nb);
-            float ng = navigation_mesh->g[cur] + dist3(cp, np);
-            if (navigation_mesh->stamp[nb] == navigation_mesh->generation && navigation_mesh->g[nb] <= ng) continue;
-            navigation_mesh->stamp[nb] = navigation_mesh->generation; navigation_mesh->g[nb] = ng; navigation_mesh->parent[nb] = cur;
+            float ng = sc->g[cur] + dist3(cp, np);
+            if (sc->stamp[nb] == sc->generation && sc->g[nb] <= ng) continue;
+            sc->stamp[nb] = sc->generation; sc->g[nb] = ng; sc->parent[nb] = cur;
             fv[nb] = ng + dist3(np, gp);
-            if (!heap_push(navigation_mesh, &hn, nb, fv)) return 0;
+            if (!heap_push(sc, &hn, nb, fv)) return 0;
         }
     }
     if (found < 0) {
@@ -422,11 +458,11 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
         found = closest;
     }
     int len = 0;
-    for (int i = found; i >= 0; i = navigation_mesh->parent[i]) len++;
+    for (int i = found; i >= 0; i = sc->parent[i]) len++;
     Vector3 *pts = malloc((size_t)len * sizeof *pts);
     if (!pts) return 0;
     int k = len;
-    for (int i = found; i >= 0; i = navigation_mesh->parent[i]) pts[--k] = span_pos(navigation_mesh, i);
+    for (int i = found; i >= 0; i = sc->parent[i]) pts[--k] = span_pos(navigation_mesh, i);
     // Straighten: from each point, jump to the furthest one that can be walked to in a line
     int count = 0, i = 0;
     if (len < 1) { free(pts); return 0; }
@@ -442,7 +478,83 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
     return count;
 }
 
-int NavigationMesh_LastSearchSize(const NavigationMesh *navigation_mesh) { return navigation_mesh ? navigation_mesh->searched : 0; }
+int NavigationMesh_LastSearchSize(const NavigationMesh *navigation_mesh) { NavScratch *sc = navigation_mesh ? scratch_of(navigation_mesh) : NULL; return sc ? sc->searched : 0; }
+
+static int popcount8(unsigned v) { int c = 0; for (; v; v >>= 1) c += (int)(v & 1u); return c; }
+
+// Is p on a span with a wall, an obstacle or the mesh's end beside it?
+bool NavigationMesh_NearEdge(const NavigationMesh *m, Vector3 p) {
+    int i = m ? span_under(m, p) : -1;
+    if (i < 0) return true;
+    if (m->links[i] != 0xFF) return true;
+    if (m->blocked) for (int k = 0; k < 8; k++) { int nb = neighbour(m, i, k); if (nb >= 0 && m->blocked[nb]) return true; }
+    return false;
+}
+
+// ---------- Flow fields: one search for a whole squad ----------
+
+struct NavFlow {
+    int    n, goal;
+    float *dist;                 // per span: the walking distance to the goal, 1e30 where it cannot be reached
+    uint32_t block_version;
+    int    spans;                // spans the search expanded
+};
+
+NavFlow *NavFlow_Build(const NavigationMesh *m, Vector3 target) {
+    if (!m || m->n < 1) return NULL;
+    int goal = nearest_span(m, target, default_reach(m, 0));
+    if (goal < 0) return NULL;
+    NavFlow *fl = malloc(sizeof *fl);
+    float *dist = malloc((size_t)m->n * sizeof(float));
+    if (!fl || !dist) { free(fl); free(dist); return NULL; }
+    for (int i = 0; i < m->n; i++) dist[i] = 1e30f;
+    *fl = (NavFlow){ .n = m->n, .goal = goal, .dist = dist, .block_version = m->block_version };
+    NavScratch tmp = { 0 };                       // the heap only: a flow field is made on the caller's thread
+    int hn = 0;
+    dist[goal] = 0;
+    heap_push(&tmp, &hn, goal, dist);
+    while (hn > 0) {
+        int cur = heap_pop(&tmp, &hn, dist);
+        fl->spans++;
+        Vector3 cp = span_pos(m, cur);
+        for (int k = 0; k < 8; k++) {
+            if (!((m->links[cur] >> k) & 1)) continue;
+            int nb = neighbour(m, cur, k);
+            if (nb < 0 || (m->blocked && m->blocked[nb])) continue;
+            int open = popcount8(m->links[nb]);        // spans at a wall or an obstacle cost more: a crowd keeps off the edges
+            float ng = dist[cur] + dist3(cp, span_pos(m, nb)) + (8 - open) * m->s.cell * 0.6f;
+            if (ng >= dist[nb]) continue;
+            dist[nb] = ng;
+            if (!heap_push(&tmp, &hn, nb, dist)) { hn = 0; break; }
+        }
+    }
+    free(tmp.heap);
+    return fl;
+}
+
+void NavFlow_Free(NavFlow *fl) { if (fl) { free(fl->dist); free(fl); } }
+int  NavFlow_Spans(const NavFlow *fl) { return fl ? fl->spans : 0; }
+bool NavFlow_Current(const NavFlow *fl, const NavigationMesh *m) { return fl && m && fl->n == m->n && fl->block_version == m->block_version; }
+
+bool NavFlow_Direction(const NavFlow *fl, const NavigationMesh *m, Vector3 from, Vector3 *dir) {
+    if (!fl || !m || fl->n != m->n) return false;
+    int cur = span_under(m, from);
+    if (cur < 0 || fl->dist[cur] >= 1e29f) return false;
+    // The neighbour that is nearest the goal; a straight step is worth a little more than a diagonal's reach
+    int best = -1;
+    float best_d = fl->dist[cur];
+    for (int k = 0; k < 8; k++) {
+        if (!((m->links[cur] >> k) & 1)) continue;
+        int nb = neighbour(m, cur, k);
+        if (nb < 0 || (m->blocked && m->blocked[nb]) || fl->dist[nb] >= best_d) continue;
+        best = nb; best_d = fl->dist[nb];
+    }
+    if (best < 0) { *dir = (Vector3){ 0 }; return true; }       // at the goal's span
+    Vector3 bp = span_pos(m, best);
+    float dx = bp.x - from.x, dz = bp.z - from.z, len = hypotf(dx, dz);
+    *dir = len > 1e-5f ? (Vector3){ dx / len, 0, dz / len } : (Vector3){ 0 };
+    return true;
+}
 
 // ---------- Debug view ----------
 

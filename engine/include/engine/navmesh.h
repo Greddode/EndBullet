@@ -97,6 +97,19 @@ void NavigationMesh_DrawBlocked(const NavigationMesh *navigation_mesh, Color c);
 // The mesh drawn as lines and squares (debug view; inside BeginMode3D)
 void NavigationMesh_DrawDebug(const NavigationMesh *navigation_mesh, Color floor, Color links);
 
+bool NavigationMesh_NearEdge(const NavigationMesh *navigation_mesh, Vector3 p);   // a wall, an obstacle or the mesh's end beside the span under p
+
+// ---------- Flow fields ----------
+// One search from a target, for a whole squad: every agent reads the way to go from where it stands, so a thousand agents
+// cost one search instead of a thousand. Made for the mesh as it is now: NavFlow_Current says when it is out of date
+// (an obstacle moved).
+typedef struct NavFlow NavFlow;
+NavFlow *NavFlow_Build(const NavigationMesh *navigation_mesh, Vector3 target);       // NULL if the target is off the mesh
+void     NavFlow_Free(NavFlow *flow);
+bool     NavFlow_Direction(const NavFlow *flow, const NavigationMesh *navigation_mesh, Vector3 from, Vector3 *dir);   // a flat unit vector (zero at the goal); false if unreachable
+bool     NavFlow_Current(const NavFlow *flow, const NavigationMesh *navigation_mesh);
+int      NavFlow_Spans(const NavFlow *flow);                                          // spans the search looked at (a cost to budget)
+
 // ---------- Components ----------
 
 // "NavSurface": data = the .navmesh file, relative to the project
@@ -132,6 +145,9 @@ typedef struct {
     float    turn_speed;          // degrees per second; 0 = faces the way it moves at once
     bool     face_move;           // turn to face the way it walks
     bool     partial;             // when the target cannot be reached, walk to the nearest point
+    int32_t  group;               // 0: finds its own path. Else the squad it walks with: Navigation_SetGroupTarget sends them all along one flow field
+    float    radius;              // > 0: agents with a radius push each other apart instead of overlapping (metres)
+    Vector2  slot;                // its place in the squad's formation: x to the side, y ahead of the squad's target
     // State (not saved)
     Vector3  target;
     bool     has_target;
@@ -180,6 +196,10 @@ EB_SCRIPT bool     Navigation_SetTarget(World *world, Entity entity, Vector3 tar
 EB_SCRIPT void     Navigation_Stop(World *world, Entity entity);
 EB_SCRIPT NavigationState Navigation_State(const World *world, Entity entity);
 
+// Sends every agent whose NavAgent.group is 'group' to a target, together: one flow field is made for the squad (not a path
+// each) and each agent walks to target + its formation slot, turned to face the way the squad goes. Returns how many agents
+// were sent. Agents with a radius keep from overlapping, whether they are in a squad or not.
+EB_SCRIPT int      Navigation_SetGroupTarget(World *world, int group, Vector3 target);
 // Switches an entity's NavObstacle on or off. False if it has none.
 EB_SCRIPT bool     Navigation_SetObstacle(World *world, Entity entity, bool enabled);
 // Blocks the active mesh's cells under every enabled NavObstacle (the editor draws this view too).
