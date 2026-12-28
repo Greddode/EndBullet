@@ -120,7 +120,11 @@ void ScriptVM_Destroy(ScriptVM *vm) {
 World *ScriptVM_World(const ScriptVM *vm) { return vm->w; }
 void   ScriptVM_SetTerrain(ScriptVM *vm, struct Terrain *terrain) { vm->terrain = terrain; }
 void   ScriptVM_SetBaseDir(ScriptVM *vm, const char *dir) { snprintf(vm->base, sizeof vm->base, "%s", dir ? dir : ""); }
-int    ScriptVM_RunningCount(const ScriptVM *vm) { return vm->run_count; }
+int    ScriptVM_RunningCount(const ScriptVM *vm) {
+    int n = 0;
+    for (int i = 0; i < vm->run_count; i++) n += !vm->run[i].parked;
+    return n;
+}
 
 size_t ScriptVM_MemoryUsed(const ScriptVM *vm) {
     size_t total = 0;
@@ -244,7 +248,7 @@ static int find_instance(const ScriptVM *vm, Entity entity) {
 
 int ScriptVM_FindRunning(const ScriptVM *vm, Entity entity) {
     int i = find_instance(vm, entity);
-    return i >= 0 && !vm->run[i].failed && vm->run[i].object ? i : -1;
+    return i >= 0 && !vm->run[i].failed && !vm->run[i].parked && vm->run[i].object ? i : -1;
 }
 
 // Stops the script until its file is reloaded
@@ -255,8 +259,11 @@ static void fail(ScriptVM *vm, int index) {
 
 ScriptCallResult ScriptVM_CallInstance(ScriptVM *vm, int index, const char *function, const ScriptValue *args, int arg_count) {
     const ScriptInstance *in = &vm->run[index];
-    if (in->failed || !in->object) return SCRIPT_CALL_MISSING;
+    if (in->failed || in->parked || !in->object) return SCRIPT_CALL_MISSING;
+    Entity before = vm->current;
+    vm->current = in->e;
     ScriptCallResult r = languages[in->language]->call(vm->states[in->language], in->object, function, args, arg_count);
+    vm->current = before;
     if (r == SCRIPT_CALL_FAILED) fail(vm, index);
     return r;
 }
@@ -279,8 +286,12 @@ static void start_instance(ScriptVM *vm, int index) {
     }
     char full[1024];
     in->language = language_of(full_path(vm, in->path, full, sizeof full));
-    in->object = languages[in->language]->new_instance(vm->states[in->language], in->path, in->e);
-    if (!in->object) { fail(vm, index); return; }
+    Entity before = vm->current;
+    vm->current = in->e;                                      // (a constructor may add handlers)
+    int object = languages[in->language]->new_instance(vm->states[in->language], in->path, in->e);
+    vm->current = before;
+    vm->run[index].object = object;
+    if (!object) { fail(vm, index); return; }
     ScriptVM_CallInstance(vm, index, "start", NULL, 0);
 }
 
@@ -308,8 +319,11 @@ static bool still_wanted(ScriptVM *vm, const ScriptInstance *in) {
 void ScriptVM_Update(ScriptVM *vm, float dt) {
     lua_settop(vm->L, 0);
     // Stop the ones no longer wanted
-    for (int i = vm->run_count - 1; i >= 0; i--)
+    for (int i = vm->run_count - 1; i >= 0; i--) {
+        if (vm->run[i].parked && World_IsParked(vm->w, vm->run[i].e)) continue;
+        vm->run[i].parked = false;                            // (the level was forgotten: they are stopped now)
         if (!still_wanted(vm, &vm->run[i])) remove_instance(vm, i);
+    }
 
     // New ones (listed first: a script may add or remove Script components while it starts)
     int before = vm->run_count;
@@ -339,7 +353,36 @@ void ScriptVM_Update(ScriptVM *vm, float dt) {
         if (vm->run[i].started && still_wanted(vm, &vm->run[i])) ScriptVM_CallInstance(vm, i, "update", &seconds, 1);
 }
 
+// ---------- Parked levels ----------
+
+void ScriptVM_Parked(ScriptVM *vm) {
+    for (int i = 0; i < vm->run_count; i++) if (World_IsParked(vm->w, vm->run[i].e)) vm->run[i].parked = true;
+}
+
+void ScriptVM_Resumed(ScriptVM *vm) {
+    int count = vm->run_count;                                // (only an update changes the list, and this is not inside one)
+    int *back = malloc(sizeof *back * (size_t)(count ? count : 1));
+    int n = 0;
+    for (int i = 0; i < count; i++)                           // all of them first: one may call another
+        if (vm->run[i].parked && World_IsAlive(vm->w, vm->run[i].e)) {
+            vm->run[i].parked = false;
+            if (back) back[n++] = i;
+        }
+    for (int k = 0; k < n; k++) {
+        ScriptInstance *in = &vm->run[back[k]];
+        if (in->reloaded) {                                   // what reload_module or a build left to do
+            in->reloaded = false;
+            if (!in->object) start_instance(vm, back[k]);
+            else if (languages[in->language]->poll) ScriptNative_Again(vm->states[in->language], in->object);
+            else ScriptVM_CallInstance(vm, back[k], "reload", NULL, 0);
+        }
+        ScriptVM_CallInstance(vm, back[k], "on_resumed", NULL, 0);
+    }
+    free(back);
+}
+
 void ScriptVM_StopAll(ScriptVM *vm) {
+    for (int i = 0; i < vm->run_count; i++) vm->run[i].parked = false;
     while (vm->run_count > 0) remove_instance(vm, vm->run_count - 1);
 }
 
@@ -360,7 +403,8 @@ static bool reload_module(ScriptVM *vm, const char *path) {
         if (strcmp(in->path, path) != 0) continue;
         in->failed = false;
         in->error[0] = 0;
-        if (!in->object) start_instance(vm, i);               // its first load had failed
+        if (in->parked) in->reloaded = true;                  // told when its level is resumed
+        else if (!in->object) start_instance(vm, i);          // its first load had failed
         else ScriptVM_CallInstance(vm, i, "reload", NULL, 0);
     }
     return true;

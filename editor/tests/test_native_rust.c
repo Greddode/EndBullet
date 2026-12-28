@@ -63,7 +63,10 @@ static void put(const char *name, int version) {
     CHECK(code != NULL);
     if (!code) return;
     for (char *at = strstr(code, "VERSION"); at; at = strstr(at, "VERSION")) { memset(at, ' ', 7); *at = (char)('0' + version); }
-    put_text(TextFormat(DIR "/assets/scripts/%s.rs", name), code);
+    static int times = 0;                      // each a little longer: two in one second are still seen as different
+    static char text[16000];
+    snprintf(text, sizeof text, "%s%*s", code, ++times, "\n");
+    put_text(TextFormat(DIR "/assets/scripts/%s.rs", name), text);
     UnloadFileText(code);
 }
 
@@ -143,6 +146,36 @@ TEST(errors_and_reload) {
     end();
 }
 
+TEST(parked_levels) {
+    put("counter", 1);
+    CHECK_EQ_INT(build(), NATIVE_READY);
+    begin();
+    CHECK(lua("starts = nil"));
+    Entity counter = scripted("assets/scripts/counter.rs"), other = Scene_Create(world, "other", ENTITY_NULL);
+    GameRuntime_PreUpdate(&host, 0.1f);
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(lua("assert(count == 102 and starts == 1); Level.load('b', { park = 'a', build = function() end })"));
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(!World_IsAlive(world, counter) && !World_IsAlive(world, other));
+    CHECK(lua("Events.emit('ping'); assert(pinged == nil and stopped == nil); Level.resume('a')"));
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(World_IsAlive(world, counter) && World_IsAlive(world, other));
+    CHECK(lua("assert(count == 103 and starts == 1 and seen[3] == 3 and seen[5] == 3, count); Events.emit('ping'); assert(pinged == 1)"));
+
+    // Built again while it is parked: the same rules as any new code, once it is back
+    CHECK(lua("Level.load('b', { park = 'a', build = function() end })"));
+    GameRuntime_PreUpdate(&host, 0.1f);
+    put("counter", 2);
+    CHECK_EQ_INT(build(), NATIVE_READY);
+    CHECK_EQ_INT(ScriptVM_ReloadChanged(vm), 1);
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(lua("assert(count == 103); Events.emit('ping'); assert(pinged == 1); Level.resume('a')"));
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(lua("assert(count == 104 and seen[1] == 2 and seen[3] == 4 and seen[5] == 1, count); Events.emit('ping'); assert(pinged == 3, pinged)"));
+    CHECK(ScriptVM_EntityError(vm, counter) == NULL);
+    end();
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);          // what it wrote is there if it hangs
     if (!Toolchains_Status(TOOL_RUST).found) { printf("no Rust here: left out\n"); return TEST_RESULT(); }
@@ -157,6 +190,7 @@ int main(void) {
     RUN(not_built_yet);
     RUN(values_and_functions);
     RUN(errors_and_reload);
+    RUN(parked_levels);
     NativeScripts_Stop();
     remove_tree(DIR);
     return TEST_RESULT();

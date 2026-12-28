@@ -2,6 +2,7 @@
 #include "engine/script.h"
 #include "engine/scene.h"
 #include "scripting/script_internal.h"
+#include "scripting/script_vm.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -486,7 +487,9 @@ void Gui_DispatchLua(ScriptVM *vm) {
                 lua_rawgeti(L, list, k);
                 Script_PushEntity(L, ev->entity);
                 int v = push_value(L, world, ev);
+                vm->current = ev->entity;                     // what it adds belongs to the element
                 Script_PCall(vm, 1 + v, 0);
+                vm->current = ENTITY_NULL;
             }
         }
         lua_settop(L, top);

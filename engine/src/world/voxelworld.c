@@ -237,6 +237,8 @@ typedef struct {
 #define MAX_WORLDS 8
 static Running *running[MAX_WORLDS];
 static int      running_count;
+static Running *resting[MAX_WORLDS * 8];              // of levels that are parked: not updated, drawn or solid, but what was dug stays dug
+static int      resting_count;
 static bool     renderer_tried, renderer_ok;
 
 static Vector3 radial_up(Vector3 p) {
@@ -307,6 +309,28 @@ static void remove_at(int i) {
     update_up_function();
 }
 
+// The one that rested with its parked level, running again. NULL if there is none
+static Running *wake(Entity e) {
+    for (int i = 0; i < resting_count; i++) {
+        Running *r = resting[i];
+        if (r->entity != e || running_count >= MAX_WORLDS) continue;
+        resting[i] = resting[--resting_count];
+        running[running_count++] = r;
+        update_up_function();
+        return r;
+    }
+    return NULL;
+}
+
+static bool rest(const World *world, int i) {
+    if (!World_IsParked(world, running[i]->entity) || resting_count == (int)(sizeof resting / sizeof *resting)) return false;
+    resting[resting_count++] = running[i];
+    running[i] = running[--running_count];
+    resting[resting_count - 1]->carry_valid = false;
+    update_up_function();
+    return true;
+}
+
 static Camera3D camera_from_view(void) {
     Matrix v = Render_View(), proj = Render_Projection();
     Matrix inv = MatrixInvert(v);
@@ -333,7 +357,7 @@ void VoxelWorlds_Update(const World *world, Vector3 eye) {
     for (int i = 0; i < running_count; i++) running[i]->seen = false;
     for (Query q = World_Query((World *)world, &id, 1); Query_Next(&q);) {
         const CVoxelWorld *c = q.data[0];
-        Running *r = NULL;
+        Running *r = wake(q.entity);
         for (int i = 0; i < running_count; i++) if (running[i]->entity == q.entity) r = running[i];
         if (r && memcmp(r->made_from.edits, c->edits, sizeof c->edits) != 0) {      // only the edits file named: nothing to rebuild
             CVoxelWorld same = *c;
@@ -356,7 +380,12 @@ void VoxelWorlds_Update(const World *world, Vector3 eye) {
         if (!r) r = start(q.entity, c);
         if (r) r->seen = true;
     }
-    for (int i = 0; i < running_count; ) { if (!running[i]->seen) remove_at(i); else i++; }
+    for (int i = 0; i < running_count; ) { if (running[i]->seen) i++; else if (!rest(world, i)) remove_at(i); }
+    for (int i = 0; i < resting_count; ) {                             // their level was forgotten
+        if (World_IsParked(world, resting[i]->entity)) { i++; continue; }
+        stop(resting[i]);
+        resting[i] = resting[--resting_count];
+    }
     for (int i = 0; i < running_count; i++) {
         Running *r = running[i];
         ChunkMap_SetTransform(&r->map, grid_matrix(world, r->entity));
@@ -446,6 +475,7 @@ void VoxelWorlds_Draw(const World *world) {
 
 void VoxelWorlds_FreeAll(void) {
     while (running_count) remove_at(running_count - 1);
+    while (resting_count) stop(resting[--resting_count]);
 }
 
 ChunkMap *VoxelWorld_Map(Entity entity) {

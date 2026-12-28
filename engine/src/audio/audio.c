@@ -86,7 +86,7 @@ typedef struct {
 } Voice;
 
 typedef struct { char path[192]; Sound snd; bool ok; } CachedSound;
-typedef struct { Entity e; int handle; bool started; } SourceState;
+typedef struct { Entity e; int handle; bool started, again; } SourceState;       // again: it was playing when its level was parked
 typedef struct { Music m; bool valid; char path[192]; float level, rate; bool fading_out; } MusicSlot;
 
 static struct {
@@ -454,14 +454,20 @@ void Audio_Update(World *world, float dt) {
             const CAudioSource *c = q.data[0];
             SourceState *s = state_of(q.entity, true);
             if (!s) continue;
-            if (!s->started && c->play_on_start) { s->handle = start_source(world, q.entity, c); }
+            if ((!s->started && c->play_on_start) || s->again) { s->handle = start_source(world, q.entity, c); }
             s->started = true;
+            s->again = false;
             Voice *v = voice_of(s->handle);
             if (v) { v->pos = world_pos(world, q.entity); v->volume = c->volume > 0 ? c->volume : 1.0f; }
         }
     }
     for (int i = 0; i < A.source_n;) {
-        if (!World_IsAlive(world, A.sources[i].e)) { Audio_Stop(A.sources[i].handle); A.sources[i] = A.sources[--A.source_n]; }
+        SourceState *s = &A.sources[i];
+        if (World_IsParked(world, s->e)) {                       // silent until its level is back
+            if (voice_of(s->handle)) { s->again = true; Audio_Stop(s->handle); }
+            s->handle = 0;
+            i++;
+        } else if (!World_IsAlive(world, s->e)) { Audio_Stop(A.sources[i].handle); A.sources[i] = A.sources[--A.source_n]; }
         else i++;
     }
 

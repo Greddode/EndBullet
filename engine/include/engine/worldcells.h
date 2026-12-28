@@ -57,6 +57,12 @@ void WorldCells_Update(World *world, const char *root, float dt);
 void WorldCells_Reset(void);
 // The level is being left: the changes of the cells that are loaded are kept (and the cells forgotten).
 void WorldCells_LevelLeave(World *world);
+// The level is being parked: its cells are set aside as they are (their entities are the caller's to park). What changed in them
+// is noted too, for a game saved meanwhile. LevelReturn puts them back and ParkedFree forgets them (either may be given NULL).
+typedef struct WorldCellsPark WorldCellsPark;
+WorldCellsPark *WorldCells_LevelPark(World *world);
+void WorldCells_LevelReturn(WorldCellsPark *park);
+void WorldCells_ParkedFree(WorldCellsPark *park);
 
 // Loads every cell around the focus now, without waiting for the worker threads: for a start, or after a jump
 // across the map. The game does it by itself at the start of a level.

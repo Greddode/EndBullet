@@ -456,6 +456,57 @@ void Scene_DestroyTree(World *world, Entity root) {
     World_DestroyEntity(world, root);
 }
 
+static void collect(const World *world, Entity entity, Entity **list, int *count, int *cap) {
+    if (*count == *cap) {
+        *cap = *cap ? *cap * 2 : 64;
+        *list = realloc(*list, (size_t)*cap * sizeof **list);
+    }
+    (*list)[(*count)++] = entity;
+    for (Entity c = Scene_FirstChild(world, entity); c; c = Scene_NextSibling(world, c)) collect(world, c, list, count, cap);
+}
+
+// Many roots at once: 'last' is found once, as a root that is not linked yet would be taken for the first of the list
+static void append_root(World *world, Entity *last, Entity entity) {
+    CHierarchy *h = hier(world, entity);
+    h->parent = h->next_sibling = ENTITY_NULL;
+    h->prev_sibling = *last;
+    if (*last) hier(world, *last)->next_sibling = entity;
+    *last = root_tail = entity;
+}
+
+WorldPark *Scene_ParkTrees(World *world, const Entity *roots, int root_count) {
+    root_tail = last_root(world, ENTITY_NULL);             // (sibling_unlink keeps it right)
+    Entity *list = NULL;
+    int count = 0, cap = 0;
+    for (int i = 0; i < root_count; i++) {
+        if (!hier(world, roots[i])) continue;
+        sibling_unlink(world, roots[i]);
+        collect(world, roots[i], &list, &count, &cap);
+    }
+    WorldPark *park = World_Park(world, list, count);
+    Entity last = root_tail;
+    for (int i = 0; !park && i < root_count; i++) if (hier(world, roots[i])) append_root(world, &last, roots[i]);
+    free(list);
+    return park;
+}
+
+bool Scene_UnparkTrees(World *world, WorldPark *park) {
+    int count = 0;
+    const Entity *list = World_ParkedEntities(park, &count);
+    Entity *roots = malloc(sizeof *roots * (size_t)(count ? count : 1));
+    if (!roots) return false;                              // (still parked)
+    memcpy(roots, list, sizeof *roots * (size_t)count);
+    Entity last = last_root(world, ENTITY_NULL);
+    bool ok = World_Unpark(world, park);
+    ComponentId hid = World_FindComponent(world, "Hierarchy");
+    for (int i = 0; i < count; i++) {                      // the roots, in the order they had; the rest hang under them as they did
+        const CHierarchy *h = World_GetRaw(world, roots[i], hid);
+        if (h && !h->parent) append_root(world, &last, roots[i]);
+    }
+    free(roots);
+    return ok;
+}
+
 const char *Scene_Name(const World *world, Entity entity) {
     CName *n = World_GetRaw(world, entity, World_FindComponent(world, "Name"));
     return n ? n->text : "";
@@ -723,15 +774,6 @@ static uint32_t to_file_id(uint32_t e, void *user) {
     IdPair key = { e, 0, 0 };
     const IdPair *found = bsearch(&key, m->sorted, (size_t)m->count, sizeof key, by_entity);
     return found ? found->id : 0;
-}
-
-static void collect(const World *world, Entity entity, Entity **list, int *count, int *cap) {
-    if (*count == *cap) {
-        *cap = *cap ? *cap * 2 : 64;
-        *list = realloc(*list, (size_t)*cap * sizeof **list);
-    }
-    (*list)[(*count)++] = entity;
-    for (Entity c = Scene_FirstChild(world, entity); c; c = Scene_NextSibling(world, c)) collect(world, c, list, count, cap);
 }
 
 // Gives every pair a different id that is not 0, the first in the list keeping a shared one.

@@ -703,6 +703,43 @@ void WorldCells_LevelLeave(World *world) {
     n_layers = 0;
 }
 
+struct WorldCellsPark { Layer *layers[MAX_LAYERS]; int count; };
+
+WorldCellsPark *WorldCells_LevelPark(World *world) {
+    if (!n_layers) return NULL;
+    WorldCellsPark *park = calloc(1, sizeof *park);
+    if (!park) return NULL;
+    flush_all(world, true);
+    for (int i = 0; i < n_layers; i++) {
+        Jobs_Wait(&layers[i]->inflight);
+        for (int k = 0; k < layers[i]->n; k++) if (layers[i]->cells[k]->nav) NavTiles_Take(layers[i]->cells[k]->nav);
+        park->layers[park->count++] = layers[i];
+    }
+    n_layers = 0;
+    return park;
+}
+
+void WorldCells_LevelReturn(WorldCellsPark *park) {
+    if (!park) return;
+    for (int i = 0; i < park->count; i++) {
+        Layer *l = park->layers[i];
+        if (n_layers == MAX_LAYERS) { layer_free(l, NULL, false); continue; }
+        for (int k = 0; k < l->n; k++) if (l->cells[k]->nav && !NavTiles_Add(l->cells[k]->nav)) l->cells[k]->nav = NULL;
+        layers[n_layers++] = l;
+    }
+    free(park);
+}
+
+void WorldCells_ParkedFree(WorldCellsPark *park) {
+    if (!park) return;
+    for (int i = 0; i < park->count; i++) {
+        Layer *l = park->layers[i];
+        for (int k = 0; k < l->n; k++) { NavigationMesh_Free(l->cells[k]->nav); l->cells[k]->nav = NULL; }      // not among the tiles
+        layer_free(l, NULL, false);
+    }
+    free(park);
+}
+
 bool WorldCells_IsLoaded(const World *world, float a, float b) {
     for (int i = 0; i < n_layers; i++) {
         const Layer *l = layers[i];

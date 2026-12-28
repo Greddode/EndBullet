@@ -48,6 +48,11 @@ typedef void (*Physics2DEventFn)(Entity self, Entity other, Physics2DEvent event
 // (each pair to both sides). The game runtime calls this; fn may change the world.
 void Physics2D_Step(World *world, float dt, Physics2DEventFn fn, void *user);
 void Physics2D_Reset(void);                            // a new session: forget who touches whom
+// Who touches whom, taken away with a level that is parked (NULL: nobody) and put back with it, so nothing begins anew. Set frees it.
+typedef struct Physics2DTouches Physics2DTouches;
+Physics2DTouches *Physics2D_TakeTouches(void);
+void Physics2D_SetTouches(Physics2DTouches *touches);
+void Physics2D_FreeTouches(Physics2DTouches *touches);
 
 EB_SCRIPT void    Physics2D_SetGravity(Vector2 gravity);               // world units / s / s; default 0, -20
 // Moves an entity with a Collider2D by velocity * dt, sliding along what stops it, and returns

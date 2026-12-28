@@ -217,26 +217,13 @@ function Content._level_leave(name, keep)
         while p do if skip[p] then skip[e] = true end p = world:parent(p) end
     end
     levels[name ~= "" and name or START] = records(skip)
-    for e in pairs(edata) do if not world:alive(e) then edata[e] = nil end end
+    for e in pairs(edata) do if not world:alive(e) and not Content._parked(e) then edata[e] = nil end end
 end
 
--- A parked level coming back (Level.resume): its entities are made again from the park, so every content entity that is
--- here (except the kept ones) is replaced by the record taken when it was parked, which has its Content.data
-function Content._level_resume(name, keep)
-    name = name ~= "" and name or START
-    local snapshot = levels[name]
-    if not snapshot then return end
-    local skip = {}
-    for _, e in ipairs(keep or {}) do skip[e] = true end
-    local gone = {}
-    for e in world:each("ContentRef") do
-        local p, kept = e, false
-        while p do if skip[p] then kept = true break end p = world:parent(p) end
-        if not kept then gone[#gone + 1] = e end
-    end
-    for _, e in ipairs(gone) do if world:alive(e) then world:destroy(e) end end
-    levels[name] = nil
-    for _, rec in ipairs(snapshot) do respawn(rec) end
+-- A parked level coming back (Level.resume): its entities are the ones that were parked, with their Content.data. The records
+-- taken when it was parked were only for a game saved meanwhile.
+function Content._level_resume(name)
+    levels[name ~= "" and name or START] = nil
     Content.apply_pending()
 end
 

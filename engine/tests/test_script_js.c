@@ -236,6 +236,25 @@ static const char *error_of(const char *path, const char *code) {
 }
 #define CHECK_TEXT(got, want) do { const char *g = (got); if (strncmp(g, want, strlen(want)) != 0) printf("  got: %s\n", g); CHECK(strncmp(g, want, strlen(want)) == 0); } while (0)
 
+TEST(parked_levels) {
+    begin();
+    put_text(DIR "/keep.js", "export default class extends EntityScript {\n  n = 1; map = new Map();\n"
+        "  start() { Lua.starts = (Lua.starts ?? 0) + 1; this.friend = world.spawn('friend'); this.light = world.add(this.friend, 'Light', { intensity: 7 });\n"
+        "    this.map.set('a', this); this.next = () => ++this.n; Events.on('ping', () => { this.pings = (this.pings ?? 0) + 1; }); Events.on('look', () => { Lua.seen = [this.n, this.map.get('a') === this, world.alive(this.friend) ? this.light.intensity : 0, this.pings ?? 0, this.back ?? 0]; }); }\n"
+        "  on_resumed() { this.back = this.next(); }\n}\n");
+    Entity e = scripted("keep.js");
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(lua("Events.emit('ping'); Level.load('b', { park = 'a', build = function() end })"));
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(!World_IsAlive(world, e));
+    CHECK(lua("Events.emit('ping'); Events.emit('look'); assert(seen == nil); Level.resume('a')"));
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(World_IsAlive(world, e));
+    CHECK(lua("Events.emit('ping'); Events.emit('look'); assert(starts == 1 and seen[1] == 2 and seen[2] == true and seen[3] == 7 and seen[4] == 2 and seen[5] == 2)"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(vm), 0);
+    end();
+}
+
 TEST(errors_and_limits) {
     begin();
     CHECK_TEXT(error_of("e1.js", "export default {\n  update() {\n    this.nothing.x = 1;\n  }\n};\n"), "e1.js:3: TypeError:");
@@ -283,6 +302,7 @@ int main(void) {
     RUN(components);
     RUN(entity_scripts);
     RUN(imports_and_reload);
+    RUN(parked_levels);
     RUN(errors_and_limits);
     return TEST_RESULT();
 }

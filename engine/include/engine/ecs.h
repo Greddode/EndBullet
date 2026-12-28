@@ -59,6 +59,20 @@ uint32_t World_EntityCount(const World *world);
 uint32_t World_SlotCount(const World *world);
 Entity   World_EntityInSlot(const World *world, uint32_t slot);    // ENTITY_NULL if that slot is free
 
+// ---------- Parking ----------
+// Takes entities out of the world and brings them back later as the same ones: under the same handles, every component byte for
+// byte as it was, in the same order. Meanwhile a parked entity is not alive (queries, World_IsAlive and World_GetRaw do not see
+// it), but its handle stays its own: no new entity gets it. A level that is left for a while is kept like this
+// (Scene_ParkTrees, Level.load's park option).
+
+typedef struct WorldPark WorldPark;
+
+WorldPark *World_Park(World *world, const Entity *entities, int count);   // the dead ones are left out; NULL (nothing changed) when out of memory
+bool       World_Unpark(World *world, WorldPark *park);        // puts them back and frees the park. False: some could not be (logged)
+void       World_DropPark(World *world, WorldPark *park);      // they never come back: frees the park and lets go of the handles
+const Entity *World_ParkedEntities(const WorldPark *park, int *count);
+bool       World_IsParked(const World *world, Entity entity);
+
 // ---------- Component types ----------
 
 // Registering a type that is already registered (same name) returns its existing id.

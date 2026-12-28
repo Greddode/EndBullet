@@ -168,6 +168,12 @@ void           Navigation_SetActive(NavigationMesh *navigation_mesh);
 const NavigationMesh *Navigation_Active(void);
 // Hands the active mesh (with its blocked cells) to the caller, who now owns it; nothing is active afterwards. Navigation_SetActive puts it back.
 NavigationMesh *Navigation_TakeActive(void);
+// The same for where the squads are going (Navigation_SetGroupTarget): set aside with the level they are in, and put back with it.
+// Take leaves no squads; Set replaces what is there. Free forgets them. NULL is none.
+typedef struct NavGroups NavGroups;
+NavGroups     *Navigation_TakeGroups(void);
+void           Navigation_SetGroups(NavGroups *groups);
+void           Navigation_FreeGroups(NavGroups *groups);
 // Loads the first NavSurface's file from the project folder into the active mesh; false if none
 bool           Navigation_LoadScene(World *world, const char *root);
 // Bakes the physics world with the first NavSurface's settings (or the defaults around the
@@ -181,6 +187,7 @@ bool           Navigation_BakeScene(World *world, PhysicsWorld *physics, Navigat
 // meet (the crossing nearest the straight way). A path may be a little longer than the best one over a single mesh.
 bool  NavTiles_Add(NavigationMesh *tile);              // takes ownership (freed at once, and false, when there are too many tiles)
 void  NavTiles_Remove(NavigationMesh *tile);           // frees it
+void  NavTiles_Take(NavigationMesh *tile);             // no longer among the tiles; it is the caller's again
 void  NavTiles_Clear(void);
 int   NavTiles_Count(void);
 void  NavTiles_ApplyObstacles(World *world);           // Navigation_Update does it
