@@ -55,6 +55,7 @@ embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/pieces.lua ${CMAKE_CURRENT_BINARY_DIR
 embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/gameplay.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/gameplay_lua.h gameplay_lua)
 embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/widgets.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/widgets_lua.h widgets_lua)
 embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/ai.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/ai_lua.h ai_lua)
+embed_file(${CMAKE_CURRENT_SOURCE_DIR}/lua/strategy.lua ${CMAKE_CURRENT_BINARY_DIR}/generated/strategy_lua.h strategy_lua)
 
 # engine/version.h, with the version from the top CMakeLists.txt (EB_VERSION_STRING...)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/include/engine/version.h @ONLY)

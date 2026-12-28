@@ -106,6 +106,17 @@ int   Fog_Changes(void);                                        // counts up whe
 // Called by the runtime every frame
 void  Fog_Step(World *world, Terrain *terrain, float dt);
 
+// ---------- Selecting ----------
+
+// Something the player can pick (Selection, in Lua). Put it on the unit's root entity.
+typedef struct {
+    int32_t team;              // whose it is: a player selects only their own team's with a click or box (Selection.enable{ team })
+    float   radius;            // metres: the ring drawn under it when selected
+    char    type[48];          // what it is, for "select all of this type" (double-click); empty: its Content id, else its model file
+} CSelectable;
+
+extern EB_DATA const TypeInfo CSelectableType;
+
 // ---------- Minimap ----------
 
 // The ground seen from above, baked into a picture for the Minimap widget (gui.h) to draw. Colours follow the
@@ -127,6 +138,9 @@ extern EB_DATA const TypeInfo CMapIconType;
 const Image *Minimap_Image(int *version);                       // the baked picture, and a number that changes with it
 bool  Minimap_Rect(float *x, float *z, float *size_x, float *size_z);
 
+// The game view's size in pixels (what UI.entities_in_rect and the mouse use); the window's when it is all of it
+EB_SCRIPT void Strategy_ViewSize(float *width, float *height);
+
 // ---------- Game speed ----------
 
 // How fast the game runs: the scripts, physics, navigation, timers and the Clock all get the time times this.
@@ -137,6 +151,7 @@ EB_SCRIPT float GameSpeed_Get(void);
 EB_SCRIPT void  GameSpeed_Pause(bool paused);                   // pauses, keeping the speed to come back to
 EB_SCRIPT bool  GameSpeed_Paused(void);
 EB_SCRIPT float GameSpeed_Scale(void);                          // what the frame's time is multiplied by: 0 paused, else the speed
+EB_SCRIPT double GameSpeed_RealTime(void);                      // seconds of real time since the game started: keeps counting while paused (double clicks, key repeats)
 EB_SCRIPT void  GameSpeed_Step(void);                           // while paused: the next frame runs once at the normal 1/60 s step
 // For the runtime: starts a frame of real time dt and returns the game's dt (scaled); GameSpeed_FrameScale is what it
 // was multiplied by, for a host that passes dt on (a game's own update(dt) is given the scaled one)

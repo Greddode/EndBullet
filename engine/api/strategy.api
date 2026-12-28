@@ -1,0 +1,82 @@
+// lua/strategy.lua: selecting units, giving orders and placing buildings (docs/strategy.md). The camera, fog, minimap and game speed
+// are C functions marked EB_SCRIPT in engine/include/engine/strategy.h.
+
+module Selection
+get(): entity[]                                             // the selected units (a copy)
+count(): integer
+contains(unit: entity): boolean
+set(units: entity | entity[])
+clear()
+add(units: entity | entity[])
+remove(units: entity | entity[])
+toggle(unit: entity)
+type_of(unit: entity): string                               // what a double click compares: Selectable.type, else the content id, else the model
+unit_at(x?: number, y?: number): entity?                    // the Selectable under a pixel of the view; the mouse by default
+units_in_rect(x0: number, y0: number, x1: number, y1: number): entity[]     // this team's units in a box of pixels
+select_at(x?: number, y?: number, additive?: boolean): entity?     // a click; nothing under it clears
+select_rect(x0: number, y0: number, x1: number, y1: number, additive?: boolean): entity[]
+select_same_type(unit: entity, on_screen?: boolean, additive?: boolean): entity[]     // on screen unless on_screen is false
+assign_group(n: integer)                                    // control group n becomes the selection (Ctrl + number key)
+add_to_group(n: integer)
+group(n: integer): entity[]
+recall_group(n: integer, focus_camera?: boolean): boolean
+center(units?: entity[]): (number?, number?)                // x, z of the middle of the selection
+configure(options: table)                                   // team, click_pixels, drag_pixels, double_click, rings, ring_color, groups
+enable(options?: table)                                     // clicks, box dragging, double clicks, number keys and the rings under the selected
+disable()
+
+module Orders
+configure(options: table)                                   // arrive, retarget, attack_interval, spacing
+formation(n: integer, spacing?: number): table[]            // n offsets { x, z } in a block, the middle one first
+give(units: entity | entity[], order: table, queued?: boolean)     // order = { kind = "move" | "attack" | "patrol" | "hold" | "stop", ... }; queued adds it to the end
+move(units: entity | entity[], point: vector3, queued?: boolean, options?: table)     // many units spread around the point (options.spread = false: not)
+attack(units: entity | entity[], target: entity, queued?: boolean, options?: table)   // options.range, options.interval; the event orders.attack fires in range
+patrol(units: entity | entity[], points: vector3[], queued?: boolean)
+hold(units: entity | entity[], queued?: boolean)
+stop(units: entity | entity[])                              // forgets every order
+current(unit: entity): table?
+queued(unit: entity): table[]
+count(unit: entity): integer                                // the current order and the queued ones
+waypoints(unit: entity): table[]                            // the points its orders go to, as { x, y, z }
+enable(options?: table)                                     // right click orders the selection (shift queues); options.team, options.can_attack
+disable()
+show_markers(on?: boolean)                                  // a mark on the ground where the selected are going
+
+module Placement
+setup(options: table): table                                // cell (metres), origin, max_slope (degrees), max_height_diff, team, good, bad (colours)
+snap(point: vector3): (integer, integer)                    // the grid cell under a world point
+cell_for(def: table, point: vector3, rotation?: integer): (integer, integer)     // the corner cell that centres the footprint on the point
+center(def: table, x: integer, y: integer, rotation?: integer): vector3
+cells(def: table, x: integer, y: integer, rotation?: integer): table[]
+occupant(x: integer, y: integer): entity?
+occupy(building: entity, x: integer, y: integer, w?: integer, h?: integer)       // for buildings the scene already has
+release(building: entity)
+clear()
+can_place(def: table, x: integer, y: integer, rotation?: integer): (boolean, string?)     // false and "outside", "blocked", "steep", "uneven", "unexplored" or the check's reason
+place(def: table, x: integer, y: integer, rotation?: integer): entity?           // no preview and no checking
+start(def: table)                                           // a preview follows the mouse; click places, R turns, right click or Escape cancels
+cancel()
+active(): table?
+rotate(quarter_turns?: integer)
+rotation(): integer
+preview(x: integer, y: integer): (boolean, string?)         // moves the preview to a cell without the mouse
+confirm(): entity?                                          // places the preview where it is, if it fits
+
+module Minimap
+orders(element: entity, options?: table)                    // a right click on the map sends the selection there
+
+module Strategy
+add_markers(name: string, fn: function(add: function))      // a part of the ground markers: fn calls add(x, z, half_x, half_z, angle, shape, color, thickness) for each
+remove_markers(name: string)
+
+events
+selection.changed(units: entity[])
+orders.started(unit: entity, order: table)
+orders.finished(unit: entity, order: table, reason: string)     // "arrived", "failed", "target_gone", "replaced" or "stopped"
+orders.idle(unit: entity)                                   // nothing left to do
+orders.attack(unit: entity, target: entity)                 // in range, every order interval: the game deals the damage
+orders.waypoint(unit: entity, order: table, leg: integer)
+placement.started(def: table)
+placement.placed(def: table, building: entity, x: integer, y: integer, rotation: integer)
+placement.cancelled(def: table)
+placement.refused(def: table, reason: string, x: integer, y: integer)

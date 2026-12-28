@@ -60,6 +60,7 @@ on_mouse_exited()
 on_selected(index: integer)                                 // a ListBox, Dropdown or Tabs; from 0. A DataTable: the row; a NodeView: the node's id
 on_sort(column: integer)                                    // a DataTable's title was clicked: sort your data, then give the rows again
 on_view(first: integer)                                     // a DataTable shows rows you have not given (UI.view for the count): UI.set_cells them
+on_map_clicked(button: integer)                            // a Minimap was clicked (0 left, 1 right): world:get(self, "Minimap").click_x and click_z are the place
 on_tween_finished(value: number)
 on_focus_entered()
 on_focus_exited()

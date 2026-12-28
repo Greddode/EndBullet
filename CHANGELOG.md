@@ -5,6 +5,17 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Overhead games (strategy, city builders, tactics)
+
+- **Overhead camera.** `OverheadCamera` on a Camera: WASD, arrows and the screen edges pan (faster when farther away), the wheel zooms toward the mouse, Q/E or a middle-button drag turn it, and the focus stays inside the map and on the ground.
+- **Selecting units.** `Selection.enable{ team }`: click, shift-click, drag a box, double-click for every unit of the same type on screen, Ctrl+number / number for control groups, rings under the selected. Units carry a `Selectable`.
+- **Orders.** `Orders.move / attack / patrol / hold / stop`, shift to queue; many units spread round a point; events when an order starts, ends or is in range to attack. `Orders.enable` gives the right click.
+- **Fog of war.** `Fog.Setup`, a `Vision` component, three states per team (unexplored, explored, in sight), sight blocked by hills, shown on the terrain, hides other teams' units (`Model.hidden`), saved with the game.
+- **Minimap.** A `Minimap` UI element: the baked ground, the fog, `MapIcon` markers and the camera's view; clicks move the camera or send orders.
+- **Placing buildings.** `Placement`: a preview that snaps to a grid, turns, goes red where the ground is steep, uneven, outside, taken or unexplored, and blocks navigation once placed.
+- **Game speed.** `GameSpeed.Set / Pause / Step`: scripts, physics, navigation and timers follow it; the UI and the camera keep real time.
+- New: `docs/strategy.md`, `test_strategy`, `bench_strategy` (a window).
+
 ### Mouse picking
 
 - **What is under the mouse.** `Physics.pick([x, y,] [options])` returns the collider or ground spot under the cursor (or a pixel of the game view); `Physics.screen_ray` gives the ray, `UI.mouse_position` the cursor in the game's pixels. In C: `Scene_ScreenRay`. See `docs/mouse-picking.md`.

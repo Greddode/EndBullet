@@ -1,6 +1,7 @@
 // Strategy components, the baked minimap picture and the game's speed (strategy.h).
 #include "engine/strategy.h"
 #include "engine/paint.h"
+#include "engine/gui.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +29,17 @@ static const CMapIcon icon_defaults = { .color = { 255, 255, 255, 255 }, .size =
 const TypeInfo CMapIconType = REFLECT_NAMED_TYPE(CMapIcon, "MapIcon", icon_fields, &icon_defaults,
     .tooltip = "A marker for this entity on the Minimap");
 
+static const FieldInfo selectable_fields[] = {
+    REFLECT_FIELD(CSelectable, team, FIELD_I32, .min = 0, .max = FOG_MAX_TEAMS - 1, .tooltip = "Whose it is: players select only their own"),
+    REFLECT_FIELD(CSelectable, radius, FIELD_F32, .min = 0.1f, .max = 50, .step = 0.1f, .tooltip = "Metres: the ring under it when selected"),
+    REFLECT_FIELD(CSelectable, type, FIELD_STRING, .tooltip = "What it is, for selecting all of one type (empty: its content id or model)"),
+};
+static const CSelectable selectable_defaults = { .team = 0, .radius = 1.0f };
+const TypeInfo CSelectableType = REFLECT_NAMED_TYPE(CSelectable, "Selectable", selectable_fields, &selectable_defaults,
+    .tooltip = "The player can pick this with a click or a box (Selection)");
+
 void Strategy_Register(World *world) {
+    World_RegisterComponent(world, &CSelectableType);
     World_RegisterComponent(world, &COverheadCameraType);
     World_RegisterComponent(world, &CVisionType);
     World_RegisterComponent(world, &CMapIconType);
@@ -107,6 +118,12 @@ bool Minimap_Rect(float *x, float *z, float *size_x, float *size_z) {
     return true;
 }
 
+void Strategy_ViewSize(float *width, float *height) {
+    Rectangle v = Gui_ViewArea();
+    if (v.width <= 0 || v.height <= 0) v = (Rectangle){ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() };
+    *width = v.width; *height = v.height;
+}
+
 // ---------- Game speed ----------
 
 static float speed = 1.0f;
@@ -120,9 +137,13 @@ bool  GameSpeed_Paused(void) { return paused || speed == 0; }
 float GameSpeed_Scale(void) { return GameSpeed_Paused() ? 0.0f : speed; }
 void  GameSpeed_Step(void) { step_once = true; }
 
-static float frame_scale = 1.0f;
+static float  frame_scale = 1.0f;
+static double real_time;
+
+double GameSpeed_RealTime(void) { return real_time; }
 
 float GameSpeed_Begin(float dt) {
+    real_time += dt;
     float scaled = dt * GameSpeed_Scale();
     if (step_once && GameSpeed_Paused()) { step_once = false; scaled = 1.0f / 60.0f; }
     frame_scale = dt > 0 ? scaled / dt : GameSpeed_Scale();

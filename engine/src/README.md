@@ -18,6 +18,7 @@ code and is included by its path from here, for example `#include "physics/physi
 | `gui/`      | the retained UI (Gui, UI.* in Lua) and the immediate-mode UI |
 | `gameplay/` | content registry, events, clocks, stats, random numbers (the Lua side is in `engine/lua/`) |
 | `runtime/`  | the game host: GameAPI, Play, levels |
+| `strategy/` | overhead camera, fog of war, minimap data, the game's speed; their Lua parts (selection, orders, placement) are in `engine/lua/strategy.lua` |
 | `mesh/`     | editable meshes (.emesh): shapes, edit operations, baking to models, OBJ, the EditMeshRef component |
 | `world/`    | terrain, voxel chunks, noise |
 | `third_party/` | cJSON and the asset libraries' implementation file |
