@@ -1089,6 +1089,21 @@ bool Scene_WorldToScreen(const World *world, Vector3 point, int width, int heigh
     return to_screen(MatrixMultiply(view, proj), point, width, height, out);
 }
 
+bool Scene_ScreenRay(const World *world, int width, int height, float x, float y, Vector3 *origin, Vector3 *direction) {
+    Matrix view, proj;
+    if (!camera_matrices(world, width, height, &view, &proj)) return false;
+    Matrix inv = MatrixInvert(MatrixMultiply(view, proj));
+    float nx = x / (float)width * 2.0f - 1.0f, ny = 1.0f - y / (float)height * 2.0f;
+    Vector3 a = Vector3Transform((Vector3){ nx, ny, -1 }, inv), b = Vector3Transform((Vector3){ nx, ny, 1 }, inv);
+    Vector3 d = Vector3Subtract(b, a);
+    if (Vector3LengthSqr(d) < 1e-12f) return false;
+    Camera3D cam;
+    Scene_MainCamera(world, &cam);
+    *origin = cam.projection == CAMERA_ORTHOGRAPHIC ? a : cam.position;
+    *direction = Vector3Normalize(d);
+    return true;
+}
+
 int Scene_EntitiesInRect(const World *world, int width, int height, Rectangle rect, const char *with, Entity *out, int max) {
     Matrix view, proj;
     ComponentId filter = World_FindComponent(world, with && with[0] ? with : "Model");

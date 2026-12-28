@@ -17,6 +17,8 @@
 #include "engine/gui.h"
 #include "engine/navmesh.h"
 #include <raylib.h>
+#include <raymath.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -2038,6 +2040,52 @@ TEST(joint_from_a_script) {
     remove_tree(DIR);
 }
 
+TEST(the_point_under_a_screen_pixel) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *world = World_Create();
+    SceneIds ids = Scene_Register(world);
+    PhysicsIds pids = Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Entity ground = Scene_Create(world, "ground", ENTITY_NULL);
+    *(CCollider *)World_AddRaw(world, ground, pids.collider) =
+        (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 50, 0.5f, 50 }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    Entity crate = Scene_Create(world, "crate", ENTITY_NULL);
+    Scene_SetWorldPosition(world, crate, (Vector3){ 0, 1.5f, 0 });
+    *(CCollider *)World_AddRaw(world, crate, pids.collider) =
+        (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 1, 1, 1 }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    Entity cam = Scene_Create(world, "camera", ENTITY_NULL);          // above and behind, looking at the crate
+    Scene_SetWorldPosition(world, cam, (Vector3){ 0, 10, 10 });
+    ((CTransform *)World_GetRaw(world, cam, ids.transform))->rotation = QuaternionFromEuler(-atanf(8.5f / 10), 0, 0);
+    *(CCamera *)World_AddRaw(world, cam, World_FindComponent(world, "Camera")) = (CCamera){ 60.0f, true };
+    Scene_UpdateTransforms(world);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world, .width = 1280, .height = 720 };
+    GameRuntime_Start(&h, NULL);
+    GameRuntime_PreUpdate(&h, 1.0f / 60);                                  // the physics world takes in the colliders
+    GameRuntime_PostUpdate(&h, 1.0f / 60);
+    Vector3 o, d;
+    CHECK(Scene_ScreenRay(world, 1280, 720, 640, 360, &o, &d));           // the middle: straight ahead
+    CHECK_NEAR(o.y, 10, 1e-3);
+    CHECK(d.z < -0.5f && d.y < -0.4f && fabsf(d.x) < 1e-3f);
+    // the middle of the view hits the crate, a pixel near the top the ground far away, left of it the ground
+    CHECK(ScriptVM_RunString(h.scripts,
+        "function q()\n"
+        "  local c = Physics.pick(640, 360)\n"
+        "  local far = Physics.pick(640, 10)\n"
+        "  local o, d = Physics.screen_ray(640, 360)\n"
+        "  return (c and c.entity and 1 or 0) + (far and far.terrain and 10 or 0) + (far and far.entity and 100 or 0) + (o and d and 1000 or 0), c and c.point.y or -1\n"
+        "end", "q"));
+    double code = 0, py = 0;
+    CHECK(ScriptVM_Call(h.scripts, "q", ">nn", &code, &py));
+    CHECK(code >= 1000 && ((int)code % 1000) / 100 >= 1);                  // a ray, an entity in the middle, a ground entity far
+    CHECK(py > 0.6 && py < 2.6);                                           // on the crate (0.5 to 2.5 high), not the floor
+    CHECK(ScriptVM_RunString(h.scripts, "function q2() local m = UI.mouse_position(); return m == nil and 1 or 0 end", "q2"));
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
 int main(void) {
     RUN(ball_bounces_and_hears_it);
     RUN(queries_and_triggers);
@@ -2084,5 +2132,6 @@ int main(void) {
     RUN(lua_navigation);
     RUN(paths_are_spread_over_frames);
     RUN(nav_obstacles_block_and_unblock);
+    RUN(the_point_under_a_screen_pixel);
     return TEST_RESULT();
 }

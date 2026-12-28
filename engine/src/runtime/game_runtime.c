@@ -128,6 +128,56 @@ static int l_raycast(lua_State *L) {
     return 1;
 }
 
+static GameHost *pick_host;                       // the running host: the game view's size and its models, for the mouse queries
+
+// The ray through a screen point: (x, y) in game pixels given at arg, else the mouse. False: no point (mouse outside the view, no camera)
+static bool screen_ray_at(lua_State *L, int arg, Vector3 *origin, Vector3 *dir) {
+    Vector2 m;
+    if (lua_isnumber(L, arg)) m = (Vector2){ (float)luaL_checknumber(L, arg), (float)luaL_checknumber(L, arg + 1) };
+    else if (!Gui_ViewMouse(&m)) return false;
+    if (!pick_host || !pick_host->world) return false;
+    return Scene_ScreenRay(pick_host->world, pick_host->width, pick_host->height, m.x, m.y, origin, dir);
+}
+
+// Physics.screen_ray([x, y]) -> origin, direction: the ray through a point of the game view (the mouse when no point is given), or nil
+static int l_screen_ray(lua_State *L) {
+    Vector3 o, d;
+    if (!screen_ray_at(L, 1, &o, &d)) { lua_pushnil(L); return 1; }
+    Script_PushVector3(L, o); Script_PushVector3(L, d);
+    return 2;
+}
+
+// Physics.pick([x, y,] [opts]) -> what is under the point (the mouse when none is given): as raycast, { entity, point, normal, distance,
+// terrain } (entity nil: the ground), or nil. opts are raycast's, plus max_distance (default 1000) and models = true, which also lets
+// models without colliders be picked (by their shape, nearest wins)
+static int l_pick(lua_State *L) {
+    int arg = lua_isnumber(L, 1) ? 3 : 1;
+    Vector3 o, d;
+    if (!screen_ray_at(L, 1, &o, &d)) { lua_pushnil(L); return 1; }
+    PhysicsFilter f = read_filter(L, arg);
+    float max = 1000.0f;
+    bool models = false;
+    if (lua_istable(L, arg)) {
+        if (lua_getfield(L, arg, "max_distance") != LUA_TNIL) max = (float)luaL_checknumber(L, -1);
+        lua_pop(L, 1);
+        models = lua_getfield(L, arg, "models") != LUA_TNIL && lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    }
+    PhysicsHit h = { 0 };
+    bool hit = Physics_Raycast(phys(L), o, d, max, &f, &h);
+    if (models && pick_host && pick_host->models) {
+        float t = 0;
+        Entity e = Scene_Pick(pick_host->world, pick_host->models, (Ray){ o, d }, &t);
+        if (e != ENTITY_NULL && t <= max && (!hit || t < h.distance) && e != f.ignore) {
+            h = (PhysicsHit){ .entity = e, .point = Vector3Add(o, Vector3Scale(d, t)), .normal = Vector3Negate(d), .distance = t, .fraction = max > 0 ? t / max : 0, .terrain = false };
+            hit = true;
+        }
+    }
+    if (!hit) { lua_pushnil(L); return 1; }
+    push_hit(L, &h);
+    return 1;
+}
+
 // Physics.sweep(shape, motion [, opts]) -> nil, or the first hit (fraction 0..1 of the motion)
 static int l_sweep(lua_State *L) {
     PhysicsShape s = read_shape(L, 1);
@@ -186,7 +236,7 @@ static int l_set_gravity(lua_State *L) { Physics_SetGravity(phys(L), Script_Chec
 
 static void open_physics(ScriptVM *vm, PhysicsWorld *physics) {
     static const luaL_Reg fns[] = {
-        { "raycast", l_raycast }, { "sweep", l_sweep }, { "overlap", l_overlap },
+        { "raycast", l_raycast }, { "screen_ray", l_screen_ray }, { "pick", l_pick }, { "sweep", l_sweep }, { "overlap", l_overlap },
         { "inside", l_inside }, { "impulse", l_impulse }, { "wake", l_wake },
         { "gravity", l_gravity }, { "set_gravity", l_set_gravity }, { NULL, NULL },
     };
@@ -1014,6 +1064,7 @@ static bool in_project(const GameHost *h) { return h->in_editor || Project_Playe
 
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     Hooks_SetWorld(h->world);
+    pick_host = h;
     memset(&touches, 0, sizeof touches);
     trig_old_n = trig_new_n = 0;
     level_current[0] = 0;
@@ -1220,6 +1271,7 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
 void GameRuntime_Stop(GameHost *h) {
     Hooks_Clear();                                         // they point into the game
     Hooks_SetWorld(NULL);
+    pick_host = NULL;
     if (!h->in_editor) App_SetOverlay(NULL, NULL);
     if (h->world) Gui_Focus(h->world, ENTITY_NULL);
     Network_Close();

@@ -76,7 +76,7 @@ static int l_rect(lua_State *L) {
 // UI.mouse(e) -> x, y: the mouse in the space e's offsets use (canvas units from its parent's top left), so
 // setting offset_left/top to it puts e under the mouse. nil if the mouse is outside the game view.
 // The mouse in game-view pixels; false when it is outside the view
-static bool view_mouse(Vector2 *out) {
+bool Gui_ViewMouse(Vector2 *out) {
     Vector2 m = GetMousePosition();
     Rectangle view = Gui_ViewArea();
     if (view.width <= 0 || view.height <= 0) view = (Rectangle){ 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() };
@@ -89,7 +89,7 @@ static int l_mouse(lua_State *L) {
     World *world = Script_ContextWorld(L);
     Entity entity = alive(L, 1);
     Vector2 m;
-    if (!view_mouse(&m)) return 0;
+    if (!Gui_ViewMouse(&m)) return 0;
     Rectangle sr = Gui_ScreenRect(world, entity), r = Gui_Rect(world, entity), p = Gui_ParentRect(world, entity);
     float scale = Gui_Scale(world, entity);
     if (scale <= 0) return 0;
@@ -101,7 +101,7 @@ static int l_mouse(lua_State *L) {
 // UI.pick() -> the topmost visible element under the mouse that does not ignore it, or nil
 static int l_pick(lua_State *L) {
     Vector2 m;
-    Entity entity = view_mouse(&m) ? Gui_PickMouse(Script_ContextWorld(L), m) : ENTITY_NULL;
+    Entity entity = Gui_ViewMouse(&m) ? Gui_PickMouse(Script_ContextWorld(L), m) : ENTITY_NULL;
     if (entity) Script_PushEntity(L, entity); else lua_pushnil(L);
     return 1;
 }
@@ -419,6 +419,14 @@ static int l_set_series(lua_State *L) {
 
 // UI.entities_in_rect(x, y, w, h, component?): the entities (with a Model, or that component) whose position is in a
 // rectangle of the screen, in pixels of the game's window: a box dragged over units
+// UI.mouse_position() -> x, y: the mouse in the game's pixels (what Physics.pick and UI.entities_in_rect use); nil when it is outside the view
+static int l_mouse_position(lua_State *L) {
+    Vector2 m;
+    if (!Gui_ViewMouse(&m)) { lua_pushnil(L); return 1; }
+    lua_pushnumber(L, m.x); lua_pushnumber(L, m.y);
+    return 2;
+}
+
 static int l_entities_in_rect(lua_State *L) {
     World *world = Script_ContextWorld(L);
     Rectangle screen = GuiLayout_Screen();
@@ -443,7 +451,7 @@ void Gui_OpenLua(ScriptVM *vm) {
         { "connect", l_connect }, { "tween", l_tween }, { "stop_tweens", l_stop_tweens },
         { "translate", l_tr }, { "set_language", l_set_language }, { "language", l_language }, { "languages", l_languages },
         { "load_strings", l_load_strings }, { "navigation_focus", l_nav_focus },
-        { "entities_in_rect", l_entities_in_rect }, { "set_row_count", l_set_row_count }, { "set_cells", l_set_cells }, { "view", l_view }, { "sort", l_sort },
+        { "entities_in_rect", l_entities_in_rect }, { "mouse_position", l_mouse_position }, { "set_row_count", l_set_row_count }, { "set_cells", l_set_cells }, { "view", l_view }, { "sort", l_sort },
         { "set_nodes", l_set_nodes }, { "frame_nodes", l_frame_nodes }, { "set_series", l_set_series },
         { "open", l_open }, { "selected", l_selected }, { "select", l_select }, { "items", l_items }, { "set_items", l_set_items }, { NULL, NULL },
     };

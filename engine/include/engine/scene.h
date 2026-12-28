@@ -78,6 +78,10 @@ Entity Scene_MainCamera(const World *world, Camera3D *out);
 // Where a world point is on a screen of width x height pixels, seen through the main camera (call
 // Scene_UpdateTransforms first). False (and *out untouched) when there is no camera or the point is behind it.
 EB_SCRIPT bool Scene_WorldToScreen(const World *world, Vector3 point, int width, int height, Vector2 *out);
+// The ray through the pixel (x, y) of a screen of width x height pixels, seen through the main camera: where it starts
+// (the camera; for an orthographic one, the point on the camera plane) and the unit direction it goes. False when there is
+// no camera. With Physics_Raycast or Scene_Pick this finds what is under the mouse.
+bool Scene_ScreenRay(const World *world, int width, int height, float x, float y, Vector3 *origin, Vector3 *direction);
 // The entities with the component 'with' (a name; NULL or "": a Model) whose world position is inside a screen
 // rectangle (pixels, any corner order), for dragging a box over units. Up to 'max' are written to out; returns how
 // many there are in all. Works at any zoom and with perspective or orthographic cameras.
