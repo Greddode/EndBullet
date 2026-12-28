@@ -25,6 +25,12 @@ jobs:
         run: cmake --build build -j
       - name: Test
         run: ctest --test-dir build --output-on-failure -j
+      # Speed check: limits are well above what a 2-core runner needs, so only a real slowdown fails
+      - name: Speed check (City and Battle)
+        if: matrix.config == 'Release'
+        run: |
+          build/engine/tests/bench_stress --scene city --frames 300 --max-ms 8 --dir "$RUNNER_TEMP/city"
+          build/engine/tests/bench_stress --scene battle --frames 480 --max-ms 25 --dir "$RUNNER_TEMP/battle"
 
   # gfx: the GPU API sokol builds for (EB_GFX): OpenGL, or Direct3D 11 with the HLSL shaders
   windows:

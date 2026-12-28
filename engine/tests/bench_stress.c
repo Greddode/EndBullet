@@ -5,6 +5,11 @@
 //   ./bench_stress [--stress 10000,50000,200000] [--frames 300] [--report out.json]
 //                  [--load 1000,5000,10000,20000] [--window] [--dir folder] [--threads n]
 //                  [--draw-distance metres] [--lod] [--no-batching]
+//                  [--scene city|battle] [--max-ms limit]
+//
+// --scene city: 5,000 props, 200 walkers and a sortable 10,000-row table. --scene battle: 1,000 animated soldiers
+// in 40 squads crossing a map with 300 obstacles. Each runs headless on its own, and with --max-ms the program
+// fails (exit 2) if a frame's average work is over the limit: CI runs both as a speed check.
 //
 // By default no window is opened: every system runs and the models are culled, nothing is drawn.
 // --window draws the world too (one --stress count per run; needs a display). No sound is made:
@@ -44,6 +49,9 @@
 static int   counts[MAX_SIZES] = { 10000, 50000, 200000 }, count_n = 3;
 static int   load_counts[MAX_SIZES] = { 1000, 5000, 10000, 20000 }, load_n = 4;
 static int   frames = 300;
+static const char *scene;           // --scene: city or battle
+static double max_ms, last_avg;               // --max-ms: fail when the average work of a frame is over it
+static int agents_override = -1;
 static int crowd_n;                // --crowd: animated soldiers placed where the camera looks at mid-flight
 static float cam_height = 30;       // --camera-height: metres above the ground
 static int posts_n;                 // --posts: tall posts along the camera's way at mid-flight, for looking at shadows
@@ -247,6 +255,14 @@ static const char *SCRIPT =
     "end\n"
     "return S\n";
 
+static Entity city_table;
+static void city_cell(Entity t, int row, int col, char *out, size_t cap, void *user) {
+    (void)t; (void)user;
+    if (col == 0) snprintf(out, cap, "Town %d", row);
+    else if (col == 1) snprintf(out, cap, "%d", (row * 7919) % 100000);
+    else snprintf(out, cap, "%.2f", (double)(row % 1000) / 10.0);
+}
+
 static float ground(float x, float z) { return 6.0f * sinf(x * 0.006f) * cosf(z * 0.005f) + 6.0f; }
 
 static void write_terrain(void) {
@@ -405,7 +421,7 @@ static bool build(Stress *s, int n) {
         *rb = (CRigidBody){ .mass = 1, .friction = 0.5f, .restitution = 0.2f, .gravity_scale = 1 };
         s->mix.bodies++;
     }
-    int agents = n / 500 < 400 ? n / 500 : 400;
+    int agents = agents_override >= 0 ? agents_override : (n / 500 < 400 ? n / 500 : 400);
     s->agents = calloc((size_t)(agents ? agents : 1), sizeof *s->agents);
     Entity surface = Scene_Create(w, "navigation", ENTITY_NULL);
     CNavSurface *ns = add(w, surface, "NavSurface");
@@ -422,6 +438,49 @@ static bool build(Stress *s, int n) {
         a->speed = 3; a->stopping_distance = 0.5f; a->turn_speed = 360; a->face_move = true; a->partial = true;
         s->agents[i] = e;
         s->mix.agents++;
+    }
+    if (scene && strcmp(scene, "battle") == 0) {                       // 1,000 soldiers in 40 squads, and 300 obstacles to cross
+        float cx = AREA / 2, cz = AREA / 2;
+        uint32_t dice = 99;
+        for (int i = 0; i < 300; i++) {
+            dice = dice * 1664525u + 1013904223u; float ox = cx - 70 + (float)((dice >> 8) % 1400) / 10.0f;
+            dice = dice * 1664525u + 1013904223u; float oz = cz - 90 + (float)((dice >> 8) % 1800) / 10.0f;
+            Entity e = Scene_Create(w, "obstacle", ENTITY_NULL);
+            Scene_SetWorldPosition(w, e, (Vector3){ ox, ground(ox, oz) + 1, oz });
+            CNavObstacle *o = add(w, e, "NavObstacle");
+            *o = *(const CNavObstacle *)CNavObstacleType.defaults;
+            o->shape = NAV_BLOCK_BOX; o->size = (Vector3){ 3, 2, 3 };
+            CModel *m = add(w, e, "Model");
+            snprintf(m->path, sizeof m->path, "medium.obj");
+            m->tint = WHITE;
+        }
+        for (int i = 0; i < 1000; i++) {
+            int squad = i / 25;
+            Entity e = Scene_Create(w, "soldier", ENTITY_NULL);
+            float px = cx - 95 + (float)(i % 5) * 0.8f, pz = cz - 95 + (float)squad * 4.7f + (float)((i % 25) / 5) * 0.8f;
+            Scene_SetWorldPosition(w, e, (Vector3){ px, ground(px, pz), pz });
+            CModel *m = add(w, e, "Model");
+            snprintf(m->path, sizeof m->path, "anim.gltf");
+            m->tint = WHITE;
+            CAnimator *a = add(w, e, "Animator");
+            *a = (CAnimator){ .speed = 1, .loop = true, .playing = true, .time = (float)(i % 100) * 0.01f };
+            CNavAgent *na = add(w, e, "NavAgent");
+            *na = *(const CNavAgent *)CNavAgentType.defaults;
+            na->speed = 4; na->group = squad + 1; na->radius = 0.3f; na->stopping_distance = 0.5f;
+            na->slot = (Vector2){ (float)(i % 5 - 2) * 0.8f, (float)((i % 25) / 5) * -0.8f };
+            s->mix.animated++; s->mix.agents++;
+        }
+    }
+    if (scene && strcmp(scene, "city") == 0) {                         // a table of 10,000 rows, open
+        Entity ui = Scene_Create(w, "city ui", ENTITY_NULL);
+        Entity canvas = Gui_CreateCanvas(w, "UI", ui);
+        city_table = Gui_Create(w, GUI_KIND_DATATABLE, "Table", canvas);
+        CControl *c = World_GetRaw(w, city_table, World_FindComponent(w, "Control"));
+        c->offset_left = 10; c->offset_top = 10; c->offset_right = 520; c->offset_bottom = 700;
+        CDataTable *t = World_GetRaw(w, city_table, World_FindComponent(w, "DataTable"));
+        snprintf(t->columns, sizeof t->columns, "Name:200\nPopulation:150\nGrowth:120");
+        t->row_count = 10000;
+        Gui_SetTableProvider(w, city_table, city_cell, NULL);
     }
     Entity canvas = Scene_Create(w, "hud", ENTITY_NULL);               // a small HUD, as a game has
     add(w, canvas, "Canvas");
@@ -490,6 +549,13 @@ static void step(Stress *s) {
             float tx = AREA / 2 - 90 + (float)((i * 37 + s->frame) % 180), tz = AREA / 2 - 90 + (float)((i * 91 + s->frame) % 180);
             Navigation_SetTarget(w, s->agents[i], (Vector3){ tx, ground(tx, tz), tz });
         }
+    if (scene && strcmp(scene, "battle") == 0 && s->frame % 240 == 1) {      // the squads cross, then back
+        bool east = (s->frame / 240) % 2 == 0;
+        for (int sq = 0; sq < 40; sq++) {
+            float tx = AREA / 2 + (east ? 90.0f : -90.0f), tz = AREA / 2 - 95 + (float)sq * 4.7f;
+            Navigation_SetGroupTarget(w, sq + 1, (Vector3){ tx, ground(tx, tz), tz });
+        }
+    }
     PROFILE_ZONE(z_stream, "Terrain stream");
     Profiler_Begin(z_stream);
     Terrain_Stream(s->terrain, s->eye.x, s->eye.z);
@@ -524,6 +590,7 @@ static cJSON *report_run(const Stress *s, int n) {
     cJSON_AddNumberToObject(run, "first_frame_ms", s->first_frame_ms);
     cJSON_AddNumberToObject(run, "frames", sample_n);
     Summary work = summarise(PROFILE_MAX_ZONES);
+    last_avg = work.avg;
     cJSON_AddItemToObject(run, "work", summary_json(work));
     Summary whole = summarise(PROFILE_MAX_ZONES + 1);
     cJSON_AddItemToObject(run, "frame", summary_json(whole));
@@ -713,10 +780,18 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "--posts") == 0) { posts_n = atoi(v); i++; }
         else if (strcmp(a, "--cascades") == 0) { cascades_n = atoi(v); i++; }
         else if (strcmp(a, "--shadow-distance") == 0) { shadow_dist = (float)atof(v); i++; }
+        else if (strcmp(a, "--scene") == 0) { scene = v; i++; }
+        else if (strcmp(a, "--max-ms") == 0) { max_ms = atof(v); i++; }
         else if (strcmp(a, "--no-batching") == 0) Scene_SetBatching(false);
         else if (strcmp(a, "--threads") == 0) { threads = atoi(v); i++; }
         else if (strcmp(a, "--window") == 0) window_mode = true;
         else { printf("Unknown option %s (see the top of bench_stress.c)\n", a); return 1; }
+    }
+    if (scene) {
+        if (strcmp(scene, "city") == 0) { counts[0] = 5000; agents_override = 200; }
+        else if (strcmp(scene, "battle") == 0) { counts[0] = 300; agents_override = 0; }
+        else { printf("--scene is city or battle\n"); return 1; }
+        count_n = 1; load_n = 0;
     }
     if (frames < 1) frames = 1;
     samples = malloc(sizeof *samples * STRIDE * (size_t)frames);
@@ -737,5 +812,6 @@ int main(int argc, char **argv) {
     }
     save_report(report);
     free(samples);
+    if (max_ms > 0 && last_avg > max_ms) { printf("FAILED: %.2f ms of work a frame is over the limit of %.2f ms\n", last_avg, max_ms); return 2; }
     return 0;
 }
