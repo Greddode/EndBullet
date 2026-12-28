@@ -1,4 +1,5 @@
 // Navigation: baking from colliders, paths, files, and the agent system. Runs without a window.
+#include <stdatomic.h>
 #include "test.h"
 #include "engine/navmesh.h"
 #include "engine/physics.h"
@@ -233,14 +234,14 @@ TEST(agent_steers_a_character_controller) {
     World_Destroy(r.w);
 }
 
-typedef struct { const NavigationMesh *m; int ok; } ParallelPaths;
+typedef struct { const NavigationMesh *m; atomic_int ok; } ParallelPaths;
 static void parallel_paths(void *user, int begin, int end, int thread) {
     ParallelPaths *pp = user; (void)thread;
     for (int i = begin; i < end; i++) {
         Vector3 pts[16];
         float z = -9 + (float)(i % 18);
         int n = NavigationMesh_FindPath(pp->m, (Vector3){ -9, 0, z }, (Vector3){ 9, 0, -z }, false, pts, 16);
-        if (n < 2 || fabsf(pts[n - 1].x - 9) > 0.6f || fabsf(pts[n - 1].z + z) > 0.6f) __atomic_store_n(&pp->ok, 0, __ATOMIC_RELAXED);
+        if (n < 2 || fabsf(pts[n - 1].x - 9) > 0.6f || fabsf(pts[n - 1].z + z) > 0.6f) atomic_store(&pp->ok, 0);
     }
 }
 
@@ -252,7 +253,7 @@ TEST(paths_can_be_searched_on_job_threads) {
     Jobs_Init(3);
     ParallelPaths pp = { navigation_mesh, 1 };
     Jobs_ParallelFor(400, 4, parallel_paths, &pp);
-    CHECK(pp.ok);
+    CHECK(atomic_load(&pp.ok));
     Jobs_Shutdown();
     NavigationMesh_Free(navigation_mesh);
     Physics_Destroy(r.p);
