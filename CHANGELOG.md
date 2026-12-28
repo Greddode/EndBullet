@@ -54,8 +54,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Game runtime
 
-- **Parked levels come back more completely.** `Content.data()`, stats and the other content records, and the changes made in world cells, now come back when a
-  parked level is resumed (before, only components did). Entity handles and script variables still start over.
+- **Parked levels go on exactly where they were.** The entities come back under the same handles and their scripts with every variable, table, function
+  and coroutine, in all scripting languages; `start` and `stop` are not called. Timers, stat modifiers, event handlers, squads, dug voxels, world cell
+  changes, `Content.data()` and what was inside a trigger wait and go on too. New script functions `on_parked` and `on_resumed`, and the event
+  `level.resumed` (`level.loaded` is no longer emitted on a return). See docs/parking-levels.md.
 - **Suspend and resume a level.** `Level.load(path, { park = "key" })` keeps the level being left (entities, terrain and navigation mesh) and
   `Level.resume("key")` brings it back as it was left, so a side level (a battle, an interior) can run and end without changing the one
   underneath. `Level.parked()` lists them and `Level.discard(key)` frees one; up to 8 at once.

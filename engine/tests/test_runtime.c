@@ -706,6 +706,30 @@ TEST(parked_levels_can_be_forgotten) {
     remove_tree(DIR);
 }
 
+TEST(two_levels_with_scripts_swap) {
+    Project pr = { 0 };
+    Keeping k = keeping_start(&pr);
+    GameHost *h = k.h;
+    put_text(DIR "/side.lua", "local M = {}\nfunction M.start(self) side = self; side_starts = (side_starts or 0) + 1; self.n = 0; self.sum = function() self.n = self.n + 1; return self.n end end\n"
+                              "function M.update(self) self.sum() end\nreturn M\n");
+    CHECK(ScriptVM_RunString(h->scripts, "map_me = me; away()", "away"));
+    frames(h, 1);
+    CHECK(ScriptVM_RunString(h->scripts, "local e = world:spawn('side'); world:add(e, 'Script').path = 'side.lua'", "side"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "side_n = side.n; assert(side_n > 0)", "count"));
+    for (int i = 0; i < 6; i++) {                                  // each goes on from where it was, the other rests
+        CHECK(ScriptVM_RunString(h->scripts, i % 2 ? "was = map_me.updates; Level.resume('side', { park = 'map' })" : "was = side.n; Level.resume('map', { park = 'side' })", "swap"));
+        frames(h, 2);
+        CHECK(ScriptVM_RunString(h->scripts, i % 2 ? "assert(map_me.updates == was and world:alive(side.entity) and not world:alive(map_me.entity) and side.n > side_n); side_n = side.n"
+                                                   : "assert(side.n == was and world:alive(map_me.entity) and not world:alive(side.entity) and #Level.parked() == 1)", "swapped"));
+    }
+    CHECK(ScriptVM_RunString(h->scripts, "assert(starts == 1 and side_starts == 1 and stops == nil and me == map_me)", "once"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(k.world);
+    remove_tree(DIR);
+}
+
 TEST(parked_scripts_hear_of_a_reload_later) {
     Project pr = { 0 };
     Keeping k = keeping_start(&pr);
@@ -1669,6 +1693,7 @@ int main(void) {
     RUN(parked_levels_keep_their_content_data);
     RUN(parked_scripts_keep_everything);
     RUN(parked_levels_can_be_forgotten);
+    RUN(two_levels_with_scripts_swap);
     RUN(parked_scripts_hear_of_a_reload_later);
     RUN(lua_navigation);
     RUN(paths_are_spread_over_frames);

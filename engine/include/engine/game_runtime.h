@@ -40,8 +40,9 @@
 //   Level.load(path, { park = "key" })   keeps the level being left (its entities, ground and navigation mesh) instead of dropping it
 //   Level.resume("key" [, { keep, park }])   next frame: the parked level comes back as it was left (park: the running level is
 //                              parked first, so two levels swap). Level.parked() lists the keys, Level.discard(key) frees one.
-//                              Entities are written out and made again: a parked level's entity handles change and its scripts stop
-//                              and start again, but every component is as it was. Content.data() and world cells are not carried.
+//                              Its entities keep their handles and its scripts their variables, timers and event handlers; meanwhile
+//                              they are not alive and nothing is called. Scripts hear of it in on_parked and on_resumed, and the
+//                              event level.resumed is emitted instead of level.loaded. See docs/parking-levels.md
 //                              a scene with a Terrain entity naming another .terrain file swaps the ground (host->terrain,
 //                              collisions and Lua follow); a scene with none leaves the level without ground
 // a Save table (save files of Lua values: tables of numbers, strings, booleans and tables; vectors come
