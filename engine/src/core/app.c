@@ -98,7 +98,7 @@ static int run_headless(void) {
     signal(SIGTERM, on_signal);
     Log_Info("Running without a window, %.0f updates a second (Ctrl+C stops)", rate);
     if (!start()) return 1;
-    double step = 1.0 / rate, last = GetTime();
+    double step = 1.0 / rate, last = GetTime(), deadline = last + step;
     while (!quit_requested && !signalled) {
         double now = GetTime();
         float dt = (float)(now - last);
@@ -108,8 +108,13 @@ static int run_headless(void) {
         if (app->on_update) app->on_update(world, dt);
         World_Flush(world);
         Profiler_FrameEnd();
-        double spare = step - (GetTime() - now);
+        // Pace to fixed deadlines, not "step minus this frame": a sleep that overshoots (Windows rounds to about
+        // 15 ms) is then made up by a shorter wait next time, so the rate holds on average.
+        double spare = deadline - GetTime();
         if (spare > 0) WaitTime(spare);
+        deadline += step;
+        double behind = GetTime() - deadline;
+        if (behind > 4 * step) deadline = GetTime() + step;       // far behind (a stall): restart, do not rush to catch up
     }
     if (signalled) Log_Info("Stopping");
     stop();
