@@ -1204,8 +1204,47 @@ static const char *DEPTH_VS_SUN = DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 
 static const char *DEPTH_VS_LOCAL = DEPTH_VS("gl_Position.w * 0.01");
 #endif
 
+// The same for skinned copies: SKIN_VS's posing, writing depth only (a crowd casts the shadow of the pose it is in)
+#if defined(RLC_HLSL)
+#define SKIN_DEPTH_VS(DEPTH) \
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[64]; float4 instAnimA[64]; float4 instAnimB[64]; };\n" \
+    "Texture2D dataBones : register(t0);\n" \
+    "struct vs_in { float3 vertexPosition : POSITION; float4 vertexTangent : TANGENT; float4 vertexBoneIds : TEXCOORD2; float4 vertexBoneWeights : TEXCOORD3; uint iid : SV_InstanceID; };\n" \
+    "struct vs_out { float depth : TEXCOORD0; float4 pos : SV_Position; };\n" \
+    "float4 row(int x, float4 a, float4 b, float k) { float4 r = lerp(dataBones.Load(int3(x, (int)a.x, 0)), dataBones.Load(int3(x, (int)a.y, 0)), a.z);\n" \
+    "    if (a.w > 0.0) r = lerp(r, lerp(dataBones.Load(int3(x, (int)b.x, 0)), dataBones.Load(int3(x, (int)b.y, 0)), b.z), a.w); return r; }\n" \
+    "vs_out main(vs_in i) {\n" \
+    "    vs_out o; float4 A = instAnimA[i.iid], B = instAnimB[i.iid]; float4 p4 = float4(i.vertexPosition, 1.0); float3 sp = float3(0, 0, 0);\n" \
+    "    for (int k = 0; k < 4; k++) { float w = i.vertexBoneWeights[k]; if (w <= 0.0) continue; int x = (int)(i.vertexBoneIds[k] + 0.5) * 3;\n" \
+    "        sp += w * float3(dot(row(x, A, B, 0), p4), dot(row(x + 1, A, B, 0), p4), dot(row(x + 2, A, B, 0), p4)); }\n" \
+    "    o.pos = mul(mvp, mul(instModel[i.iid], float4(sp, 1.0 + step(1e30, abs(i.vertexTangent.w))))); o.depth = " DEPTH "; return o; }\n"
+#else
+#define SKIN_DEPTH_VS(DEPTH) \
+    "#version 330\n" \
+    "in vec3 vertexPosition; in vec4 vertexTangent; in vec4 vertexBoneIds; in vec4 vertexBoneWeights;\n" \
+    "uniform mat4 mvp; uniform mat4 instModel[64]; uniform vec4 instAnimA[64]; uniform vec4 instAnimB[64]; uniform sampler2D dataBones; out float depth;\n" \
+    "vec4 row(int x, vec4 a, vec4 b) { vec4 r = mix(texelFetch(dataBones, ivec2(x, int(a.x)), 0), texelFetch(dataBones, ivec2(x, int(a.y)), 0), a.z);\n" \
+    "    if (a.w > 0.0) r = mix(r, mix(texelFetch(dataBones, ivec2(x, int(b.x)), 0), texelFetch(dataBones, ivec2(x, int(b.y)), 0), b.z), a.w); return r; }\n" \
+    "void main() {\n" \
+    "    vec4 A = instAnimA[gl_InstanceID], B = instAnimB[gl_InstanceID]; vec4 p4 = vec4(vertexPosition, 1.0); vec3 sp = vec3(0.0);\n" \
+    "    for (int k = 0; k < 4; k++) { float w = vertexBoneWeights[k]; if (w <= 0.0) continue; int x = int(vertexBoneIds[k] + 0.5) * 3;\n" \
+    "        sp += w * vec3(dot(row(x, A, B), p4), dot(row(x + 1, A, B), p4), dot(row(x + 2, A, B), p4)); }\n" \
+    "    gl_Position = mvp * (instModel[gl_InstanceID] * vec4(sp, 1.0 + step(1e30, abs(vertexTangent.w)))); depth = " DEPTH "; }\n"
+#endif
+#if defined(RLC_HLSL)
+static const char *SKIN_DEPTH_SUN = SKIN_DEPTH_VS("o.pos.z / o.pos.w * 0.5 + 0.5");
+static const char *SKIN_DEPTH_LOCAL = SKIN_DEPTH_VS("o.pos.w * 0.01");
+#else
+static const char *SKIN_DEPTH_SUN = SKIN_DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 + 0.5");
+static const char *SKIN_DEPTH_LOCAL = SKIN_DEPTH_VS("gl_Position.w * 0.01");
+#endif
+static RenderShader depth_inst_sun, depth_inst_local, depth_skin_sun, depth_skin_local;
+
 RenderShader Scene_LoadDepthInstanced(bool local) {
-    return Render_LoadShader(local ? DEPTH_VS_LOCAL : DEPTH_VS_SUN, DEPTH_FS);
+    RenderShader r = Render_LoadShader(local ? DEPTH_VS_LOCAL : DEPTH_VS_SUN, DEPTH_FS);
+    if (local) { depth_inst_local = r; depth_skin_local = Render_LoadShader(SKIN_DEPTH_LOCAL, DEPTH_FS); }
+    else { depth_inst_sun = r; depth_skin_sun = Render_LoadShader(SKIN_DEPTH_SUN, DEPTH_FS); }
+    return r;
 }
 
 static void draw_mesh_depth_instanced(const Model *model, int i, const Matrix *mats, int n, RenderShader sh, int loc_models) {
@@ -1548,6 +1587,12 @@ static int by_skin(const void *pa, const void *pb) {
     return memcmp(&a->shade, &b->shade, sizeof a->shade);
 }
 
+static int by_skin_mesh(const void *pa, const void *pb) {
+    const SkinQueued *a = pa, *b = pb;
+    if (a->entry != b->entry) return a->entry < b->entry ? -1 : 1;
+    return a->mesh - b->mesh;
+}
+
 static void draw_skinned(SkinQueued *list, int n, Vector3 eye) {
     Lighting_Apply(skin_shader, &skin_locs, eye);
     qsort(list, (size_t)n, sizeof *list, by_skin);
@@ -1756,6 +1801,13 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
     ComponentId anim_id = World_FindComponent(w, "Animator");
     Frustum view = Frustum_Current();              // the light's view in a shadow pass
     ComponentId lod_id = World_FindComponent(w, "ModelLod");
+    const RenderShader *skin_sh = NULL;               // the posing depth shader that goes with s, if baked poses can be used
+    if (skin_min > 0 && anim_id != COMPONENT_NONE) {
+        if (inst.id && inst.id == depth_inst_sun.id && depth_skin_sun.id) skin_sh = &depth_skin_sun;
+        else if (inst.id && inst.id == depth_inst_local.id && depth_skin_local.id) skin_sh = &depth_skin_local;
+    }
+    SkinQueued *sq = NULL;
+    int sq_n = 0, sq_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
         const CViewModel *vm = NULL;
@@ -1767,8 +1819,56 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
         const char *path = vm ? m->path : path_from(w, lod_id, q.entity, m, wb, world, eye);
         const Model *model = path ? ModelCache_Get(c, path) : NULL;
         if (!model) continue;
+        if (skin_sh && animated) {
+            CacheEntry *e = entry_of(c, path);
+            const CAnimator *a = World_GetRaw(w, q.entity, anim_id);
+            SkinCopy sc = { .world = world };
+            if (e && e->loaded && e->anim_count >= skin_min && skin_ready(e) && skin_pose(e, a, sc.a, sc.b)) {
+                for (int i = 0; i < model->meshCount; i++) {
+                    if (model->meshes[i].boneWeights && model->meshes[i].vboId && model->meshes[i].vboId[7]) {
+                        if (sq_n == sq_cap) {
+                            int cap = sq_cap ? sq_cap * 2 : 256;
+                            SkinQueued *grown = realloc(sq, sizeof *sq * (size_t)cap);
+                            if (!grown) continue;
+                            sq = grown; sq_cap = cap;
+                        }
+                        sq[sq_n++] = (SkinQueued){ .entry = e, .model = model, .mesh = i, .copy = sc };
+                    } else if (inst.id) draw_mesh_depth_instanced(model, i, &world, 1, inst, Render_ShaderLocation(inst, "instModel"));
+                }
+                continue;
+            }
+        }
         ModelDraw(model, world, WHITE, s);
     }
+    if (sq_n) {
+        int loc_m = Render_ShaderLocation(*skin_sh, "instModel"), loc_a = Render_ShaderLocation(*skin_sh, "instAnimA"),
+            loc_b = Render_ShaderLocation(*skin_sh, "instAnimB"), loc_t = Render_ShaderLocation(*skin_sh, "dataBones") - RENDER_IMAGE_LOC;
+        qsort(sq, (size_t)sq_n, sizeof *sq, by_skin_mesh);
+        for (int i = 0; i < sq_n;) {
+            int j = i + 1;
+            while (j < sq_n && j - i < SKIN_INSTANCES && sq[j].entry == sq[i].entry && sq[j].mesh == sq[i].mesh) j++;
+            const Mesh *mesh = &sq[i].model->meshes[sq[i].mesh];
+            RenderDraw d = { .shader = *skin_sh, .model = MatrixIdentity(), .instances = j - i };
+            for (int at = 0; at < RENDER_MESH_ATTRS; at++) d.attrs[at].id = mesh->vboId[at];
+            d.attrs[RENDER_ATTR_BONES].id = mesh->vboId[7];
+            d.attrs[RENDER_ATTR_WEIGHTS].id = mesh->vboId[8];
+            if (mesh->indices) d.indices.id = mesh->vboId[6];
+            d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+            if (loc_t >= 0 && loc_t < RENDER_MAX_IMAGES) d.images[loc_t] = sq[i].entry->bone_tex;
+            float mats[SKIN_INSTANCES * 16], fa[SKIN_INSTANCES * 4], fb[SKIN_INSTANCES * 4];
+            for (int k = i; k < j; k++) {
+                memcpy(mats + (k - i) * 16, MatrixToFloatV(MatrixMultiply(sq[k].model->transform, sq[k].copy.world)).v, 64);
+                memcpy(fa + (k - i) * 4, sq[k].copy.a, 16);
+                memcpy(fb + (k - i) * 4, sq[k].copy.b, 16);
+            }
+            Render_SetUniform(*skin_sh, loc_m, mats, (j - i) * 64);
+            Render_SetUniform(*skin_sh, loc_a, fa, (j - i) * 16);
+            Render_SetUniform(*skin_sh, loc_b, fb, (j - i) * 16);
+            Render_Draw(&d);
+            i = j;
+        }
+    }
+    free(sq);
     if (inst.id) draw_scatter(w, c, &view, eye, &inst);
 }
 
