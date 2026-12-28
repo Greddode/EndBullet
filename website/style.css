@@ -128,3 +128,6 @@ h1, h2, h3 { line-height: 1.2; margin: 0 0 .5em; }
   .section { padding: 56px 0; }
   .hero { padding-top: 40px; }
 }
+
+.bio { max-width: 720px; font-size: 1.1rem; line-height: 1.7; }
+.bio p { margin: 0 0 1.1em; }
