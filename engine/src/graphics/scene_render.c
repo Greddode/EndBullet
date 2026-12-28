@@ -1560,6 +1560,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
     *count = 0;
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return NULL;
     for (Query q = World_Query((World *)p->world, ids, 2); Query_Next(&q);) {
+        if (((const CModel *)q.data[0])->hidden) continue;           // fog of war, or a game, says not drawn
         if (n == cap) {
             int next = cap ? cap * 2 : 256;
             Candidate *grown = realloc(items, sizeof *items * (size_t)next);
@@ -1864,6 +1865,7 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
     int sq_n = 0, sq_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
+        if (m->hidden) continue;                                     // no shadow for what is not drawn
         const CViewModel *vm = NULL;
         if (in_view_model(w, q.entity, vm_id, NULL, &vm) && vm && !vm->shadows) continue;
         Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
@@ -1989,6 +1991,7 @@ Entity Scene_Pick(const World *w, ModelCache *c, Ray ray, float *out_dist) {
     if (ids[0] != COMPONENT_NONE && Vector3LengthSqr(ray.direction) > 0) {
         ray.direction = Vector3Normalize(ray.direction);
         for (Query q = World_Query((World *)w, ids, 1); Query_Next(&q);) {
+            if (model_id != COMPONENT_NONE) { const CModel *hm = World_GetRaw(w, q.entity, model_id); if (hm && hm->hidden) continue; }
             Matrix world = ((const CWorldTransform *)q.data[0])->matrix;
             BoundingBox box = bounds_with(w, c, q.entity, world, model_id);
             float enter, t = ray_box(ray, box, &enter);
