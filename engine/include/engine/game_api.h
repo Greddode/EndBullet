@@ -29,6 +29,8 @@
 // Jobs_ParallelFor and World_QueryParallel, as long as every job it starts has finished
 // (Jobs_Wait) before its function returns, since a reload can follow. Lua runs on the main
 // thread only: do not call scripts from a job.
+// Work that takes longer than a frame belongs in a background task (tasks.h): it runs on its own threads in
+// steps, and the host stops it between steps around a reload, so register its function in start() and reloaded().
 //
 // COMPONENT TYPES. A game lists its component types (reflected structs, see reflect.h) in
 // 'types'. The host copies them into the engine (Reflect_Own) and registers them in its

@@ -24,6 +24,9 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Speed
 
+- **Background tasks** (`tasks.h`). Long work (a world simulation step, a generator, a big search) runs over many frames on its own threads, in steps, with progress, cancel and a result,
+  without holding up the frame or the job system. The editor stops tasks between steps while it swaps a rebuilt game library, so tasks survive a hot reload (register the function in
+  `start()` and `reloaded()`). See docs/background-tasks.md.
 - **Animated crowds cast animated shadows.** Copies posed on the GPU are also posed in the sun's and local lights' shadow passes, so their shadows follow the animation
   (before, they used the rest pose).
 - **Animation on the GPU.** Animated models with 4 or more copies in view (`Scene_SetGpuSkinning`, 0 turns it off) are skinned by the graphics card: the
