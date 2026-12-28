@@ -1991,7 +1991,6 @@ static Entity pick_impl(const World *w, ModelCache *c, Ray ray, float *out_dist,
     if (ids[0] != COMPONENT_NONE && Vector3LengthSqr(ray.direction) > 0) {
         ray.direction = Vector3Normalize(ray.direction);
         for (Query q = World_Query((World *)w, ids, 1); Query_Next(&q);) {
-            if (model_id != COMPONENT_NONE) { const CModel *hm = World_GetRaw(w, q.entity, model_id); if (hm && hm->hidden) continue; }
             Matrix world = ((const CWorldTransform *)q.data[0])->matrix;
             const CModel *m0 = World_GetRaw(w, q.entity, model_id);
             if (m0 && m0->hidden) continue;                // not drawn (fog of war): not there to click

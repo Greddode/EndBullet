@@ -18,7 +18,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Placing buildings.** `Placement`: a preview that snaps to a grid, turns, goes red where the ground is steep, uneven, outside, taken or unexplored, and blocks navigation once placed.
 - **Game speed.** `GameSpeed.Set / Pause / Step`: scripts, physics, navigation and timers follow it; the UI and the camera keep real time.
 - New: `docs/strategy.md`, `test_strategy`, `bench_strategy` (a window).
-- **Fixed: `Model.hidden` was never obeyed.** Units that fog of war hides (`Vision.hide_in_fog`) were still drawn, cast shadows and could be picked with the mouse. Hidden models are now skipped by drawing, shadows and `Physics.pick`.
+- **Fixed: `Model.hidden` was never obeyed.** Units that fog of war hides (`Vision.hide_in_fog`) were still drawn, cast shadows and could be picked with the mouse (picking is fixed with the mouse-picking change). Hidden models are now skipped by drawing and shadows.
 
 ### Mouse picking
 
