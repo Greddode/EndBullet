@@ -481,11 +481,11 @@ static void update_grouped(World *world, struct ScriptVM *vm, Entity entity, CNa
         if (!g->flow) { finish(world, vm, entity, a, NAV_FAILED); return; }
         path_spent += 1;
     }
-    if (!NavFlow_Done(g->flow)) {                  // still being searched: some of it each frame, the budget permitting (always a little)
+    if (!NavFlow_Done(g->flow)) {                  // still being searched: some of it each frame, the budget permitting (always a little, so a late group still moves)
         if (g->advanced != frame_no) {
             g->advanced = frame_no;
             int room = path_budget > 0 ? path_budget - path_spent : 1 << 30;
-            path_spent += NavFlow_Advance(g->flow, m, room > 2000 ? room : 2000);
+            path_spent += NavFlow_Advance(g->flow, m, room > 150 ? room : 150);
         }
         if (!NavFlow_Reaches(g->flow, m, pos)) return;          // the search has not got to this agent yet: it waits
     }
