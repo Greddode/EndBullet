@@ -2,6 +2,8 @@
 
 module Physics
 raycast(origin: vector3, direction: vector3, max_distance?: number, options?: QueryOptions): RayHit?    // the first thing hit; max_distance is 1000 when left out
+screen_ray(x?: number, y?: number): (vector3?, vector3?)   // the ray through a point of the game view (the mouse when left out): origin, direction; nil outside the view
+pick(x?: number, y?: number, options?: QueryOptions): RayHit?   // what is under that point (the mouse): the first collider or the ground; options also take max_distance and models = true (models without colliders count)
 sweep(shape: Shape, motion: vector3, options?: QueryOptions): RayHit?      // a sphere or capsule moved by motion: the first thing it hits
 overlap(shape: Shape, options?: QueryOptions): (entity[], boolean?)        // what the shape touches; with options.terrain, also whether it touches the ground
 inside(trigger: entity): entity[]                           // what is in a trigger collider now
@@ -15,6 +17,8 @@ field mask?: integer                                        // the layers to loo
 field ignore?: entity
 field triggers?: boolean                                    // also hit trigger colliders
 field terrain?: boolean                                     // false leaves the ground out
+field max_distance?: number                                 // pick only: how far to look (1000)
+field models?: boolean                                      // pick only: models without colliders can be picked too
 
 record Shape                                                // in world space
 field type: "sphere" | "capsule" | "box"

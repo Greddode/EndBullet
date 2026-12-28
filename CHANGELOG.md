@@ -5,6 +5,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Mouse picking
+
+- **What is under the mouse.** `Physics.pick([x, y,] [options])` returns the collider or ground spot under the cursor (or a pixel of the game view); `Physics.screen_ray` gives the ray, `UI.mouse_position` the cursor in the game's pixels. In C: `Scene_ScreenRay`. See `docs/mouse-picking.md`.
+
 ### Extension points
 
 - **System hooks.** `Hooks_AddSystem(stage, name, fn, user)` runs a game's own C code at `HOOK_FRAME_START`, `HOOK_AFTER_SCRIPTS`, `HOOK_BEFORE_PHYSICS`, `HOOK_AFTER_PHYSICS` and `HOOK_FRAME_END` (`hooks.h`). The editor removes the hooks before a hot reload; a game adds them in `start()` and `reloaded()`.

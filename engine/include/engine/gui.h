@@ -359,6 +359,7 @@ void Gui_DrawAt(World *world, Rectangle screen, float zoom);
 // Frees the fonts and textures it loaded (they load again when needed)
 void Gui_FreeResources(void);
 
+bool   Gui_ViewMouse(Vector2 *out);   // the mouse in the game view's pixels; false when it is outside the view
 bool   Gui_WantsMouse(void);         // the mouse is over an element that takes it
 bool   Gui_WantsKeyboard(void);      // a TextBox is being typed in (or just stopped this frame)
 Entity Gui_Focused(void);            // that TextBox, or ENTITY_NULL
