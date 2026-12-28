@@ -1090,16 +1090,25 @@ bool Scene_WorldToScreen(const World *world, Vector3 point, int width, int heigh
 }
 
 bool Scene_ScreenRay(const World *world, int width, int height, float x, float y, Vector3 *origin, Vector3 *direction) {
-    Matrix view, proj;
-    if (!camera_matrices(world, width, height, &view, &proj)) return false;
-    Matrix inv = MatrixInvert(MatrixMultiply(view, proj));
-    float nx = x / (float)width * 2.0f - 1.0f, ny = 1.0f - y / (float)height * 2.0f;
-    Vector3 a = Vector3Transform((Vector3){ nx, ny, -1 }, inv), b = Vector3Transform((Vector3){ nx, ny, 1 }, inv);
-    Vector3 d = Vector3Subtract(b, a);
-    if (Vector3LengthSqr(d) < 1e-12f) return false;
     Camera3D cam;
-    Scene_MainCamera(world, &cam);
-    *origin = cam.projection == CAMERA_ORTHOGRAPHIC ? a : cam.position;
+    if (width <= 0 || height <= 0 || !Scene_MainCamera(world, &cam)) return false;
+    // From the camera's own axes, not by inverting the projection: with a near plane of 0.01 and a far plane of 10000 the
+    // inverse loses too many digits to aim a ray at a point far from the middle of the screen.
+    Vector3 f = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(f, cam.up));
+    Vector3 up = Vector3CrossProduct(right, f);
+    float aspect = (float)width / (float)height;
+    float nx = x / (float)width * 2.0f - 1.0f, ny = 1.0f - y / (float)height * 2.0f;
+    if (cam.projection == CAMERA_ORTHOGRAPHIC) {
+        float top = cam.fovy * 0.5f, r = top * aspect;
+        *origin = Vector3Add(cam.position, Vector3Add(Vector3Scale(right, nx * r), Vector3Scale(up, ny * top)));
+        *direction = f;
+        return true;
+    }
+    float t = tanf(cam.fovy * DEG2RAD * 0.5f);
+    Vector3 d = Vector3Add(f, Vector3Add(Vector3Scale(right, nx * t * aspect), Vector3Scale(up, ny * t)));
+    if (Vector3LengthSqr(d) < 1e-12f) return false;
+    *origin = cam.position;
     *direction = Vector3Normalize(d);
     return true;
 }

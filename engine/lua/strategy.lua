@@ -45,7 +45,7 @@ end
 local Selection = {}
 _G.Selection = Selection
 
-local sel_cfg = { team = 0, enabled = false, click_pixels = 5, drag_pixels = 6, double_click = 0.4, rings = true,
+local sel_cfg = { team = 0, enabled = false, click_pixels = 14, drag_pixels = 6, double_click = 0.4, rings = true,
                   ring_color = { r = 90, g = 255, b = 120, a = 230 }, groups = true }
 local chosen, chosen_set = {}, {}
 local groups = {}

@@ -167,7 +167,7 @@ static int l_pick(lua_State *L) {
     bool hit = Physics_Raycast(phys(L), o, d, max, &f, &h);
     if (models && pick_host && pick_host->models) {
         float t = 0;
-        Entity e = Scene_Pick(pick_host->world, pick_host->models, (Ray){ o, d }, &t);
+        Entity e = Scene_PickModel(pick_host->world, pick_host->models, (Ray){ o, d }, &t);
         if (e != ENTITY_NULL && t <= max && (!hit || t < h.distance) && e != f.ignore) {
             h = (PhysicsHit){ .entity = e, .point = Vector3Add(o, Vector3Scale(d, t)), .normal = Vector3Negate(d), .distance = t, .fraction = max > 0 ? t / max : 0, .terrain = false };
             hit = true;

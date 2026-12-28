@@ -129,5 +129,7 @@ BoundingBox Scene_EntityBounds(const World *world, ModelCache *c, Entity entity)
 // The direction need not be normalized; *out_dist (may be NULL) gets the hit distance in
 // metres from the ray's start (0 when nothing is hit).
 Entity      Scene_Pick(const World *world, ModelCache *c, Ray ray, float *out_dist);
+// The same, but only entities that have a Model (or a Sprite): a camera, light or empty at the ray's start is not hit. A hidden Model is never hit.
+Entity      Scene_PickModel(const World *world, ModelCache *c, Ray ray, float *out_dist);
 
 #endif
