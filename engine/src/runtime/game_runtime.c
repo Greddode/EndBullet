@@ -603,7 +603,7 @@ static double number_at(lua_State *L, int idx, int i) { lua_rawgeti(L, idx, i); 
 // Pushes the table of a parked level, or of the running one (p = NULL)
 // The ground and navigation mesh of the level, where they are not as in its files (nothing if they are)
 static void push_ground(lua_State *L, GameHost *h, const ParkedLevel *p, int level) {
-    size_t size;
+    size_t size = 0;
     const char *path = p ? p->terrain_path : terrain_path;
     unsigned char *bytes = path[0] ? Terrain_SaveChanges(p ? p->terrain : h->terrain, full_path(h, path), &size) : NULL;
     if (bytes) { LevelSave_PushBytes(L, (const char *)bytes, size); lua_setfield(L, level, "ground"); }
@@ -689,7 +689,7 @@ static void take_tilemaps(lua_State *L, int idx) {
         char name[128];
         get_text(L, top + 1, "map", name, sizeof name);
         lua_getfield(L, top + 1, "cells");
-        size_t size;
+        size_t size = 0;
         char *chunks = LevelSave_GetBytes(L, &size);
         TileMaps_Restore(name, (const TileChunk *)(const void *)chunks, (int)(size / sizeof(TileChunk)));      // (none left: an emptied map)
         free(chunks);
@@ -719,7 +719,7 @@ static void take_scatter(lua_State *L, int idx) {
         char path[192];
         get_text(L, top + 1, "data", path, sizeof path);
         lua_getfield(L, top + 1, "copies");
-        size_t size;
+        size_t size = 0;
         char *copies = LevelSave_GetBytes(L, &size);
         ScatterSet_Replace(Scatter_Get(NULL, path), (const ScatterInstance *)(const void *)copies, (int)(size / sizeof(ScatterInstance)));
         free(copies);
@@ -803,7 +803,7 @@ static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
             for (int k = 0; k < in && i <= size; k++, i++) if (t->n < TRIGGER_IN) t->in[t->n++] = (Entity)number_at(L, at, i);
         }
     lua_settop(L, top);
-    size_t size;
+    size_t size = 0;
     Navigation_SetActive(NULL);
     lua_getfield(L, level, "navigation");                  // baked or loaded while the game ran; else the level's own
     char *bytes = LevelSave_GetBytes(L, &size);

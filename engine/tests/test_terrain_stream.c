@@ -521,7 +521,7 @@ TEST(changes_are_saved_apart_from_the_files) {
     Terrain *terrain = small_world(3);
     for (int z = 0; z <= RC; z++) for (int x = 0; x <= 2 * RC; x++) Terrain_SetSample(terrain, x, z, 1);       // regions 0 and 1 (and the row at the border)
     CHECK(Terrain_Save(terrain, DIR "/w.terrain"));
-    size_t size;
+    size_t size = 0;
     CHECK(Terrain_SaveChanges(terrain, DIR "/w.terrain", &size) == NULL);
     Terrain_Raise(terrain, RC, 20, 6, 5);                                       // on the border of two regions
     Terrain_CutHole(terrain, 10, 10, 2, true);
@@ -543,7 +543,7 @@ TEST(changes_are_saved_apart_from_the_files) {
     CHECK_EQ_INT(Terrain_HoleCount(again), Terrain_HoleCount(terrain));
     Vector3 hit;
     CHECK(Terrain_Raycast(again, (Ray){ { RC, 50, 20 }, { 0, -1, 0 } }, 100, &hit) && fabsf(hit.y - 6) < 0.01f);
-    size_t size2;
+    size_t size2 = 0;
     unsigned char *bytes2 = Terrain_SaveChanges(again, DIR "/w.terrain", &size2);        // the next save has them too
     CHECK(bytes2 && size2 == size && memcmp(bytes, bytes2, size) == 0);
     free(bytes2);

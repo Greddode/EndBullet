@@ -607,7 +607,7 @@ void Mesh_TakeShown(lua_State *L, int idx) {
         lua_getfield(L, top + 1, "id");
         int id = (int)lua_tointeger(L, -1);
         lua_getfield(L, top + 1, "mesh");
-        size_t size;
+        size_t size = 0;
         char *text = LevelSave_GetBytes(L, &size);
         EditMesh *mesh = text ? from_text(text) : NULL;
         free(text);
