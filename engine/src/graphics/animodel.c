@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_MODELS  16          // different model files loaded at once
 #define MAX_NODES   4096        // more nodes than this in one file: we don't touch its skeleton
 
 // Names for raylib 6's animation fields; clips are sampled at 60 frames a second.
@@ -29,8 +28,9 @@ struct AnimationModel {
     bool            posed;      // the GPU holds an animated pose, not the rest pose
 };
 
-static struct { char path[256]; AnimationModel *m; } cache[MAX_MODELS];
-static int cache_count;
+// One entry per model file; the list grows as files are loaded (no fixed limit).
+static struct { char path[256]; AnimationModel *m; } *cache;
+static int cache_count, cache_cap;
 
 // ---------- Reading a glTF file ----------
 // raylib reads the meshes and the clips for us, but how it turns the clips into bone poses
@@ -371,8 +371,7 @@ static BoundingBox RestBounds(const Model *model, Matrix fix) {
 AnimationModel *AnimationModel_Load(const char *path) {
     for (int i = 0; i < cache_count; i++)
         if (strcmp(cache[i].path, path) == 0) return cache[i].m;
-    if (cache_count >= MAX_MODELS)        { Log_Error("Too many models (%d)", MAX_MODELS); return NULL; }
-    if (strlen(path) >= sizeof cache[0].path) { Log_Error("Model path too long: %s", path); return NULL; }
+    if (strlen(path) >= sizeof cache->path) { Log_Error("Model path too long: %s", path); return NULL; }
     if (!IsFileExtension(path, ".glb;.gltf")) { Log_Error("%s: only .glb and .gltf models are supported", path); return NULL; }
     if (!FileExists(path))                { Log_Error("Model not found: %s", path); return NULL; }
 
@@ -392,7 +391,18 @@ AnimationModel *AnimationModel_Load(const char *path) {
     }
     m->bounds = RestBounds(&m->model, m->fix);
 
-    snprintf(cache[cache_count].path, sizeof cache[0].path, "%s", path);
+    if (cache_count >= cache_cap) {
+        int cap = cache_cap ? cache_cap * 2 : 32;
+        void *grown = realloc(cache, (size_t)cap * sizeof *cache);
+        if (!grown) {
+            Log_Error("Out of memory loading model %s", path);
+            if (m->clips) UnloadModelAnimations(m->clips, m->clip_count);
+            UnloadModel(m->model); free(m);
+            return NULL;
+        }
+        cache = grown; cache_cap = cap;
+    }
+    snprintf(cache[cache_count].path, sizeof cache->path, "%s", path);
     cache[cache_count].m = m;
     cache_count++;
     Log_Info("Model %s: %d meshes, %d bones, %d clips", GetFileName(path), m->model.meshCount, BONE_COUNT(m->model), m->clip_count);
@@ -406,7 +416,8 @@ void AnimationModel_UnloadAll(void) {
         UnloadModel(m->model);
         free(m);
     }
-    cache_count = 0;
+    free(cache); cache = NULL;
+    cache_count = cache_cap = 0;
 }
 
 // ---------- Clips ----------

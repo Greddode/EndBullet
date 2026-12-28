@@ -5,6 +5,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+- **Fixed: a game could only use 16 different model files.** The 17th was refused with "Too many models". The list of loaded models now grows as needed, so there is no fixed limit.
+
 ## 0.4.0 (2026-12-28)
 
 ### Overhead games (strategy, city builders, tactics)
