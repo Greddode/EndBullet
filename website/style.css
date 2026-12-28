@@ -131,3 +131,4 @@ h1, h2, h3 { line-height: 1.2; margin: 0 0 .5em; }
 
 .bio { max-width: 720px; font-size: 1.1rem; line-height: 1.7; }
 .bio p { margin: 0 0 1.1em; }
+.support-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 1.4em; }
