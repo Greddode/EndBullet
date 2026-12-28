@@ -102,6 +102,25 @@ TEST(closed_off_and_partial) {
     World_Destroy(r.w);
 }
 
+TEST(inside_an_obstacle) {
+    Rig r = make();
+    NavigationMesh *navigation_mesh = bake(&r, PHYS_LAYER_ALL);
+    CHECK(navigation_mesh != NULL);
+    if (!navigation_mesh) return;
+    NavBlock b = { .shape = NAV_BLOCK_BOX, .center = { 0, 1, 0 }, .rotation = { 0, 0, 0, 1 }, .half = { 3, 1, 3 } };
+    NavigationMesh_Block(navigation_mesh, &b);
+    Vector3 pts[64], out = { 8, 0, 0 }, in = { 0, 0, 0 };
+    CHECK_EQ_INT(NavigationMesh_FindPath(navigation_mesh, out, in, false, pts, 64), 0);        // the middle of a building: no way in
+    int n = NavigationMesh_FindPath(navigation_mesh, out, in, true, pts, 64);                   // but as near as it gets
+    CHECK(n >= 1 && hypotf(pts[n - 1].x, pts[n - 1].z) > 2.9f);      // at the building's edge, not inside it
+    n = NavigationMesh_FindPath(navigation_mesh, in, out, false, pts, 64);                      // caught inside one: out through it
+    CHECK(n >= 1);
+    if (n >= 1) CHECK_NEAR(pts[n - 1].x, 8, 0.6);
+    NavigationMesh_Free(navigation_mesh);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
 TEST(steps_slopes_and_ceilings) {
     Rig r = make();
     add_box(&r, (Vector3){ -6, 0.15f, 0 }, (Vector3){ 1, 0.15f, 1 }, 1);   // a 0.3 m step: walkable
@@ -371,6 +390,7 @@ int main(void) {
     RUN(open_floor);
     RUN(walls_and_gaps);
     RUN(closed_off_and_partial);
+    RUN(inside_an_obstacle);
     RUN(steps_slopes_and_ceilings);
     RUN(layers_are_left_out);
     RUN(file_round_trip);

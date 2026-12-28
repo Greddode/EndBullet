@@ -7,6 +7,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Speed tests
 
+- **Agents no longer fail on a target inside a building, or when they start inside one.** With `partial` on, a goal in the middle of an obstacle (or off the mesh) now walks to the nearest free spot; before, it failed when that spot was farther than a few metres. An agent caught inside an obstacle walks out through it. In `bench_nav` with 300 obstacles, 73 of 1,000 agents failed; now none do.
+
 - **Orders to many squads no longer spike a frame.** Each squad's search now gets a small share (150 spans) of a frame instead of a floor of 2,000, so 40 squads ordered at once spread over several frames. The Battle scene's worst frame fell from about 20 ms to about 4 ms.
 
 - **City and Battle scenes in `bench_stress`.** `--scene city` is 5,000 props, 200 walkers and an open 10,000-row table; `--scene battle` is 1,000 animated soldiers in 40 squads crossing a map with 300 obstacles. `--max-ms` makes the run fail when a frame's average work is over the limit, and CI runs both in the Release builds on Linux.

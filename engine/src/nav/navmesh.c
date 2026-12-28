@@ -510,6 +510,8 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
     if (!sc) return 0;
     float reach = default_reach(navigation_mesh, 0);
     int start = nearest_span_ex(navigation_mesh, from, reach, false), goal = nearest_span(navigation_mesh, to, reach);
+    // A goal deep inside an obstacle or off the mesh: when a partial path will do, look further for the nearest free span
+    for (float wide = reach * 2; partial && goal < 0 && wide <= reach * 32; wide *= 2) goal = nearest_span(navigation_mesh, to, wide);
     if (start < 0 || goal < 0) return 0;
     if (!sc->stamp) {
         sc->stamp = calloc((size_t)navigation_mesh->n, sizeof(uint32_t));
@@ -524,6 +526,7 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
     if (++sc->generation == 0) { memset(sc->stamp, 0, (size_t)navigation_mesh->n * sizeof(uint32_t)); sc->generation = 1; }
     Vector3 gp = span_pos(navigation_mesh, goal);
     int hn = 0, found = -1, closest = start;
+    bool start_blocked = navigation_mesh->blocked && navigation_mesh->blocked[start];
     float closest_h = dist3(span_pos(navigation_mesh, start), gp);
     sc->stamp[start] = sc->generation; sc->g[start] = 0; sc->parent[start] = -1; fv[start] = closest_h * HEURISTIC_WEIGHT;
     heap_push(sc, &hn, start, fv);
@@ -537,9 +540,14 @@ int NavigationMesh_FindPath(const NavigationMesh *cnm, Vector3 from, Vector3 to,
         for (int k = 0; k < 8; k++) {
             if (!((navigation_mesh->links[cur] >> k) & 1)) continue;
             int nb = neighbour(navigation_mesh, cur, k);
-            if (nb < 0 || (navigation_mesh->blocked && navigation_mesh->blocked[nb])) continue;
+            bool inside = false;                      // an agent caught inside an obstacle may walk out through it
+            if (nb < 0) continue;
+            if (navigation_mesh->blocked && navigation_mesh->blocked[nb]) {
+                if (!(start_blocked && navigation_mesh->blocked[cur])) continue;
+                inside = true;
+            }
             Vector3 np = span_pos(navigation_mesh, nb);
-            float ng = sc->g[cur] + dist3(cp, np);
+            float ng = sc->g[cur] + dist3(cp, np) * (inside ? 3.0f : 1.0f);
             if (sc->stamp[nb] == sc->generation && sc->g[nb] <= ng) continue;
             sc->stamp[nb] = sc->generation; sc->g[nb] = ng; sc->parent[nb] = cur;
             fv[nb] = ng + dist3(np, gp) * HEURISTIC_WEIGHT;
