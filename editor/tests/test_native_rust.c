@@ -176,6 +176,25 @@ TEST(parked_levels) {
     end();
 }
 
+// The kept fields are in a saved game too; start is not called again
+TEST(saved_games) {
+    put("counter", 1);
+    CHECK_EQ_INT(build(), NATIVE_READY);
+    begin();
+    CHECK(lua("starts = nil"));
+    Entity counter = scripted("assets/scripts/counter.rs");
+    GameRuntime_PreUpdate(&host, 0.1f);
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(lua("assert(count == 102 and starts == 1); assert(Save.game('native', nil, { whole = true }))"));
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(lua("assert(count == 103); Save.load_game('native')"));
+    GameRuntime_PreUpdate(&host, 0.1f);
+    CHECK(World_IsAlive(world, counter));
+    CHECK(lua("assert(count == 103 and starts == 1, count)"));
+    CHECK(ScriptVM_EntityError(vm, counter) == NULL);
+    end();
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);          // what it wrote is there if it hangs
     if (!Toolchains_Status(TOOL_RUST).found) { printf("no Rust here: left out\n"); return TEST_RESULT(); }
@@ -191,6 +210,7 @@ int main(void) {
     RUN(values_and_functions);
     RUN(errors_and_reload);
     RUN(parked_levels);
+    RUN(saved_games);
     NativeScripts_Stop();
     remove_tree(DIR);
     return TEST_RESULT();

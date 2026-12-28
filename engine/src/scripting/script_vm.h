@@ -27,6 +27,7 @@ typedef struct {
     bool   started, failed;
     bool   parked;            // its entity is with a parked level (World_IsParked): nothing is called until it is back
     bool   reloaded;          // its file changed meanwhile: it is told on its return
+    bool   loaded;            // from a saved game: it is told with on_loaded, not started
     char   error[256];        // why it failed
 } ScriptInstance;
 
@@ -48,6 +49,8 @@ struct ScriptVM {
     int             run_count, run_cap;
     Entity          current;                          // whose script runs now (event handlers and timers belong to it), or ENTITY_NULL
 };
+
+#define SCRIPT_EXTRA_KEY "eb.saved_extra"             // registry: the extra table, on its way through script_lua.c
 
 extern const ScriptLanguage script_lua;               // script_lua.c
 
@@ -79,6 +82,13 @@ void ScriptVM_ResetBudget(ScriptVM *vm);
 // when the entities are back (Resumed: tells each on_resumed), or are stopped by the next update when those are forgotten.
 void ScriptVM_Parked(ScriptVM *vm);
 void ScriptVM_Resumed(ScriptVM *vm);
+// Saved games. PushSaved pushes a table with everything the scripts of these entities (sorted) hold, and the table 'extra' (a stack
+// index; what Lua parts of the engine know about them) with it. LoadSaved makes the scripts of such a table again, once their
+// entities are there, and pushes the extra table; nothing is called yet. Loaded calls their on_loaded, and on_resumed too when
+// they come from a parked level. holders: a list of the entities whose scripts had functions in the engine (or nil), at a stack index.
+void ScriptVM_PushSaved(ScriptVM *vm, const Entity *entities, int count, int extra);
+void ScriptVM_LoadSaved(ScriptVM *vm, int saved);
+void ScriptVM_Loaded(ScriptVM *vm, int holders, bool resumed);
 // script_native.c: an object that was made anew while it could not be called starts again, with the fields it keeps
 void ScriptNative_Again(void *state, int instance);
 // Calls a function of a running script, marking it failed on an error

@@ -274,14 +274,15 @@ bool ScriptVM_CallMethod(ScriptVM *vm, Entity entity, const char *method, Entity
     return index >= 0 && ScriptVM_CallInstance(vm, index, method, &v, 1) == SCRIPT_CALL_OK;
 }
 
-static void start_instance(ScriptVM *vm, int index) {
+// Its object, from its file's module. False: it failed (reported)
+static bool make_instance(ScriptVM *vm, int index) {
     ScriptInstance *in = &vm->run[index];
     in->started = true;
     const ScriptFile *f = watched(vm, in->path);
     if (!f || !f->loaded) {
         ScriptFile *added = watch(vm, in->path, true);
         bool ok = added && run_file(vm, in->path, true);
-        if (!ok) { fail(vm, index); return; }
+        if (!ok) { fail(vm, index); return false; }
         watched(vm, in->path)->loaded = true;                 // (looked up again: the script may have run others)
     }
     char full[1024];
@@ -291,8 +292,12 @@ static void start_instance(ScriptVM *vm, int index) {
     int object = languages[in->language]->new_instance(vm->states[in->language], in->path, in->e);
     vm->current = before;
     vm->run[index].object = object;
-    if (!object) { fail(vm, index); return; }
-    ScriptVM_CallInstance(vm, index, "start", NULL, 0);
+    if (!object) fail(vm, index);
+    return object != 0;
+}
+
+static void start_instance(ScriptVM *vm, int index) {
+    if (make_instance(vm, index)) ScriptVM_CallInstance(vm, index, "start", NULL, 0);
 }
 
 void ScriptVM_RestartInstance(ScriptVM *vm, int index) {
@@ -379,6 +384,161 @@ void ScriptVM_Resumed(ScriptVM *vm) {
         ScriptVM_CallInstance(vm, back[k], "on_resumed", NULL, 0);
     }
     free(back);
+}
+
+// ---------- Saved games ----------
+
+static int by_entity(const void *a, const void *b) {
+    Entity x = *(const Entity *)a, y = *(const Entity *)b;
+    return x < y ? -1 : x > y;
+}
+
+typedef struct { char *bytes; size_t size, cap; bool failed; } Piece;       // (not a Lua buffer: a language may use the stack while it writes)
+
+static void add_bytes(void *context, const void *bytes, size_t size) {
+    Piece *p = context;
+    if (p->size + size > p->cap) {
+        size_t cap = (p->size + size) * 2;
+        char *more = p->failed ? NULL : realloc(p->bytes, cap);
+        if (!more) { p->failed = true; return; }
+        p->bytes = more;
+        p->cap = cap;
+    }
+    if (size) memcpy(p->bytes + p->size, bytes, size);
+    p->size += size;
+}
+
+void ScriptVM_PushSaved(ScriptVM *vm, const Entity *entities, int count, int extra) {
+    lua_State *L = vm->L;
+    extra = lua_absindex(L, extra);
+    int *objects = malloc(sizeof *objects * (size_t)(vm->run_count + 1));
+    Entity *whose = malloc(sizeof *whose * (size_t)(vm->run_count + 1));
+    lua_newtable(L);
+    int list = lua_gettop(L), n = 0;
+    for (int k = language_count - 1; objects && whose && k >= 0; k--) {     // Lua last: the others may add to the extra table
+        if (!vm->states[k] || !languages[k]->save) continue;
+        int found = 0;
+        lua_createtable(L, 0, 4);
+        lua_newtable(L);                                      // the files, in the order of the entities
+        for (int i = 0; i < vm->run_count; i++) {
+            const ScriptInstance *in = &vm->run[i];
+            if (in->language != k || !in->object || in->failed || (count && !bsearch(&in->e, entities, (size_t)count, sizeof in->e, by_entity)) || !count) continue;
+            objects[found] = in->object;
+            whose[found++] = in->e;
+            lua_pushstring(L, in->path);
+            lua_rawseti(L, -2, found);
+        }
+        lua_setfield(L, -2, "paths");
+        lua_newtable(L);
+        for (int i = 0; i < found; i++) { lua_pushinteger(L, whose[i]); lua_rawseti(L, -2, i + 1); }
+        lua_setfield(L, -2, "entities");
+        lua_pushstring(L, languages[k]->name);
+        lua_setfield(L, -2, "language");
+        if (!found && k) { lua_pop(L, 1); continue; }         // Lua's is always there: it has the extra table
+        Piece piece = { 0 };
+        lua_pushvalue(L, extra);                              // (for script_lua.c)
+        lua_setfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY);
+        bool ok = languages[k]->save(vm->states[k], objects, whose, found, add_bytes, &piece) && !piece.failed;
+        lua_pushlstring(L, ok && piece.size ? piece.bytes : "", ok ? piece.size : 0);
+        free(piece.bytes);
+        lua_setfield(L, -2, "data");
+        if (!ok) Log_Error("Save: what the %s scripts hold is not in the saved game", languages[k]->name);
+        lua_rawseti(L, list, ++n);
+    }
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY);
+    free(objects);
+    free(whose);
+}
+
+// An instance for an entity that is there already with this script, neither started nor called. -1: not possible (reported)
+static int add_loaded(ScriptVM *vm, Entity e, const char *path) {
+    const CScript *s = World_IsAlive(vm->w, e) ? World_GetRaw(vm->w, e, vm->script_id) : NULL;
+    if (!s || strcmp(s->path, path) != 0 || find_instance(vm, e) >= 0) return -1;
+    if (vm->run_count == vm->run_cap) {
+        int cap = vm->run_cap ? vm->run_cap * 2 : 32;
+        ScriptInstance *more = realloc(vm->run, (size_t)cap * sizeof *more);
+        if (!more) return -1;
+        vm->run = more;
+        vm->run_cap = cap;
+    }
+    int i = vm->run_count++;
+    memset(&vm->run[i], 0, sizeof vm->run[i]);
+    vm->run[i].e = e;
+    snprintf(vm->run[i].path, sizeof vm->run[i].path, "%s", path);
+    vm->run[i].loaded = true;
+    return make_instance(vm, i) ? i : -1;
+}
+
+void ScriptVM_LoadSaved(ScriptVM *vm, int saved) {
+    lua_State *L = vm->L;
+    saved = lua_absindex(L, saved);
+    lua_pushnil(L);                                           // the extra table
+    int result = lua_gettop(L);
+    for (int k = lua_istable(L, saved) ? (int)lua_rawlen(L, saved) : 0; k > 0 && lua_rawgeti(L, saved, k) == LUA_TTABLE; k--) {      // Lua first
+        int part = lua_gettop(L);
+        lua_getfield(L, part, "language");
+        lua_getfield(L, part, "paths");
+        lua_getfield(L, part, "entities");
+        lua_getfield(L, part, "data");
+        size_t size = 0;
+        const char *name = lua_tostring(L, part + 1), *data = lua_tolstring(L, part + 4, &size);
+        int count = lua_istable(L, part + 2) && lua_istable(L, part + 3) ? (int)lua_rawlen(L, part + 3) : 0, found = 0;
+        int *objects = malloc(sizeof *objects * (size_t)(count + 1));
+        Entity *whose = malloc(sizeof *whose * (size_t)(count + 1));
+        int language = -1;
+        for (int i = 1; objects && whose && i <= count; i++) {
+            lua_rawgeti(L, part + 2, i);
+            lua_rawgeti(L, part + 3, i);
+            const char *path = lua_tostring(L, -2);
+            int at = path ? add_loaded(vm, (Entity)lua_tointeger(L, -1), path) : -1;
+            lua_pop(L, 2);
+            if (at < 0) continue;
+            language = vm->run[at].language;
+            objects[found] = vm->run[at].object;
+            whose[found++] = vm->run[at].e;
+        }
+        if (name && strcmp(name, languages[0]->name) == 0) language = 0;
+        if (data && size && objects && whose && language >= 0 && languages[language]->load) {
+            if (!languages[language]->load(vm->states[language], objects, whose, found, data, size))
+                Log_Error("Save: what the %s scripts held could not be read", languages[language]->name);
+            if (language == 0) {
+                lua_getfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY);
+                lua_replace(L, result);
+            }
+        }
+        free(objects);
+        free(whose);
+        lua_settop(L, part);
+        lua_pop(L, 1);
+    }
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY);
+    lua_settop(L, result);
+}
+
+void ScriptVM_Loaded(ScriptVM *vm, int holders, bool resumed) {
+    lua_State *L = vm->L;
+    int count = vm->run_count;                                // (a new one has not been told anything, and starts as usual)
+    int n = holders && lua_istable(L, holders) ? (int)lua_rawlen(L, holders) : 0;
+    for (int i = 0; i < count; i++) {
+        if (!vm->run[i].loaded) continue;
+        if (ScriptVM_CallInstance(vm, i, "on_loaded", NULL, 0) != SCRIPT_CALL_MISSING) continue;
+        for (int k = 1; k <= n; k++) {
+            lua_rawgeti(L, holders, k);
+            bool its = (Entity)lua_tointeger(L, -1) == vm->run[i].e;
+            lua_pop(L, 1);
+            if (!its) continue;
+            Log_Warning("Load: %s had functions in Events or the Clock when the game was saved. They are not in the saved game: give the script an on_loaded that adds them again",
+                        ScriptVM_ShownName(vm, vm->run[i].path));
+            break;
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        if (!vm->run[i].loaded) continue;
+        vm->run[i].loaded = false;
+        if (resumed) ScriptVM_CallInstance(vm, i, "on_resumed", NULL, 0);
+    }
 }
 
 void ScriptVM_StopAll(ScriptVM *vm) {

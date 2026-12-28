@@ -32,6 +32,11 @@ are reached through the host by value: numbers, text and plain tables are copied
 a content definition) and components stay live. So a function added for Lua works in every language, and
 `engine/api` describes it once. `script_api.h`, generated from there, says which globals to offer.
 
+`ScriptLanguage.save` and `load` are for saved games (docs/parking-levels.md): what all the instances of a level hold goes in one
+piece, so that what they share stays shared. Data is written, functions are not, and scripts add those again in `on_loaded`. An
+object of the engine is handed over with `Content._keep_object` and comes back with `Content._kept_object`. Lua's part is
+`engine/src/scripting/script_state.c`.
+
 ## JavaScript
 
 - `js.c`: modules and imports, entity scripts, hot reload, limits, errors
@@ -53,6 +58,7 @@ Both engine-side limits hold (memory, and instructions for each call), and error
 - `py_values.c`: values and calls across the border
 - `py_vectors.c`: `Vector2` to `Color`, values of their own or a component's in place
 - `py_views.c`: components and the world
+- `py_state.c`: saved games, with the part in `prelude.py`
 - `prelude.py`: `EntityScript` and the methods of the engine's tables
 
 What differs from Lua, on purpose: lists count from 0, "nothing" is `None`, several results are a tuple, engine

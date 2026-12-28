@@ -208,6 +208,20 @@ static bool save_edits(const ChunkMap *map, const char *path) {
     return fclose(f) == 0 && ok;
 }
 
+// The edits of a saved game, for worlds that have not started yet
+typedef struct SavedEdits { struct SavedEdits *next; Entity entity; int size; unsigned char bytes[]; } SavedEdits;
+static SavedEdits *saved_edits;
+
+#define EDIT_BYTES 18                                    // x, y, z, density, material
+
+static void apply_edits(ChunkMap *map, const unsigned char *bytes, int size) {
+    for (; size >= EDIT_BYTES; bytes += EDIT_BYTES, size -= EDIT_BYTES) {
+        int32_t xyz[3]; float d; uint16_t mat;
+        memcpy(xyz, bytes, 12); memcpy(&d, bytes + 12, 4); memcpy(&mat, bytes + 16, 2);
+        ChunkMap_SetVoxel(map, xyz[0], xyz[1], xyz[2], d, mat);
+    }
+}
+
 static void load_edits(ChunkMap *map, const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
@@ -298,6 +312,14 @@ static Running *start(Entity e, const CVoxelWorld *c) {
     if (!IsWindowReady()) ChunkMap_SetMeshing(&r->map, false);
     else if (c->background && !g->script) ChunkMap_SetBackground(&r->map, true);
     if (c->edits[0]) { char path[640]; edits_path(path, sizeof path, c->edits); load_edits(&r->map, path); }
+    for (SavedEdits **s = &saved_edits; *s; s = &(*s)->next) {
+        SavedEdits *found = *s;
+        if (found->entity != e) continue;
+        apply_edits(&r->map, found->bytes, found->size);
+        *s = found->next;
+        free(found);
+        break;
+    }
     running[running_count++] = r;
     update_up_function();
     return r;
@@ -473,7 +495,41 @@ void VoxelWorlds_Draw(const World *world) {
     (void)renderer_ok;
 }
 
+unsigned char *VoxelWorld_EditBytes(Entity entity, int *size) {
+    *size = 0;
+    const ChunkMap *map = NULL;
+    for (int i = 0; i < running_count; i++) if (running[i]->entity == entity) map = &running[i]->map;
+    for (int i = 0; i < resting_count; i++) if (resting[i]->entity == entity) map = &resting[i]->map;
+    int count = map ? ChunkMap_EditCount(map) : 0;
+    unsigned char *bytes = count > 0 ? malloc((size_t)count * EDIT_BYTES) : NULL;
+    VoxelEdit e;
+    for (int i = 0, n = bytes ? ChunkMap_EditCapacity(map) : 0; i < n && *size < count * EDIT_BYTES; i++) {
+        if (!ChunkMap_EditAt(map, i, &e)) continue;
+        int32_t xyz[3] = { e.x, e.y, e.z };
+        uint16_t mat = e.material;
+        unsigned char *at = bytes + *size;
+        memcpy(at, xyz, 12); memcpy(at + 12, &e.density, 4); memcpy(at + 16, &mat, 2);
+        *size += EDIT_BYTES;
+    }
+    return bytes;
+}
+
+void VoxelWorld_KeepEdits(Entity entity, const void *bytes, int size) {
+    SavedEdits *s = malloc(sizeof *s + (size_t)size);
+    if (!s) return;
+    s->entity = entity;
+    s->size = size;
+    memcpy(s->bytes, bytes, (size_t)size);
+    s->next = saved_edits;
+    saved_edits = s;
+}
+
+void VoxelWorlds_ForgetEdits(void) {
+    while (saved_edits) { SavedEdits *s = saved_edits; saved_edits = s->next; free(s); }
+}
+
 void VoxelWorlds_FreeAll(void) {
+    VoxelWorlds_ForgetEdits();
     while (running_count) remove_at(running_count - 1);
     while (resting_count) stop(resting[--resting_count]);
 }

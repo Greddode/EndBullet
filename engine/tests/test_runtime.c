@@ -6,6 +6,7 @@
 #include "engine/game_runtime.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
+#include "engine/voxelworld.h"
 #include "engine/timeline.h"
 #include "engine/water.h"
 #include "engine/vfs.h"
@@ -677,6 +678,227 @@ TEST(parked_scripts_keep_everything) {
     CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
     GameRuntime_Stop(h);
     World_Destroy(k.world);
+    remove_tree(DIR);
+}
+
+// A game saved in one level while another is parked: both are back in a later session, with what their scripts held
+static const char *MAP_SCRIPT =
+    "local M = {}\n"
+    "local Unit = {}\nUnit.__index = Unit\nfunction Unit:hurt(n) self.hp = self.hp - n; return self.hp end\n"
+    "local function listen(self) Events.on('ping', function() self.pings = (self.pings or 0) + 1 end) end\n"
+    "function M.start(self)\n"
+    "  map_starts = (map_starts or 0) + 1; me = self; listen(self)\n"
+    "  self.n = 1.5; self.text = 'a\\0b'; self.big = math.maxinteger; self.none = nil\n"
+    "  self.friend = world:spawn('friend'); world:add(self.friend, 'Light').intensity = 7\n"
+    "  self.view = world:get(self.friend, 'Light'); self.at = world:get(self.entity, 'Transform').position\n"
+    "  self.loop = { name = 'loop' }; self.loop.me = self.loop; self.same = self.loop\n"
+    "  self.unit = setmetatable({ hp = 10, of = self }, Unit); self.units = { [self.friend] = self.unit }\n"
+    "  self.bag = Inventory.new(3); self.bag:set(1, 'potion', 2)\n"
+    "  self.dice = Random.new(5); self.dice:int(1, 100)\n"
+    "  self.sort = table.sort; self.world_again = world\n"
+    "  self.def = Content.get('item', 'potion')\n"
+    "  self.lost = function() end\n"
+    "  self.job = Clock.schedule(50, 'fifty', { 'data' }); Clock.every(10, 'ten')\n"
+    "  Clock.every(5, function() end)\n"
+    "  Content.data(self.friend).unit = self.unit\n"
+    "end\n"
+    "function M.on_loaded(self) map_loaded = (map_loaded or 0) + 1; me = self; self.friend_there = world:alive(self.friend); listen(self) end\n"
+    "function M.on_resumed(self) map_resumed = (map_resumed or 0) + 1 end\n"
+    "function M.on_trigger_enter(self, other) self.enters = (self.enters or 0) + 1 end\n"
+    "function M.stop(self) map_stops = (map_stops or 0) + 1 end\n"
+    "return M\n";
+static const char *FIGHT_SCRIPT =
+    "local M = {}\nfunction M.start(self) fight_starts = (fight_starts or 0) + 1; fight = self; self.round = 3; Events.on('ping', function() end) end\n"
+    "function M.update(self) fight = self; self.updates = (self.updates or 0) + 1 end\n"
+    "function M.stop(self) fight_stops = (fight_stops or 0) + 1 end\nreturn M\n";
+static const char *SAVED_ITEMS = "Content.define('item', 'potion', { price = 5 })\nEvents.on('game.loaded', function(slot, meta) game_loaded = meta.title end)\n";
+
+static GameHost *session_start(Project *pr, World **world, const char *script) {
+    static GameHost h;
+    *world = World_Create();
+    Scene_Register(*world);
+    PhysicsIds pids = Physics_Register(*world);
+    ComponentId id = Script_Register(*world);
+    Entity e = Scene_Create(*world, "root", Scene_Create(*world, "parent", ENTITY_NULL));
+    Scene_SetWorldPosition(*world, e, (Vector3){ 3, 0, 0 });
+    strcpy(((CScript *)World_AddRaw(*world, e, id))->path, script);
+    if (strcmp(script, "map.lua") == 0) {
+        *(CCollider *)World_AddRaw(*world, e, pids.collider) = (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 1, 1, 1 }, .is_trigger = true, .layer = 1, .mask = PHYS_LAYER_ALL };
+        Entity mover = Scene_Create(*world, "mover", ENTITY_NULL);
+        Scene_SetWorldPosition(*world, mover, (Vector3){ 3, 0, 0 });
+        *(CCollider *)World_AddRaw(*world, mover, pids.collider) = (CCollider){ .shape = PHYS_SHAPE_SPHERE, .radius = 0.4f, .layer = 1, .mask = PHYS_LAYER_ALL };
+    }
+    h = (GameHost){ .api_version = GAME_API_VERSION, .project = pr, .world = *world, .in_editor = true };
+    GameRuntime_Start(&h, NULL);
+    CHECK(ScriptVM_RunString(h.scripts, SAVED_ITEMS, "items"));
+    return &h;
+}
+
+TEST(a_game_saved_with_a_level_parked_has_all_of_it) {
+    Project pr = { 0 };
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    put_text(DIR "/map.lua", MAP_SCRIPT);
+    put_text(DIR "/fight.lua", FIGHT_SCRIPT);
+    put_text(DIR "/menu.lua", "local M = {}\nfunction M.stop() menu_stops = (menu_stops or 0) + 1 end\nreturn M\n");
+    World *world;
+    GameHost *h = session_start(&pr, &world, "map.lua");
+    CHECK(ScriptVM_RunString(h->scripts, "Clock.set_mode('turn')", "turn"));
+    frames(h, 3);
+    CHECK(ScriptVM_RunString(h->scripts, "Clock.advance(12); assert(me.enters == 1)\nEvents.emit('ping')\nme.n = 2.5; me.unit:hurt(3); next_roll = nil\n"
+        "world:set_position(me.friend, vector3(4, 5, 6))\n"
+        "Stats.define(me.friend, 'speed', 10); Stats.add_modifier(me.friend, 'speed', 'flat', 5, { duration = 30 })\n"
+        "Level.load('battle', { park = 'map', build = function() local e = world:spawn('fighter'); world:add(e, 'Script').path = 'fight.lua' end })", "away"));
+    frames(h, 3);
+    CHECK(ScriptVM_RunString(h->scripts, "Clock.advance(100); Clock.schedule(9, 'nine'); fight.round = 4; fight.friend = me.friend\n"
+        "assert(Save.game('one', { title = 'mid-battle' })); assert(Save.info('one').level == 'battle')\n"
+        "ids = { me.entity, me.friend, fight.entity }", "save"));
+    double ids[3];
+    for (int i = 0; i < 3; i++) { char code[64]; snprintf(code, sizeof code, "function q() return ids[%d] end", i + 1); ids[i] = run_num(h, code); }
+    double roll = run_num(h, "function q() return me.dice:int(1, 1000000) end");
+
+    // The same session goes back to it
+    CHECK(ScriptVM_RunString(h->scripts, "fight.round = 50; me.n = 60; old = fight; Level.resume('map')", "go on"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "Clock.advance(500); assert(Save.load_game('one'))", "load"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(fight ~= old and fight.round == 4 and fight.updates > 0 and map_loaded == nil and #Level.parked() == 1)", "loaded"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+
+    // Another session, twice: the second time from a game saved before the map was resumed
+    for (int pass = 0; pass < 2; pass++) {
+        h = session_start(&pr, &world, "menu.lua");
+        frames(h, 5);
+        CHECK(ScriptVM_RunString(h->scripts, pass ? "assert(Save.load_game('two'))" : "assert(Save.load_game('one'))", "load"));
+        frames(h, 2);
+        char code[256];
+        snprintf(code, sizeof code, "assert(menu_stops == 1 and fight_starts == nil and fight.round == 4 and fight.entity == %.0f and fight.friend == %.0f, 'the battle')\n"
+                 "assert(game_loaded == 'mid-battle' and Level.current() == 'battle' and Level.parked()[1] == 'map' and #world:children() == 1)", ids[2], ids[1]);
+        CHECK(ScriptVM_RunString(h->scripts, code, "battle"));
+        CHECK(World_IsParked(world, (Entity)ids[0]) && World_IsParked(world, (Entity)ids[1]) && !World_IsAlive(world, (Entity)ids[0]));
+        if (!pass) CHECK(ScriptVM_RunString(h->scripts, "assert(Save.game('two', { title = 'mid-battle' }))", "again"));
+        CHECK(ScriptVM_RunString(h->scripts, "assert(me == nil and map_loaded == nil)\nEvents.on('nine', function() nine = true end)\n"
+            "Clock.advance(8); assert(not nine); Clock.advance(1); assert(nine); Clock.advance(200); Level.resume('map')", "resume"));
+        frames(h, 3);
+        snprintf(code, sizeof code, "assert(me and me.entity == %.0f and me.friend == %.0f and map_starts == nil and map_loaded == 1 and map_resumed == 1 and fight_stops == 1)", ids[0], ids[1]);
+        CHECK(ScriptVM_RunString(h->scripts, code, "map"));
+        CHECK(ScriptVM_RunString(h->scripts,
+            "assert(me.n == 2.5 and me.text == 'a\\0b' and me.big == math.maxinteger and math.type(me.big) == 'integer' and me.friend_there, 'plain')\n"
+            "assert(me.view.intensity == 7 and me.at.x == 3, 'views')\nme.view.intensity = 8; assert(world:get(me.friend, 'Light').intensity == 8)\n"
+            "assert(me.loop.me == me.loop and me.same == me.loop and me.loop.name == 'loop', 'loops')\n"
+            "assert(me.unit:hurt(1) == 6 and me.unit.of == me and me.units[me.friend] == me.unit, 'classes')\n"
+            "assert(Content.data(me.friend).unit == me.unit, 'shared')\n"
+            "assert(me.bag:count('potion') == 2 and me.sort == table.sort and me.world_again == world and me.lost == nil, 'engine things')\n"
+            "assert(me.def == Content.get('item', 'potion') and me.def.price == 5, 'definitions')\n"
+            "assert(world:position(me.friend).z == 6 and world:name(world:parent(me.entity)) == 'parent' and world:name(me.friend) == 'friend', 'entities')\n"
+            "assert(me.enters == 1, 'what was inside is still inside')\n"
+            "assert(me.pings == 1); Events.emit('ping'); assert(me.pings == 2, 'one handler')", "variables"));
+        CHECK_NEAR(run_num(h, "function q() return me.dice:int(1, 1000000) end"), roll, 0);
+        CHECK(ScriptVM_RunString(h->scripts, "tens = 0; Events.on('ten', function() tens = tens + 1 end); Events.on('fifty', function(d) fifty = d[1] end)\n"
+            "assert(Stats.get(me.friend, 'speed') == 15)\nClock.advance(29); assert(Stats.get(me.friend, 'speed') == 15 and tens == 3, tens)\n"
+            "Clock.advance(1); assert(Stats.get(me.friend, 'speed') == 10)\n"
+            "Clock.advance(7); assert(not fifty); Clock.advance(1); assert(fifty == 'data')", "time"));
+        CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+        GameRuntime_Stop(h);
+        World_Destroy(world);
+    }
+    remove_tree(DIR);
+}
+
+TEST(a_game_can_be_saved_whole) {
+    Project pr = { 0 };
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    put_text(DIR "/map.lua", MAP_SCRIPT);
+    World *world;
+    GameHost *h = session_start(&pr, &world, "map.lua");
+    frames(h, 3);
+    CHECK(ScriptVM_RunString(h->scripts, "me.n = 9; assert(Save.game('usual')); assert(Save.game('whole', nil, { whole = true }))\n"
+        "assert(Save.read('usual').whole == nil and Save.read('usual').version == 1 and #Save.read('whole').whole == 1)\n"
+        "big = string.rep('x', 9 * 1024 * 1024); assert(Save.write('big', { big })); assert(Save.read('big')[1] == big); big = nil", "save"));
+    // Entities made afterwards are gone, those destroyed are back, also when their slots are taken
+    CHECK(ScriptVM_RunString(h->scripts, "me.n = 10; world:destroy(me.friend); for i = 1, 20 do world:spawn('x') end; assert(Save.load_game('whole'))", "load"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me.n == 9 and me.friend_there and #world:children() == 3 and map_loaded == 1 and map_resumed == nil and map_starts == 1 and map_stops == 1, #world:children())\n"
+        "Events.emit('ping'); assert(me.pings == 1)\nme.n = 10; assert(Save.load_game('whole'))", "loaded"));
+    frames(h, 2);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(me.n == 9 and map_loaded == 2)", "twice"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+TEST(a_saved_level_has_what_the_engine_knows_of_it) {
+    Project pr = { 0 };
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    put_text(DIR "/map.lua", MAP_SCRIPT);
+    World *world;
+    GameHost *h = session_start(&pr, &world, "map.lua");
+    Entity ground = Scene_Create(world, "ground", ENTITY_NULL), loose = World_CreateEntity(world);
+    ComponentId voxel = World_FindComponent(world, "VoxelWorld"), agent = World_FindComponent(world, "NavAgent");
+    CVoxelWorld *v = World_AddRaw(world, ground, voxel);
+    v->generator = VOXELGEN_FLAT; v->ground_height = 10; v->water = false; v->view_chunks = 2; v->height_chunks = 2; v->depth_chunks = 1; v->background = false;
+    Entity walker = Scene_Create(world, "walker", ENTITY_NULL);
+    CNavAgent *a = World_AddRaw(world, walker, agent);
+    a->group = 4; a->path_count = 2; a->path[1] = (Vector3){ 7, 8, 9 };
+    strcpy(((CName *)World_AddRaw(world, loose, World_FindComponent(world, "Name")))->text, "loose");
+    frames(h, 2);
+    Navigation_SetGroupTarget(world, 4, (Vector3){ 50, 0, 60 });
+    a = World_GetRaw(world, walker, agent);
+    a->path_count = 2; a->path[1] = (Vector3){ 7, 8, 9 };
+    VoxelWorlds_Update(world, (Vector3){ 8, 8, 8 });                // (drawing the scene does it)
+    CHECK(VoxelWorld_Dig(world, ground, 4, 10, 4, 3) > 0);
+    CHECK(ScriptVM_RunString(h->scripts, "Grid.setup{ cell = 1 }; brain = AI.attach(me.friend, 'patrol', { route = { { x = 0, y = 0 }, { x = 3, y = 0 } } }); brain.mem.seen = me.friend\n"
+        "assert(Save.game('parts', nil, { whole = true })); state = brain.state; old = brain", "save"));
+    NavGroupTarget before[4], after[4];
+    int n = Navigation_ListGroups(NULL, before, 4);
+    CHECK_EQ_INT(n, 1);
+    CHECK(ScriptVM_RunString(h->scripts, "AI.detach(me.friend); Save.load_game('parts')", "load"));
+    GameRuntime_PreUpdate(h, 0);
+    CHECK_EQ_INT(Navigation_ListGroups(NULL, after, 4), 1);
+    CHECK(after[0].group == 4 && after[0].target.z == before[0].target.z);
+    a = World_GetRaw(world, walker, agent);
+    CHECK(a && a->group == 4 && a->path[1].z == 9);
+    CHECK(World_IsAlive(world, loose) && strcmp(Scene_Name(world, loose), "loose") == 0);
+    CHECK(ScriptVM_RunString(h->scripts, "local b = AI.brain(me.friend); assert(b and b ~= old and b.state == state and b.mem.seen == me.friend and b.cfg.route[2].x == 3 and getmetatable(b) == getmetatable(old))", "brain"));
+    frames(h, 1);
+    VoxelWorlds_Update(world, (Vector3){ 8, 8, 8 });                // (drawing the scene does it)
+    CHECK(!VoxelWorld_IsSolid(world, ground, 4, 10, 4) && VoxelWorld_IsSolid(world, ground, 20, 5, 20));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
+// Many units with a script each: how long it takes is shown, not checked
+TEST(a_big_level_can_be_saved) {
+    Project pr = { 0 };
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    put_text(DIR "/menu.lua", "return {}\n");
+    put_text(DIR "/unit.lua", "local M = {}\nfunction M.start(self) self.hp = 10; self.orders = { { x = 1, y = 2 }, { x = 3, y = 4 } }; self.target = self.entity end\nreturn M\n");
+    World *world;
+    GameHost *h = session_start(&pr, &world, "menu.lua");
+    CHECK(ScriptVM_RunString(h->scripts, "for i = 1, 5000 do local e = world:spawn('unit' .. i); world:add(e, 'Script').path = 'unit.lua'; Stats.define(e, 'hp', i) end", "units"));
+    frames(h, 1);
+    double start = GetTime();
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Save.game('big', nil, { whole = true }))", "save"));
+    double saved = GetTime();
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Save.load_game('big'))", "load"));
+    GameRuntime_PreUpdate(h, 0);
+    printf("       5000 units: saved in %.0f ms, loaded in %.0f ms, %d KB\n", (saved - start) * 1000, (GetTime() - saved) * 1000, GetFileLength(DIR "/.saves/big.sav") / 1024);
+    CHECK_EQ_INT(ScriptVM_RunningCount(h->scripts), 5001);
+    CHECK_NEAR(run_num(h, "function q() local n = 0; for _, e in ipairs(world:children()) do if world:name(e):find('unit') then n = n + Stats.get(e, 'hp') end end return n end"), 5000.0 * 5001 / 2, 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
     remove_tree(DIR);
 }
 
@@ -1692,6 +1914,10 @@ int main(void) {
     RUN(levels_can_be_parked_and_resumed);
     RUN(parked_levels_keep_their_content_data);
     RUN(parked_scripts_keep_everything);
+    RUN(a_game_saved_with_a_level_parked_has_all_of_it);
+    RUN(a_game_can_be_saved_whole);
+    RUN(a_saved_level_has_what_the_engine_knows_of_it);
+    RUN(a_big_level_can_be_saved);
     RUN(parked_levels_can_be_forgotten);
     RUN(two_levels_with_scripts_swap);
     RUN(parked_scripts_hear_of_a_reload_later);

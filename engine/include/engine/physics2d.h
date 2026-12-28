@@ -53,6 +53,10 @@ typedef struct Physics2DTouches Physics2DTouches;
 Physics2DTouches *Physics2D_TakeTouches(void);
 void Physics2D_SetTouches(Physics2DTouches *touches);
 void Physics2D_FreeTouches(Physics2DTouches *touches);
+// For a saved game: the pairs (those set aside, or the running ones with NULL), and pairs set aside made from such a list
+typedef struct { Entity a, b; bool trigger; } Physics2DPair;
+int  Physics2D_ListTouches(const Physics2DTouches *touches, const Physics2DPair **list);
+Physics2DTouches *Physics2D_MakeTouches(const Physics2DPair *list, int count);
 
 EB_SCRIPT void    Physics2D_SetGravity(Vector2 gravity);               // world units / s / s; default 0, -20
 // Moves an entity with a Collider2D by velocity * dt, sliding along what stops it, and returns

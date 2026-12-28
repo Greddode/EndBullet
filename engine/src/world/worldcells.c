@@ -361,7 +361,7 @@ static bool pass_step(Cell *c, const World *world, double deadline) {
 
 // The pass is done: the live list is the new baseline
 static void take_baseline(Cell *c) {
-    qsort(c->live, (size_t)c->n_live, sizeof *c->live, cmp_idhash);
+    if (c->n_live) qsort(c->live, (size_t)c->n_live, sizeof *c->live, cmp_idhash);
     free(c->base);
     c->base = c->live;
     c->has_base = true;
@@ -371,7 +371,7 @@ static void take_baseline(Cell *c) {
 
 // Works out what differs from the file: the old delta, plus the changes since the cell was made or last compared
 static void commit_delta(const Layer *l, Cell *c) {
-    qsort(c->live, (size_t)c->n_live, sizeof *c->live, cmp_idhash);
+    if (c->n_live) qsort(c->live, (size_t)c->n_live, sizeof *c->live, cmp_idhash);
     Delta *old = delta_find(l->s.folder, c->x, c->z);
     // removed: ids the cell held that are gone now, and the old delta's removed that did not come back
     uint32_t *removed = malloc(sizeof *removed * (size_t)(c->n_base + (old ? old->n_removed : 0) + 1));
@@ -738,6 +738,14 @@ void WorldCells_ParkedFree(WorldCellsPark *park) {
         layer_free(l, NULL, false);
     }
     free(park);
+}
+
+bool WorldCells_IsRoot(const WorldCellsPark *park, Entity entity) {
+    for (int i = 0; i < (park ? park->count : n_layers); i++) {
+        const Layer *l = park ? park->layers[i] : layers[i];
+        for (int k = 0; k < l->n; k++) if (l->cells[k]->root == entity) return true;
+    }
+    return false;
 }
 
 bool WorldCells_IsLoaded(const World *world, float a, float b) {

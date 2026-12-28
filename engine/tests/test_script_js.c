@@ -255,6 +255,39 @@ TEST(parked_levels) {
     end();
 }
 
+TEST(saved_games) {
+    begin();
+    put_text(DIR "/unit.js", "export class Unit { constructor(hp) { this.hp = hp; } hurt(n) { return (this.hp -= n); } }\n");
+    put_text(DIR "/held.js", "import { Unit } from './unit.js';\nclass Hidden { a = 1; }\n"
+        "export default class extends EntityScript {\n  n = 1; gone = 5; map = new Map(); early = () => this.n;\n"
+        "  start() { Lua.starts = (Lua.starts ?? 0) + 1; this.n = 2.5; delete this.gone; this.friend = world.spawn('friend'); this.light = world.add(this.friend, 'Light', { intensity: 7 });\n"
+        "    this.at = world.get(this.entity, 'Transform').position; this.unit = new Unit(10); this.unit.of = this; this.unit.self = this.unit; this.units = [this.unit, , -0, NaN, 5n, undefined, null, 'x'];\n"
+        "    this.map.set(this.unit, new Set([1, 'b'])); this.when = new Date(5); this.bytes = new Float32Array([1, 2.5]); this.hidden = new Hidden(); this.sin = Math.sin;\n"
+        "    this.bag = Inventory.new(3); this.bag.set(1, 'potion', 2); this.dice = Random.new(5); this.later = () => 1; this.w = world; this.listen(); }\n"
+        "  listen() { Events.on('ping', () => { Lua.pings = (Lua.pings ?? 0) + this.n; }); }\n"
+        "  on_loaded() { this.listen(); this.loaded = true; }\n"
+        "  check() {\n"
+        "    const u = this.unit, same = [this.n === 2.5, !('gone' in this), this.light.intensity === 7, this.at.x === 3, u instanceof Unit, u.of === this, u.self === u, this.units[0] === u,\n"
+        "      this.units.length === 8, Object.is(this.units[2], -0), Number.isNaN(this.units[3]), this.units[4] === 5n, this.units[6] === null, this.map.get(u).has('b'), u.hurt(1) === 9,\n"
+        "      this.when.getTime() === 5, this.bytes instanceof Float32Array && this.bytes[1] === 2.5, this.hidden.a === 1, this.sin === Math.sin, this.bag.count('potion') === 2,\n"
+        "      this.early() === 2.5, this.later === undefined, this.w === world, world.name(this.friend) === 'friend', this.loaded];\n"
+        "    Lua.checked = same.map((ok, i) => ok ? '' : String(i)).join(' ').trim(); Lua.roll = this.dice.int(1, 1000000); }\n}\n");
+    put_text(DIR "/quiet.js", "export default { start() { this.call = () => 1; this.n = 4; }, check() { Lua.quiet = this.n; } };\n");
+    Entity e = scripted("held.js");
+    Scene_SetWorldPosition(world, e, (Vector3){ 3, 0, 0 });
+    scripted("quiet.js");
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(lua("assert(Save.game('js', nil, { whole = true }))"));
+    ScriptVM_CallMethod(vm, e, "check", 0);
+    CHECK(lua("first = roll; Save.load_game('js')"));
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(World_IsAlive(world, e));
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) ScriptVM_CallMethod(vm, r, "check", 0);
+    CHECK(lua("assert(checked == '', checked); assert(roll == first and starts == 1 and quiet == 4)\nEvents.emit('ping'); assert(pings == 2.5)"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(vm), 0);
+    end();
+}
+
 TEST(errors_and_limits) {
     begin();
     CHECK_TEXT(error_of("e1.js", "export default {\n  update() {\n    this.nothing.x = 1;\n  }\n};\n"), "e1.js:3: TypeError:");
@@ -303,6 +336,7 @@ int main(void) {
     RUN(entity_scripts);
     RUN(imports_and_reload);
     RUN(parked_levels);
+    RUN(saved_games);
     RUN(errors_and_limits);
     return TEST_RESULT();
 }

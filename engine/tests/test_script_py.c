@@ -278,6 +278,40 @@ TEST(parked_levels) {
     end();
 }
 
+TEST(saved_games) {
+    begin();
+    put_text(DIR "/unit.py", "class Unit:\n    def __init__(self, hp):\n        self.hp = hp\n    def hurt(self, n):\n        self.hp -= n\n        return self.hp\n\ndef twice(x):\n    return 2 * x\n");
+    put_text(DIR "/held.py", "from unit import Unit, twice\nclass Held(EntityScript):\n    def __init__(self):\n        self.n = 1\n        self.gone = 5\n        self.early = self.ping\n"
+        "    def start(self):\n        Lua.starts = (Lua.starts or 0) + 1\n        self.n = 0.1\n        del self.gone\n        self.friend = world.spawn('friend')\n"
+        "        self.light = world.add(self.friend, 'Light', {'intensity': 7})\n        self.at = world.get(self.entity, 'Transform').position\n        self.aim = vector3(1, 2, 3)\n"
+        "        self.unit = Unit(10)\n        self.unit.of = self\n        self.unit.me = self.unit\n        self.units = [self.unit, None, True, 1.0, 2**62, 'x', b'ab', float('inf')]\n"
+        "        self.map = {self.unit: {1, 'b'}, (1, 2): 'pair'}\n        self.pair = (self.units, self.unit)\n        self.twice = twice\n        self.kind = Unit\n        self.method = self.unit.hurt\n"
+        "        self.bag = Inventory.new(3)\n        self.bag.set(1, 'potion', 2)\n        self.dice = Random.new(5)\n        self.later = lambda: 1\n        self.w = world\n        self.listen()\n"
+        "    def listen(self):\n        Events.on('ping', self.ping)\n"
+        "    def ping(self):\n        Lua.pings = (Lua.pings or 0) + self.n\n"
+        "    def on_loaded(self):\n        self.listen()\n        self.loaded = True\n"
+        "    def check(self, other):\n        u = self.unit\n"
+        "        same = [self.n == 0.1, not hasattr(self, 'gone'), self.light.intensity == 7, self.at.x == 3, self.aim.z == 3, type(u) is Unit, u.of is self, u.me is u, self.units[0] is u,\n"
+        "            self.units[1] is None, self.units[2] is True, type(self.units[3]) is float, self.units[4] == 2**62, self.units[6] == b'ab', self.units[7] == float('inf'), 'b' in self.map[u],\n"
+        "            self.map[(1, 2)] == 'pair', self.pair[0] is self.units, self.twice(4) == 8, self.kind is Unit, self.method(1) == 9 and u.hp == 9, self.bag.count('potion') == 2,\n"
+        "            not hasattr(self, 'later'), self.w is world, world.name(self.friend) == 'friend', self.loaded]\n"
+        "        Lua.checked = ' '.join([str(i) for i in range(len(same)) if not same[i]])\n        Lua.roll = self.dice.int(1, 1000000)\n");
+    Entity e = scripted("held.py");
+    Scene_SetWorldPosition(world, e, (Vector3){ 3, 0, 0 });
+    put_text(DIR "/quiet.py", "def start(self):\n    self.call = lambda: 1\n    self.n = 4\ndef check(self, other):\n    Lua.quiet = self.n\n");
+    scripted("quiet.py");
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK_EQ_INT(ScriptVM_ErrorCount(vm), 0);
+    CHECK(lua("assert(Save.game('py', nil, { whole = true }))"));
+    CHECK(lua("first = Random.new(5):int(1, 1000000); Save.load_game('py')"));
+    GameRuntime_PreUpdate(&host, 0.01f);
+    CHECK(World_IsAlive(world, e));
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) ScriptVM_CallMethod(vm, r, "check", 0);
+    CHECK(lua("assert(checked == '', checked); assert(roll == first and starts == 1 and quiet == 4)\nEvents.emit('ping'); assert(pings == 0.1)"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(vm), 0);
+    end();
+}
+
 TEST(errors_and_limits) {
     begin();
     CHECK_TEXT(error_of("e1.py", "def update(self, dt):\n    a = 1\n    self.nothing.x = 1\n"), "e1.py:3: AttributeError:");
@@ -338,6 +372,7 @@ int main(void) {
     RUN(entity_scripts);
     RUN(imports_and_reload);
     RUN(parked_levels);
+    RUN(saved_games);
     RUN(errors_and_limits);
     RUN(many_times);
     return TEST_RESULT();

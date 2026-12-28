@@ -45,6 +45,7 @@ struct Js {
     Live           *live[LIVE_BUCKETS];      // the objects there are, by the engine's address
     struct { const void *id; int bits; JSValue function; } functions[FUNCTION_CACHE];
     JSValue         array_proto, world;
+    JSValue         save, load;              // the prelude's, for saved games
     int             world_object;            // Lua's, kept
     JSAtom          length;
     ViewNames      *view_names;

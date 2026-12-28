@@ -320,7 +320,7 @@ void Reflect_SetDefaults(const TypeInfo *t, void *obj) {
 
 // ---------- To JSON ----------
 
-static cJSON *ObjectToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap map, void *user, int depth);
+static cJSON *ObjectToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap map, void *user, int depth, bool all);
 
 static float GetF32(const unsigned char *p) { float v; memcpy(&v, p, sizeof v); return v; }
 
@@ -344,7 +344,7 @@ static cJSON *FloatArray(const unsigned char *p, int n) {
     return a;
 }
 
-static cJSON *ElemToJSON(const FieldInfo *f, const unsigned char *p, ReflectEntityMap map, void *user, int depth) {
+static cJSON *ElemToJSON(const FieldInfo *f, const unsigned char *p, ReflectEntityMap map, void *user, int depth, bool all) {
     switch (f->kind) {
     case FIELD_BOOL: return cJSON_CreateBool(*p != 0);   // read as a byte: any non-zero is true
     case FIELD_I32: { int32_t v; memcpy(&v, p, 4); return cJSON_CreateNumber(v); }
@@ -381,27 +381,27 @@ static cJSON *ElemToJSON(const FieldInfo *f, const unsigned char *p, ReflectEnti
             return cJSON_CreateString(f->enum_names[v]);
         return cJSON_CreateNumber(v);
     }
-    case FIELD_STRUCT: return ObjectToJSON(f->type, p, map, user, depth + 1);
+    case FIELD_STRUCT: return ObjectToJSON(f->type, p, map, user, depth + 1, all);
     default: return NULL;
     }
 }
 
-static cJSON *ObjectToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap map, void *user, int depth) {
+static cJSON *ObjectToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap map, void *user, int depth, bool all) {
     if (!t || depth > MAX_DEPTH) return NULL;
     cJSON *o = cJSON_CreateObject();
     if (!o) return NULL;
     for (int i = 0; i < t->field_count; i++) {
         const FieldInfo *f = &t->fields[i];
-        if (f->flags & FIELD_TRANSIENT) continue;
+        if (!all && (f->flags & FIELD_TRANSIENT)) continue;
         const unsigned char *p = (const unsigned char *)obj + f->offset;
         cJSON *v;
         if (f->count > 1) {
             uint32_t elem = REFLECT_KIND_SIZE(f->kind);
             v = cJSON_CreateArray();
             for (uint32_t k = 0; v && k < f->count; k++)
-                cJSON_AddItemToArray(v, ElemToJSON(f, p + elem * k, map, user, depth));
+                cJSON_AddItemToArray(v, ElemToJSON(f, p + elem * k, map, user, depth, all));
         } else {
-            v = ElemToJSON(f, p, map, user, depth);
+            v = ElemToJSON(f, p, map, user, depth, all);
         }
         if (v) cJSON_AddItemToObject(o, f->name, v);
     }
@@ -410,12 +410,14 @@ static cJSON *ObjectToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap 
 
 cJSON *Reflect_ToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap map, void *user) {
     if (!t || !obj) return NULL;
-    return ObjectToJSON(t, obj, map, user, 0);
+    return ObjectToJSON(t, obj, map, user, 0, false);
 }
+
+cJSON *Reflect_StateToJSON(const TypeInfo *t, const void *obj) { return t && obj ? ObjectToJSON(t, obj, NULL, NULL, 0, true) : NULL; }
 
 // ---------- From JSON ----------
 
-static bool ObjectFromJSON(const TypeInfo *t, void *obj, const cJSON *json, ReflectEntityMap map, void *user, int depth);
+static bool ObjectFromJSON(const TypeInfo *t, void *obj, const cJSON *json, ReflectEntityMap map, void *user, int depth, bool all);
 
 static bool FiniteNumber(const cJSON *j, double *out) {
     if (!cJSON_IsNumber(j) || !isfinite(j->valuedouble)) return false;
@@ -441,7 +443,7 @@ static double Clamp(double d, double lo, double hi) { return d < lo ? lo : d > h
 
 // Reads one element. False = the JSON value is of the wrong kind (nothing written).
 static bool ElemFromJSON(const TypeInfo *t, const FieldInfo *f, unsigned char *p, const cJSON *j,
-                         ReflectEntityMap map, void *user, int depth) {
+                         ReflectEntityMap map, void *user, int depth, bool all) {
     double d;
     switch (f->kind) {
     case FIELD_BOOL:
@@ -518,17 +520,17 @@ static bool ElemFromJSON(const TypeInfo *t, const FieldInfo *f, unsigned char *p
     }
     case FIELD_STRUCT:
         if (!cJSON_IsObject(j)) return false;
-        return ObjectFromJSON(f->type, p, j, map, user, depth + 1);
+        return ObjectFromJSON(f->type, p, j, map, user, depth + 1, all);
     default: return false;
     }
 }
 
-static bool ObjectFromJSON(const TypeInfo *t, void *obj, const cJSON *json, ReflectEntityMap map, void *user, int depth) {
+static bool ObjectFromJSON(const TypeInfo *t, void *obj, const cJSON *json, ReflectEntityMap map, void *user, int depth, bool all) {
     if (!t || !obj || !cJSON_IsObject(json)) return false;
     if (depth > MAX_DEPTH) { Log_Error("Reflect %s: structs nested too deep", t->name); return false; }
     for (int i = 0; i < t->field_count; i++) {
         const FieldInfo *f = &t->fields[i];
-        if (f->flags & FIELD_TRANSIENT) continue;
+        if (!all && (f->flags & FIELD_TRANSIENT)) continue;
         const cJSON *j = cJSON_GetObjectItemCaseSensitive(json, f->name);
         if (!j) continue;   // missing: keep the value it has
         unsigned char *p = (unsigned char *)obj + f->offset;
@@ -540,10 +542,10 @@ static bool ObjectFromJSON(const TypeInfo *t, void *obj, const cJSON *json, Refl
             // A shorter array fills the start; extra elements are ignored
             uint32_t elem = REFLECT_KIND_SIZE(f->kind), k = 0;
             for (const cJSON *e = j->child; e && k < f->count; e = e->next, k++)
-                if (!ElemFromJSON(t, f, p + elem * k, e, map, user, depth))
+                if (!ElemFromJSON(t, f, p + elem * k, e, map, user, depth, all))
                     Log_Error("Reflect %s.%s[%u]: wrong kind of value for %s", t->name, f->name, k,
                               Reflect_KindName(f->kind));
-        } else if (!ElemFromJSON(t, f, p, j, map, user, depth)) {
+        } else if (!ElemFromJSON(t, f, p, j, map, user, depth, all)) {
             Log_Error("Reflect %s.%s: wrong kind of value for %s", t->name, f->name, Reflect_KindName(f->kind));
         }
     }
@@ -551,5 +553,7 @@ static bool ObjectFromJSON(const TypeInfo *t, void *obj, const cJSON *json, Refl
 }
 
 bool Reflect_FromJSON(const TypeInfo *t, void *obj, const cJSON *json, ReflectEntityMap map, void *user) {
-    return ObjectFromJSON(t, obj, json, map, user, 0);
+    return ObjectFromJSON(t, obj, json, map, user, 0, false);
 }
+
+bool Reflect_StateFromJSON(const TypeInfo *t, void *obj, const cJSON *json) { return ObjectFromJSON(t, obj, json, NULL, NULL, 0, true); }

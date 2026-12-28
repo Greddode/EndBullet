@@ -52,6 +52,10 @@
 //   Save.read(slot)            the table, or nil     Save.exists(slot)   Save.delete(slot)
 //   Save.list()                the slots, sorted     Save.folder()       where they live
 //                              (a game: the game's data folder; Play in the editor: <project>/.saves)
+//   Save.game(slot [, meta [, { whole = true }]])   the whole game; Save.load_game(slot) brings it back next frame. While a level is
+//                              parked, or with whole, every level is saved whole: entities under the same handles, timers that emit
+//                              events and the scripts' variables. Scripts then get on_loaded instead of start, to give their functions
+//                              to Events and the Clock again. See docs/parking-levels.md
 // a Random table (seeded, repeatable random numbers: PCG32; the same seed gives the same numbers everywhere):
 //   Random.seed([n])              seeds the main stream (no n: from the time); returns the seed used
 //   Random.int(lo, hi)  Random.int(n) (1..n)   Random.float([lo,] hi)   Random.chance(p)   Random.roll(n, sides [, bonus])  (2d6+1)

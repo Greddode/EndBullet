@@ -2,6 +2,7 @@
 -- Run once when a game starts (content.c). Documented in game_runtime.h.
 local Content, Level, Save = Content, Level, Save
 local defs, specs, files = {}, {}, {}
+Content._defs = defs             -- a definition in a script's variables is saved as its name (script_state.c)
 local edata = {}                 -- entity -> its persistent table (Content.data)
 local levels = {}                -- level name -> records of its content entities, from when the player left
 local pending                    -- a loaded game waiting for its level to load
@@ -77,6 +78,7 @@ end
 
 function Content.reload()                     -- every file again; entities keep what they already took from a definition
     defs = {}
+    Content._defs = defs
     for kind in pairs(specs) do defs[kind] = {} end
     local n = 0
     for _, p in ipairs(files) do
@@ -227,6 +229,14 @@ function Content._level_resume(name)
     Content.apply_pending()
 end
 
+local function load_sections(game)
+    if WorldCells then WorldCells.Forget() end           -- a save without cell changes has none
+    for sname, t in pairs(game.sections or {}) do
+        local spec = Save._sections[sname]
+        if spec and spec.load then spec.load(t) end
+    end
+end
+
 function Content._level_enter(name, build)
     name = name ~= "" and name or START
     local snapshot = levels[name]
@@ -244,11 +254,7 @@ function Content._level_enter(name, build)
     if game then
         levels[name] = nil
         for _, rec in ipairs(game.entities or {}) do respawn(rec) end
-        if WorldCells then WorldCells.Forget() end       -- a save without cell changes has none
-        for sname, t in pairs(game.sections or {}) do
-            local spec = Save._sections[sname]
-            if spec and spec.load then spec.load(t) end
-        end
+        load_sections(game)
         Events.emit("game.loaded", game.slot, game.meta)
     elseif snapshot then
         levels[name] = nil
@@ -257,6 +263,37 @@ function Content._level_enter(name, build)
         build(name)                                  -- a level made by code, the first time it is entered
     end
     Content.apply_pending()
+end
+
+-- What Content and AI know about these entities ({ [entity] = true }), for a level that is saved whole, and given back.
+-- 'known' is written together with the variables of the scripts, so what they share with it is still shared.
+function Content._push_known(known, entities)
+    known.data, known.brains = {}, {}
+    for e, t in pairs(edata) do if entities[e] then known.data[e] = t end end
+    if AI then for _, e in ipairs(AI.order) do if entities[e] then known.brains[#known.brains + 1] = { e, AI.brains[e] } end end end
+end
+
+function Content._take_known(known)
+    if not known then return end
+    for e, t in pairs(known.data) do edata[e] = t end
+    for _, b in ipairs(known.brains) do
+        if AI and b[2] then AI.brains[b[1]] = b[2]; AI.order[#AI.order + 1] = b[1] end
+    end
+end
+
+-- A game whose levels were saved whole (Save.game): called when its entities are there, and when its scripts are too
+function Content._game_state(game)
+    edata, pending, levels = {}, nil, game.levels or {}
+    if AI then AI.brains, AI.order = {}, {} end
+    if Grid then Grid._dirty() end
+    if game.random then Random.set_state(game.random) end
+    if game.clock then Clock.restore(game.clock) end
+    load_sections(game)
+end
+
+function Content._game_loaded(game)
+    Content.apply_pending()
+    Events.emit("game.loaded", game.slot, game.meta)
 end
 
 -- Content.forget() clears what every level remembers, and the level change that follows records nothing:
@@ -282,13 +319,16 @@ Save.register("world_cells", {
 -- Save.game(slot [, meta]): the whole game: level, content entities (stats, positions, data), the other levels'
 -- remembered state, Random, Clock and every registered section. meta (a table: a title, the party's level...) is
 -- kept with it for Save.info. Returns true, or false and why.
-function Save.game(slot, meta)
+-- While a level is parked, or with { whole = true } in options, every level is saved whole instead, the running one too: all entities
+-- with all their components, timers that emit events and the variables of the scripts (docs/parking-levels.md).
+function Save.game(slot, meta, options)
+    local whole = Level._save(options and options.whole)
     local others = {}
     local here = Level.current() ~= "" and Level.current() or START
     for name, recs in pairs(levels) do if name ~= here then others[name] = recs end end
     local data = {
-        version = 1, slot = slot, meta = meta or {}, saved_at = os.time(),
-        level = Level.current(), entities = records(), levels = others,
+        version = whole and 2 or 1, whole = whole, slot = slot, meta = meta or {}, saved_at = os.time(),
+        level = Level.current(), entities = not whole and records() or nil, levels = others,
         random = Random.state(), clock = Clock.state(), sections = {},
     }
     for name, spec in pairs(Save._sections) do
@@ -307,10 +347,11 @@ function Save.info(slot)
 end
 
 -- Save.load_game(slot [, { keep = { e, ... } }]): loads its level (next frame, like Level.load; keep as there) and puts
--- everything back. false if missing.
+-- everything back. false if missing. A game whose levels were saved whole replaces everything, kept entities too: they are in it.
 function Save.load_game(slot, opts)
     local d = Save.read(slot)
-    if not d or d.version ~= 1 then return false end
+    if not d or (d.version ~= 1 and d.version ~= 2) then return false end
+    if d.whole then Level._load_saved(d); return true end
     levels = d.levels or {}
     if d.random then Random.set_state(d.random) end
     if d.clock then Clock.restore(d.clock) end

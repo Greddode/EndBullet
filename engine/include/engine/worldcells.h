@@ -63,6 +63,8 @@ typedef struct WorldCellsPark WorldCellsPark;
 WorldCellsPark *WorldCells_LevelPark(World *world);
 void WorldCells_LevelReturn(WorldCellsPark *park);
 void WorldCells_ParkedFree(WorldCellsPark *park);
+// Whether this is the root entity of a loaded cell (park: of the parked level's cells, NULL: of the running one's)
+bool WorldCells_IsRoot(const WorldCellsPark *park, Entity entity);
 
 // Loads every cell around the focus now, without waiting for the worker threads: for a start, or after a jump
 // across the map. The game does it by itself at the start of a level.

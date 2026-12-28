@@ -790,6 +790,7 @@ bool Py_OpenPrelude(Py *py) {
     bool ok = py_exec(code, "<endbullet>", EXEC_MODE, module);
     free(code);
     if (!ok) return false;
+    Py_OpenState(py, module);
     py->prelude = *module;
     py_ItemRef script = py_getdict(module, py_name("EntityScript"));
     py->entity_script = py_totype(script);

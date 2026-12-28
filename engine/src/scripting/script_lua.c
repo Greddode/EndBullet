@@ -449,9 +449,24 @@ static bool l_check_syntax(const char *code, const char *name, char *err, size_t
     return ok;
 }
 
+static bool l_save_state(void *state, const int *instances, const Entity *entities, int count, ScriptWriteFn write, void *context) {
+    lua_State *L = ((LuaRuntime *)state)->L;
+    lua_getfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY);
+    bool ok = ScriptState_Save(L, instances, entities, count, write, context);
+    lua_pop(L, 1);
+    return ok;
+}
+
+static bool l_load_state(void *state, const int *instances, const Entity *entities, int count, const void *bytes, size_t size) {
+    lua_State *L = ((LuaRuntime *)state)->L;
+    bool ok = ScriptState_Load(L, instances, entities, count, bytes, size);
+    lua_setfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY);
+    return ok;
+}
+
 const ScriptLanguage script_lua = {
     .version = SCRIPT_LANGUAGE_VERSION, .name = "Lua", .extensions = ".lua" ";" GRAPH_EXT,     // (a visual script becomes Lua)
     .create = l_create, .destroy = l_destroy, .run = l_run, .load_module = l_load_module,
     .new_instance = l_new_instance, .free_instance = l_free_instance, .call = l_call,
-    .check_syntax = l_check_syntax, .memory_used = l_memory_used,
+    .check_syntax = l_check_syntax, .memory_used = l_memory_used, .save = l_save_state, .load = l_load_state,
 };

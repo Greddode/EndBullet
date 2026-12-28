@@ -2,6 +2,7 @@
 // files for Lua, and running the Lua part when a game starts.
 #include "gameplay/content.h"
 #include "scripting/script_internal.h"
+#include "scripting/script_vm.h"
 #include "engine/profiler.h"
 #include "engine/script.h"
 #include "engine/vfs.h"
@@ -129,6 +130,24 @@ static int l_parked(lua_State *L) { lua_pushboolean(L, World_IsParked(Script_Con
 
 static char g_start_scene[512];
 
+// While a game is saved: Content._keep_object(object) -> a number. An object of the engine that a script of another language holds is
+// written with what the Lua scripts hold (script_state.c); Content._kept_object(number) is it again while the game is loaded.
+static int l_keep_object(lua_State *L) {
+    luaL_checkany(L, 1);
+    if (lua_getfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY) != LUA_TTABLE) return 0;
+    if (lua_getfield(L, -1, "objects") != LUA_TTABLE) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_setfield(L, -3, "objects"); }
+    lua_Integer n = (lua_Integer)lua_rawlen(L, -1) + 1;
+    lua_pushvalue(L, 1);
+    lua_rawseti(L, -2, n);
+    lua_pushinteger(L, n);
+    return 1;
+}
+static int l_kept_object(lua_State *L) {
+    if (lua_getfield(L, LUA_REGISTRYINDEX, SCRIPT_EXTRA_KEY) != LUA_TTABLE || lua_getfield(L, -1, "objects") != LUA_TTABLE) return 0;
+    lua_rawgeti(L, -1, luaL_checkinteger(L, 1));
+    return 1;
+}
+
 // Content._start_scene() -> the project's main scene ("" if none): where a game saved before any Level.load goes back to
 static int l_start_scene(lua_State *L) { lua_pushstring(L, g_start_scene); return 1; }
 
@@ -139,7 +158,7 @@ void Content_Open(GameHost *h) {
     g_root = h->project ? h->project->root : "";
     snprintf(g_start_scene, sizeof g_start_scene, "%s", h->project ? Project_GetString(h->project, "main_scene", "") : "");
     static const luaL_Reg fns[] = { { "_file", l_file }, { "_text", l_text }, { "_exists", l_exists }, { "_start_scene", l_start_scene },
-                                    { "_parked", l_parked },                                    { NULL, NULL } };
+                                    { "_parked", l_parked }, { "_keep_object", l_keep_object }, { "_kept_object", l_kept_object },                                    { NULL, NULL } };
     Script_OpenModule(L, "Content", fns);
     if (luaL_loadbuffer(L, (const char *)content_lua, content_lua_size, "=content.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         Log_Error("Content: %s", lua_tostring(L, -1));
@@ -236,6 +255,18 @@ void Content_LevelResume(lua_State *L, const char *name) {
     lua_pushstring(L, name);
     call_content(L, "_level_resume", 1);
 }
+
+void Content_PushKnown(lua_State *L, const Entity *entities, int count) {
+    lua_newtable(L);
+    lua_createtable(L, 0, count);
+    for (int i = 0; i < count; i++) { lua_pushboolean(L, 1); lua_rawseti(L, -2, (lua_Integer)entities[i]); }
+    lua_pushvalue(L, -2);
+    lua_insert(L, -2);
+    call_content(L, "_push_known", 2);
+}
+
+void Content_TakeKnown(lua_State *L) { call_content(L, "_take_known", 1); }
+void Content_GameState(lua_State *L, const char *fn) { call_content(L, fn, 1); }
 
 // The build function (or nil) is on the stack's top; it is taken off.
 void Content_LevelEnter(lua_State *L, const char *name) {

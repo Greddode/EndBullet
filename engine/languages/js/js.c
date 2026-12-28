@@ -15,6 +15,7 @@ typedef struct Source {
     int  version;
     bool used;                               // that version was loaded
     int *imports, import_count, import_cap;  // which sources it imports
+    JSModuleDef *module;                     // of that version
 } Source;
 
 // An entity script: what its instances are made of
@@ -246,6 +247,7 @@ static JSModuleDef *load_import(JSContext *ctx, const char *module_name, void *o
     if (JS_IsException(module)) return NULL;
     JSModuleDef *m = JS_VALUE_GET_PTR(module);
     JS_FreeValue(ctx, module);                                // the context keeps it
+    if (source >= 0) js->sources[source].module = m;
     return m;
 }
 
@@ -273,7 +275,9 @@ static JSModuleDef *run_module(Js *js, const char *code, const char *name) {
         JS_Throw(ctx, JS_PromiseResult(ctx, promise));
     } else if (state == JS_PROMISE_PENDING) JS_ThrowPlainError(ctx, "waits (await) for something that does not come while it is loaded");
     JS_FreeValue(ctx, promise);
-    return JS_HasException(ctx) ? NULL : m;
+    if (JS_HasException(ctx)) return NULL;
+    js->sources[source].module = m;
+    return m;
 }
 
 // Names the file even if the error does not say where it happened
@@ -521,6 +525,87 @@ static JSValue log_text(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+// For saved games, to the prelude: where a component view is, [entity, "Light.color"]; whether something is an object of the engine;
+// what the files that were loaded export, { name: exports }
+static JSValue view_of(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self; (void)argc;
+    const ScriptView *view = Js_GetView(js_of(ctx), argv[0]);
+    char path[256];
+    if (!view || !ScriptView_Path(view, path, sizeof path)) return JS_UNDEFINED;
+    JSValue list = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, list, 0, JS_NewInt64(ctx, view->entity));
+    JS_SetPropertyUint32(ctx, list, 1, JS_NewString(ctx, path));
+    return list;
+}
+
+static JSValue is_live(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self; (void)argc;
+    return JS_NewBool(ctx, JS_GetOpaque(argv[0], js_of(ctx)->live_class) != NULL);
+}
+
+static JSValue all_exports(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self; (void)argc; (void)argv;
+    Js *js = js_of(ctx);
+    JSValue all = JS_NewObjectProto(ctx, JS_NULL);
+    for (int i = 0; i < js->source_count; i++)
+        if (js->sources[i].module) JS_SetPropertyStr(ctx, all, js->sources[i].name, JS_GetModuleNamespace(ctx, js->sources[i].module));
+    return all;
+}
+
+// ---------- Saved games (the prelude does the work) ----------
+
+// [[entity, object, name of its file], ...]
+static JSValue list_objects(Js *js, const int *instances, const Entity *entities, int count) {
+    JSContext *ctx = js->ctx;
+    JSValue list = JS_NewArray(ctx);
+    for (int i = 0; i < count; i++) {
+        const Instance *in = &js->instances[instances[i] - 1];
+        JSValue one = JS_NewArray(ctx);
+        JS_SetPropertyUint32(ctx, one, 0, JS_NewInt64(ctx, entities[i]));
+        JS_SetPropertyUint32(ctx, one, 1, JS_DupValue(ctx, in->object));
+        JS_SetPropertyUint32(ctx, one, 2, JS_NewString(ctx, js->sources[js->modules[in->module].source].name));
+        JS_SetPropertyUint32(ctx, list, (uint32_t)i, one);
+    }
+    return list;
+}
+
+static bool js_save(void *state, const int *instances, const Entity *entities, int count, ScriptWriteFn write, void *context) {
+    Js *js = state;
+    JSContext *ctx = js->ctx;
+    Js_Enter(js);
+    uint64_t limit = js->limits.instruction_limit;
+    js->limits.instruction_limit = 0;                         // (as long as it takes: this is not the script's doing)
+    JSValue list = list_objects(js, instances, entities, count);
+    JSValue text = JS_Call(ctx, js->save, JS_UNDEFINED, 1, (JSValueConst *)&list);
+    size_t size = 0;
+    const char *bytes = JS_IsException(text) ? NULL : JS_ToCStringLen(ctx, &size, text);
+    if (bytes) write(context, bytes, size); else report_in(js, "Save");
+    JS_FreeCString(ctx, bytes);
+    JS_FreeValue(ctx, text);
+    JS_FreeValue(ctx, list);
+    js->limits.instruction_limit = limit;
+    Js_Leave(js);
+    return bytes != NULL;
+}
+
+static bool js_load(void *state, const int *instances, const Entity *entities, int count, const void *bytes, size_t size) {
+    Js *js = state;
+    JSContext *ctx = js->ctx;
+    Js_Enter(js);
+    uint64_t limit = js->limits.instruction_limit;
+    js->limits.instruction_limit = 0;
+    JSValue args[2] = { list_objects(js, instances, entities, count), JS_NewStringLen(ctx, bytes, size) };
+    JSValue done = JS_Call(ctx, js->load, JS_UNDEFINED, 2, (JSValueConst *)args);
+    bool ok = !JS_IsException(done);
+    if (!ok) report_in(js, "Load");
+    JS_FreeValue(ctx, done);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    js->limits.instruction_limit = limit;
+    Js_Leave(js);
+    return ok;
+}
+
 static bool open_prelude(Js *js) {
     JSContext *ctx = js->ctx;
     char *code = malloc(prelude_js_size + 1);                 // JS_Eval wants a 0 at the end
@@ -530,10 +615,15 @@ static bool open_prelude(Js *js) {
     JSValue f = JS_Eval(ctx, code, prelude_js_size, "<prelude>", JS_EVAL_TYPE_GLOBAL);
     free(code);
     JSValue log = JS_NewCFunction(ctx, log_text, "log", 2);
-    JSValue result = JS_IsException(f) ? JS_EXCEPTION : JS_Call(ctx, f, JS_UNDEFINED, 1, (JSValueConst *)&log);
+    JSValue args[4] = { log, JS_NewCFunction(ctx, view_of, "view", 1), JS_NewCFunction(ctx, is_live, "live", 1), JS_NewCFunction(ctx, all_exports, "files", 0) };
+    JSValue result = JS_IsException(f) ? JS_EXCEPTION : JS_Call(ctx, f, JS_UNDEFINED, 4, (JSValueConst *)args);
     bool ok = !JS_IsException(result);
+    if (ok) {
+        js->save = JS_GetPropertyStr(ctx, result, "save");
+        js->load = JS_GetPropertyStr(ctx, result, "load");
+    }
     JS_FreeValue(ctx, result);
-    JS_FreeValue(ctx, log);
+    for (int i = 0; i < 4; i++) JS_FreeValue(ctx, args[i]);
     JS_FreeValue(ctx, f);
     return ok;
 }
@@ -545,6 +635,8 @@ static void js_destroy(void *state) {
     for (int i = 0; i < js->module_count; i++) { JS_FreeValue(ctx, js->modules[i].made_by); JS_FreeValue(ctx, js->modules[i].proto); }
     for (int i = 0; i < js->rejected_count; i++) { JS_FreeValue(ctx, js->rejected[i].promise); JS_FreeValue(ctx, js->rejected[i].reason); }
     for (int i = 0; i < js->source_count; i++) free(js->sources[i].imports);
+    JS_FreeValue(ctx, js->save);
+    JS_FreeValue(ctx, js->load);
     Js_CloseViews(js);
     Js_CloseValues(js);
     JS_FreeContext(ctx);
@@ -561,6 +653,7 @@ static void *js_create(ScriptVM *vm, const ScriptVMOptions *limits) {
     Js *js = calloc(1, sizeof *js);
     if (!js) return NULL;
     js->vm = vm;
+    js->save = js->load = JS_UNDEFINED;
     if (limits) js->limits = *limits;
     js->rt = JS_NewRuntime();
     js->ctx = js->rt ? JS_NewContext(js->rt) : NULL;
@@ -616,7 +709,7 @@ static const ScriptLanguage javascript = {
     .create = js_create, .destroy = js_destroy, .run = js_run, .load_module = js_load_module,
     .new_instance = js_new_instance, .free_instance = js_free_instance, .call = js_call,
     .check_syntax = js_check_syntax, .memory_used = js_memory_used, .affected = js_affected,
-    .hold_function = js_hold, .drop_function = js_drop, .call_function = js_call_function,
+    .hold_function = js_hold, .drop_function = js_drop, .call_function = js_call_function, .save = js_save, .load = js_load,
 };
 
 #if defined(_WIN32)

@@ -114,6 +114,11 @@ void VoxelWorlds_Draw(const World *world);
 // Once a frame before the physics step: follows each world's entity and carries what stands on the
 // world (bodies and characters on its ground) along when it moves or turns.
 void VoxelWorlds_Carry(World *world, struct PhysicsWorld *physics);
+// What was dug and built in a world, running or parked, as bytes for a saved game (NULL: nothing; free() it). KeepEdits hands them
+// to the world of that entity, which takes them when it starts; ForgetEdits drops what no world has taken.
+unsigned char *VoxelWorld_EditBytes(Entity entity, int *size);
+void VoxelWorld_KeepEdits(Entity entity, const void *bytes, int size);
+void VoxelWorlds_ForgetEdits(void);
 // Frees the chunks of every world (a scene being closed, the program ending).
 void VoxelWorlds_FreeAll(void);
 

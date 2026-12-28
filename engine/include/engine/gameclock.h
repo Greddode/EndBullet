@@ -57,6 +57,7 @@ void     Clock_SetMode(Clock *c, ClockMode mode);
 uint32_t Clock_Schedule(Clock *c, int64_t delay, int64_t repeat, int ref, int data_ref, const char *event);
 bool     Clock_Cancel(Clock *c, uint32_t id, ClockDropFn drop, void *user);
 void     Clock_Clear(Clock *c, ClockDropFn drop, void *user);
+void     Clock_Rename(Clock *c, uint32_t id, uint32_t to);          // gives a job the id it had in a saved game, if that is free
 void     Clock_SetOwner(Clock *c, uint32_t id, uint32_t owner);
 // Takes out the jobs that 'want' says yes to, without dropping them, in the order they are due: a malloc'd list and its length
 // (NULL, 0 if there are none). Clock_Return puts one back, due 'delay' ticks from now; false if the table is full.

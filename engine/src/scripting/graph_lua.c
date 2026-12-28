@@ -437,7 +437,7 @@ char *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err_
             line(&c, 2, "if w.t > 0 then");
             line(&c, 3, "self.waiting = self.waiting or {}");
             line(&c, 3, "self.waiting[#self.waiting + 1] = w");
-            line(&c, 2, "else");
+            line(&c, 2, "elseif w.co then");                 // (one that comes from a saved game has none)
             line(&c, 3, "local ok, wait = coroutine.resume(w.co)");
             line(&c, 3, "if not ok then error(wait, 0) end");
             line(&c, 3, "if coroutine.status(w.co) == \"suspended\" then");

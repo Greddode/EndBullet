@@ -54,6 +54,13 @@ void Clock_Clear(Clock *c, ClockDropFn drop, void *user) {
     }
 }
 
+void Clock_Rename(Clock *c, uint32_t id, uint32_t to) {
+    if (!to) return;
+    for (int i = 0; i < c->count; i++) if (c->jobs[i].id == to) return;
+    for (int i = 0; i < c->count; i++) if (c->jobs[i].id == id) c->jobs[i].id = to;
+    if (c->next_id <= to) c->next_id = to + 1;
+}
+
 void Clock_SetOwner(Clock *c, uint32_t id, uint32_t owner) {
     for (int i = 0; i < c->count; i++) if (c->jobs[i].id == id) c->jobs[i].owner = owner;
 }

@@ -177,6 +177,10 @@ typedef struct NavGroups NavGroups;
 NavGroups     *Navigation_TakeGroups(void);
 void           Navigation_SetGroups(NavGroups *groups);
 void           Navigation_FreeGroups(NavGroups *groups);
+// For a saved game: where the squads are going (those set aside, or the running ones with NULL), and squads made from such a list
+typedef struct { int32_t group; Vector3 target; Vector2 facing; } NavGroupTarget;
+int            Navigation_ListGroups(const NavGroups *groups, NavGroupTarget *out, int max);
+NavGroups     *Navigation_MakeGroups(const NavGroupTarget *list, int count);
 // Loads the first NavSurface's file from the project folder into the active mesh; false if none
 bool           Navigation_LoadScene(World *world, const char *root);
 // Bakes the physics world with the first NavSurface's settings (or the defaults around the

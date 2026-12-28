@@ -8,6 +8,7 @@
 //   py_values.c    values between the two, the engine's functions and its live objects
 //   py_vectors.c   Vector2 to Color: values of their own, or a component's in place
 //   py_views.c     components and the world
+//   py_state.c     saved games
 //   prelude.py     the part written in Python: EntityScript, methods of the engine's tables
 //
 // pocketpy collects garbage only while Python code runs. So a new value may stand in a C variable until
@@ -154,6 +155,15 @@ bool Py_IsVector(Py *py, py_Ref value);
 bool Py_ReadParts(Py *py, py_Ref value, int kind, const char *what, double *out, int *given);
 int  Py_VectorKind(py_Ref vector);                               // of what Py_IsVector says is one
 bool Py_VectorValues(Py *py, py_Ref vector, double *out);
+
+// The view behind a vector that is a component's own; NULL for any other value
+const ScriptView *Py_VectorView(Py *py, py_Ref value);
+
+// ---------- py_state.c ----------
+
+void Py_OpenState(Py *py, py_GlobalRef module);                  // the prelude's functions for saved games
+bool Py_SaveState(void *state, const int *instances, const Entity *entities, int count, ScriptWriteFn write, void *context);
+bool Py_LoadState(void *state, const int *instances, const Entity *entities, int count, const void *bytes, size_t size);
 
 // ---------- py_views.c ----------
 

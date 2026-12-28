@@ -7,6 +7,7 @@
 #include "engine/ecs.h"
 #include "engine/terrain.h"
 #include "engine/script.h"
+#include "engine/script_language.h"
 
 // Conversions between Lua values and C values. Check* raise a Lua error on a bad value.
 // Vectors are tables (or views) with x, y, z, w; colors with r, g, b, a; a ray has
@@ -36,6 +37,16 @@ void Script_OpenModule(lua_State *L, const char *name, const luaL_Reg *fns);
 
 // script_world.c: the world object, component views and vector2/vector3/... constructors
 void Script_OpenWorld(lua_State *L);
+
+// A component view for a saved game: its entity and where in it it is (ScriptView_Path). False if the value is no view. PushViewAt
+// pushes it again, or nil if the entity has no such component.
+bool Script_ViewPath(lua_State *L, int idx, Entity *entity, char *out, size_t size);
+void Script_PushViewAt(lua_State *L, Entity entity, const char *path);
+
+// script_state.c: what these instances of Lua scripts (registry references) hold, and one more table on the stack's top (or nil),
+// for a saved game (ScriptLanguage.save). Load gives it back to new instances and pushes that table. Both keep the stack else.
+bool ScriptState_Save(lua_State *L, const int *instances, const Entity *entities, int count, ScriptWriteFn write, void *context);
+bool ScriptState_Load(lua_State *L, const int *instances, const Entity *entities, int count, const void *bytes, size_t size);
 
 // Calls method(self, ...) on e's running script with the nargs values on top of the stack
 // (popped either way). False if it has no running script or no such method, or the call
