@@ -47,6 +47,7 @@ static void free_store(Store *s) {
 }
 
 void GuiData_Reset(void) {
+    GuiMinimap_Reset();
     for (int i = 0; i < store_n; i++) free_store(stores[i]);
     store_n = 0;
 }
@@ -307,6 +308,7 @@ bool GuiData_Pointer(World *world, GuiIds *g, const GuiPointer *p) {
         }
 
     // A drag in progress
+    if (GuiMinimap_Dragging()) { GuiMinimap_Drag(world, g, p); return true; }
     if (drag_e && (!World_IsAlive(world, drag_e) || !p->down)) { drag_e = ENTITY_NULL; drag_kind = 0; }
     if (drag_e) {
         const GuiItem *it = item_for(drag_e);
@@ -374,6 +376,9 @@ bool GuiData_Pointer(World *world, GuiIds *g, const GuiPointer *p) {
         }
         return false;
     }
+
+    CMinimap *mm = Gui_Get(world, e, g->minimap);
+    if (mm) return GuiMinimap_Pointer(world, g, it, mm, p);
 
     CNodeView *v = Gui_Get(world, e, g->nodeview);
     if (v) {
@@ -631,4 +636,6 @@ void GuiData_Draw(const World *world, GuiIds *g, const GuiItem *it, const Theme 
     if (v) draw_nodes(world, it, th, v);
     const CLineChart *c = Gui_Get(world, it->e, g->linechart);
     if (c) draw_chart(world, it, th, c);
+    const CMinimap *mm = Gui_Get(world, it->e, g->minimap);
+    if (mm) GuiMinimap_Draw(world, g, it, th, mm);
 }

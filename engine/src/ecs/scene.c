@@ -30,6 +30,7 @@
 #include "engine/character.h"
 #include "engine/migrate.h"
 #include "cJSON.h"
+#include "engine/strategy.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,6 +64,7 @@ static const FieldInfo model_fields[] = {
     REFLECT_FIELD(CModel, material, FIELD_ASSET, .tooltip = "A .mat for every slot (empty: the model's own, or its import slots)"),
     REFLECT_FIELD(CModel, draw_distance, FIELD_F32, .min = -1, .max = 100000, .step = 1,
                   .tooltip = "Not drawn further away than this, in metres (0: the project's default, -1: always drawn)"),
+    REFLECT_FIELD(CModel, hidden, FIELD_BOOL, .tooltip = "Not drawn at all (fog of war sets it for units out of sight)"),
 };
 static const FieldInfo lod_fields[] = {
     REFLECT_FIELD(CModelLod, mesh1, FIELD_ASSET, .tooltip = "A simpler model, drawn from Distance 1 on"),
@@ -161,6 +163,7 @@ SceneIds Scene_Register(World *world) {
     Navigation_Register(world);                                // NavSurface, NavAgent (navmesh.h)
     World_RegisterComponent(world, &CEditMeshRefType);    // editable meshes (editmesh.h)
     Gui_Register(world);                                // UI elements (gui.h)
+    Strategy_Register(world);                           // overhead camera, vision, map icons (strategy.h)
     return ids;
 }
 

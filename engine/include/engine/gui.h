@@ -30,6 +30,7 @@
 //   DataTable    a table of any number of rows: the game gives only the rows on screen; sortable columns
 //   NodeView     a pan-and-zoom view of boxes joined by lines (a research tree, a family tree)
 //   LineChart    lines of numbers over a grid, up to a million points each
+//   Minimap      the ground from above with the fog, unit markers and the camera's view; clicks move the camera
 //   Dropdown     a closed box that opens a list to pick from
 //   Tabs         a row of tab titles; its children are the pages, one shown at a time
 //   Style        optional: which parts of a widget ignore the canvas's theme
@@ -228,6 +229,18 @@ typedef struct {
     int32_t grid_lines;    // horizontal lines
 } CLineChart;
 
+// A map of the world seen from above (Minimap_Bake, strategy.h): the baked ground, the viewing team's fog, a marker
+// for every entity with a MapIcon, and the camera's view. A click moves the camera (jump_camera) and tells the game
+// (on_map_clicked(self, button): the place is in click_x, click_z, 0 left button, 1 right).
+typedef struct {
+    Color   background, border_color, camera_color;
+    bool    show_fog;
+    bool    show_camera;       // the camera rig's view as a quadrilateral
+    bool    jump_camera;       // the left button (held, too) moves the overhead camera there
+    float   click_x, click_z;  // the world point of the last click (not saved)
+    int32_t click_button;      // not saved
+} CMinimap;
+
 typedef struct {
     char    items[1024];
     char    font[128];
@@ -279,7 +292,7 @@ typedef struct { char key[64]; int32_t applied; } CLocalize;   // applied: the s
 extern EB_DATA const TypeInfo CCanvasType, CControlType, CPanelType, CLabelType, CImageType, CButtonType,
                       CTextBoxType, CCheckBoxType, CSliderType, CProgressBarType, CContainerType,
                       CStyleType, CScrollBoxType, CListBoxType, CDropdownType, CTabsType, CFocusType,
-                      CTweenType, CLocalizeType, CDataTableType, CNodeViewType, CLineChartType;
+                      CTweenType, CLocalizeType, CDataTableType, CNodeViewType, CLineChartType, CMinimapType;
 
 // Registers the UI types in w (done by Scene_Register too)
 void Gui_Register(World *world);
@@ -291,7 +304,7 @@ typedef enum {
     GUI_KIND_CHECKBOX, GUI_KIND_SLIDER, GUI_KIND_PROGRESSBAR,
     GUI_KIND_COLUMN, GUI_KIND_ROW, GUI_KIND_GRID, GUI_KIND_CENTER, GUI_KIND_MARGIN,
     GUI_KIND_SCROLLBOX, GUI_KIND_LISTBOX, GUI_KIND_DROPDOWN, GUI_KIND_TABS,
-    GUI_KIND_DATATABLE, GUI_KIND_NODEVIEW, GUI_KIND_LINECHART,
+    GUI_KIND_DATATABLE, GUI_KIND_NODEVIEW, GUI_KIND_LINECHART, GUI_KIND_MINIMAP,
     GUI_KIND_COUNT
 } GuiKind;
 const char *Gui_KindName(GuiKind kind);          // "Label", "Column" ...
@@ -401,6 +414,7 @@ typedef enum {
     GUI_EVENT_FOCUS_ENTERED, GUI_EVENT_FOCUS_EXITED,   // keyboard / gamepad navigation
     GUI_EVENT_SORT,             // a DataTable's title was clicked; value = the column
     GUI_EVENT_VIEW,             // a DataTable's rows on screen changed (or it must be refilled); value = the first row
+    GUI_EVENT_MAP_CLICKED,      // a Minimap was clicked; value = the button (0 left, 1 right); the place is in its click_x, click_z
     GUI_EVENT_COUNT
 } GuiEventType;
 typedef struct { GuiEventType type; Entity entity; float value; } GuiEvent;   // value: on (1/0) or the new value

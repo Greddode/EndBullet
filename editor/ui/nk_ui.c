@@ -550,7 +550,7 @@ static const char *size_names[SIZE_COUNT];     // for nk_combo
 static const char *const add_names[] = {
     "Canvas", "Control", "Panel", "Label", "Image", "Button", "TextBox", "CheckBox", "Slider", "ProgressBar",
     "Column (container)", "Row (container)", "Grid (container)", "Center (container)", "Margin (container)",
-    "ScrollBox", "ListBox", "Dropdown", "Tabs", "DataTable", "NodeView", "LineChart",
+    "ScrollBox", "ListBox", "Dropdown", "Tabs", "DataTable", "NodeView", "LineChart", "Minimap",
 };
 
 static void toolbar(struct nk_context *ctx, struct nk_rect area) {

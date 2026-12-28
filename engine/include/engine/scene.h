@@ -40,7 +40,7 @@ typedef struct { Matrix matrix; CTransform seen; Entity seen_parent; bool seen_v
 typedef struct { Entity parent, first_child, next_sibling, prev_sibling, last_child; uint32_t id; } CHierarchy;
 // material: a .mat (material.h) for every slot of the model, "" = the model's own materials
 // (or its import settings' slot materials and textures: scene_render.h)
-typedef struct { char path[128]; Color tint; char material[128]; float draw_distance; } CModel;   // distance: scene_render.h
+typedef struct { char path[128]; Color tint; char material[128]; float draw_distance; bool hidden; } CModel;   // distance: scene_render.h; hidden: not drawn (fog of war sets it)
 // "ModelLod": simpler files for the same Model, each drawn from its distance on (mesh2 further than mesh1)
 typedef struct { char mesh1[128]; float distance1; char mesh2[128]; float distance2; } CModelLod;
 // Looks down its -Z axis with +Y up (raylib's and glTF's convention), like any entity.

@@ -36,6 +36,7 @@
 #include "engine/scatter.h"
 #include "engine/log.h"
 #include <raylib.h>
+#include "engine/strategy.h"
 #include <raymath.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1089,6 +1090,15 @@ static void timeline_event(Entity e, const char *name, bool end, void *user) {
 }
 static void timeline_audio(const char *sound, const char *bus, float volume, void *user) { (void)user; Audio_Play(sound, bus, volume); }
 
+// The overhead camera and the fog of war, in real time (a paused game can be looked around in): after the scripts
+static void strategy_frame(GameHost *h, float real_dt) {
+    PROFILE_ZONE(z, "Camera and fog");
+    Profiler_Begin(z);
+    OverheadCamera_Update(h->world, h->terrain, real_dt, (float)h->width, (float)h->height);
+    Fog_Step(h->world, h->terrain, real_dt);
+    Profiler_End(z);
+}
+
 void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Hooks_RunSystems(HOOK_FRAME_START, h->world, dt);
     PROFILE_ZONE(z_net, "Network");
@@ -1106,6 +1116,8 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Profiler_Begin(z_audio);
     Audio_Update(h->world, dt);                            // sounds follow their entities; the listener follows the camera
     Profiler_End(z_audio);
+    float real_dt = dt;
+    dt = GameSpeed_Begin(real_dt);                         // from here on the game's time: slowed, sped up or paused (strategy.h)
     AnimationGraph_Update(h->world, h->project ? h->project->root : "", dt);   // animation graphs pick the clips Scene_Animate plays
     EditMesh_Sync(h->world, h->models);                    // editable meshes' models and colliders (editmesh.h)
     TimelineHooks timeline_hooks = { timeline_event, timeline_audio, h };
@@ -1113,6 +1125,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
         Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);
         SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, NULL, NULL);
         Hooks_RunSystems(HOOK_AFTER_SCRIPTS, h->world, dt);
+        strategy_frame(h, real_dt);
         return;
     }
     if (in_project(h) && GetTime() >= next_reload) {        // hot reload of edited scripts
@@ -1127,6 +1140,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);   // after scripts, so a cutscene has the last word
     SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, sprite_event, h);   // after scripts chose clips
     Hooks_RunSystems(HOOK_AFTER_SCRIPTS, h->world, dt);
+    strategy_frame(h, real_dt);
 }
 
 static bool touched_before(PhysicsTouch t) {
@@ -1194,6 +1208,7 @@ static void step_world(GameHost *h, float dt) {
 }
 
 void GameRuntime_PostUpdate(GameHost *h, float dt) {
+    dt *= GameSpeed_FrameScale();                          // the game's time, as PreUpdate worked it out
     PROFILE_ZONE(z_net, "Network");
     step_world(h, dt);
     Hooks_RunSystems(HOOK_FRAME_END, h->world, dt);

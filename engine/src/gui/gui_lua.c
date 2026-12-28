@@ -459,7 +459,7 @@ static int push_value(lua_State *L, World *world, const GuiEvent *ev) {
     case GUI_EVENT_TOGGLED: lua_pushboolean(L, ev->value != 0); return 1;
     case GUI_EVENT_TEXT_CHANGED: case GUI_EVENT_TEXT_SUBMITTED: lua_pushstring(L, Gui_Text(world, ev->entity)); return 1;
     case GUI_EVENT_VALUE_CHANGED: case GUI_EVENT_TWEEN_FINISHED: lua_pushnumber(L, ev->value); return 1;
-    case GUI_EVENT_SELECTED: case GUI_EVENT_SORT: case GUI_EVENT_VIEW: lua_pushinteger(L, (lua_Integer)ev->value); return 1;
+    case GUI_EVENT_SELECTED: case GUI_EVENT_SORT: case GUI_EVENT_VIEW: case GUI_EVENT_MAP_CLICKED: lua_pushinteger(L, (lua_Integer)ev->value); return 1;
     default: return 0;
     }
 }

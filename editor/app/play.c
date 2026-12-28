@@ -17,6 +17,7 @@
 #include "engine/export.h"
 #include "engine/log.h"
 #include <stdio.h>
+#include "engine/strategy.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -448,7 +449,7 @@ void Play_Frame(float dt, int view_w, int view_h) {
         if (Viewport_ScreenRect(&view)) Gui_SetViewArea(view);
         GraphEdit_SyncBreakpoints(host.scripts);          // visual scripts' breakpoints
         GameRuntime_PreUpdate(&host, dt);                 // scripts (and their hot reload)
-        mod.api->update(state, &host, dt);
+        mod.api->update(state, &host, dt * GameSpeed_FrameScale());   // the game's time: slowed, sped up or paused (strategy.h)
         GameRuntime_PostUpdate(&host, dt);                // physics
         if (GraphEdit_PollBreak(host.scripts) && !paused) Play_TogglePause();   // a breakpoint ran
         if (quit_asked) session_end(true);

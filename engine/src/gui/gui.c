@@ -274,6 +274,19 @@ static const FieldInfo linechart_fields[] = {
 static const CDataTable datatable_defaults = { .columns = "Name:200\nValue:100", .size = 16, .row_height = 26, .header_height = 30,
                                                .selected = -1, .sort_column = -1, .sortable = true };
 static const CNodeView nodeview_defaults = { .zoom = 1, .min_zoom = 0.2f, .max_zoom = 3, .grid = true, .selected = -1 };
+static const FieldInfo minimap_fields[] = {
+    REFLECT_FIELD(CMinimap, background, FIELD_COLOR),
+    REFLECT_FIELD(CMinimap, border_color, FIELD_COLOR),
+    REFLECT_FIELD(CMinimap, camera_color, FIELD_COLOR),
+    REFLECT_FIELD(CMinimap, show_fog, FIELD_BOOL, .tooltip = "Darken what the viewing team has not seen"),
+    REFLECT_FIELD(CMinimap, show_camera, FIELD_BOOL, .tooltip = "Outline what the camera shows"),
+    REFLECT_FIELD(CMinimap, jump_camera, FIELD_BOOL, .tooltip = "Clicking and dragging with the left button moves the camera there"),
+    REFLECT_FIELD(CMinimap, click_x, FIELD_F32, .flags = FIELD_TRANSIENT | FIELD_READONLY),
+    REFLECT_FIELD(CMinimap, click_z, FIELD_F32, .flags = FIELD_TRANSIENT | FIELD_READONLY),
+    REFLECT_FIELD(CMinimap, click_button, FIELD_I32, .flags = FIELD_TRANSIENT | FIELD_READONLY),
+};
+static const CMinimap minimap_defaults = { .background = { 18, 22, 28, 255 }, .border_color = { 120, 130, 145, 255 }, .camera_color = { 255, 255, 255, 220 },
+                                           .show_fog = true, .show_camera = true, .jump_camera = true };
 static const CLineChart linechart_defaults = { .grid = true, .legend = true, .auto_range = true, .max_y = 1, .grid_lines = 4 };
 static const CFocus focus_defaults = { 0 };
 static const CTween tween_defaults = { .property = "Control.modulate.a", .to = 1, .duration = 1, .ease = GUI_EASE_OUT_QUAD, .playing = true, .from_current = true };
@@ -308,6 +321,7 @@ const TypeInfo CTabsType = REFLECT_NAMED_TYPE(CTabs, "Tabs", tabs_fields, &tabs_
 const TypeInfo CDataTableType = REFLECT_NAMED_TYPE(CDataTable, "DataTable", datatable_fields, &datatable_defaults, .tooltip = "A table that asks the game for only the rows on screen; on_view, on_sort, on_selected");
 const TypeInfo CNodeViewType = REFLECT_NAMED_TYPE(CNodeView, "NodeView", nodeview_fields, &nodeview_defaults, .tooltip = "Boxes joined by lines, panned and zoomed; the game gives the nodes (UI.set_nodes)");
 const TypeInfo CLineChartType = REFLECT_NAMED_TYPE(CLineChart, "LineChart", linechart_fields, &linechart_defaults, .tooltip = "Lines of numbers over a grid; the game gives the values (UI.set_series)");
+const TypeInfo CMinimapType = REFLECT_NAMED_TYPE(CMinimap, "Minimap", minimap_fields, &minimap_defaults, .tooltip = "The map from above: ground, fog, markers (MapIcon) and the camera; clicks move the camera; on_map_clicked");
 const TypeInfo CFocusType = REFLECT_NAMED_TYPE(CFocus, "Focus", focus_fields, &focus_defaults, .tooltip = "Where keyboard / gamepad navigation goes from this widget");
 const TypeInfo CTweenType = REFLECT_NAMED_TYPE(CTween, "Tween", tween_fields, &tween_defaults, .tooltip = "Moves one number (of this or another entity) from a value to another over time");
 const TypeInfo CLocalizeType = REFLECT_NAMED_TYPE(CLocalize, "Localize", localize_fields, &localize_defaults, .tooltip = "This element's text comes from a string table, by key");
@@ -315,7 +329,7 @@ const TypeInfo CLocalizeType = REFLECT_NAMED_TYPE(CLocalize, "Localize", localiz
 static const TypeInfo *const all_types[] = {
     &CCanvasType, &CControlType, &CPanelType, &CLabelType, &CImageType, &CButtonType, &CTextBoxType,
     &CCheckBoxType, &CSliderType, &CProgressBarType, &CContainerType, &CStyleType, &CScrollBoxType, &CListBoxType,
-    &CDropdownType, &CTabsType, &CFocusType, &CTweenType, &CLocalizeType, &CDataTableType, &CNodeViewType, &CLineChartType,
+    &CDropdownType, &CTabsType, &CFocusType, &CTweenType, &CLocalizeType, &CDataTableType, &CNodeViewType, &CLineChartType, &CMinimapType,
 };
 
 void Gui_Register(World *world) {
@@ -346,6 +360,7 @@ GuiIds Gui_Ids(const World *world) {
     g.datatable = World_FindComponent(world, "DataTable");
     g.nodeview  = World_FindComponent(world, "NodeView");
     g.linechart = World_FindComponent(world, "LineChart");
+    g.minimap   = World_FindComponent(world, "Minimap");
     g.hierarchy = World_FindComponent(world, "Hierarchy");
     g.name      = World_FindComponent(world, "Name");
     return g;
@@ -359,7 +374,7 @@ void *Gui_Get(const World *world, Entity entity, ComponentId id) {
 
 static const char *const kind_names[GUI_KIND_COUNT] = {
     "Control", "Panel", "Label", "Image", "Button", "TextBox", "CheckBox", "Slider", "ProgressBar",
-    "Column", "Row", "Grid", "Center", "Margin", "ScrollBox", "ListBox", "Dropdown", "Tabs", "DataTable", "NodeView", "LineChart",
+    "Column", "Row", "Grid", "Center", "Margin", "ScrollBox", "ListBox", "Dropdown", "Tabs", "DataTable", "NodeView", "LineChart", "Minimap",
 };
 
 const char *Gui_KindName(GuiKind k) { return k >= 0 && k < GUI_KIND_COUNT ? kind_names[k] : "?"; }
@@ -424,6 +439,7 @@ Entity Gui_Create(World *world, GuiKind kind, const char *name, Entity parent) {
     case GUI_KIND_DATATABLE: rect_at(c, 40, 40, 420, 260); c->clip = true; add(world, entity, &CDataTableType); break;
     case GUI_KIND_NODEVIEW: rect_at(c, 40, 40, 420, 300); c->clip = true; add(world, entity, &CNodeViewType); break;
     case GUI_KIND_LINECHART: rect_at(c, 40, 40, 420, 240); c->mouse = GUI_MOUSE_PASS; add(world, entity, &CLineChartType); break;
+    case GUI_KIND_MINIMAP: rect_at(c, 40, 40, 200, 200); c->clip = true; add(world, entity, &CMinimapType); break;
     default: break;
     }
     return entity;
@@ -930,7 +946,7 @@ void Gui_Emit(GuiEventType t, Entity entity, float value) { emit(t, entity, valu
 
 static const char *const event_names[GUI_EVENT_COUNT] = {
     "pressed", "toggled", "text_changed", "text_submitted", "value_changed", "mouse_entered", "mouse_exited",
-    "selected", "tween_finished", "focus_entered", "focus_exited", "sort", "view",
+    "selected", "tween_finished", "focus_entered", "focus_exited", "sort", "view", "map_clicked",
 };
 const char *Gui_EventName(GuiEventType t) { return t >= 0 && t < GUI_EVENT_COUNT ? event_names[t] : "?"; }
 int Gui_EventCount(void) { return event_n; }

@@ -7,7 +7,7 @@
 typedef struct {
     ComponentId canvas, control, panel, label, image, button, textbox, checkbox, slider, progress, container;
     ComponentId style, scrollbox, listbox, dropdown, tabs, focus, tween, localize;
-    ComponentId datatable, nodeview, linechart;
+    ComponentId datatable, nodeview, linechart, minimap;
     ComponentId hierarchy, name;
 } GuiIds;
 GuiIds Gui_Ids(const World *world);
@@ -82,6 +82,13 @@ void  GuiData_Draw(const World *world, GuiIds *g, const GuiItem *it, const Theme
 bool  GuiData_Key(World *world, GuiIds *g, Entity entity, GuiKey key);
 bool  GuiData_Focusable(const World *world, GuiIds *g, Entity entity);
 void  GuiData_Reset(void);
+
+// ---- gui_minimap.c ----
+void  GuiMinimap_Draw(const World *world, GuiIds *g, const GuiItem *it, const Theme *th, const CMinimap *m);
+bool  GuiMinimap_Pointer(World *world, GuiIds *g, const GuiItem *it, CMinimap *m, const GuiPointer *p);   // true: the press is used
+void  GuiMinimap_Drag(World *world, GuiIds *g, const GuiPointer *p);                                       // a drag that began on a minimap
+bool  GuiMinimap_Dragging(void);
+void  GuiMinimap_Reset(void);
 
 // ---- gui_nav.c: keyboard / gamepad focus ----
 void  GuiNav_Update(World *world, GuiIds *g, bool typing);
