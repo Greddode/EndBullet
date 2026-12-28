@@ -18,7 +18,7 @@ void Lighting_SetShadowTile(int i, int first_tile);   // -1: no shadow
 
 typedef struct {
     int light_shadow, local_vp, local_map;
-    int sun_dir, sun_color, ambient, fog, view, count, pos, color, dir, right, up, shadow_vp, shadow, shadow_map;
+    int sun_dir, sun_color, ambient, fog, view, count, pos, color, dir, right, up, shadow_vp, shadow, shadow_map, shadow_map1, shadow_map2, cascade, cascade_b;
 } LightingLocs;
 
 void Lighting_Locate(RenderShader s, LightingLocs *l);

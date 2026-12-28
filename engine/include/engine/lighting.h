@@ -39,6 +39,7 @@ typedef struct {
     int32_t shadow_mode;     // LightShadowMode (directional)
     float   shadow_strength; // 0..1
     float   shadow_distance; // metres from the camera that realtime shadows cover
+    int32_t shadow_cascades; // 1..3: realtime shadows in this many maps, nearer ones covering less ground and so sharper (a depth pass each)
     bool    cast_shadows;    // point and spot lights: things block their light (costs a depth pass per cube face; the
                              // nearest few lights that ask get them; see LOCAL_SHADOW_TILES)
 } CLight;

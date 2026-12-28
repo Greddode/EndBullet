@@ -10,10 +10,11 @@
 #include "engine/ecs.h"
 #include "engine/scene_render.h"
 #include "engine/terrain.h"
+#include "graphics/lighting_internal.h"
 
 typedef struct ModelCache ModelCache;
 void Shadows_Render(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye);
-void Shadows_Apply(RenderShader s, int loc_vp, int loc_params, int loc_map);
+void Shadows_Apply(RenderShader s, const LightingLocs *locs);
 void Shadows_Off(void);                          // this frame has no shadow map
 
 // Drawing casters with a depth shader (scene_render.c, terrain.c). Scatter copies are drawn with

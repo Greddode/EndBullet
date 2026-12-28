@@ -37,6 +37,8 @@ static const FieldInfo fields[] = {
                   .tooltip = "How dark the shadows are"),
     REFLECT_FIELD(CLight, cast_shadows, FIELD_BOOL, .visible_if = "type!=Directional",
                   .tooltip = "Point and spot lights: things block the light. Costs frame time: only the nearest few lights that ask get shadows"),
+    REFLECT_FIELD(CLight, shadow_cascades, FIELD_I32, .min = 1, .max = 3, .visible_if = "type==Directional",
+                  .tooltip = "Realtime shadows in this many maps, each for a longer stretch from the camera: sharp near and far, at this many depth passes"),
     REFLECT_FIELD(CLight, shadow_distance, FIELD_F32, .min = 10, .max = 2000, .step = 1, .visible_if = "type==Directional",
                   .tooltip = "Realtime shadows reach this far from the camera"),
 };
@@ -44,7 +46,7 @@ static const FieldInfo fields[] = {
 static const CLight defaults = {
     .type = LIGHT_POINT, .color = { 255, 244, 228, 255 }, .intensity = 3, .range = 10, .spot_angle = 50,
     .spot_softness = 0.3f, .area_size = { 2, 1 }, .ambient = { 90, 102, 122, 255 }, .ambient_intensity = 1,
-    .shadows = SHADOWS_SOFT, .shadow_mode = SHADOWS_REALTIME, .shadow_strength = 0.85f, .shadow_distance = 120,
+    .shadows = SHADOWS_SOFT, .shadow_mode = SHADOWS_REALTIME, .shadow_strength = 0.85f, .shadow_distance = 120, .shadow_cascades = 1,
     .cast_shadows = false,
 };
 
@@ -155,10 +157,12 @@ const char *const LIGHTING_FS =
     "cbuffer eb_lights : register(b1) {\n"
     "    float4 ebSunDir; float4 ebSunColor; float4 ebAmbient; float4 ebFog; float4 ebView; float4 ebCount;\n"
     "    float4 ebLightPos[" LIGHT_STR "]; float4 ebLightColor[" LIGHT_STR "]; float4 ebLightDir[" LIGHT_STR "]; float4 ebLightRight[" LIGHT_STR "]; float4 ebLightUp[" LIGHT_STR "];\n"
-    "    float4x4 ebShadowVP; float4 ebShadow;\n"
+    "    float4x4 ebShadowVP[3]; float4 ebShadow; float4 ebCascade; float4 ebCascadeB;\n"
     "    float4 ebLightShadow[" LIGHT_STR "]; float4x4 ebLocalVP[" LOCAL_TILES_STR "];\n"
     "};\n"
     "Texture2D shadowMap : register(t7); SamplerState shadowMap_smp : register(s7);\n"
+    "Texture2D shadowMap1 : register(t9); SamplerState shadowMap1_smp : register(s9);\n"
+    "Texture2D shadowMap2 : register(t10); SamplerState shadowMap2_smp : register(s10);\n"
     "Texture2D localShadowMap : register(t8); SamplerState localShadowMap_smp : register(s8);\n"
     "float3 eb_brdf(float3 albedo, float metallic, float rough, float3 N, float3 V, float3 L, float3 radiance) {\n"
     "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return float3(0.0, 0.0, 0.0);\n"
@@ -171,13 +175,17 @@ const char *const LIGHTING_FS =
     "}\n"
     "float eb_shadow(float3 P, float3 N) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
-    "    float4 s = mul(ebShadowVP, float4(P + N * ebShadow.w, 1.0)); s.xyz /= s.w;\n"
+    "    float dist = length(P - ebView.xyz); int c = 0;\n"
+    "    if (ebCascade.x > 1.5 && dist > ebCascade.y) c = 1;\n"
+    "    if (ebCascade.x > 2.5 && dist > ebCascade.z) c = 2;\n"
+    "    float4 s = mul(ebShadowVP[c], float4(P + N * ebShadow.w * (c == 0 ? 1.0 : c == 1 ? ebCascadeB.y : ebCascadeB.z), 1.0)); s.xyz /= s.w;\n"
     "    float2 uv = float2(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5); float z = s.z * 0.5 + 0.5;\n"
     "    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || z > 1.0) return 1.0;\n"
     "    float lit = 0.0; float n = 0.0; int r = ebShadow.y > 1.5 ? 2 : 0;\n"
     "    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {\n"
     "        if (abs(x) > r || abs(y) > r) continue;\n"
-    "        float d = shadowMap.SampleLevel(shadowMap_smp, uv + float2(x, y) * ebShadow.z, 0).r;\n"
+    "        float2 q = uv + float2(x, y) * ebShadow.z; float d;\n"
+    "        if (c == 0) d = shadowMap.SampleLevel(shadowMap_smp, q, 0).r; else if (c == 1) d = shadowMap1.SampleLevel(shadowMap1_smp, q, 0).r; else d = shadowMap2.SampleLevel(shadowMap2_smp, q, 0).r;\n"
     "        lit += z - 0.0015 <= d ? 1.0 : 0.0; n += 1.0;\n"
     "    }\n"
     "    return lerp(1.0, lit / n, ebShadow.x);\n"
@@ -237,9 +245,13 @@ const char *const LIGHTING_FS =
     "uniform vec4 ebLightDir[" LIGHT_STR "];\n"
     "uniform vec4 ebLightRight[" LIGHT_STR "];\n"
     "uniform vec4 ebLightUp[" LIGHT_STR "];\n"
-    "uniform mat4 ebShadowVP;\n"
+    "uniform mat4 ebShadowVP[3];\n"
     "uniform vec4 ebShadow;\n"
+    "uniform vec4 ebCascade;\n"
+    "uniform vec4 ebCascadeB;\n"
     "uniform sampler2D shadowMap;\n"
+    "uniform sampler2D shadowMap1;\n"
+    "uniform sampler2D shadowMap2;\n"
     "uniform vec4 ebLightShadow[" LIGHT_STR "];\n"
     "uniform mat4 ebLocalVP[" LOCAL_TILES_STR "];\n"
     "uniform sampler2D localShadowMap;\n"
@@ -254,13 +266,17 @@ const char *const LIGHTING_FS =
     "}\n"
     "float eb_shadow(vec3 P, vec3 N) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
-    "    vec4 s = ebShadowVP * vec4(P + N * ebShadow.w, 1.0); s.xyz /= s.w;\n"
+    "    float dist = length(P - ebView.xyz); int c = 0;\n"
+    "    if (ebCascade.x > 1.5 && dist > ebCascade.y) c = 1;\n"
+    "    if (ebCascade.x > 2.5 && dist > ebCascade.z) c = 2;\n"
+    "    vec4 s = ebShadowVP[c] * vec4(P + N * ebShadow.w * (c == 0 ? 1.0 : c == 1 ? ebCascadeB.y : ebCascadeB.z), 1.0); s.xyz /= s.w;\n"
     "    vec2 uv = s.xy * 0.5 + 0.5; float z = s.z * 0.5 + 0.5;\n"
     "    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || z > 1.0) return 1.0;\n"
     "    float lit = 0.0; float n = 0.0; int r = ebShadow.y > 1.5 ? 2 : 0;\n"
     "    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {\n"
     "        if (abs(x) > r || abs(y) > r) continue;\n"
-    "        float d = textureLod(shadowMap, uv + vec2(x, y) * ebShadow.z, 0.0).r;\n"
+    "        vec2 q = uv + vec2(x, y) * ebShadow.z; float d;\n"
+    "        if (c == 0) d = textureLod(shadowMap, q, 0.0).r; else if (c == 1) d = textureLod(shadowMap1, q, 0.0).r; else d = textureLod(shadowMap2, q, 0.0).r;\n"
     "        lit += z - 0.0015 <= d ? 1.0 : 0.0; n += 1.0;\n"
     "    }\n"
     "    return mix(1.0, lit / n, ebShadow.x);\n"
@@ -324,6 +340,10 @@ void Lighting_Locate(RenderShader s, LightingLocs *l) {
     l->shadow_vp = Render_ShaderLocation(s, "ebShadowVP");
     l->shadow = Render_ShaderLocation(s, "ebShadow");
     l->shadow_map = Render_ShaderLocation(s, "shadowMap");
+    l->shadow_map1 = Render_ShaderLocation(s, "shadowMap1");
+    l->shadow_map2 = Render_ShaderLocation(s, "shadowMap2");
+    l->cascade = Render_ShaderLocation(s, "ebCascade");
+    l->cascade_b = Render_ShaderLocation(s, "ebCascadeB");
     l->light_shadow = Render_ShaderLocation(s, "ebLightShadow");
     l->local_vp = Render_ShaderLocation(s, "ebLocalVP");
     l->local_map = Render_ShaderLocation(s, "localShadowMap");
@@ -358,7 +378,7 @@ void Lighting_Apply(RenderShader s, const LightingLocs *l, Vector3 eye) {
     Render_SetUniform(s, l->dir, d, (int)sizeof d);
     Render_SetUniform(s, l->right, right, (int)sizeof right);
     Render_SetUniform(s, l->up, up, (int)sizeof up);
-    Shadows_Apply(s, l->shadow_vp, l->shadow, l->shadow_map);
+    Shadows_Apply(s, l);
     float sh[LIGHT_MAX * 4];
     memset(sh, 0, sizeof sh);
     for (int i = 0; i < light_count; i++) memcpy(sh + i * 4, lights[i].shadow, 16);
