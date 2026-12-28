@@ -60,7 +60,7 @@ static void on_init(World *w) {
         Entity e = Scene_Create(w, "Unit", ENTITY_NULL);
         unit[i] = e;
         int team = i < 8 ? 0 : 1;
-        *(CVision *)World_AddRaw(w, e, World_FindComponent(w, "Vision")) = (CVision){ .team = team, .radius = team == 0 ? 28 : 0, .eye_height = 1.6f, .hide_in_fog = team == 1 };
+        *(CVision *)World_AddRaw(w, e, World_FindComponent(w, "Vision")) = (CVision){ .team = team, .radius = team == 0 ? 28.0f : 0.0f, .eye_height = 1.6f, .hide_in_fog = team == 1 };
         *(CSelectable *)World_AddRaw(w, e, World_FindComponent(w, "Selectable")) = (CSelectable){ .team = team, .radius = 1.3f };
         *(CMapIcon *)World_AddRaw(w, e, World_FindComponent(w, "MapIcon")) = (CMapIcon){ .color = team == 0 ? (Color){ 90, 220, 120, 255 } : (Color){ 240, 90, 80, 255 }, .size = 5, .team = team, .hide_in_fog = team == 1 };
     }
