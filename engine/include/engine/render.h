@@ -106,6 +106,7 @@ typedef struct {
 } RenderImageInfo;
 
 RenderImage     Render_MakeImage(int width, int height, const void *rgba);   // copies; nearest, repeat
+RenderImage     Render_MakeDataImage(int width, int height, const float *rgba);   // RGBA32F numbers for shaders to read (a shader's sampler2D named data..., read with texelFetch, not filtered, in either stage); nearest, clamp
 RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank
 RenderImage     Render_MakeTarget(int width, int height, RenderFormat format);   // with a depth buffer; nearest, clamp
 bool            Render_TargetFormatOk(RenderFormat format);
@@ -151,7 +152,8 @@ void         Render_FreeBuffer(RenderBuffer b);
 #define RENDER_IMAGE_LOC    0x4000      // a texture's location: RENDER_IMAGE_LOC + its index
 
 typedef enum { RENDER_ATTR_POSITION, RENDER_ATTR_TEXCOORD, RENDER_ATTR_NORMAL, RENDER_ATTR_COLOR,
-               RENDER_ATTR_TANGENT, RENDER_ATTR_TEXCOORD2, RENDER_ATTR_COUNT } RenderAttr;
+               RENDER_ATTR_TANGENT, RENDER_ATTR_TEXCOORD2, RENDER_ATTR_BONES, RENDER_ATTR_WEIGHTS, RENDER_ATTR_COUNT } RenderAttr;
+#define RENDER_MESH_ATTRS RENDER_ATTR_BONES   // the attributes every mesh has (raylib's Mesh.vboId[0..5]); bones and weights are Mesh.vboId[7] and [8], when it is skinned on the GPU
 
 // Uniforms each draw sets, found by these names unless set otherwise: mvp, matView,
 // matProjection, matModel, matNormal, colDiffuse, (none), texture0 (the main texture)

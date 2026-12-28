@@ -83,8 +83,8 @@ void r_buffers_frame_end(void) { streams_used = 0; }
 void r_buffers_init(void) {
     static const float zero4[4] = { 0, 0, 0, 0 }, normal[3] = { 0, 0, 1 }, tangent[4] = { 1, 0, 0, 1 };
     static const unsigned char white[4] = { 255, 255, 255, 255 };
-    const void *data[RENDER_ATTR_COUNT] = { zero4, zero4, normal, white, tangent, zero4 };
-    const size_t size[RENDER_ATTR_COUNT] = { 12, 8, 12, 4, 16, 8 };
+    const void *data[RENDER_ATTR_COUNT] = { zero4, zero4, normal, white, tangent, zero4, zero4, zero4 };
+    const size_t size[RENDER_ATTR_COUNT] = { 12, 8, 12, 4, 16, 8, 16, 16 };
     for (int a = 0; a < RENDER_ATTR_COUNT; a++)
         defaults[a] = sg_make_buffer(&(sg_buffer_desc){ .usage.vertex_buffer = true, .data = { data[a], size[a] } });
 }

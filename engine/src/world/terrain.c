@@ -1130,7 +1130,7 @@ bool terrain_pass_sees(const TerrainPass *p, Vector3 mn, Vector3 mx) {
 void terrain_pass_mesh(TerrainPass *p, const Mesh *m, float morph) {
     if (!m->vboId) return;
     if (p->own && loc_morph >= 0) Render_SetUniform(shader, loc_morph, &morph, 4);
-    for (int a = 0; a < RENDER_ATTR_COUNT; a++) p->d.attrs[a].id = m->vboId[a];   // raylib's locations are RenderAttr's
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) p->d.attrs[a].id = m->vboId[a];   // raylib's locations are RenderAttr's
     p->d.indices.id = m->vboId[6];                                                // RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES
     p->d.count = m->triangleCount * 3;
     Render_Draw(&p->d);

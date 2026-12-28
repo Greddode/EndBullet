@@ -17,9 +17,9 @@ static struct { RShader *s; int count, cap; } S;
 RShader *r_shader(uint32_t id) { return (id && (int)id <= S.count && S.s[id - 1].used) ? &S.s[id - 1] : NULL; }
 
 static const char *ATTR_NAMES[RENDER_ATTR_COUNT] = { "vertexPosition", "vertexTexCoord", "vertexNormal",
-                                             "vertexColor", "vertexTangent", "vertexTexCoord2" };
+                                             "vertexColor", "vertexTangent", "vertexTexCoord2", "vertexBoneIds", "vertexBoneWeights" };
 const sg_vertex_format R_ATTR_FORMATS[RENDER_ATTR_COUNT] = { SG_VERTEXFORMAT_FLOAT3, SG_VERTEXFORMAT_FLOAT2, SG_VERTEXFORMAT_FLOAT3,
-                                                       SG_VERTEXFORMAT_UBYTE4N, SG_VERTEXFORMAT_FLOAT4, SG_VERTEXFORMAT_FLOAT2 };
+                                                       SG_VERTEXFORMAT_UBYTE4N, SG_VERTEXFORMAT_FLOAT4, SG_VERTEXFORMAT_FLOAT2, SG_VERTEXFORMAT_FLOAT4, SG_VERTEXFORMAT_FLOAT4 };
 
 static int attr_of(const char *name) {
     for (int a = 0; a < RENDER_ATTR_COUNT; a++) if (strcmp(name, ATTR_NAMES[a]) == 0) return a;
@@ -70,6 +70,7 @@ static void add_image(RShader *s, const char *name, sg_shader_stage stage, int r
     snprintf(s->images[s->ni], 64, "%s", name);
     s->image_stage[s->ni] = stage;
     s->image_cube[s->ni] = cube;
+    s->image_data[s->ni] = strncmp(name, "data", 4) == 0;
     s->image_reg[s->ni++] = reg;
 }
 
@@ -123,7 +124,7 @@ static void parse_glsl(RShader *s, char *text, bool vertex) {
             bool known = false;
             for (int i = 0; i < s->nu; i++) if (strcmp(s->u[i].name, name) == 0) known = true;
             if (known) continue;
-            if (strcmp(type, "sampler2D") == 0 || strcmp(type, "samplerCube") == 0) { add_image(s, name, SG_SHADERSTAGE_FRAGMENT, 0, type[7] == 'C'); continue; }
+            if (strcmp(type, "sampler2D") == 0 || strcmp(type, "samplerCube") == 0) { add_image(s, name, vertex ? SG_SHADERSTAGE_VERTEX : SG_SHADERSTAGE_FRAGMENT, 0, type[7] == 'C'); continue; }
             sg_uniform_type ut;
             int size;
             if (!glsl_type(type, &ut, &size)) { R_LOG(RENDER_LOG_WARNING, "SHADER: uniform %s %s is not supported", type, name); continue; }
@@ -323,9 +324,9 @@ static sg_shader_desc describe(const RShader *s, const char *vs, const char *fs)
 #endif
     for (int i = 0; i < s->ni; i++) {
         d.views[i].texture = (sg_shader_texture_view){ .stage = s->image_stage[i], .image_type = s->image_cube[i] ? SG_IMAGETYPE_CUBE : SG_IMAGETYPE_2D,
-                                                       .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+                                                       .sample_type = s->image_data[i] ? SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT : SG_IMAGESAMPLETYPE_FLOAT,
                                                        .hlsl_register_t_n = (uint8_t)s->image_reg[i] };
-        d.samplers[i] = (sg_shader_sampler){ .stage = s->image_stage[i], .sampler_type = SG_SAMPLERTYPE_FILTERING,
+        d.samplers[i] = (sg_shader_sampler){ .stage = s->image_stage[i], .sampler_type = s->image_data[i] ? SG_SAMPLERTYPE_NONFILTERING : SG_SAMPLERTYPE_FILTERING,
                                              .hlsl_register_s_n = (uint8_t)s->image_reg[i] };
         d.texture_sampler_pairs[i] = (sg_shader_texture_sampler_pair){ .stage = s->image_stage[i], .view_slot = (uint8_t)i,
                                                                        .sampler_slot = (uint8_t)i, .glsl_name = s->images[i] };
