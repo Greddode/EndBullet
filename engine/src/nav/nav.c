@@ -239,7 +239,8 @@ static void finish(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *
 // ---------- Squads: one flow field each ----------
 
 #define MAX_GROUPS 256
-typedef struct { int id; bool used; Vector3 target; float fx, fz; NavFlow *flow; } Group;
+typedef struct { int id; bool used; Vector3 target; float fx, fz; NavFlow *flow; unsigned advanced; } Group;
+static unsigned frame_no;               // counts Navigation_Update calls, so a flow field is searched on once a frame, not once an agent
 static Group groups[MAX_GROUPS];
 
 static Group *group_find(int id, bool make) {
@@ -461,7 +462,15 @@ static void update_grouped(World *world, struct ScriptVM *vm, Entity entity, CNa
         NavFlow_Free(g->flow);
         g->flow = NavFlow_Build(m, g->target);
         if (!g->flow) { finish(world, vm, entity, a, NAV_FAILED); return; }
-        path_spent += NavFlow_Spans(g->flow) + 1;
+        path_spent += 1;
+    }
+    if (!NavFlow_Done(g->flow)) {                  // still being searched: some of it each frame, the budget permitting (always a little)
+        if (g->advanced != frame_no) {
+            g->advanced = frame_no;
+            int room = path_budget > 0 ? path_budget - path_spent : 1 << 30;
+            path_spent += NavFlow_Advance(g->flow, m, room > 2000 ? room : 2000);
+        }
+        if (!NavFlow_Reaches(g->flow, m, pos)) return;          // the search has not got to this agent yet: it waits
     }
     Vector3 dir = { 0 };
     bool direct = dist <= 6.0f && Navigation_WalkableLine(pos, a->target);      // near its slot: straight there
@@ -547,6 +556,7 @@ static void update_agents(World *world, float dt, struct ScriptVM *vm) {
     c_agent = id;
     path_spent = 0;
     path_waiting = false;
+    frame_no++;
     int start = n ? first % n : 0, next = 0;
     for (int k = 0; k < n; k++) {                 // scripts may destroy entities, so look each one up again
         int i = (start + k) % n;

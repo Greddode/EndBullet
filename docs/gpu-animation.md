@@ -9,7 +9,7 @@ more copies with an `Animator` in view, they are drawn together.
 - **Crossfades** blend the two clips' matrices, which looks the same as the CPU's blend of rotations for short fades.
 - **Far copies** use simpler models through `ModelLod`: each file is baked and batched on its own.
 - **Limits.** A model's clips may have 16,384 frames in all, and bones x 3 may not pass 16,384. Models that do not fit, see-through animated models
-  and first-person models keep the CPU pose. A crowd's shadow passes use the last CPU pose, so shadows of a crowd stand in the rest pose.
+  and first-person models keep the CPU pose. The shadow passes pose a crowd the same way (their shadows are animated too).
 - **Measure it.** `bench_stress --window --stress 300 --crowd 1000` (`--no-gpu-skinning` for the old way). The line "N animated copies skinned on the GPU" says how many.
 
 Renderer: `Render_MakeDataImage(w, h, floats)`; a `sampler2D` named `data...` is read unfiltered (`texelFetch`), also in the vertex shader; `RENDER_ATTR_BONES` and
