@@ -5,6 +5,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+## 0.4.0 (2026-12-28)
+
 ### Overhead games (strategy, city builders, tactics)
 
 - **Overhead camera.** `OverheadCamera` on a Camera: WASD, arrows and the screen edges pan (faster when farther away), the wheel zooms toward the mouse, Q/E or a middle-button drag turn it, and the focus stays inside the map and on the ground.
