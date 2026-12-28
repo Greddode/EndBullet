@@ -12,6 +12,9 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   whose position falls inside a screen rectangle: drag a box over units.
 ### Navigation
 
+- **Squad flow fields are searched over several frames and faster.** A field no longer costs a whole frame to start: the search goes on each frame within the path budget,
+  and an agent waits only until the search has reached it. The mesh's links are looked up once (not per search). The first frames of a 1000-agent crossing drop from about 6 ms to about 3 ms.
+  `NavFlow_Advance`, `NavFlow_Done`, `NavFlow_Reaches` are new.
 - **Crowd movement.** `NavAgent` gets `group`, `radius` and `slot`. `Navigation_SetGroupTarget(group, target)` (Lua `Navigation.set_group_target`)
   sends a whole squad along one shared flow field instead of a path each, every agent walking to the target plus its formation slot, turned to
   face the way the squad goes. Agents with a `radius` push each other apart (and keep to the mesh) instead of overlapping. In the test, 1,000 agents in 40

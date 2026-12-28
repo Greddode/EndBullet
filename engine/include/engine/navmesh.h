@@ -104,7 +104,10 @@ bool NavigationMesh_NearEdge(const NavigationMesh *navigation_mesh, Vector3 p); 
 // cost one search instead of a thousand. Made for the mesh as it is now: NavFlow_Current says when it is out of date
 // (an obstacle moved).
 typedef struct NavFlow NavFlow;
-NavFlow *NavFlow_Build(const NavigationMesh *navigation_mesh, Vector3 target);       // NULL if the target is off the mesh
+NavFlow *NavFlow_Build(const NavigationMesh *navigation_mesh, Vector3 target);       // NULL if the target is off the mesh. Only starts the search: see NavFlow_Advance
+int      NavFlow_Advance(NavFlow *flow, const NavigationMesh *navigation_mesh, int max_spans);   // searches on, returns the spans it looked at (the cost); a field is usable for the spans it has reached
+bool     NavFlow_Done(const NavFlow *flow);
+bool     NavFlow_Reaches(const NavFlow *flow, const NavigationMesh *navigation_mesh, Vector3 from);   // is the span under `from` final yet?
 void     NavFlow_Free(NavFlow *flow);
 bool     NavFlow_Direction(const NavFlow *flow, const NavigationMesh *navigation_mesh, Vector3 from, Vector3 *dir);   // a flat unit vector (zero at the goal); false if unreachable
 bool     NavFlow_Current(const NavFlow *flow, const NavigationMesh *navigation_mesh);
