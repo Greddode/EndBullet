@@ -85,9 +85,15 @@ typedef struct {
 } NavBlock;
 void     NavigationMesh_ClearBlocked(NavigationMesh *navigation_mesh);                 // unblocks everything; counts as a change
 int      NavigationMesh_Block(NavigationMesh *navigation_mesh, const NavBlock *b);     // blocks the cells it touches; returns how many are new
+int      NavigationMesh_Unblock(NavigationMesh *navigation_mesh, const NavBlock *b);   // takes back one Block of the same shape (cells several obstacles hold stay blocked)
+// Makes the blocked layer hold exactly these obstacles (keys[i] names list[i]: the same key is the same obstacle), changing only what came or went.
+// Returns the number of obstacles added or removed.
+int      NavigationMesh_SetBlocks(NavigationMesh *navigation_mesh, const NavBlock *list, const uint64_t *keys, int n);
+// Did the blocked layer change since `version` near the walk from `from` through pts? (agents keep a path an obstacle did not touch)
+bool     NavigationMesh_ChangedAlong(const NavigationMesh *navigation_mesh, uint32_t version, Vector3 from, const Vector3 *pts, int n);
 bool     NavigationMesh_IsBlocked(const NavigationMesh *navigation_mesh, Vector3 p);   // is the cell under p blocked?
 int      NavigationMesh_BlockedCount(const NavigationMesh *navigation_mesh);
-uint32_t NavigationMesh_BlockVersion(const NavigationMesh *navigation_mesh);           // changes whenever the blocked set is cleared (agents re-path)
+uint32_t NavigationMesh_BlockVersion(const NavigationMesh *navigation_mesh);           // changes whenever the blocked set changes
 // What the blocked layer was built from, so a caller can skip rebuilding it when nothing moved (0: never built)
 uint64_t NavigationMesh_BlockSignature(const NavigationMesh *navigation_mesh);
 void     NavigationMesh_SetBlockSignature(NavigationMesh *navigation_mesh, uint64_t sig);
@@ -225,7 +231,7 @@ bool Navigation_ApplyObstacles(World *world, NavigationMesh *navigation_mesh);
 // Moves every NavAgent; call once a frame before Character_Update (the game runtime does)
 struct ScriptVM;
 void Navigation_Update(World *world, float dt, struct ScriptVM *vm);
-// Path searching an Update may do, in floor spans looked at (default 15000: about 5 ms on a desktop processor).
+// Path searching an Update may do, in floor spans looked at (default 3000: about 2 ms on a desktop processor).
 // Agents over it stand until a later frame, so that many new targets at once do not stall one frame.
 // At least one path is found each frame. 0 = no limit.
 EB_SCRIPT void Navigation_SetPathBudget(int spans);

@@ -154,6 +154,7 @@ bool Navigation_ApplyObstacles(World *world, NavigationMesh *navigation_mesh) {
     if (!world || !navigation_mesh) return false;
     ComponentId oid = World_FindComponent(world, "NavObstacle"), wt = World_FindComponent(world, "WorldTransform");
     NavBlock list[NAV_MAX_OBSTACLES];
+    uint64_t keys[NAV_MAX_OBSTACLES];
     int n = 0;
     uint64_t sig = 14695981039346656037ull;
     if (oid != COMPONENT_NONE) {
@@ -168,14 +169,14 @@ bool Navigation_ApplyObstacles(World *world, NavigationMesh *navigation_mesh) {
                               roundf(list[n].half.x * 100), roundf(list[n].half.y * 100), roundf(list[n].half.z * 100),
                               roundf(list[n].margin * 100), (float)list[n].shape };
             sig = fnv(sig, key, sizeof key);
+            keys[n] = fnv(14695981039346656037ull, key, sizeof key);
             n++;
         }
     }
     sig = fnv(sig, &n, sizeof n);
     if (sig == 0) sig = 1;
     if (NavigationMesh_BlockSignature(navigation_mesh) == sig) return false;
-    NavigationMesh_ClearBlocked(navigation_mesh);
-    for (int i = 0; i < n; i++) NavigationMesh_Block(navigation_mesh, &list[i]);
+    NavigationMesh_SetBlocks(navigation_mesh, list, keys, n);         // only the obstacles that came or went are touched
     NavigationMesh_SetBlockSignature(navigation_mesh, sig);
     return true;
 }
@@ -430,7 +431,7 @@ static void separate(const Body *b, int n, float max_radius) {
     }
 }
 
-static int path_budget = 15000, path_spent;
+static int path_budget = 3000, path_spent;
 static bool path_waiting;               // an agent was turned away this frame
 
 void Navigation_SetPathBudget(int spans) { path_budget = spans; }
@@ -510,7 +511,10 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
     float cell = Navigation_CellSize();
     if (flat_dist(pos, a->target) <= a->stopping_distance && fabsf(pos.y - a->target.y) < 2.0f) { finish(world, vm, entity, a, NAV_ARRIVED); return; }
     bool fresh = false;
-    if (a->path_count > 0 && a->block_version != Navigation_BlockVersion()) a->path_count = a->path_index = 0;   // an obstacle moved: look again
+    if (a->path_count > 0 && a->block_version != Navigation_BlockVersion()) {       // an obstacle moved: look again, if it was anywhere near the way
+        if (NavigationMesh_ChangedAlong(Navigation_Active(), a->block_version, pos, a->path + a->path_index, a->path_count - a->path_index)) a->path_count = a->path_index = 0;
+        else a->block_version = Navigation_BlockVersion();
+    }
     if (a->path_index >= a->path_count) {         // no path yet, or the walked one ran out
         if (path_budget > 0 && path_spent >= path_budget) {      // this frame's searching is used up
             CCharacter *wait = World_GetRaw(world, entity, c_controller);
