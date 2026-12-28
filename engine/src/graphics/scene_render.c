@@ -2,6 +2,8 @@
 #include "engine/profiler.h"
 #include "engine/jobs.h"
 #include "engine/scene_render.h"
+#include "engine/hooks.h"
+#include "graphics/material_shader.h"
 #include "engine/sky.h"
 #include "engine/postfx.h"
 #include "engine/assets.h"
@@ -545,7 +547,7 @@ void ModelCache_Destroy(ModelCache *c) {
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
     if (c->has_sheet) UnloadModel(c->sheet);
-    if (c->gpu) { MatCache_Clear(); Sprites_Clear(); }   // loaded again as they are drawn
+    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); }   // loaded again as they are drawn
     free(c->slots);
     free(c->root);
     free(c);
@@ -1048,7 +1050,25 @@ typedef struct {
     float color[4], params[4], tiling[4], emission[4];
     unsigned albedo, rough;
     int blend;
+    int custom;                         // 1 + the CustomRef of a material with a shader of its own (0: none)
 } Shade;
+
+// What a material with its own shader draws with: kept for the frame (the material cache may move its entries meanwhile)
+typedef struct { char shader[MATERIAL_PATH_MAX]; Vector4 param[4]; unsigned map[4]; } CustomRef;
+#define MAX_CUSTOM 64
+static CustomRef custom_refs[MAX_CUSTOM];
+static int       custom_n;
+
+static int custom_of(const LoadedMaterial *lm) {
+    CustomRef r = { 0 };
+    snprintf(r.shader, sizeof r.shader, "%s", lm->m.shader);
+    r.param[0] = lm->m.param0; r.param[1] = lm->m.param1; r.param[2] = lm->m.param2; r.param[3] = lm->m.param3;
+    for (int k = 0; k < 4; k++) r.map[k] = lm->map[k].id;
+    for (int i = 0; i < custom_n; i++) if (memcmp(&custom_refs[i], &r, sizeof r) == 0) return i + 1;
+    if (custom_n >= MAX_CUSTOM) return 0;
+    custom_refs[custom_n] = r;
+    return ++custom_n;
+}
 
 static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
     int mi = model->meshMaterial ? model->meshMaterial[mesh] : 0;
@@ -1070,6 +1090,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         s->albedo = lm->albedo.id;
         s->rough = lm->rough.id;
         s->blend = m->blend;
+        s->custom = m->shader[0] ? custom_of(lm) : 0;
         return;
     }
     Color oc = own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
@@ -1088,6 +1109,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
     s->albedo = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
     s->rough = 0;
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
+    s->custom = 0;
 }
 
 static int mesh_draw_calls;       // meshes sent to the GPU since Scene_Draw began (a batch of copies is one)
@@ -1095,7 +1117,36 @@ int Scene_DrawCalls(void) { return mesh_draw_calls; }
 static bool batching = true;
 void Scene_SetBatching(bool on) { batching = on; }
 
+static const char *model_root;     // the project root the models were loaded from (materials' shaders are found there)
+
+// A mesh with its material's own shader (material_shader.h); false if the shader is not usable: the normal one draws it
+static bool draw_custom(const Model *model, int i, Matrix world, const Shade *s) {
+    const CustomRef *m = &custom_refs[s->custom - 1];
+    const MaterialShader *ms = MaterialShader_Get(model_root, m->shader);
+    const Mesh *mesh = &model->meshes[i];
+    if (!ms || !mesh->vboId || !mesh->vaoId) return false;
+    RenderDraw d = { .shader = ms->sh, .model = MatrixMultiply(model->transform, world) };
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    d.diffuse = s->color;
+    if (ms->tex_albedo >= 0 && ms->tex_albedo < RENDER_MAX_IMAGES) d.images[ms->tex_albedo].id = s->albedo;
+    if (ms->tex_rough >= 0 && ms->tex_rough < RENDER_MAX_IMAGES) d.images[ms->tex_rough].id = s->rough;
+    for (int k = 0; k < 4; k++)
+        if (ms->tex_map[k] >= 0 && ms->tex_map[k] < RENDER_MAX_IMAGES) d.images[ms->tex_map[k]].id = m->map[k];
+    for (int k = 0; k < 4; k++) if (ms->param[k] >= 0) Render_SetUniform(ms->sh, ms->param[k], &m->param[k], 16);
+    if (ms->time >= 0) { float t = (float)GetTime(); Render_SetUniform(ms->sh, ms->time, &t, 4); }
+    Lighting_Apply(ms->sh, &ms->locs, view_eye());
+    mesh_draw_calls++;
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+    return true;
+}
+
 static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
+    if (s->custom && draw_custom(model, i, world, s)) return;
     mesh_draw_calls++;
     const Mesh *mesh = &model->meshes[i];
     if (!mesh->vboId || !mesh->vaoId) return;
@@ -1610,6 +1661,8 @@ static void draw_skinned(SkinQueued *list, int n, Vector3 eye) {
 static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (!c || !c->gpu) return 0;
     Vector3 eye = view_eye();
+    model_root = c->root;
+    if (!view_models) custom_n = 0;
     if (!view_models) {       // (the first-person pass keeps the lights the world was drawn with)
         if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); }
         lighting_ready = false;
@@ -1666,7 +1719,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                 for (int i = 0; i < model->meshCount && gpu; i++) {
                     Shade probe;
                     shade_of(c, e, model, m, i, &probe);
-                    if (probe.blend == MATERIAL_TRANSPARENT) gpu = false;
+                    if (probe.blend == MATERIAL_TRANSPARENT || probe.custom) gpu = false;
                 }
             }
             if (gpu) {
@@ -1708,7 +1761,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
             Shade s;
             shade_of(c, e && e->loaded ? e : NULL, model, m, i, &s);
             if (s.blend != MATERIAL_TRANSPARENT) {
-                if (batch_ok && !(anim_id != COMPONENT_NONE && World_GetRaw(w, entity, anim_id))) {      // an animated copy has a pose of its own
+                if (batch_ok && !s.custom && !(anim_id != COMPONENT_NONE && World_GetRaw(w, entity, anim_id))) {      // an animated copy has a pose of its own
                     if (batch_n == batch_cap) {
                         int cap = batch_cap ? batch_cap * 2 : 256;
                         Batched *grown = realloc(batch, sizeof *batch * (size_t)cap);
@@ -1765,6 +1818,7 @@ void Scene_Draw(const World *world, ModelCache *c) {
     VoxelWorlds_SetRoot(c ? c->root : "");
     VoxelWorlds_Draw(world);
     Sprites_Draw(world, c->root);
+    Hooks_RunDrawNow(DRAW_AFTER_MODELS);
 }
 
 int Scene_DrawViewModels(const World *world, ModelCache *c) {

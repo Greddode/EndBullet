@@ -107,7 +107,7 @@ void     r_shaders_shutdown(void);
 // --- render_draw.c ---
 // The pipeline for a shader, state and target. batch: the batch's interleaved vertices (see
 // render_batch.c); missing: attributes read from r_default_attr (bits by RenderAttr).
-sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch, bool lines, unsigned missing, bool indexed);
+sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch, bool lines, unsigned missing, bool indexed, unsigned per_instance);
 // Sets the matrix roles, and applies the shader's uniform blocks
 // Far from the origin a model's position and the view's translation are both big, and their sum
 // (what the mvp holds) loses millimetres to centimetres. Returns true and fills model_out and

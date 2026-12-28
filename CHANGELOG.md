@@ -5,6 +5,14 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+### Extension points
+
+- **System hooks.** `Hooks_AddSystem(stage, name, fn, user)` runs a game's own C code at `HOOK_FRAME_START`, `HOOK_AFTER_SCRIPTS`, `HOOK_BEFORE_PHYSICS`, `HOOK_AFTER_PHYSICS` and `HOOK_FRAME_END` (`hooks.h`). The editor removes the hooks before a hot reload; a game adds them in `start()` and `reloaded()`.
+- **Draw hooks.** `Hooks_AddDraw` runs a game's drawing after the terrain, after the models, before the post-processing and inside every shadow map (with the shader that writes it).
+- **Your own shader in a material.** A `.mat` can name a `shader` file (`.glsl`, or `.hlsl` on Direct3D 11) with `//@vertex` and `//@fragment` sections, four `param0..3` vectors and four `map0..3` textures; `//@lighting` brings in the engine's lights.
+- **Per-instance buffers and updatable data.** `RenderDraw.instance_attrs` makes attribute buffers step per instance, and `Render_UpdateDataImage` changes a data image's numbers (what a storage buffer would be for).
+- New: `docs/extension-points.md`, `test_hooks`, and `bench_extensions` (a pixel check on a real GPU).
+
 ### Speed tests
 
 - **Agents no longer fail on a target inside a building, or when they start inside one.** With `partial` on, a goal in the middle of an obstacle (or off the mesh) now walks to the nearest free spot; before, it failed when that spot was farther than a few metres. An agent caught inside an obstacle walks out through it. In `bench_nav` with 300 obstacles, 73 of 1,000 agents failed; now none do.

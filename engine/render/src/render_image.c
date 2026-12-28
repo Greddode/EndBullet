@@ -191,6 +191,17 @@ RenderImage Render_MakeDataImage(int width, int height, const float *rgba) {
     return (RenderImage){ id };
 }
 
+void Render_UpdateDataImage(RenderImage image, const float *rgba) {
+    RImage *t = r_image(image.id);
+    if (!t || !t->data || !rgba) return;
+    r_batch_flush();                            // draws already recorded keep the old numbers
+    size_t size = (size_t)t->width * (size_t)t->height * 16;
+    unsigned char *px = t->pending ? t->pending : malloc(size);
+    if (!px) return;
+    memcpy(px, rgba, size);
+    if (px != t->pending) { release_gpu(t); t->pending = px; }
+}
+
 RenderImage Render_MakeCube(int size, const void *rgba) {
     if (size <= 0) return (RenderImage){ 0 };
     size_t bytes = (size_t)size * (size_t)size * 4 * 6;

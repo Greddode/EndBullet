@@ -25,6 +25,15 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, emission, FIELD_COLOR, .tooltip = "Glow colour"),
     REFLECT_FIELD(SurfaceMaterial, emission_strength, FIELD_F32, .min = 0, .max = 20, .step = 0.05f),
     REFLECT_FIELD(SurfaceMaterial, double_sided, FIELD_BOOL, .tooltip = "Draw back faces too (leaves, cloth)"),
+    REFLECT_FIELD(SurfaceMaterial, shader, FIELD_STRING, .tooltip = "A shader of your own: the project path without the extension (.glsl on OpenGL, .hlsl on Direct3D 11); empty = the standard lit shader"),
+    REFLECT_FIELD(SurfaceMaterial, param0, FIELD_VEC4, .tooltip = "userParam0 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, param1, FIELD_VEC4, .tooltip = "userParam1 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, param2, FIELD_VEC4, .tooltip = "userParam2 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, param3, FIELD_VEC4, .tooltip = "userParam3 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, map0, FIELD_ASSET, .tooltip = "userMap0 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, map1, FIELD_ASSET, .tooltip = "userMap1 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, map2, FIELD_ASSET, .tooltip = "userMap2 in the shader"),
+    REFLECT_FIELD(SurfaceMaterial, map3, FIELD_ASSET, .tooltip = "userMap3 in the shader"),
 };
 
 static const SurfaceMaterial defaults = {

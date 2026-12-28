@@ -3,6 +3,7 @@
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
 #include "engine/log.h"
+#include "engine/hooks.h"
 #include <raymath.h>
 #include <math.h>
 #include <string.h>
@@ -76,6 +77,8 @@ static void draw_tile(int tile, Matrix view, Matrix proj, const World *world, Mo
     Render_SetState(st);
     if (terrain) Terrain_DrawWith(terrain, eye, depth_shader);
     if (world && c) Scene_DrawWith(world, c, depth_shader, inst_shader, eye);
+    Matrix lv = MatrixInvert(view);
+    Hooks_RunDraw(DRAW_SHADOW_PASS, view, Render_Projection(), (Vector3){ lv.m12, lv.m13, lv.m14 }, true, depth_shader.id);
 }
 
 void LocalShadows_Render(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye) {

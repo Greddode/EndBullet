@@ -9,6 +9,7 @@
 typedef struct {
     SurfaceMaterial m;
     Texture2D albedo, rough;      // id 0: none (white)
+    Texture2D map[4];             // the material's map0..3 (for its own shader)
 } LoadedMaterial;
 
 const LoadedMaterial *MatCache_Material(const char *root, const char *path);   // NULL for "" or a missing file

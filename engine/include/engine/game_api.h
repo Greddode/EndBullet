@@ -32,6 +32,10 @@
 // Work that takes longer than a frame belongs in a background task (tasks.h): it runs on its own threads in
 // steps, and the host stops it between steps around a reload, so register its function in start() and reloaded().
 //
+// HOOKS. Code a game runs between the engine's steps, or inside the renderer, is registered with Hooks_AddSystem /
+// Hooks_AddDraw (hooks.h). Like tasks, they point into the library: add them in start() AND in reloaded() (the host removes
+// them before it unloads the old code).
+//
 // COMPONENT TYPES. A game lists its component types (reflected structs, see reflect.h) in
 // 'types'. The host copies them into the engine (Reflect_Own) and registers them in its
 // World, so the editor can show and add them, scene files keep them, and a rebuild that

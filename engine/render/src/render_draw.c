@@ -4,11 +4,11 @@
 #include <math.h>
 
 // Pipelines live with their shader, keyed by everything they bake in
-sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch, bool lines, unsigned missing, bool indexed) {
+sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch, bool lines, unsigned missing, bool indexed, unsigned per_instance) {
     uint64_t key = (uint64_t)batch | (uint64_t)lines << 1 | (uint64_t)(missing & 63) << 2 | (uint64_t)((missing >> 6) & 3) << 38 | (uint64_t)indexed << 8 |
                    (uint64_t)st->depth_test << 9 | (uint64_t)st->depth_write << 10 | (uint64_t)(st->cull & 3) << 11 |
                    (uint64_t)(st->blend & 15) << 13 | (uint64_t)(t.color & 127) << 17 | (uint64_t)(t.depth & 127) << 24 |
-                   (uint64_t)(t.sample_count & 31) << 31 | (uint64_t)t.flipped << 36;
+                   (uint64_t)(t.sample_count & 31) << 31 | (uint64_t)t.flipped << 36 | (uint64_t)(per_instance & 255) << 40;
     for (int i = 0; i < s->npipes; i++) if (s->pipes[i].key == key) return s->pipes[i].pip;
     sg_pipeline_desc d = {
         .shader = s->shd,
@@ -32,7 +32,7 @@ sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch,
         }
         int slot = batch ? i + 1 : i;
         d.layout.attrs[i] = (sg_vertex_attr_state){ .buffer_index = slot, .format = R_ATTR_FORMATS[a] };
-        if (batch || (missing & (1u << a))) d.layout.buffers[slot].step_func = SG_VERTEXSTEP_PER_INSTANCE;
+        if (batch || (missing & (1u << a)) || (per_instance & (1u << a))) d.layout.buffers[slot].step_func = SG_VERTEXSTEP_PER_INSTANCE;
         if (!batch && (missing & (1u << a))) d.layout.buffers[slot].step_rate = 0x7fffffff;      // a constant: it never moves on to the next instance's value
     }
     if (batch) d.layout.buffers[0].stride = (int)sizeof(RenderVertex);
@@ -101,12 +101,14 @@ void Render_Draw(const RenderDraw *d) {
     RTarget t = r_target();
 
     sg_bindings bind = { 0 };
-    unsigned missing = 0;
+    unsigned missing = 0, inst = 0;
     for (int i = 0; i < s->na; i++) {
         // sokol draws instances only when the pipeline has a per-instance attribute, so a shader that is drawn
         // many times declares vertexTangent (unused) and it is always the constant one then
-        RBuf *b = d->instances > 1 && s->attr[i] == RENDER_ATTR_TANGENT ? NULL : r_buffer(d->attrs[s->attr[i]].id);
-        if (b) bind.vertex_buffers[i] = r_bindable(b);
+        // (unless the game gave that attribute per-instance values of its own: instance_attrs)
+        bool own = (d->instance_attrs >> s->attr[i]) & 1;
+        RBuf *b = d->instances > 1 && s->attr[i] == RENDER_ATTR_TANGENT && !own ? NULL : r_buffer(d->attrs[s->attr[i]].id);
+        if (b) { bind.vertex_buffers[i] = r_bindable(b); if (own && d->instances > 1) inst |= 1u << s->attr[i]; }
         else { bind.vertex_buffers[i] = r_default_attr(s->attr[i]); missing |= 1u << s->attr[i]; }
     }
     RBuf *ib = r_buffer(d->indices.id);
@@ -121,7 +123,7 @@ void Render_Draw(const RenderDraw *d) {
     if (d->specular) r_shader_put(s, s->role[RENDER_ROLE_SPECULAR], d->specular, 16);
 
     const RenderState *st = r_state();
-    sg_apply_pipeline(r_pipeline(s, st, t, false, false, missing, ib != NULL));
+    sg_apply_pipeline(r_pipeline(s, st, t, false, false, missing, ib != NULL, inst));
     if (st->scissor) sg_apply_scissor_rect(st->sx, st->sy, st->sw, st->sh, !t.flipped);
     sg_apply_bindings(&bind);
     r_apply_uniforms(s, d->model, Render_View(), Render_Projection(), t);

@@ -1,5 +1,6 @@
 #include "app/editor.h"
 #include "engine/tasks.h"
+#include "engine/hooks.h"
 #include "engine/game_runtime.h"
 #include "engine/gui.h"
 #include "app/build_runner.h"
@@ -288,12 +289,14 @@ static void load_module_now(void) {
         // The state's layout changed: the old state means nothing to the new code
         mod.api->stop(state, &host);
         session_end(false);
+        Hooks_Clear();
         GameModule_Unload(&mod);
         mod = fresh;
         Log_Info("Game reloaded; its state changed size, so play restarted");
         session_start();
     } else {
         if (playing) Game_ApplyTypes(fresh.api, host.world);
+        Hooks_Clear();                   // (the game adds its hooks again in reloaded())
         GameModule_Unload(&mod);         // the new code is already loaded: swap
         mod = fresh;
         if (playing && mod.api->reloaded) mod.api->reloaded(state, &host);
@@ -334,6 +337,7 @@ void Play_ProjectClosed(void) {
     session_end(true);
     if (in_window) window_end();
     NativeScripts_Stop();
+    Hooks_Clear();
     if (mod_loaded) GameModule_Unload(&mod);
     mod_loaded = false;
     start_after_build = false;

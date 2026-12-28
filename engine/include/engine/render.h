@@ -107,6 +107,7 @@ typedef struct {
 
 RenderImage     Render_MakeImage(int width, int height, const void *rgba);   // copies; nearest, repeat
 RenderImage     Render_MakeDataImage(int width, int height, const float *rgba);   // RGBA32F numbers for shaders to read (a shader's sampler2D named data..., read with texelFetch, not filtered, in either stage); nearest, clamp
+void            Render_UpdateDataImage(RenderImage image, const float *rgba);   // a data image's new numbers, all of them (the size stays); changes what later draws read, like a storage buffer written by the CPU
 RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank
 RenderImage     Render_MakeTarget(int width, int height, RenderFormat format);   // with a depth buffer; nearest, clamp
 bool            Render_TargetFormatOk(RenderFormat format);
@@ -181,6 +182,9 @@ typedef struct {
     int count;                               // indices, or vertices
     int instances;                           // how many times to draw it (0: once); the shader reads gl_InstanceID /
                                              // SV_InstanceID and picks its own matrix from a uniform array
+    uint32_t instance_attrs;                 // bit (1 << RenderAttr) for each attribute whose buffer holds one value per instance (a
+                                             // per-instance buffer: tint, offset, a matrix in rows over several attributes); read with the
+                                             // same names as a mesh's attributes. Needs instances > 1
     Matrix model;
     const float *diffuse, *specular;         // RGBA 0..1 for those roles; NULL leaves them
     RenderImage images[RENDER_MAX_IMAGES];   // per texture index; {0}: what the shader was

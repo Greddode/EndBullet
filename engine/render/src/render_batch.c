@@ -182,7 +182,7 @@ void r_batch_flush(void) {
         RShader *s = r_shader(c->shader);
         if (!s) s = r_shader(B.builtin.id);
         if (!s) break;
-        sg_apply_pipeline(r_pipeline(s, &c->st, t, true, c->lines, 0, false));
+        sg_apply_pipeline(r_pipeline(s, &c->st, t, true, c->lines, 0, false, 0));
         if (c->st.scissor) sg_apply_scissor_rect(c->st.sx, c->st.sy, c->st.sw, c->st.sh, !t.flipped);   // flipped: as GL would
         else if (scissor_on) sg_apply_scissor_rect(0, 0, t.width, t.height, true);
         scissor_on = c->st.scissor;

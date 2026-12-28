@@ -3,6 +3,7 @@
 #include "graphics/local_shadows.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
+#include "engine/hooks.h"
 #include "engine/scene.h"
 #include "engine/log.h"
 #include <raymath.h>
@@ -94,6 +95,7 @@ static Matrix draw_map(RenderImage map, int size, Vector3 dir, Vector3 centre, f
     Render_SetState(st);
     if (terrain) Terrain_DrawWith(terrain, eye, depth_shader);
     if (world && c) Scene_DrawWith(world, c, depth_shader, inst_shader, whole ? (Vector3){ NAN, NAN, NAN } : eye);
+    Hooks_RunDraw(DRAW_SHADOW_PASS, view, proj, Vector3Subtract(centre, Vector3Scale(dir, depth)), true, depth_shader.id);
     Render_SetState(old_state);
     Render_SetTarget(old_target);
     Render_SetView(old_view);

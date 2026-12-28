@@ -3,6 +3,7 @@
 // tone mapping, vignette) into the real target. Every pass is a full-target quad through the
 // batch with one shader, `mode` choosing the pass.
 #include "engine/postfx.h"
+#include "engine/hooks.h"
 #include "engine/render.h"
 #include "engine/scene.h"
 #include "engine/sky.h"
@@ -598,6 +599,7 @@ static void effect_pass(RenderImage src, const CPostEffect *e) {
 }
 
 void PostFx_End(void) {
+    Hooks_RunDrawNow(DRAW_BEFORE_POST);                 // (also with no post-processing: the same place in the frame)
     if (!P.active) return;
     P.active = false;
     Render_Flush();

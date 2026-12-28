@@ -1,4 +1,5 @@
 #include "engine/profiler.h"
+#include "engine/hooks.h"
 #include "world/terrain_internal.h"
 #include "graphics/lighting_internal.h"
 #include "engine/frustum.h"
@@ -1076,6 +1077,7 @@ void Terrain_Draw(Terrain *terrain, Vector3 eye) {
     Profiler_Begin(z);
     draw_tiles(terrain, eye, shader);
     Profiler_End(z);
+    Hooks_RunDrawNow(DRAW_AFTER_TERRAIN);
 }
 
 void Terrain_DrawWith(Terrain *terrain, Vector3 eye, RenderShader s) { draw_tiles(terrain, eye, s); }

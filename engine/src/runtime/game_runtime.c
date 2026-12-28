@@ -6,6 +6,7 @@
 #include "engine/physics2d.h"
 #include "engine/input.h"
 #include "engine/game_runtime.h"
+#include "engine/hooks.h"
 #include "engine/editmesh.h"
 #include "engine/audio.h"
 #include "engine/profiler.h"
@@ -1011,6 +1012,7 @@ void GameRuntime_DrawUI(GameHost *h) {
 static bool in_project(const GameHost *h) { return h->in_editor || Project_PlayedByEditor(); }
 
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
+    Hooks_SetWorld(h->world);
     memset(&touches, 0, sizeof touches);
     trig_old_n = trig_new_n = 0;
     level_current[0] = 0;
@@ -1088,6 +1090,7 @@ static void timeline_event(Entity e, const char *name, bool end, void *user) {
 static void timeline_audio(const char *sound, const char *bus, float volume, void *user) { (void)user; Audio_Play(sound, bus, volume); }
 
 void GameRuntime_PreUpdate(GameHost *h, float dt) {
+    Hooks_RunSystems(HOOK_FRAME_START, h->world, dt);
     PROFILE_ZONE(z_net, "Network");
     Profiler_Begin(z_net);
     Network_BeginFrame();                                  // messages, and where the others' entities are now
@@ -1109,6 +1112,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     if (!h->scripts) {
         Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);
         SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, NULL, NULL);
+        Hooks_RunSystems(HOOK_AFTER_SCRIPTS, h->world, dt);
         return;
     }
     if (in_project(h) && GetTime() >= next_reload) {        // hot reload of edited scripts
@@ -1122,6 +1126,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Profiler_End(z_script);
     Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);   // after scripts, so a cutscene has the last word
     SpriteAnimators_Update(h->world, h->project ? h->project->root : "", dt, sprite_event, h);   // after scripts chose clips
+    Hooks_RunSystems(HOOK_AFTER_SCRIPTS, h->world, dt);
 }
 
 static bool touched_before(PhysicsTouch t) {
@@ -1148,13 +1153,19 @@ static void step_world(GameHost *h, float dt) {
     Scene_UpdateTransforms(h->world);
     Camera2D_Update(h->world, dt);                         // after what they follow has moved
     Scene_UpdateTransforms(h->world);
-    if (!h->physics) return;
+    if (!h->physics) {                                     // no physics: the hooks still run, in order
+        Hooks_RunSystems(HOOK_BEFORE_PHYSICS, h->world, dt);
+        Hooks_RunSystems(HOOK_AFTER_PHYSICS, h->world, dt);
+        return;
+    }
     PROFILE_ZONE(z_phys, "Physics");
     PROFILE_ZONE(z_char, "Characters");
     PROFILE_ZONE(z_cb, "Collision callbacks");
     Scene_UpdateTransforms(h->world);                      // where the game and scripts put things
     VoxelWorlds_Carry(h->world, h->physics);               // what stands on a moving voxel world goes with it
     Scene_UpdateTransforms(h->world);
+    Hooks_RunSystems(HOOK_BEFORE_PHYSICS, h->world, dt);
+    Scene_UpdateTransforms(h->world);                      // (what a hook moved)
     Profiler_Begin(z_phys);
     int steps = Physics_Step(h->physics, dt, STEP, MAX_STEPS);
     Profiler_End(z_phys);
@@ -1164,6 +1175,7 @@ static void step_world(GameHost *h, float dt) {
     FollowCamera_Update(h->world, h->physics, dt);
     Profiler_End(z_char);
     Scene_UpdateTransforms(h->world);
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, h->world, dt);
     Profiler_Begin(z_cb);
     update_triggers(h);
     if (steps == 0 || !h->scripts) { Profiler_End(z_cb); return; }
@@ -1184,12 +1196,15 @@ static void step_world(GameHost *h, float dt) {
 void GameRuntime_PostUpdate(GameHost *h, float dt) {
     PROFILE_ZONE(z_net, "Network");
     step_world(h, dt);
+    Hooks_RunSystems(HOOK_FRAME_END, h->world, dt);
     Profiler_Begin(z_net);
     Network_EndFrame();                                    // what changed, to the other players
     Profiler_End(z_net);
 }
 
 void GameRuntime_Stop(GameHost *h) {
+    Hooks_Clear();                                         // they point into the game
+    Hooks_SetWorld(NULL);
     if (!h->in_editor) App_SetOverlay(NULL, NULL);
     if (h->world) Gui_Focus(h->world, ENTITY_NULL);
     Network_Close();
