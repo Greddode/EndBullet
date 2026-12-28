@@ -10,4 +10,12 @@ struct ModelCache;
 void Mesh_OpenLua(struct ScriptVM *vm, struct ModelCache *models, const char *root);
 // Forgets the meshes scripts showed on entities (call when the VM is destroyed)
 void Mesh_CloseLua(void);
+
+// In a saved game. The mesh at idx as text (cJSON_free it) and its number; NULL if it is not one. PushText makes it again.
+struct lua_State;
+char *Mesh_ToText(struct lua_State *L, int idx, int *id);
+void  Mesh_PushText(struct lua_State *L, const char *text, int id);
+// The meshes that are shown on entities, as a table, and in place of those shown now
+void  Mesh_PushShown(struct lua_State *L);
+void  Mesh_TakeShown(struct lua_State *L, int idx);
 #endif

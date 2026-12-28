@@ -52,13 +52,40 @@ the middle of a battle goes on in the middle of that battle, and the map is ther
 - all entities with all their components, under the same handles, so a handle in a variable is still good after loading;
 - the variables of the scripts. Tables, lists and objects keep their shape: what two scripts shared is still shared, and a table may refer to itself;
 - `Clock` jobs that emit an event, with the ticks they had left, and stat modifiers with a duration;
-- `Content.data()`, AI brains, squads, dug voxels, world cell changes and what was inside a trigger.
+- `Content.data()`, AI brains, squads, dug voxels, world cell changes and what was inside a trigger;
+- what the game changed in the world while it ran (see below).
 
 `Save.load_game("slot")` puts it all in place at the start of the next frame. Everything that was there goes, entities passed in `keep` too, because the
 saved ones take their place. `Level.resume` then works as if the game had never been closed.
 
 When no level is parked, `Save.game` saves what it always did: the content entities and registered sections, and scripts start again after loading.
 Pass `whole` to save the running level like a parked one: `Save.game("slot", { title = "Day 3" }, { whole = true })`.
+
+### Changed ground, buildings and navigation
+
+A battle may leave craters, ruins and new walls. These are in a saved game, for every level in it:
+
+- **Ground**: heights, painted layers and holes, in a terrain of one file or of many regions, with overlays and decals. Only the parts that differ from the
+  terrain's file are saved, so a few craters take a few kilobytes. The file itself never changes. (The picture for image decals is set again by the game.)
+- **Buildings**: one that was destroyed stays gone, one that was added is there, one that was damaged is as damaged as it was. A mesh that a script made or
+  cut with `Mesh` and put on an entity with `Show` is saved too, and in Lua so is a mesh in a script's variable.
+- **Navigation**: a mesh made with `Navigation.bake()` or read with `Navigation.load()` while the game ran. Cells blocked by a `NavObstacle` follow the entity.
+- **Tile maps and scatter**: cells set by `TileMap.Set` and `TileMap.Fill`, and trees and rocks that `Scatter.Erase`, `Scatter.Add` and the like removed or added.
+
+```lua
+-- a shell hits: a crater, burnt ground and one building less
+Terrain.Raise(x, z, 4, -1.5)          -- 4 m wide each way, 1.5 m deep in the middle
+Terrain.Paint(x, z, 5, 2, 0.8)        -- layer 2, 80% of it
+world:destroy(tower)
+Navigation.bake()                     -- when the way is free (or closed) for walkers now; it takes a while on a big level
+```
+
+`Terrain.Flatten(x, z, radius, height)` levels the ground, `Terrain.CutHole(x, z, radius, open)` opens or closes holes, and `Terrain.SetSample` and
+`Terrain.SetHole` change a single sample. A building with a `NavObstacle` needs no bake: its cells are free again as soon as it is destroyed.
+
+`Level.load` starts a level as its files have it, also when it is the level that was running. Tile maps and scatter
+are shared by the levels that name the same file, so their changes stay until the game stops. If the terrain's file is edited later, for an update of the
+game, an old save puts its changed blocks (16 by 16 samples) over the new ground; if its size changed, the changes are left out.
 
 ### Functions are not saved: `on_loaded`
 
@@ -88,8 +115,8 @@ These are not in a saved game:
 - handlers in `Events`, `Clock` jobs that run a function (one that emits an event is saved), coroutines, and a Wait that a visual script is in the middle of;
 - functions made inside another function. A function that has a place, such as `table.sort` or one in a script's module table, is found there again;
 - globals and variables at the top of a file (`local count = 0`). Keep them in `self`, or save them with `Save.register`;
-- ground, navigation mesh and tilemap changes that a script made while the game ran. The files are loaded again, so make those changes again in `on_loaded`.
-  Scripts on entities that belong to a world cell start again, as when the cell is loaded.
+- meshes that were baked for world cells while the game ran (`Navigation.bake_cells()` writes files instead);
+- variables of scripts on entities that belong to a world cell: those scripts start again, as when the cell is loaded.
 
 In the other languages:
 

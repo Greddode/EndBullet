@@ -63,6 +63,13 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   of it back, in a later session too. Functions are not saved: scripts get the new `on_loaded` instead of `start` and add their event handlers again.
   `Save.game(slot, meta, { whole = true })` saves the running level like this when none is parked. Saves may be up to 512 MB (8 MB before). `Clock.restore`
   gives jobs the ids they had. See docs/parking-levels.md.
+- **Changed ground, buildings and navigation are in a saved game.** A save with whole levels keeps what changed in the terrain (heights, paint, holes,
+  overlays and decals; only the blocks that differ from the file), a navigation mesh that was baked or loaded while the game ran, tile map cells, scatter
+  copies, and meshes that scripts made. Destroyed and added buildings were kept already.
+- **Change the ground from scripts.** `Terrain.Raise` (a hill, or a crater), `Terrain.Flatten`, `Terrain.Paint`, `Terrain.CutHole`, `Terrain.SetSample` and
+  `Terrain.SetHole`, in every language. The terrain's file never changes. `Level.load` of the level that is running now reads a changed terrain again, so
+  a restarted level has no craters.
+- What a game does to scatter while it plays in the editor is undone when it stops (before, it was saved with the scene).
 - **Suspend and resume a level.** `Level.load(path, { park = "key" })` keeps the level being left (entities, terrain and navigation mesh) and
   `Level.resume("key")` brings it back as it was left, so a side level (a battle, an interior) can run and end without changing the one
   underneath. `Level.parked()` lists them and `Level.discard(key)` frees one; up to 8 at once.

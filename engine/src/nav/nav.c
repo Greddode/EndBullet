@@ -97,6 +97,7 @@ bool Navigation_LoadScene(World *world, const char *root) {
     if (!VirtualFiles_Exists(path)) { Log_Info("NavSurface: %s is not baked yet (Bake it in the editor, or Navigation.bake() in a script)", s->data); return false; }
     NavigationMesh *navigation_mesh = NavigationMesh_Load(path);
     if (!navigation_mesh) return false;
+    NavigationMesh_SetFromLevel(navigation_mesh);
     Navigation_SetActive(navigation_mesh);
     return true;
 }

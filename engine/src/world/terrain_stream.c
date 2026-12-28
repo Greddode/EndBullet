@@ -1097,6 +1097,31 @@ bool ts_save(const Terrain *wt, const char *path) {
     return ok;
 }
 
+// ---------- For terrain_changes.c ----------
+
+const Terrain *ts_changed_region(const Terrain *terrain, int i, char *path, size_t cap) {
+    const StreamWorld *sw = SW(terrain);
+    const Region *r = &sw->reg[i];
+    if (!r->t || !r->t->dirty) return NULL;
+    path[0] = '\0';
+    if (r->on_disk) region_path(sw, i % sw->N, i / sw->N, path, cap);
+    return r->t;
+}
+
+Terrain *ts_region_loaded(Terrain *terrain, int i) {
+    StreamWorld *sw = SW(terrain);
+    return sync_load(sw, i % sw->N, i / sw->N) ? sw->reg[i].t : NULL;
+}
+
+void ts_region_changed(Terrain *terrain, int i) {
+    StreamWorld *sw = SW(terrain);
+    const Terrain *r = sw->reg[i].t;
+    if (r->min_h < terrain->min_h) terrain->min_h = r->min_h;
+    if (r->max_h > terrain->max_h) terrain->max_h = r->max_h;
+    far_stale_at(sw, i % sw->N, i / sw->N);
+    mark_sides(sw, i % sw->N, i / sw->N);
+}
+
 // ---------- Loading ----------
 
 Terrain *ts_load_index(cJSON *doc, const char *path) {

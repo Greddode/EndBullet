@@ -747,6 +747,24 @@ void Terrain_ApplyBrush(Terrain *terrain, const TerrainBrush *b, float dt) {
     dirty_rect(terrain, x0, z0, x1, z1);
 }
 
+// ---------- From scripts ----------
+
+static void dab(Terrain *terrain, TerrainBrush b) {
+    if (terrain && isfinite(b.center.x) && isfinite(b.center.y) && isfinite(b.radius)) Terrain_ApplyBrush(terrain, &b, 1.0f);
+}
+void Terrain_Raise(Terrain *terrain, float x, float z, float radius, float metres) {
+    dab(terrain, (TerrainBrush){ .op = TERRAIN_BRUSH_RAISE, .center = { x, z }, .radius = radius, .strength = metres, .falloff = 1 });
+}
+void Terrain_Flatten(Terrain *terrain, float x, float z, float radius, float height) {
+    dab(terrain, (TerrainBrush){ .op = TERRAIN_BRUSH_LEVEL, .center = { x, z }, .radius = radius, .target_height = height, .falloff = 0.33f });
+}
+void Terrain_Paint(Terrain *terrain, float x, float z, float radius, int layer, float amount) {
+    dab(terrain, (TerrainBrush){ .op = TERRAIN_BRUSH_PAINT, .center = { x, z }, .radius = radius, .layer = layer, .strength = amount * 2, .falloff = 0.5f });
+}
+void Terrain_CutHole(Terrain *terrain, float x, float z, float radius, bool open) {
+    dab(terrain, (TerrainBrush){ .op = open ? TERRAIN_BRUSH_HOLE : TERRAIN_BRUSH_FILL, .center = { x, z }, .radius = radius });
+}
+
 // ---------- Roads ----------
 
 // Closest point of the polyline to (x, z): its distance, and the road's height there

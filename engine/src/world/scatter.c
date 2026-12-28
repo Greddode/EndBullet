@@ -33,6 +33,11 @@ struct ScatterSet {
     int              count, cap;
     unsigned         version;
     bool             dirty;
+    // while a game runs: what the set was before the game changed it
+    bool             kept, kept_dirty;
+    ScatterInstance *before;
+    int              before_count;
+    unsigned         before_version;
     // chunks, rebuilt when the version moved
     unsigned         chunk_version;
     bool             chunks_valid;
@@ -48,7 +53,49 @@ static char g_root[512];
 
 void Scatter_SetRoot(const char *root) { snprintf(g_root, sizeof g_root, "%s", root ? root : ""); }
 
-static void set_free(ScatterSet *s) { free(s->items); free(s->sorted); free(s->chunks); free(s); }
+static void set_free(ScatterSet *s) { free(s->items); free(s->before); free(s->sorted); free(s->chunks); free(s); }
+
+static bool playing;
+
+// Called before a set changes: the first change of a game keeps what was there
+static void keep(ScatterSet *s) {
+    if (!playing || s->kept) return;
+    ScatterInstance *copy = malloc(sizeof *copy * (size_t)(s->count + 1));
+    if (!copy) return;
+    if (s->count) memcpy(copy, s->items, sizeof *copy * (size_t)s->count);
+    s->before = copy;
+    s->before_count = s->count;
+    s->before_version = s->version;
+    s->kept_dirty = s->dirty;
+    s->kept = true;
+}
+
+static void forget_kept(ScatterSet *s) { free(s->before); s->before = NULL; s->kept = false; }
+
+void Scatter_UndoPlay(void) {
+    for (int i = 0; i < set_n; i++) {
+        ScatterSet *s = sets[i];
+        if (!s->kept) continue;
+        free(s->items);
+        s->items = s->before;
+        s->count = s->before_count;
+        s->cap = s->before_count + 1;
+        s->dirty = s->kept_dirty;
+        s->version++;
+        s->before = NULL;
+        s->kept = false;
+    }
+}
+
+void Scatter_SetPlaying(bool on) {
+    Scatter_UndoPlay();
+    playing = on;
+}
+
+ScatterSet *Scatter_PlayChanged(int i, bool *more) {
+    *more = i + 1 < set_n;
+    return i < set_n && sets[i]->kept && sets[i]->version != sets[i]->before_version ? sets[i] : NULL;
+}
 
 void Scatter_FreeAll(void) {
     for (int i = 0; i < set_n; i++) set_free(sets[i]);
@@ -130,7 +177,7 @@ bool ScatterSet_Save(ScatterSet *s) {
     if (slash) { *slash = 0; SaveFile_MakeFolder(folder); }
     bool ok = SaveFileData(full, buf, (int)size);
     free(buf);
-    if (ok) s->dirty = false;
+    if (ok) { s->dirty = false; forget_kept(s); }          // (saved by a game: that is what the file has now)
     else Log_Error("Scatter: cannot write %s", full);
     return ok;
 }
@@ -144,13 +191,17 @@ int Scatter_SaveDirty(void) {
 static void touch(ScatterSet *s) { s->version++; s->dirty = true; }
 
 void ScatterSet_Add(ScatterSet *s, ScatterInstance inst) {
-    if (!s || !grow(s, s->count + 1)) return;
+    if (!s) return;
+    keep(s);
+    if (!grow(s, s->count + 1)) return;
     s->items[s->count++] = inst;
     touch(s);
 }
 
 void ScatterSet_Replace(ScatterSet *s, const ScatterInstance *items, int count) {
-    if (!s || count < 0 || !grow(s, count)) return;
+    if (!s || count < 0) return;
+    keep(s);
+    if (!grow(s, count)) return;
     if (count) memcpy(s->items, items, (size_t)count * sizeof *items);
     s->count = count;
     touch(s);
@@ -160,12 +211,14 @@ const char *ScatterSet_Path(const ScatterSet *s) { return s ? s->path : ""; }
 
 void ScatterSet_Clear(ScatterSet *s) {
     if (!s || s->count == 0) return;
+    keep(s);
     s->count = 0;
     touch(s);
 }
 
 int ScatterSet_Erase(ScatterSet *s, float x, float z, float radius) {
     if (!s || !(radius > 0.0f)) return 0;        // nothing to erase with no reach (or a negative or NaN one)
+    keep(s);
     int kept = 0;
     float r2 = radius * radius;
     for (int i = 0; i < s->count; i++) {

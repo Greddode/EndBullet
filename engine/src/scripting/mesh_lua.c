@@ -7,6 +7,8 @@
 #include "engine/scene_render.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
+#include "runtime/level_save.h"
+#include "cJSON.h"
 #include <raymath.h>
 #include <math.h>
 #include <stdio.h>
@@ -22,6 +24,7 @@ static struct ModelCache *models;
 static char root_dir[512];
 static int next_id = 1;
 static char shown[MAX_SHOWN][1100];       // live meshes scripts made (full paths)
+static int shown_id[MAX_SHOWN];
 static int shown_count;
 
 // ---------- Arguments ----------
@@ -495,9 +498,18 @@ static int m_save(lua_State *L) {
     return 1;
 }
 
-static void remember_shown(const char *full) {
+static void live_path(int id, char *rel, size_t rel_size, char *full, size_t full_size) {
+    snprintf(rel, rel_size, ".script_meshes/mesh%d" EDITMESH_EXT, id);
+    if (models) ModelCache_FullPath(models, rel, full, full_size);
+    else if (root_dir[0]) snprintf(full, full_size, "%s/%s", root_dir, rel);
+    else snprintf(full, full_size, "%s", rel);
+}
+
+static void remember_shown(const char *full, int id) {
     for (int i = 0; i < shown_count; i++) if (strcmp(shown[i], full) == 0) return;
-    if (shown_count < MAX_SHOWN) snprintf(shown[shown_count++], sizeof shown[0], "%s", full);
+    if (shown_count >= MAX_SHOWN) return;
+    shown_id[shown_count] = id;
+    snprintf(shown[shown_count++], sizeof shown[0], "%s", full);
 }
 
 // The entity draws this mesh (as it is now: call again after changing it)
@@ -514,12 +526,9 @@ static int m_show(lua_State *L) {
         if (!known) return luaL_error(L, "scripts can show at most %d different meshes", MAX_SHOWN);
     }
     char rel[64], full[1100];
-    snprintf(rel, sizeof rel, ".script_meshes/mesh%d" EDITMESH_EXT, u->id);
-    if (models) ModelCache_FullPath(models, rel, full, sizeof full);
-    else if (root_dir[0]) snprintf(full, sizeof full, "%s/%s", root_dir, rel);
-    else snprintf(full, sizeof full, "%s", rel);
+    live_path(u->id, rel, sizeof rel, full, sizeof full);
     EditMesh_SetLive(full, u->m);
-    remember_shown(full);
+    remember_shown(full, u->id);
     SceneIds ids = Scene_Register(world);
     CModel *mc = World_GetRaw(world, entity, ids.model);
     if (!mc) {
@@ -533,9 +542,88 @@ static int m_show(lua_State *L) {
     return 0;
 }
 
-void Mesh_CloseLua(void) {
+// ---------- In a saved game ----------
+
+static void forget_shown(void) {
     for (int i = 0; i < shown_count; i++) EditMesh_SetLive(shown[i], NULL);
     shown_count = 0;
+}
+
+char *Mesh_ToText(lua_State *L, int idx, int *id) {
+    const LuaMesh *u = luaL_testudata(L, idx, MESH_META);
+    if (!u || !u->m) return NULL;
+    cJSON *json = EditMesh_ToJSON(u->m);
+    char *text = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+    *id = u->id;
+    return text;
+}
+
+static EditMesh *from_text(const char *text) {
+    char why[128] = "";
+    cJSON *json = cJSON_Parse(text);
+    EditMesh *mesh = json ? EditMesh_FromJSON(json, why, sizeof why) : NULL;
+    cJSON_Delete(json);
+    if (!mesh) Log_Error("Load: a mesh made by a script is damaged: %s", why);
+    return mesh;
+}
+
+void Mesh_PushText(lua_State *L, const char *text, int id) {
+    LuaMesh *u = push_mesh(L, from_text(text));
+    if (u) u->id = id;                                     // what is drawn under that number changes when it is shown again
+}
+
+void Mesh_PushShown(lua_State *L) {
+    lua_newtable(L);
+    lua_pushinteger(L, next_id);
+    lua_setfield(L, -2, "next");
+    int n = 0;
+    for (int i = 0; i < shown_count; i++) {
+        const EditMesh *mesh = EditMesh_Live(shown[i]);
+        if (!mesh) continue;
+        cJSON *json = EditMesh_ToJSON(mesh);
+        char *text = cJSON_PrintUnformatted(json);
+        cJSON_Delete(json);
+        if (!text) continue;
+        lua_newtable(L);
+        lua_pushinteger(L, shown_id[i]);
+        lua_setfield(L, -2, "id");
+        LevelSave_PushBytes(L, text, strlen(text));
+        lua_setfield(L, -2, "mesh");
+        lua_rawseti(L, -2, ++n);
+        cJSON_free(text);
+    }
+}
+
+void Mesh_TakeShown(lua_State *L, int idx) {
+    int top = lua_gettop(L);
+    idx = lua_absindex(L, idx);
+    forget_shown();
+    if (!lua_istable(L, idx)) return;
+    lua_getfield(L, idx, "next");
+    if ((int)lua_tointeger(L, -1) > next_id) next_id = (int)lua_tointeger(L, -1);      // the numbers of the saved ones are taken
+    lua_settop(L, top);
+    for (int i = 1; shown_count < MAX_SHOWN && lua_rawgeti(L, idx, i) == LUA_TTABLE; i++, lua_settop(L, top)) {
+        lua_getfield(L, top + 1, "id");
+        int id = (int)lua_tointeger(L, -1);
+        lua_getfield(L, top + 1, "mesh");
+        size_t size;
+        char *text = LevelSave_GetBytes(L, &size);
+        EditMesh *mesh = text ? from_text(text) : NULL;
+        free(text);
+        if (!mesh) continue;
+        char rel[64], full[1100];
+        live_path(id, rel, sizeof rel, full, sizeof full);
+        EditMesh_SetLive(full, mesh);
+        EditMesh_Free(mesh);
+        remember_shown(full, id);
+        if (models) ModelCache_Refresh(models, rel);
+    }
+    lua_settop(L, top);
+}
+
+void Mesh_CloseLua(void) {
+    forget_shown();
     models = NULL;
 }
 

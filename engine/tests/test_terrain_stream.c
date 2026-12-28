@@ -514,6 +514,50 @@ TEST(a_map_is_unchanged) {
     Terrain_Free(terrain);
 }
 
+// What a saved game keeps of a world: the changed regions' changed blocks, across a border and in a region without a file
+TEST(changes_are_saved_apart_from_the_files) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    Terrain *terrain = small_world(3);
+    for (int z = 0; z <= RC; z++) for (int x = 0; x <= 2 * RC; x++) Terrain_SetSample(terrain, x, z, 1);       // regions 0 and 1 (and the row at the border)
+    CHECK(Terrain_Save(terrain, DIR "/w.terrain"));
+    size_t size;
+    CHECK(Terrain_SaveChanges(terrain, DIR "/w.terrain", &size) == NULL);
+    Terrain_Raise(terrain, RC, 20, 6, 5);                                       // on the border of two regions
+    Terrain_CutHole(terrain, 10, 10, 2, true);
+    Terrain_Paint(terrain, 2 * RC + 30, 2 * RC + 30, 5, 3, 1);                  // in a flat one
+    unsigned char *bytes = Terrain_SaveChanges(terrain, DIR "/w.terrain", &size);
+    CHECK(bytes && size < 40000);                                               // not whole regions (over 34,000 bytes of each)
+    Terrain *again = Terrain_Load(DIR "/w.terrain");
+    CHECK(again && Terrain_LoadChanges(again, bytes, size));
+    Terrain_SetQueryMode(again, TERRAIN_QUERY_LOAD);
+    Terrain_SetQueryMode(terrain, TERRAIN_QUERY_LOAD);
+    int differ = 0;
+    for (int z = 0; z <= 3 * RC; z++)
+        for (int x = 0; x <= 3 * RC; x++) {
+            Color a = Terrain_GetSplat(terrain, x, z), b = Terrain_GetSplat(again, x, z);
+            differ += Terrain_GetSample(terrain, x, z) != Terrain_GetSample(again, x, z) || memcmp(&a, &b, sizeof a) != 0 || Terrain_GetHole(terrain, x, z) != Terrain_GetHole(again, x, z);
+        }
+    CHECK_EQ_INT(differ, 0);
+    CHECK_NEAR(Terrain_HeightAt(again, RC, 20), 6, 1e-3);
+    CHECK_EQ_INT(Terrain_HoleCount(again), Terrain_HoleCount(terrain));
+    Vector3 hit;
+    CHECK(Terrain_Raycast(again, (Ray){ { RC, 50, 20 }, { 0, -1, 0 } }, 100, &hit) && fabsf(hit.y - 6) < 0.01f);
+    size_t size2;
+    unsigned char *bytes2 = Terrain_SaveChanges(again, DIR "/w.terrain", &size2);        // the next save has them too
+    CHECK(bytes2 && size2 == size && memcmp(bytes, bytes2, size) == 0);
+    free(bytes2);
+    // Damaged data and another world are refused
+    for (size_t cut = 0; cut < size; cut += 97) CHECK(!Terrain_LoadChanges(again, bytes, cut));
+    Terrain *other = small_world(2);
+    CHECK(!Terrain_LoadChanges(other, bytes, size));
+    free(bytes);
+    Terrain_Free(other);
+    Terrain_Free(again);
+    Terrain_Free(terrain);
+    remove_tree(DIR);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(region_indexing);
@@ -530,5 +574,6 @@ int main(void) {
     RUN(an_8_km_world_stays_inside_its_budget);
     RUN(characters_wait_over_ground_that_is_not_loaded);
     RUN(a_map_is_unchanged);
+    RUN(changes_are_saved_apart_from_the_files);
     return TEST_RESULT();
 }

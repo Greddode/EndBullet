@@ -7,6 +7,8 @@
 // and coroutines are left out.
 #include "scripting/script_internal.h"
 #include "scripting/script_vm.h"
+#include "scripting/mesh_lua.h"
+#include "cJSON.h"
 #include "gameplay/game_core.h"
 #include "engine/bytes.h"
 #include "engine/log.h"
@@ -14,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { S_NIL, S_FALSE, S_TRUE, S_INT, S_NUMBER, S_TEXT, S_TABLE, S_SAME, S_PLACE, S_INSTANCE, S_VIEW, S_WORLD, S_RANDOM, S_END };
+enum { S_NIL, S_FALSE, S_TRUE, S_INT, S_NUMBER, S_TEXT, S_TABLE, S_SAME, S_PLACE, S_INSTANCE, S_VIEW, S_WORLD, S_RANDOM, S_END, S_MESH };
 
 #define FORMAT       1
 #define MAX_DEPTH    2000            // tables inside tables
@@ -296,6 +298,21 @@ static void put_value(Writer *w, int idx) {
         if (world) { put_byte(w, S_WORLD); return; }
         uint64_t state[2];
         if (GameCore_RandomState(L, idx, state)) { put_byte(w, S_RANDOM); put_u64(w, state[0]); put_u64(w, state[1]); return; }
+        lua_pushvalue(L, idx);
+        if (lua_rawget(L, SEEN) == LUA_TNUMBER) { put_byte(w, S_SAME); put_u32(w, (uint32_t)lua_tointeger(L, -1)); lua_pop(L, 1); return; }
+        lua_pop(L, 1);
+        int id;
+        char *text = Mesh_ToText(L, idx, &id);
+        if (text) {
+            put_byte(w, S_MESH);
+            put_u32(w, (uint32_t)id);
+            put_text(w, text, strlen(text));
+            cJSON_free(text);
+            lua_pushvalue(L, idx);
+            lua_pushinteger(L, ++w->tables);               // counted like a table: several variables may hold it
+            lua_rawset(L, SEEN);
+            return;
+        }
         lose(w);
         return;
     }
@@ -407,6 +424,16 @@ static void get_value(Reader *r, int kind) {
     case S_WORLD:  lua_getfield(L, LUA_REGISTRYINDEX, "eb.world_object"); return;
     case S_INSTANCE: lua_rawgeti(L, INSTANCES, (lua_Integer)Bytes_U32(&r->r)); return;
     case S_RANDOM: { uint64_t state[2]; state[0] = get_u64(&r->r); state[1] = get_u64(&r->r); GameCore_PushRandom(L, state); return; }
+    case S_MESH: {
+        int id = (int)Bytes_U32(&r->r);
+        const char *text = get_text(r, &size);
+        lua_pushlstring(L, text, size);
+        Mesh_PushText(L, lua_tostring(L, -1), id);
+        lua_remove(L, -2);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, SEEN, ++r->tables);
+        return;
+    }
     case S_PLACE: {
         const char *place = get_text(r, &size);
         if (!size || place[size - 1]) luaL_error(L, "the data is damaged");

@@ -4,6 +4,7 @@
 // struct, and what the two files share. Not part of the public API.
 #include "engine/terrain.h"
 #include "engine/render.h"
+#include "engine/bytes.h"
 #include "cJSON.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -123,6 +124,14 @@ void    terrain_reset_drawn(void);
 void    terrain_ensure_shader(void);
 RenderShader terrain_shader(void);
 
+
+// terrain_changes.c: bytes that grow
+typedef struct { uint8_t *bytes; size_t size, cap; bool failed; } TerrainBytes;
+void    terrain_put(TerrainBytes *out, const void *data, size_t size);
+// terrain_overlay.c: the overlays and decals as bytes, for a saved game
+bool    terrain_overlay_write(const Terrain *terrain, TerrainBytes *out);     // false: there are none
+bool    terrain_overlay_read(Terrain *terrain, ByteReader *in);
+
 // terrain_stream.c, called by the public functions in terrain.c when t->sw is set
 void    ts_free(Terrain *terrain);
 Terrain *ts_clone(const Terrain *terrain);
@@ -146,6 +155,10 @@ void    ts_draw(Terrain *terrain, Vector3 eye, RenderShader with);
 bool    ts_save(const Terrain *terrain, const char *path);
 bool    ts_dirty(const Terrain *terrain);
 float   ts_neighbour_h(const Terrain *r, int ix, int iz);      // a region's sample beyond its own grid
+#define TERRAIN_REGION_PATH_MAX 1600
+const Terrain *ts_changed_region(const Terrain *terrain, int i, char *path, size_t cap);     // region i if it has unsaved changes, and its file ("": it has none)
+Terrain *ts_region_loaded(Terrain *terrain, int i);            // reads it now if need be; NULL if it cannot be read
+void    ts_region_changed(Terrain *terrain, int i);            // its samples were written directly
 Terrain *ts_load_index(cJSON *doc, const char *path);          // takes the document over; NULL on failure
 
 #endif

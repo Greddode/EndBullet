@@ -148,6 +148,7 @@ bool TileData_Set(TileData *d, int x, int y, int tile) {
     uint16_t *cell = &c->cells[(y - cy * TILE_CHUNK) * TILE_CHUNK + (x - cx * TILE_CHUNK)];
     if (*cell == (uint16_t)(tile + 1)) return false;
     *cell = (uint16_t)(tile + 1);
+    d->changed = true;
     return true;
 }
 
@@ -265,6 +266,30 @@ TileData *TileMaps_Data(const char *name) {
     snprintf(m->name, sizeof m->name, "%s", name);
     TileData_Load(&m->data, TileMaps_FullPath(name));
     return &m->data;
+}
+
+const TileData *TileMaps_Changed(int i, const char **name, bool *more) {
+    *more = i + 1 < map_n;
+    if (i >= map_n || !maps[i]->data.changed) return NULL;
+    *name = maps[i]->name;
+    return &maps[i]->data;
+}
+
+void TileMaps_Restore(const char *name, const TileChunk *chunks, int count) {
+    TileData *d = TileMaps_Data(name);
+    if (!d) return;
+    TileData_Free(d);
+    d->changed = true;
+    for (int i = 0; i < count; i++) {
+        TileChunk *c = add_chunk(d, chunks[i].x, chunks[i].y);
+        if (!c) break;
+        for (int k = 0; k < TILE_CHUNK * TILE_CHUNK; k++) c->cells[k] = chunks[i].cells[k] <= TILESET_TILES ? chunks[i].cells[k] : 0;
+    }
+}
+
+void TileMaps_Reload(void) {
+    for (int i = 0; i < map_n; i++)
+        if (maps[i]->data.changed) TileData_Load(&maps[i]->data, TileMaps_FullPath(maps[i]->name));
 }
 
 // ---------- On entities ----------

@@ -210,6 +210,67 @@ void Terrain_SetDecalImage(Terrain *t, Texture2D image) {
     if (s) s->decal_image = image;
 }
 
+// ---------- In a saved game ----------
+// For each overlay whether it is there, then its place, ramp and numbers; the decals. The decals' picture is the game's to set again.
+
+bool terrain_overlay_write(const Terrain *t, TerrainBytes *out) {
+    const TerrainOverlays *s = t->overlays;
+    bool any = s && s->decal_n > 0;
+    for (int i = 0; i < TERRAIN_OVERLAYS; i++) {
+        const Overlay *o = s && s->o[i].values ? &s->o[i] : NULL;
+        const uint8_t there = o != NULL;
+        terrain_put(out, &there, 1);
+        if (!o) continue;
+        any = true;
+        const int32_t side[2] = { o->w, o->h };
+        const float place[6] = { o->x, o->z, o->sx, o->sz, o->lo, o->hi };
+        terrain_put(out, side, sizeof side);
+        terrain_put(out, place, sizeof place);
+        terrain_put(out, o->lut, sizeof o->lut);
+        terrain_put(out, o->values, sizeof *o->values * (size_t)o->w * (size_t)o->h);
+    }
+    const int32_t decals = s ? s->decal_n : 0;
+    terrain_put(out, &decals, sizeof decals);
+    if (decals) {
+        const size_t size = sizeof(float) * 4 * (size_t)decals;
+        terrain_put(out, s->decal_a, size);
+        terrain_put(out, s->decal_b, size);
+        terrain_put(out, s->decal_c, size);
+    }
+    return any;
+}
+
+bool terrain_overlay_read(Terrain *t, ByteReader *in) {
+    for (int i = 0; i < TERRAIN_OVERLAYS; i++) {
+        if (!Bytes_U8(in)) continue;
+        int32_t side[2] = { 0 };
+        float place[6] = { 0 };
+        Bytes_Get(in, side, sizeof side);
+        Bytes_Get(in, place, sizeof place);
+        if (!in->ok || side[0] < 1 || side[1] < 1 || side[0] > MAX_SIZE || side[1] > MAX_SIZE ||
+            !Terrain_SetOverlay(t, i, side[0], side[1], place[0], place[1], place[2], place[3])) return false;
+        Overlay *o = &t->overlays->o[i];
+        o->lo = place[4]; o->hi = place[5];
+        Bytes_Get(in, o->lut, sizeof o->lut);
+        Bytes_Get(in, o->values, (int)(sizeof *o->values * (size_t)o->w * (size_t)o->h));
+        if (!in->ok) return false;
+        convert(o, 0, 0, o->w, o->h);
+        o->whole = true;
+    }
+    int32_t decals = 0;
+    Bytes_Get(in, &decals, sizeof decals);
+    if (!in->ok || decals < 0 || decals > TERRAIN_MAX_DECALS) return false;
+    if (!decals) return true;
+    TerrainOverlays *s = state(t, true);
+    if (!s) return false;
+    const int size = (int)sizeof(float) * 4 * decals;
+    Bytes_Get(in, s->decal_a, size);
+    Bytes_Get(in, s->decal_b, size);
+    Bytes_Get(in, s->decal_c, size);
+    if (in->ok) s->decal_n = decals;
+    return in->ok;
+}
+
 bool terrain_overlay_prepare(Terrain *t, TerrainOverlayDraw *out) {
     TerrainOverlays *s = t->overlays;
     if (!s) return false;
