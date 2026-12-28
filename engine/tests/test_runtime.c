@@ -184,6 +184,53 @@ TEST(levels_swap_scenes_and_keep_entities) {
     remove_tree(DIR);
 }
 
+TEST(levels_can_be_parked_and_resumed) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    World *a = World_Create(); SceneIds ia = Scene_Register(a);
+    Entity ra = Scene_Create(a, "map", ENTITY_NULL);
+    Scene_Create(a, "city", ra);
+    (void)ia;
+    CHECK(Scene_Save(a, DIR "/map.scene"));
+    World *b = World_Create(); Scene_Register(b);
+    Scene_Create(b, "battle", ENTITY_NULL);
+    CHECK(Scene_Save(b, DIR "/battle.scene"));
+    World_Destroy(a); World_Destroy(b);
+
+    World *world = World_Create();
+    SceneIds ids = Scene_Register(world);
+    Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    Terrain *ground = Terrain_Create(8, 1.0f);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world, .terrain = ground };
+    GameRuntime_Start(&h, NULL);
+    run_num(&h, "function q() Level.load('map.scene') return 0 end");
+    frames(&h, 1);
+    Entity map = Scene_FirstRoot(world);
+    ((CTransform *)World_GetRaw(world, map, ids.transform))->position = (Vector3){ 3, 4, 5 };
+    run_num(&h, "function q() Level.load('battle.scene', { park = 'campaign' }) return 0 end");
+    frames(&h, 1);
+    CHECK(strcmp(Scene_Name(world, Scene_FirstRoot(world)), "battle") == 0);
+    CHECK(h.terrain == NULL);                                       // the ground went with the level, parked
+    CHECK_NEAR(run_num(&h, "function q() return #Level.parked() end"), 1, 0);
+    run_num(&h, "function q() Level.resume('campaign') return 0 end");
+    frames(&h, 1);
+    int roots = 0;
+    for (Entity r = Scene_FirstRoot(world); r; r = Scene_NextSibling(world, r)) roots++;
+    CHECK(roots == 1);                                              // the battle is gone, the map is back
+    Entity back = Scene_FirstRoot(world);
+    CHECK(strcmp(Scene_Name(world, back), "map") == 0);
+    CHECK_NEAR(((CTransform *)World_GetRaw(world, back, ids.transform))->position.y, 4, 1e-5);
+    CHECK(Scene_FirstChild(world, back) != ENTITY_NULL);
+    CHECK(h.terrain == ground);                                     // the same ground, untouched
+    CHECK_NEAR(run_num(&h, "function q() return #Level.parked() end"), 0, 0);
+    GameRuntime_Stop(&h);
+    Terrain_Free(h.terrain);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
 TEST(save_roundtrip_in_lua) {
     remove_tree(DIR);
     MakeDirectory(DIR);
@@ -1423,6 +1470,7 @@ int main(void) {
     RUN(bug_pass_regressions);
     RUN(animation_from_lua);
     RUN(water_from_lua);
+    RUN(levels_can_be_parked_and_resumed);
     RUN(lua_navigation);
     RUN(paths_are_spread_over_frames);
     RUN(nav_obstacles_block_and_unblock);

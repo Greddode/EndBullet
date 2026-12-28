@@ -26,6 +26,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
   0.5 ms per call on one thread (the scan runs on the job threads in big worlds), down from about 3 ms; in the stress scene the Transforms zone fell from 18 ms to 1.4 ms. A world matrix written by
   hand is kept until the Transform changes; `WorldTransform.seen_valid = false` makes it be worked out again.
 
+### Game runtime
+
+- **Suspend and resume a level.** `Level.load(path, { park = "key" })` keeps the level being left (entities, terrain and navigation mesh) and
+  `Level.resume("key")` brings it back as it was left, so a side level (a battle, an interior) can run and end without changing the one
+  underneath. `Level.parked()` lists them and `Level.discard(key)` frees one; up to 8 at once.
+
 ### Game UI
 
 - **DataTable, NodeView and LineChart** ([docs/data-widgets.md](docs/data-widgets.md)). Elements for more data than entities or text lines can hold.

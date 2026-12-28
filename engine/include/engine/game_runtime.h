@@ -37,6 +37,11 @@
 //                              hold a kept one (the player, a HUD), and the scene is added
 //   Level.add(path)            adds a scene now; returns its new roots
 //   Level.current()            the path given to the last Level.load
+//   Level.load(path, { park = "key" })   keeps the level being left (its entities, ground and navigation mesh) instead of dropping it
+//   Level.resume("key" [, { keep, park }])   next frame: the parked level comes back as it was left (park: the running level is
+//                              parked first, so two levels swap). Level.parked() lists the keys, Level.discard(key) frees one.
+//                              Entities are written out and made again: a parked level's entity handles change and its scripts stop
+//                              and start again, but every component is as it was. Content.data() and world cells are not carried.
 //                              a scene with a Terrain entity naming another .terrain file swaps the ground (host->terrain,
 //                              collisions and Lua follow); a scene with none leaves the level without ground
 // a Save table (save files of Lua values: tables of numbers, strings, booleans and tables; vectors come
