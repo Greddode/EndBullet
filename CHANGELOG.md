@@ -7,6 +7,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Overhead games (strategy, city builders, tactics)
 
+- **Fixed: the starter game flew the overhead camera.** The built-in game (and the C template) flies the main camera with WASD and the mouse unless it has a `FollowCamera` or `Camera2D`; with an `OverheadCamera` it set the rotation back to level every frame, so the picture looked straight ahead and the keys fought the rig. It now leaves a camera with an `OverheadCamera` alone. A project with its own copy of that code (from the template) needs the same one-line check in its `update`.
 - **Fixed: picking aimed at the wrong place.** `Physics.pick` and `Physics.screen_ray` lost too many digits inverting the projection, so a ray through a point off the middle of the screen could miss by metres; they now work from the camera's axes. `Physics.pick{ models = true }` also hit the camera itself (and any empty) at distance 0, so clicks selected nothing and move orders landed under the camera; it now looks only at models (`Scene_PickModel`), and never at a hidden one.
 
 - **Overhead camera.** `OverheadCamera` on a Camera: WASD, arrows and the screen edges pan (faster when farther away), the wheel zooms toward the mouse, Q/E or a middle-button drag turn it, and the focus stays inside the map and on the ground.
