@@ -529,6 +529,34 @@ TEST(content_levels_remember_their_monsters) {
     remove_tree(DIR);
 }
 
+TEST(parked_levels_keep_their_content_data) {
+    remove_tree(DIR);
+    MakeDirectory(DIR);
+    put_content_files();
+    put_level(DIR "/cellar.scene", "cellar", true);
+    put_level(DIR "/hall.scene", "hall", false);
+    World *world;
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", DIR);
+    GameHost *h = core_start(&world, &pr);
+    CHECK_NEAR(run_num(h, "function q() Content.load('monsters.lua'); Level.load('cellar.scene'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q() g = Content.find('monster', 'goblin'); if not g then return 0 end\n"
+        "  Stats.change(g, 'hp', -25); Content.data(g).mood = 'angry'; Level.load('hall.scene', { park = 'down' }); return 1 end"), 1, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h, "function q() return #Content.entities('monster') end"), 0, 0);
+    CHECK_NEAR(run_num(h, "function q() Level.resume('down'); return 0 end"), 0, 0);
+    frames(h, 1);
+    CHECK_NEAR(run_num(h,
+        "function q() local e = Content.entities('monster'); if #e ~= 1 then return -#e end\n"
+        "  if Stats.get(e[1], 'hp') ~= 5 or Content.data(e[1]).mood ~= 'angry' then return -9 end\n"
+        "  return 1 end"), 1, 0);                                     // exactly one goblin, as it was left
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    remove_tree(DIR);
+}
+
 TEST(game_save_and_load_restores_everything) {
     remove_tree(DIR);
     MakeDirectory(DIR);
@@ -1471,6 +1499,7 @@ int main(void) {
     RUN(animation_from_lua);
     RUN(water_from_lua);
     RUN(levels_can_be_parked_and_resumed);
+    RUN(parked_levels_keep_their_content_data);
     RUN(lua_navigation);
     RUN(paths_are_spread_over_frames);
     RUN(nav_obstacles_block_and_unblock);

@@ -49,6 +49,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ### Game runtime
 
+- **Parked levels come back more completely.** `Content.data()`, stats and the other content records, and the changes made in world cells, now come back when a
+  parked level is resumed (before, only components did). Entity handles and script variables still start over.
 - **Suspend and resume a level.** `Level.load(path, { park = "key" })` keeps the level being left (entities, terrain and navigation mesh) and
   `Level.resume("key")` brings it back as it was left, so a side level (a battle, an interior) can run and end without changing the one
   underneath. `Level.parked()` lists them and `Level.discard(key)` frees one; up to 8 at once.

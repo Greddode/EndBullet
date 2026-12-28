@@ -229,6 +229,13 @@ void Content_LevelLeave(lua_State *L, const char *name, const Entity *keep, int 
     call_content(L, "_level_leave", 2);
 }
 
+void Content_LevelResume(lua_State *L, const char *name, const Entity *keep, int keep_count) {
+    lua_pushstring(L, name);
+    lua_createtable(L, keep_count, 0);
+    for (int i = 0; i < keep_count; i++) { Script_PushEntity(L, keep[i]); lua_rawseti(L, -2, i + 1); }
+    call_content(L, "_level_resume", 2);
+}
+
 // The build function (or nil) is on the stack's top; it is taken off.
 void Content_LevelEnter(lua_State *L, const char *name) {
     lua_pushstring(L, name);

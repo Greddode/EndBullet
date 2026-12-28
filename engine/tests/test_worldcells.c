@@ -287,6 +287,51 @@ TEST(game_saves_and_level_changes_keep_the_changes) {
     World_Destroy(world);
 }
 
+TEST(parked_levels_keep_their_cell_changes) {
+    make_files();
+    World *w = World_Create();
+    Scene_Register(w);
+    Entity player = Scene_Create(w, "Player", ENTITY_NULL);
+    set_pos(w, player, 50, 0, 50);
+    Entity ce = Scene_Create(w, "Cells", ENTITY_NULL);
+    CWorldCells *c = World_AddRaw(w, ce, World_FindComponent(w, "WorldCells"));
+    Reflect_SetDefaults(&CWorldCellsType, c);
+    snprintf(c->folder, sizeof c->folder, "w");
+    c->cell_size = SIZE;
+    snprintf(c->follow, sizeof c->follow, "Player");
+    CHECK(Scene_Save(w, ROOT "/main.scene"));
+    World_Destroy(w);
+    w = World_Create();
+    Scene_Register(w);
+    Scene_Create(w, "other_room", ENTITY_NULL);
+    CHECK(Scene_Save(w, ROOT "/other.scene"));
+    World_Destroy(w);
+
+    World *world = World_Create();
+    Scene_Register(world);
+    Physics_Register(world);
+    Project pr = { 0 };
+    snprintf(pr.root, sizeof pr.root, "%s", ROOT);
+    GameHost h = { .api_version = GAME_API_VERSION, .project = &pr, .world = world };
+    GameRuntime_Start(&h, NULL);
+    CHECK(ScriptVM_RunString(h.scripts, HELPERS, "helpers"));
+    lua_num(&h, "function q() Level.load('main.scene') return 0 end");
+    frames(&h, 3);
+    CHECK_EQ_INT(WorldCells_Loaded(world), 9);
+    frames(&h, 30);
+    lua_num(&h, "function q() kill('t0_0_1') return 0 end");
+    lua_num(&h, "function q() Level.load('other.scene', { park = 'main' }) return 0 end");
+    frames(&h, 2);
+    CHECK_EQ_INT(count_prefix(world, "t"), 0);
+    lua_num(&h, "function q() Level.resume('main') return 0 end");
+    frames(&h, 3);
+    CHECK_EQ_INT(count_prefix(world, "t"), 44);                  // each thing once (45 in the files, one killed), and the killed one still gone
+    CHECK_EQ_INT(WorldCells_Loaded(world), 9);
+    CHECK_NEAR(lua_num(&h, "function q() return has('t0_0_1') and 1 or 0 end"), 0, 0);
+    GameRuntime_Stop(&h);
+    World_Destroy(world);
+}
+
 TEST(a_scene_can_be_cut_into_cells) {
     remove_tree(ROOT);
     World *w = World_Create();
@@ -332,6 +377,7 @@ int main(void) {
     RUN(a_thing_that_walks_into_the_next_cell_goes_with_it);
     RUN(cells_are_read_on_worker_threads);
     RUN(game_saves_and_level_changes_keep_the_changes);
+    RUN(parked_levels_keep_their_cell_changes);
     RUN(a_scene_can_be_cut_into_cells);
     remove_tree(ROOT);
     return TEST_RESULT();

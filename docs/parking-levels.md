@@ -13,4 +13,6 @@ Level.resume("map", { keep = { player } })
 Pass `park` to `Level.resume` as well to swap two levels. `Level.parked()` returns the keys (at most 8) and `Level.discard(key)` frees one.
 
 What to know: the parked entities are written out and made again, so their handles change when they come back and their scripts stop and start
-again. Components are exactly as they were. `Content.data()` values and world cells are not carried. `level.loaded` is emitted again on resume.
+again (a script's own Lua variables start over). Components are exactly as they were. Content entities come back with their `Content.data`, stats and
+position (the same records a normal level change keeps), and the world cells that were loaded come back loaded, with the changes made in them.
+`level.loaded` is emitted again on resume.

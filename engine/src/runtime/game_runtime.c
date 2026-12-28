@@ -478,6 +478,11 @@ static void set_terrain(GameHost *h, Terrain *terrain, const char *path) {
     if (h->scripts) ScriptVM_SetTerrain(h->scripts, terrain);
 }
 
+static bool is_cell_root(World *world, Entity e) {          // "Cell x,z": made by WorldCells; its changes are kept with the cell, not in the park
+    const char *name = Scene_Name(world, e);
+    return name && strncmp(name, "Cell ", 5) == 0 && Scene_Parent(world, e) == ENTITY_NULL && WorldCells_Loaded(world) > 0;
+}
+
 // Level.load's park option: the level being left is written out, with its ground and navigation mesh taken along
 static void park_current(GameHost *h) {
     World *world = h->world;
@@ -487,7 +492,7 @@ static void park_current(GameHost *h) {
     if (!slot) { Log_Error("Level: no room to park \"%s\"", level_park_key); return; }
     Entity roots[1024];
     int n = 0;
-    for (Entity r = Scene_FirstRoot(world); r && n < 1024; r = Scene_NextSibling(world, r)) if (!level_kept(world, r)) roots[n++] = r;
+    for (Entity r = Scene_FirstRoot(world); r && n < 1024; r = Scene_NextSibling(world, r)) if (!level_kept(world, r) && !is_cell_root(world, r)) roots[n++] = r;     // (a cell's entities are kept as what changed in it)
     Scene_UpdateTransforms(world);
     struct cJSON *json = Scene_ToJSON(world, roots, n);
     if (!json) { Log_Error("Level: could not park \"%s\"", level_park_key); return; }
@@ -504,7 +509,7 @@ static void apply_level(GameHost *h) {
     World *world = h->world;
     bool resuming = level_resume_key[0] != 0, parking = level_park_key[0] != 0;
     if (parking) park_current(h);
-    if (h->scripts && !parking) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);
+    if (h->scripts) Content_LevelLeave(ScriptVM_Lua(h->scripts), level_current, level_keep, level_keep_n);      // (a parked level too: its Content.data goes with its record)
     WorldCells_LevelLeave(world);                          // what changed in the loaded cells is kept
     PROFILE_ZONE(z_unload, "Scene unload");
     Profiler_Begin(z_unload);
@@ -532,6 +537,7 @@ static void apply_level(GameHost *h) {
             p->terrain = NULL;
             Terrain_Free(old);
             Scene_FromJSON(world, p->entities, ENTITY_NULL, NULL, 0);
+            WorldCells_LoadNow(world);                     // the cells, with what changed in them
             snprintf(level_current, sizeof level_current, "%s", p->name);
             snprintf(level_pending_name, sizeof level_pending_name, "%s", p->name);
             parked_free(p);
@@ -548,7 +554,7 @@ static void apply_level(GameHost *h) {
     if (h->scripts) {
         lua_State *L = ScriptVM_Lua(h->scripts);
         if (resuming) {
-            Content_ApplyPending(L);
+            Content_LevelResume(L, level_current, level_keep, level_keep_n);
         } else {
             if (built) lua_rawgeti(L, LUA_REGISTRYINDEX, level_build_ref); else lua_pushnil(L);
             Content_LevelEnter(L, level_pending_name);   // remembered state, or the build function (pops it)
