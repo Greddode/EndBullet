@@ -42,7 +42,7 @@ TEST(runs_updates_without_drawing) {
     CHECK(!window_inside);
     CHECK_EQ_INT(sound_handle, 0);
     // 30 gaps at 60 a second: half a second, not the display's rate and not as fast as it can go
-    CHECK(last - first > 0.4 && last - first < 0.9);
+    CHECK(last - first > 0.4 && last - first < 0.75);
     CHECK(longest_gap < 0.25f);
 }
 
