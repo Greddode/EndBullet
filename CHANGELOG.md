@@ -5,6 +5,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+- **Fixed: units left the ground on slopes.** Units of a squad (`Navigation.SetGroupTarget`) kept the height they started at, and units with their own path went in a straight line through hills between two way points. Both now stay on the navigation mesh's floor all the way, also when other units push them.
+- **Fixed: units in a squad could freeze on open ground.** Two units with a `radius` that touched near the corner of a navigation cell were put back every frame and never got anywhere.
+- **Fixed: a unit could step backwards when it got an order.** Its path began at the middle of the cell it stood in, which could be behind it. A unit that chases a target, and so gets a new path often, stuttered for the same reason.
+- **Fixed: false Python errors in the editor.** Python files in a project's `tools` folder are for your computer's own Python and are no longer checked as game scripts, which know less of the language.
+- For C: `NavigationMesh_HeightAt`, `NavigationMesh_Contains` and `Navigation_GroundHeight`.
+
 ## 0.4.2 (2026-12-28)
 
 - **Fixed: a game with terrain could crash at startup.** Vertices on the far edge of a terrain tile (used for the smooth change between levels of detail) read heights past the edge of the tile, and on the last row of tiles past the end of the height data. The reads now stay inside the terrain. Play in the editor shared this code.

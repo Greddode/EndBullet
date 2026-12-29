@@ -386,6 +386,131 @@ TEST(squads_cross_without_overlapping) {
     World_Destroy(r.w);
 }
 
+// ---------- Uneven ground ----------
+
+static float hill(float x) { return 1.5f * (1 + cosf(3.14159265f * x / 8)); }        // 3 m high in the middle, 0 at x = 8 and -8
+
+// The hill as columns as wide as a cell, so the floor under each cell's middle is hill() there
+static NavigationMesh *hill_mesh(Rig *r) {
+    *r = (Rig){ .w = World_Create() };
+    r->p = Physics_Create(r->w);
+    r->ids = Physics_Register(r->w);
+    for (int i = 0; i < 40; i++) {
+        float x = -9.75f + (float)i * 0.5f, h = hill(x);
+        add_box(r, (Vector3){ x, h - 0.5f, 0 }, (Vector3){ 0.25f, 0.5f, 10 }, 1);
+    }
+    return bake(r, PHYS_LAYER_ALL);
+}
+
+static Entity walker(Rig *r, Vector3 pos, int group, float radius) {
+    Entity e = Scene_Create(r->w, "walker", ENTITY_NULL);
+    CTransform *t = World_GetRaw(r->w, e, World_FindComponent(r->w, "Transform"));
+    t->position = pos;
+    CNavAgent *a = World_AddRaw(r->w, e, World_FindComponent(r->w, "NavAgent"));
+    *a = *(const CNavAgent *)CNavAgentType.defaults;
+    a->speed = 4; a->group = group; a->radius = radius;
+    return e;
+}
+
+static void check_on_the_hill(int group, float radius) {
+    Rig r;
+    NavigationMesh *m = hill_mesh(&r);
+    CHECK(m != NULL);
+    if (!m) return;
+    Navigation_SetActive(m);
+    enum { N = 3 };
+    Entity e[N];
+    ComponentId tid = World_FindComponent(r.w, "Transform"), nid = World_FindComponent(r.w, "NavAgent");
+    for (int i = 0; i < N; i++) {
+        e[i] = walker(&r, (Vector3){ -7.6f, hill(-7.6f), (float)i * 0.5f }, group, radius);
+        ((CNavAgent *)World_GetRaw(r.w, e[i], nid))->slot = (Vector2){ (float)i, 0 };
+    }
+    Scene_UpdateTransforms(r.w);
+    if (group) CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, group, (Vector3){ 7.6f, 0, 0 }), N);
+    else for (int i = 0; i < N; i++) CHECK(Navigation_SetTarget(r.w, e[i], (Vector3){ 7.6f, hill(7.6f), (float)i * 0.5f }));
+    float worst = 0;
+    int moving = N;
+    for (int f = 0; f < 60 * 20 && moving; f++) {
+        Navigation_Update(r.w, 1.0f / 60, NULL);
+        moving = 0;
+        for (int i = 0; i < N; i++) {
+            const CTransform *t = World_GetRaw(r.w, e[i], tid);
+            worst = fmaxf(worst, fabsf(t->position.y - hill(t->position.x)));
+            moving += Navigation_State(r.w, e[i]) == NAV_MOVING;
+        }
+    }
+    printf("  group %d radius %.1f: worst height error %.2f m\n", group, radius, worst);
+    CHECK(worst < 0.1f);
+    for (int i = 0; i < N; i++) CHECK_EQ_INT(Navigation_State(r.w, e[i]), NAV_ARRIVED);
+    Navigation_SetActive(NULL);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+TEST(squads_stay_on_a_hill) { check_on_the_hill(1, 0); check_on_the_hill(1, 0.4f); }
+TEST(single_agents_stay_on_a_hill) { check_on_the_hill(0, 0); }
+
+TEST(an_order_never_starts_with_a_step_back) {
+    Rig r = make();
+    NavigationMesh *m = bake(&r, PHYS_LAYER_ALL);
+    CHECK(m != NULL);
+    if (!m) return;
+    Navigation_SetActive(m);
+    ComponentId tid = World_FindComponent(r.w, "Transform");
+    // Ahead of its cell's middle (0.25), told to walk on: also when told again and again, as a chase does
+    Entity e = walker(&r, (Vector3){ 0.45f, 0, 0.25f }, 0, 0);
+    const CTransform *t = World_GetRaw(r.w, e, tid);
+    float last = t->position.x;
+    for (int f = 0; f < 60; f++) {
+        if (f % 5 == 0) CHECK(Navigation_SetTarget(r.w, e, (Vector3){ 8, 0, 0.25f }));
+        Navigation_Update(r.w, 1.0f / 60, NULL);
+        CHECK(t->position.x >= last);
+        last = t->position.x;
+    }
+    CHECK(last > 4.0f);
+    // A target in its own cell
+    Entity near = walker(&r, (Vector3){ 0.30f, 0, 3.25f }, 0, 0);
+    ((CNavAgent *)World_GetRaw(r.w, near, World_FindComponent(r.w, "NavAgent")))->stopping_distance = 0.02f;
+    t = World_GetRaw(r.w, near, tid);
+    CHECK(Navigation_SetTarget(r.w, near, (Vector3){ 0.48f, 0, 3.25f }));
+    last = t->position.x;
+    for (int f = 0; f < 60 && Navigation_State(r.w, near) == NAV_MOVING; f++) {
+        Navigation_Update(r.w, 1.0f / 60, NULL);
+        CHECK(t->position.x >= last);
+        last = t->position.x;
+    }
+    CHECK_EQ_INT(Navigation_State(r.w, near), NAV_ARRIVED);
+    CHECK_NEAR(last, 0.48f, 0.13f);                        // a way point counts as reached from 0.12 m
+    Navigation_SetActive(NULL);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+
+// Units that push each other in the corner of a cell were put back to its middle, every frame, for ever
+static void check_nobody_freezes(float radius, float gap) {
+    Rig r = make();
+    NavigationMesh *m = bake(&r, PHYS_LAYER_ALL);
+    CHECK(m != NULL);
+    if (!m) return;
+    Navigation_SetActive(m);
+    enum { N = 4 };
+    Entity e[N];
+    ComponentId nid = World_FindComponent(r.w, "NavAgent");
+    for (int i = 0; i < N; i++) {
+        float side = ((float)i - 1.5f) * (2 * radius + gap);
+        e[i] = walker(&r, (Vector3){ -7, 0, side }, 1, radius);
+        ((CNavAgent *)World_GetRaw(r.w, e[i], nid))->slot = (Vector2){ side, 0 };
+    }
+    Scene_UpdateTransforms(r.w);
+    CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, 1, (Vector3){ 7, 0, 0 }), N);
+    for (int f = 0; f < 60 * 10; f++) Navigation_Update(r.w, 1.0f / 60, NULL);
+    for (int i = 0; i < N; i++) CHECK_EQ_INT(Navigation_State(r.w, e[i]), NAV_ARRIVED);
+    Navigation_SetActive(NULL);
+    Physics_Destroy(r.p);
+    World_Destroy(r.w);
+}
+TEST(squads_do_not_freeze_on_open_ground) { check_nobody_freezes(0.2f, 0.1f); check_nobody_freezes(0.4f, 0.5f); }
+
 int main(void) {
     RUN(open_floor);
     RUN(walls_and_gaps);
@@ -399,5 +524,9 @@ int main(void) {
     RUN(paths_can_be_searched_on_job_threads);
     RUN(obstacles_come_and_go_one_at_a_time);
     RUN(squads_cross_without_overlapping);
+    RUN(squads_stay_on_a_hill);
+    RUN(single_agents_stay_on_a_hill);
+    RUN(an_order_never_starts_with_a_step_back);
+    RUN(squads_do_not_freeze_on_open_ground);
     return TEST_RESULT();
 }

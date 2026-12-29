@@ -403,7 +403,7 @@ static void live_check(ScriptDoc *d) {
     if (!check_pending || GetTime() < check_due) return;
     check_pending = false;
     char err[256], path[256];
-    if (Script_CheckSyntax(TextBuffer_Text(d->text), d->rel, err, sizeof err)) { syntax[0] = 0; syntax_line = 0; return; }
+    if (!ScriptEdit_Checked(d->rel) || Script_CheckSyntax(TextBuffer_Text(d->text), d->rel, err, sizeof err)) { syntax[0] = 0; syntax_line = 0; return; }
     snprintf(syntax, sizeof syntax, "%s", err);
     if (!ExternalEditor_FindLocation(err, path, sizeof path, &syntax_line)) syntax_line = 0;
 }

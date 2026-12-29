@@ -69,9 +69,15 @@ static ScriptFile *known(const char *rel) {
     return NULL;
 }
 
+// Python under the project's tools folder is for the computer's own Python, which knows more of the language than the
+// game's: no errors about it
+bool ScriptEdit_Checked(const char *rel) {
+    return !(IsFileExtension(rel, ".py") && (strncmp(rel, "tools/", 6) == 0 || strncmp(rel, "tools\\", 6) == 0));
+}
+
 // Compiles f (new or changed). While playing, the game's VM reloads it and reports errors.
 static void check(ScriptFile *f, const ScriptFile *before, bool report) {
-    if (IsFileExtension(f->rel, NATIVE_FILES)) return;
+    if (IsFileExtension(f->rel, NATIVE_FILES) || !ScriptEdit_Checked(f->rel)) return;
     if (IsFileExtension(f->rel, ".vcode")) {                      // a visual script: does it compile?
         char reason[200] = "";
         char *code = Graph_CompileFile(Project_Path(&ed.project, f->rel), reason, sizeof reason);

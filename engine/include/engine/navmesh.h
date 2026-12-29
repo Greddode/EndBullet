@@ -61,6 +61,10 @@ int      NavigationMesh_LinkCount(const NavigationMesh *navigation_mesh);       
 
 // The point of the mesh nearest to p within max_dist (0: a few cells' reach). False if there is none.
 bool NavigationMesh_Nearest(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist, Vector3 *out);
+// Is p over (or up to 1.2 m under) a cell of the mesh that nothing blocks?
+bool NavigationMesh_Contains(const NavigationMesh *navigation_mesh, Vector3 p);
+// The floor's height at p, evenly sloped between cells. False if p is not on or beside the mesh.
+bool NavigationMesh_HeightAt(const NavigationMesh *navigation_mesh, Vector3 p, float *y);
 // A path from 'from' to 'to' written to out (up to max points), the first and last snapped onto the
 // mesh. Returns the point count, 0 if there is no path. A target that cannot be reached ends at the
 // closest point the search got to when 'partial' is true.
@@ -217,6 +221,7 @@ uint32_t Navigation_BlockVersion(void);
 int      Navigation_FindPath(Vector3 from, Vector3 to, bool partial, Vector3 *out, int max, int *search);
 bool     Navigation_NearestPoint(Vector3 p, float max_dist, Vector3 *out);
 bool     Navigation_WalkableLine(Vector3 a, Vector3 b);
+bool     Navigation_GroundHeight(Vector3 p, float *y);          // NavigationMesh_HeightAt on the mesh or tile p is on
 bool     Navigation_BlockedAt(Vector3 p);
 
 // Sends the agent to a point. False if the entity has no NavAgent.

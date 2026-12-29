@@ -270,6 +270,7 @@ bool   SceneEdit_IsCore(ComponentId c);
 struct nk_context;
 void ScriptEdit_Frame(void);                      // finds saved .lua files: checks them, reloads them in Play
 void ScriptEdit_Rescan(void);                     // look again at the next frame
+bool ScriptEdit_Checked(const char *rel);          // false for the project's own Python tools (tools/*.py): not scripts of the game
 const char *ScriptEdit_FileError(const char *path);   // its syntax error (path or "guid:..."), or NULL
 // Opens a script at a line (0: where it was): in the built-in editor (nk_script.c), or in
 // the program editor.cfg's script_editor names (external_editor.h)

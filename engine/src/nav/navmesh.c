@@ -392,7 +392,7 @@ static int nearest_span_ex(const NavigationMesh *navigation_mesh, Vector3 p, flo
 }
 
 // The span in p's own column that is nearest in height (within 1.2 m), else the nearest span around: the quick lookup for agents on the mesh
-static int span_under(const NavigationMesh *m, Vector3 p) {
+static int span_in_column(const NavigationMesh *m, Vector3 p) {
     int cx = (int)floorf((p.x - m->ox) / m->s.cell), cz = (int)floorf((p.z - m->oz) / m->s.cell);
     if (cx >= 0 && cz >= 0 && cx < m->w && cz < m->d) {
         int c = cz * m->w + cx, best = -1;
@@ -401,15 +401,53 @@ static int span_under(const NavigationMesh *m, Vector3 p) {
             float d = fabsf(m->y[i] - p.y);
             if (d < bd) { bd = d; best = i; }
         }
-        if (best >= 0) return best;
+        return best;
     }
-    return nearest_span_ex(m, p, m->s.cell * 2.5f, false);
+    return -1;
+}
+static int span_under(const NavigationMesh *m, Vector3 p) {
+    int in = span_in_column(m, p);
+    return in >= 0 ? in : nearest_span_ex(m, p, m->s.cell * 2.5f, false);
 }
 
 static int nearest_span(const NavigationMesh *navigation_mesh, Vector3 p, float max_dist) { return nearest_span_ex(navigation_mesh, p, max_dist, true); }
 
 static float default_reach(const NavigationMesh *navigation_mesh, float max_dist) {
     return max_dist > 0 ? max_dist : 4 * navigation_mesh->s.cell + 1.0f;
+}
+
+bool NavigationMesh_Contains(const NavigationMesh *m, Vector3 p) {
+    int i = m ? span_in_column(m, p) : -1;
+    return i >= 0 && !(m->blocked && m->blocked[i]);
+}
+
+// The floor's height at p itself: between the middles of the cells around it, so it changes evenly along a slope. Where
+// the mesh ends on one side the slope from the other side goes on.
+bool NavigationMesh_HeightAt(const NavigationMesh *m, Vector3 p, float *y) {
+    int cur = m ? span_under(m, p) : -1;
+    if (cur < 0) return false;
+    Vector3 c = span_pos(m, cur);
+    float fx = (p.x - c.x) / m->s.cell, fz = (p.z - c.z) / m->s.cell;
+    fx = fminf(fmaxf(fx, -0.5f), 0.5f); fz = fminf(fmaxf(fz, -0.5f), 0.5f);
+    int sx = fx >= 0 ? 1 : -1, sz = fz >= 0 ? 1 : -1;
+    float rise[3] = { 0 };                          // to the cell beside p along x, along z, and across the corner
+    bool have[3] = { false };
+    const int want[3][2] = { { sx, 0 }, { 0, sz }, { sx, sz } };
+    for (int pass = 0; pass < 2; pass++) {          // the near side, else the far side turned round
+        for (int a = 0; a < (pass ? 2 : 3); a++) {
+            if (have[a]) continue;
+            int wx = pass ? -want[a][0] : want[a][0], wz = pass ? -want[a][1] : want[a][1];
+            for (int k = 0; k < 8; k++) {
+                if (DX[k] != wx || DZ[k] != wz || !((m->links[cur] >> k) & 1)) continue;
+                int nb = neighbour(m, cur, k);
+                if (nb >= 0) { rise[a] = pass ? c.y - m->y[nb] : m->y[nb] - c.y; have[a] = true; }
+            }
+        }
+    }
+    if (!have[2]) rise[2] = rise[0] + rise[1];
+    fx = fabsf(fx); fz = fabsf(fz);
+    *y = c.y + rise[0] * fx + rise[1] * fz + (rise[2] - rise[0] - rise[1]) * fx * fz;
+    return true;
 }
 
 void NavigationMesh_Bounds(const NavigationMesh *m, Vector3 *min, Vector3 *max) {

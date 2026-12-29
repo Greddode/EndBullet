@@ -240,6 +240,11 @@ bool Navigation_NearestPoint(Vector3 p, float max_dist, Vector3 *out) {
     return Navigation_Active() && NavigationMesh_Nearest(Navigation_Active(), p, max_dist, out);
 }
 
+bool Navigation_GroundHeight(Vector3 p, float *y) {
+    if (n_tiles) return NavigationMesh_HeightAt(tiles[tile_at(p, false)].mesh, p, y);
+    return NavigationMesh_HeightAt(Navigation_Active(), p, y);
+}
+
 bool Navigation_WalkableLine(Vector3 a, Vector3 b) {
     if (n_tiles) {
         int ta = tile_at(a, true), tb = tile_at(b, true);

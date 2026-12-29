@@ -411,6 +411,12 @@ static void separate_pass(const Body *b, int n, float max_radius, const Navigati
     }
 }
 
+// Moved sideways from 'was': up or down as much as the floor is there
+static void follow_floor(CTransform *t, Vector3 was) {
+    float from, to;
+    if (Navigation_GroundHeight(was, &from) && Navigation_GroundHeight((Vector3){ t->position.x, was.y, t->position.z }, &to)) t->position.y = was.y + to - from;
+}
+
 // Agents with a radius that overlap are pushed apart, in a few passes (a push ripples through a dense crowd). Where the
 // result would leave the mesh the agent is put back on its edge.
 static void separate(const Body *b, int n, float max_radius) {
@@ -418,17 +424,19 @@ static void separate(const Body *b, int n, float max_radius) {
     const NavigationMesh *m = Navigation_Active();
     for (int i = 0; i < n; i++) { before[i] = b[i].t->position; ((Body *)b)[i].edge = m ? NavigationMesh_NearEdge(m, before[i]) : false; }
     for (int pass = 0; pass < 6; pass++) separate_pass(b, n, max_radius, m);
-    if (!m) return;
     float cell = Navigation_CellSize();
     for (int i = 0; i < n; i++) {
+        if (b[i].t->position.x == before[i].x && b[i].t->position.z == before[i].z) continue;
+        follow_floor(b[i].t, before[i]);
+        if (!m) continue;
         Vector3 p = b[i].t->position, q;
-        if (p.x == before[i].x && p.z == before[i].z) continue;
-        if (NavigationMesh_Nearest(m, p, cell * 0.5f, &q)) continue;          // still on the mesh
+        if (NavigationMesh_Contains(m, p)) continue;          // still on the mesh, also in the corners of a cell
         if (NavigationMesh_Nearest(m, p, cell * 3, &q)) {                    // pushed off it: back to its edge (not onto one point)
             float dx = p.x - q.x, dz = p.z - q.z, L = hypotf(dx, dz), k = L > cell * 0.45f ? cell * 0.45f / L : 1;
             b[i].t->position.x = q.x + dx * k; b[i].t->position.z = q.z + dz * k;
+            follow_floor(b[i].t, before[i]);
         }
-        else { b[i].t->position.x = before[i].x; b[i].t->position.z = before[i].z; }
+        else b[i].t->position = before[i];
     }
 }
 
@@ -439,6 +447,7 @@ void Navigation_SetPathBudget(int spans) { path_budget = spans; }
 
 static float walk_dt;
 // One step of an agent along a flat unit direction; 'dist' is how far the point it heads for is, 'to_y' that point's height
+// (only for where there is no floor to stand on: else it stays on the floor all the way)
 static void walk(World *world, Entity entity, CNavAgent *a, CTransform *t, float dx, float dz, float dist, float to_y) {
     CCharacter *cc = World_GetRaw(world, entity, c_controller);
     if (cc) {                                     // the controller does the walking
@@ -453,7 +462,11 @@ static void walk(World *world, Entity entity, CNavAgent *a, CTransform *t, float
     float py = t->position.y;
     t->position.x += dx * step;
     t->position.z += dz * step;
-    t->position.y += (to_y - py) * k;
+    float floor_y;
+    if (Navigation_GroundHeight((Vector3){ t->position.x, py, t->position.z }, &floor_y)) {
+        float most = step * 4;                    // steeper than any floor: an agent that starts off the floor comes to it without a jump
+        t->position.y += fminf(fmaxf(floor_y - py, -most), most);
+    } else t->position.y += (to_y - py) * k;
     if (a->face_move) {
         Quaternion to = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, atan2f(-dx, -dz));
         if (a->turn_speed <= 0) t->rotation = to;
@@ -497,9 +510,25 @@ static void update_grouped(World *world, struct ScriptVM *vm, Entity entity, CNa
     }
     float dx = a->target.x - pos.x, dz = a->target.z - pos.z, d = hypotf(dx, dz);
     if (direct) { if (d < 1e-5f) return; dir = (Vector3){ dx / d, 0, dz / d }; }
-    Vector3 ahead = { pos.x + dir.x * 0.4f, pos.y, pos.z + dir.z * 0.4f }, q;
-    float to_y = NavigationMesh_Nearest(m, ahead, Navigation_CellSize() * 1.5f, &q) ? q.y : pos.y;
-    walk(world, entity, a, t, dir.x, dir.z, direct ? d : 1e9f, to_y);
+    walk(world, entity, a, t, dir.x, dir.z, direct ? d : 1e9f, direct ? a->target.y : pos.y);
+}
+
+// A path starts at the middle of the agent's own cell, which may lie behind it: goes on from where it stands if it can
+static int skip_start(CNavAgent *a, Vector3 pos, int n, float cell) {
+    if (n == 1) {                                   // the target is in this very cell
+        if (flat_dist(a->path[0], a->target) <= cell * 0.75f && Navigation_WalkableLine(pos, a->target)) { a->path[0].x = a->target.x; a->path[0].z = a->target.z; }
+        return 0;
+    }
+    if (Navigation_WalkableLine(pos, a->path[1])) return 1;
+    Vector3 s = a->path[0], e = a->path[1];         // round a corner: at least not back to the middle, but to the next cell on the way
+    float len = flat_dist(s, e);
+    if (len > cell) {
+        float k = cell / len;
+        Vector3 next = { s.x + (e.x - s.x) * k, s.y, s.z + (e.z - s.z) * k };
+        Navigation_GroundHeight(next, &next.y);
+        if (Navigation_WalkableLine(pos, next) && Navigation_WalkableLine(next, e)) a->path[0] = next;
+    }
+    return 0;
 }
 
 static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, float dt) {
@@ -528,7 +557,7 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
         path_spent += searched + 1;
         if (n < 1) { finish(world, vm, entity, a, NAV_FAILED); return; }
         a->path_count = n;
-        a->path_index = 0;
+        a->path_index = skip_start(a, pos, n, cell);
         a->block_version = Navigation_BlockVersion();
         a->best_dist = 1e9f;
         a->stuck_time = 0;
