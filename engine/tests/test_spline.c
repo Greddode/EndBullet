@@ -5,6 +5,8 @@
 #include "engine/splinemesh.h"
 #include "engine/scene.h"
 #include "engine/script.h"
+#include "engine/physics.h"
+#include "engine/terrain.h"
 #include "engine/scene_render.h"
 #include "cJSON.h"
 #include <math.h>
@@ -471,6 +473,118 @@ TEST(without_a_gpu_nothing_is_generated) {
     World_Destroy(world);
 }
 
+// ---- Physics against generated meshes: the triangles SplineGeo builds are what a Mesh collider reads
+static Vector3 *phys_tris[2];
+static int phys_count[2];
+static bool geo_source(const char *path, const Vector3 **tris, int *count, void *user) {
+    (void)user;
+    int i = strcmp(path, "gen:wall") == 0 ? 0 : strcmp(path, "gen:road") == 0 ? 1 : -1;
+    if (i < 0 || !phys_tris[i]) return false;
+    *tris = phys_tris[i];
+    *count = phys_count[i];
+    return true;
+}
+static void keep_tris(int slot, const SplineGeo *g) {
+    int n = 0;
+    for (int i = 0; i < g->part_count; i++) n += g->parts[i].vertex_count;
+    phys_tris[slot] = malloc(sizeof(Vector3) * (size_t)n);
+    int k = 0;
+    for (int i = 0; i < g->part_count; i++)
+        for (int v = 0; v < g->parts[i].vertex_count; v++)
+            phys_tris[slot][k++] = (Vector3){ g->parts[i].positions[v * 3], g->parts[i].positions[v * 3 + 1], g->parts[i].positions[v * 3 + 2] };
+    phys_count[slot] = n / 3;
+}
+
+TEST(physics_sees_curved_wall_and_road) {
+    Vector3 wp[3] = { { -10, 0, 0 }, { 0, 0, -6 }, { 10, 0, 0 } };      // an arch bulging to -Z
+    CSpline ws = make(wp, 3, false);
+    CSplineMesh wm = mesh_of(SPLINE_MESH_BOX);
+    wm.width = 1; wm.height = 4; wm.caps = true;
+    SplineBuildContext ctx = { .to_world = MatrixIdentity() };
+    SplineGeo wg = { 0 };
+    CHECK(SplineGeo_Build(&ws, &wm, &ctx, &wg));
+    keep_tris(0, &wg);
+    CHECK(phys_count[0] > 0);
+    Vector3 rp[3] = { { -10, 0, 20 }, { 0, 0, 20 }, { 10, 0, 20 } };
+    CSpline rs = make(rp, 3, false);
+    CSplineMesh rm = mesh_of(SPLINE_MESH_RIBBON);
+    rm.width = 4;
+    SplineGeo rg = { 0 };
+    CHECK(SplineGeo_Build(&rs, &rm, &ctx, &rg));
+    keep_tris(1, &rg);
+
+    World *world = World_Create();
+    PhysicsWorld *physics = Physics_Create(world);
+    PhysicsIds ids = Physics_Register(world);
+    Physics_SetMeshSource(physics, geo_source, NULL);
+    const char *names[2] = { "gen:wall", "gen:road" };
+    Entity es[2];
+    for (int i = 0; i < 2; i++) {
+        es[i] = Scene_Create(world, "g", ENTITY_NULL);
+        CCollider *c = World_AddRaw(world, es[i], ids.collider);
+        *c = (CCollider){ .shape = PHYS_SHAPE_MESH, .layer = 1, .mask = PHYS_LAYER_ALL };
+        strcpy(c->mesh, names[i]);
+    }
+    Entity ball = Scene_Create(world, "ball", ENTITY_NULL);
+    CTransform *bt = World_Get(world, ball, CTransform, World_FindComponent(world, "Transform"));
+    bt->position = (Vector3){ 0, 3, 20 };
+    CCollider *bc = World_AddRaw(world, ball, ids.collider);
+    *bc = (CCollider){ .shape = PHYS_SHAPE_SPHERE, .radius = 0.5f, .layer = 1, .mask = PHYS_LAYER_ALL };
+    CRigidBody *rb = World_AddRaw(world, ball, ids.rigid_body);
+    *rb = (CRigidBody){ .mass = 1, .friction = 0.6f, .gravity_scale = 1, .linear_damping = 0.05f, .angular_damping = 0.1f };
+    Scene_UpdateTransforms(world);
+    Physics_Sync(physics);
+    PhysicsHit h;
+    // a ray from the middle of the arch (inside the bend) towards -Z hits the wall's inner face, a bit before z=-6
+    CHECK(Physics_Raycast(physics, (Vector3){ 0, 2, 0 }, (Vector3){ 0, 0, -1 }, 50, NULL, &h));
+    CHECK(h.entity == es[0]);
+    CHECK(h.point.z < -4.9f && h.point.z > -6.1f);
+    // a ray along the wall's tip at x=-10 (it ends there) goes through the gap beside it
+    CHECK(!Physics_Raycast(physics, (Vector3){ 0, 2, 0 }, (Vector3){ 0, 0, 1 }, 50, NULL, &h) || h.entity != es[0]);
+    // the ball lands on the road ribbon and stays on it
+    for (int i = 0; i < 240; i++) Physics_Simulate(physics, 1.0f / 60);
+    CTransform *bt2 = World_Get(world, ball, CTransform, World_FindComponent(world, "Transform"));
+    CHECK_NEAR(bt2->position.y, 0.5f, 0.1);
+    CHECK_NEAR(bt2->position.z, 20, 1.0);
+    Physics_Destroy(physics);
+    World_Destroy(world);
+    SplineGeo_Free(&wg);
+    SplineGeo_Free(&rg);
+    free(phys_tris[0]); free(phys_tris[1]);
+}
+
+TEST(road_levels_uneven_ground_along_a_curve) {
+    Terrain *t = Terrain_Create(96, 1.0f);
+    Terrain_Raise(t, 20, 20, 12, 6);                       // hills and a crater around the route
+    Terrain_Raise(t, 45, 30, 10, -4);
+    Terrain_Raise(t, 30, 45, 9, 5);
+    Vector3 p[4] = { { 8, 2, 10 }, { 30, 3, 25 }, { 50, 4, 45 }, { 70, 2, 70 } };
+    CSpline s = make(p, 4, false);
+    SplineLine line;
+    CHECK(SplineLine_Build(&line, &s, 0.5f));
+    TerrainRoad r = { 4, 3, 1, true };
+    Terrain_BeginEdit(t);
+    Terrain_ApplyRoad(t, line.pos, line.n, &r);
+    TerrainUndo *u = Terrain_EndEdit(t);
+    CHECK(u != NULL);
+    float worst = 0;
+    for (int i = 0; i < line.n; i += 3) {
+        float d = fabsf(Terrain_HeightAt(t, line.pos[i].x, line.pos[i].z) - line.pos[i].y);
+        if (d > worst) worst = d;
+    }
+    CHECK(worst < 0.2f);                                   // the surface follows the curve's heights
+    // across the road (right of the direction) the ground is level over the width, then eases into the hills
+    int mid = line.n / 2;
+    Vector3 right, up;
+    Spline_Frame(line.dir[mid], &right, &up);
+    float c = Terrain_HeightAt(t, line.pos[mid].x, line.pos[mid].z);
+    float side = Terrain_HeightAt(t, line.pos[mid].x + right.x * 1.5f, line.pos[mid].z + right.z * 1.5f);
+    CHECK(fabsf(c - side) < 0.35f);
+    SplineLine_Free(&line);
+    Terrain_FreeUndo(u);
+    Terrain_Free(t);
+}
+
 int main(void) {
     RUN(registered_and_defaults);
     RUN(curve_passes_through_its_points);
@@ -489,5 +603,7 @@ int main(void) {
     RUN(nothing_to_build_is_not_an_error);
     RUN(settings_hash);
     RUN(without_a_gpu_nothing_is_generated);
+    RUN(physics_sees_curved_wall_and_road);
+    RUN(road_levels_uneven_ground_along_a_curve);
     return TEST_RESULT();
 }
