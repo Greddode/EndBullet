@@ -12,7 +12,7 @@ submodule.
   sokol_gfx, with OpenGL 4.3 or Direct3D 11 on Windows (`-DEB_GFX=gl|d3d11`).
 - **World**: an ECS with scenes, prefabs, heightmap terrain, voxel chunks with liquids,
   physics (shapes, queries, a character controller, simple rigid bodies) and characters.
-- **Game UI**: Godot-style UI elements as scene entities (`engine/include/engine/gui.h`):
+- **Game UI**: UI elements as scene entities (`engine/include/engine/gui.h`):
   Label, Button, TextBox, Image, Panel, CheckBox, Slider, ProgressBar and layout containers,
   placed by anchors and offsets on a canvas that scales with the window, scriptable from Lua
   (`UI.find`, `UI.connect`, `on_pressed`) and C. Drag and drop, scrolling lists, typewriter text
@@ -56,7 +56,7 @@ That needs no compiler, so it is what the editor makes unless you tick C game co
 - **Scene editing**: a scene tree, an inspector, a gizmo, a terrain brush, prefabs, and an
   asset browser.
 - **UI workspace**: next to 3D and Script (Ctrl+F4), the game's screen at a chosen size,
-  where UI elements are added, picked, dragged, resized and anchored with Godot's presets.
+  where UI elements are added, picked, dragged, resized and anchored with anchor presets.
 - **Tile tool**: paints a game's Grid in the viewport from a palette of the project's tile
   definitions, with rectangle fill, rotation and floors; each stroke is one undo step.
 - **Play mode**: runs the game inside the editor and puts the scene back as it was on Stop.
