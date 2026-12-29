@@ -149,7 +149,7 @@ void         Render_FreeBuffer(RenderBuffer b);
 // float, int (and bool), vectors of them, mat4, arrays of these; sampler2D / samplerCube
 // (Texture2D / TextureCube). Values are kept with the shader and applied at each draw.
 
-#define RENDER_MAX_IMAGES   12
+#define RENDER_MAX_IMAGES   16
 #define RENDER_IMAGE_LOC    0x4000      // a texture's location: RENDER_IMAGE_LOC + its index
 
 typedef enum { RENDER_ATTR_POSITION, RENDER_ATTR_TEXCOORD, RENDER_ATTR_NORMAL, RENDER_ATTR_COLOR,

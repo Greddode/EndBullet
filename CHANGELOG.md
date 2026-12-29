@@ -3,6 +3,12 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## 0.5 (unreleased)
+
+- **Normal maps.** A material (.mat) has a `normal_map` and a `normal_strength`. The map bends the surface normal pixel by pixel, so lighting shows bumps, grooves and seams without more triangles. It works on plain models, Scatter copies and animated models, and needs no tangents in the model (they are worked out when drawing). Green is up, as glTF and Blender export it.
+- **Your own shader on a whole forest.** A Scatter's material can now have a shader of its own (it used to be ignored). Put a line `//@instance` at the top of the shader's vertex section (OpenGL) and the copies are drawn many at a time: write `mat4 m = eb_instance();` for each copy's matrix and `eb_viewproj()` for the camera's, and the trees can sway in the wind (`userTime`). On Direct3D 11 the vertex section also needs `float4 vertexTangent : TANGENT; uint iid : SV_InstanceID;` in its input and calls `eb_instance(i.iid, i.vertexTangent)`. Without that line, each copy is drawn one by one with the same shader. Shadows still come from the standard depth shader, so they do not sway.
+- **Your own shader for the ground.** The Terrain component has a `surface` field, a shader file (`.glsl`, OpenGL) with one function, `terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv)`, that the standard terrain shader calls for every pixel after the layers are blended. Use it for snow on flat ground, moss on the north side, or better blending. `param0..3`, `map0..3` and `userTime` reach it like they do for a material's shader, and the file is read again when it changes. On Direct3D 11 the file is `.hlsl` and the function takes `float3`/`float4`/`float2`.
+
 ## 0.4.4 (2026-12-29)
 
 - **Fixed: streamed music turned into noise at full level after about 1.5 seconds.** This affected `Audio.PlayMusic` and every `AudioStream`. It was far louder than the computer's volume setting suggests.

@@ -30,6 +30,19 @@ static int      loc_tint, loc_tiling, loc_morph;
 static int      loc_ov_rect, loc_ov_on, loc_decal_a, loc_decal_b, loc_decal_c;
 static int      tex_overlay[2], tex_decal;     // where the overlays' and the decal picture's textures bind
 static LightingLocs locs;
+#if defined(RLC_HLSL)
+    #define SURFACE_EXT ".hlsl"
+#else
+    #define SURFACE_EXT ".glsl"
+#endif
+static char     surf_file[1024];                  // the ground's own shader (Terrain_SetSurfaceShader): its path,
+static char    *surf_src;                         // its text (NULL: the standard look),
+static long     surf_mtime;
+static double   surf_checked;
+static bool     surf_failed;
+static float    surf_param[16];
+static unsigned surf_map[4];
+static int      loc_uparam[4], loc_utime, tex_umap[4];
 static int      tex_index[TERRAIN_LAYERS];   // where layer i's texture binds (texture0..3)
 static Vector3  sun_dir   = { -0.4f, -1.0f, -0.3f };
 static Vector3  sun_col   = { 1.0f, 0.95f, 0.85f };
@@ -73,7 +86,9 @@ static const char *FS_MAIN =
     "             + texture1.Sample(texture1_smp, i.uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
     "             + texture2.Sample(texture2_smp, i.uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "             + texture3.Sample(texture3_smp, i.uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    float3 lit = eb_lit(c, 0.0, 0.9, normalize(i.normal), i.world);\n"
+    "    float3 Nn = normalize(i.normal); float rough = 0.9;\n"
+    "    terrain_surface(c, Nn, rough, i.world, w, i.uv);\n"
+    "    float3 lit = eb_lit(c, 0.0, rough, Nn, i.world);\n"
     "    float2 xz = i.world.xz;\n"
     "    if (overlayOn.x > 0.5) { float2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
     "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { float4 t = overlayMap0.SampleLevel(overlayMap0_smp, uv, 0); lit = lerp(lit, t.rgb, t.a); } }\n"
@@ -135,7 +150,9 @@ static const char *FS_MAIN =
     "           + texture(texture1, uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
     "           + texture(texture2, uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "           + texture(texture3, uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    vec3 lit = eb_lit(c, 0.0, 0.9, normalize(normal), world);\n"
+    "    vec3 Nn = normalize(normal); float rough = 0.9;\n"
+    "    terrain_surface(c, Nn, rough, world, w, uv);\n"
+    "    vec3 lit = eb_lit(c, 0.0, rough, Nn, world);\n"
     "    vec2 xz = world.xz;\n"
     "    if (overlayOn.x > 0.5) { vec2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
     "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { vec4 t = textureLod(overlayMap0, uv, 0.0); lit = mix(lit, t.rgb, t.a); } }\n"
@@ -161,13 +178,55 @@ static const char *FS_MAIN =
     "}\n";
 #endif
 
+#if defined(RLC_HLSL)
+static const char *SURFACE_STOCK =
+    "void terrain_surface(inout float3 albedo, inout float3 N, inout float rough, float3 P, float4 splat, float2 uv) {}\n";
+static const char *SURFACE_DECLS =
+    "cbuffer eb_user : register(b3) { float4 userParam0; float4 userParam1; float4 userParam2; float4 userParam3; float userTime; };\n"
+    "Texture2D userMap0 : register(t11); SamplerState userMap0_smp : register(s11);\n"
+    "Texture2D userMap1 : register(t12); SamplerState userMap1_smp : register(s12);\n"
+    "Texture2D userMap2 : register(t13); SamplerState userMap2_smp : register(s13);\n"
+    "Texture2D userMap3 : register(t14); SamplerState userMap3_smp : register(s14);\n";
+#else
+static const char *SURFACE_STOCK =
+    "void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv) {}\n";
+static const char *SURFACE_DECLS =
+    "uniform vec4 userParam0; uniform vec4 userParam1; uniform vec4 userParam2; uniform vec4 userParam3;\n"
+    "uniform sampler2D userMap0; uniform sampler2D userMap1; uniform sampler2D userMap2; uniform sampler2D userMap3;\n"
+    "uniform float userTime;\n";
+#endif
+
+// The terrain's fragment shader with a surface function (the text of a surface file; NULL: the standard look)
+char *terrain_fs_source(const char *surface_code) {
+    const char *decls = surface_code ? SURFACE_DECLS : "";
+    const char *surface = surface_code ? surface_code : SURFACE_STOCK;
+    size_t n = strlen(FS_HEAD) + strlen(decls) + strlen(LIGHTING_FS) + strlen(surface) + strlen(FS_MAIN) + 2;
+    char *fs = malloc(n);
+    if (fs) snprintf(fs, n, "%s%s%s\n%s%s", FS_HEAD, decls, LIGHTING_FS, surface, FS_MAIN);
+    return fs;
+}
+const char *terrain_vs_source(void) { return VS; }
+
 static void shader_init(void) {
     if (shader_ready) return;
-    size_t n = strlen(FS_HEAD) + strlen(LIGHTING_FS) + strlen(FS_MAIN) + 1;
-    char *fs = malloc(n);
-    if (fs) snprintf(fs, n, "%s%s%s", FS_HEAD, LIGHTING_FS, FS_MAIN);
+    char *fs = terrain_fs_source(surf_src && !surf_failed ? surf_src : NULL);
     shader = fs ? Render_LoadShader(VS, fs) : (RenderShader){ 0 };
     free(fs);
+    if (!shader.id && surf_src && !surf_failed) {                 // the file's code does not build: the standard look
+        Log_Warning("Terrain surface shader %s did not build: using the standard look", surf_file);
+        surf_failed = true;
+        shader_ready = false;
+        shader_init();
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "userParam%d", i); loc_uparam[i] = Render_ShaderLocation(shader, name);
+        snprintf(name, sizeof name, "userMap%d", i);
+        int l = Render_ShaderLocation(shader, name);
+        tex_umap[i] = l >= RENDER_IMAGE_LOC ? l - RENDER_IMAGE_LOC : -1;
+    }
+    loc_utime = Render_ShaderLocation(shader, "userTime");
     Lighting_Locate(shader, &locs);
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         char name[16];
@@ -187,6 +246,29 @@ static void shader_init(void) {
     tex_decal       = Render_ShaderLocation(shader, "decalMap") - RENDER_IMAGE_LOC;
 
     shader_ready = true;
+}
+
+void Terrain_SetSurfaceShader(const char *root, const char *file, const float params[16], const unsigned maps[4]) {
+    if (params) memcpy(surf_param, params, sizeof surf_param);
+    if (maps) memcpy(surf_map, maps, sizeof surf_map);
+    char full[1024] = "";
+    if (file && file[0]) {
+        bool absolute = file[0] == '/' || file[0] == '\\' || (file[0] && file[1] == ':');
+        snprintf(full, sizeof full, "%s%s%s" SURFACE_EXT, absolute || !root || !root[0] ? "" : root, absolute || !root || !root[0] ? "" : "/", file);
+    }
+    double now = GetTime();
+    bool same = strcmp(full, surf_file) == 0;
+    if (same && (!full[0] || now - surf_checked < 1.0)) return;
+    surf_checked = now;
+    long mt = full[0] ? VirtualFiles_ModTime(full) : 0;
+    if (same && mt == surf_mtime) return;
+    snprintf(surf_file, sizeof surf_file, "%s", full);
+    surf_mtime = mt;
+    surf_failed = false;
+    if (surf_src) VirtualFiles_Free(surf_src);
+    surf_src = full[0] ? VirtualFiles_ReadText(full) : NULL;       // 
+    if (full[0] && !surf_src) { Log_Warning("Terrain surface shader: cannot read %s", full); surf_failed = true; }
+    if (shader_ready) { Render_FreeShader(shader); shader_ready = false; }      // built again with the new code on the next draw
 }
 
 void Terrain_UnloadShared(void) {
@@ -1101,6 +1183,8 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, Ren
         Render_SetUniform(shader, loc_tint, tint, (int)sizeof tint);
         Render_SetUniform(shader, loc_tiling, tiling, (int)sizeof tiling);
         Lighting_Apply(shader, &locs, eye);
+        for (int k = 0; k < 4; k++) if (loc_uparam[k] >= 0) Render_SetUniform(shader, loc_uparam[k], surf_param + k * 4, 16);
+        if (loc_utime >= 0) { float tm = (float)GetTime(); Render_SetUniform(shader, loc_utime, &tm, 4); }
         TerrainOverlayDraw ov;
         bool have = terrain_overlay_prepare((Terrain *)terrain, &ov);
         if (!have) memset(&ov, 0, sizeof ov);
@@ -1119,6 +1203,8 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, Ren
         if (tex_index[i] >= 0 && tex_index[i] < RENDER_MAX_IMAGES) p->d.images[tex_index[i]].id = terrain->layer_tex[i].id;   // 0: white
     for (int i = 0; i < 2 && p->own; i++)
         if (tex_overlay[i] >= 0 && tex_overlay[i] < RENDER_MAX_IMAGES) p->d.images[tex_overlay[i]] = overlay_images.image[i];
+    for (int i = 0; i < 4 && p->own; i++)
+        if (tex_umap[i] >= 0 && tex_umap[i] < RENDER_MAX_IMAGES) p->d.images[tex_umap[i]].id = surf_map[i];
     if (p->own && tex_decal >= 0 && tex_decal < RENDER_MAX_IMAGES) p->d.images[tex_decal] = overlay_images.decal_image;
     // The four side planes of the view. A point behind the camera fails the left and right ones together.
     Matrix m = MatrixMultiply(Render_View(), Render_Projection());
