@@ -221,6 +221,7 @@ EB_SCRIPT float Terrain_OverlayAt(const Terrain *terrain, int slot, float x, flo
 typedef enum { TERRAIN_DECAL_DISC, TERRAIN_DECAL_RING, TERRAIN_DECAL_SQUARE, TERRAIN_DECAL_FRAME, TERRAIN_DECAL_IMAGE } TerrainDecalShape;
 typedef struct { Vector2 center, size; float angle; int shape; Color color; float thickness; } TerrainDecal;
 void  Terrain_SetDecals(Terrain *terrain, const TerrainDecal *decals, int count);
+int   Terrain_DecalCount(const Terrain *terrain);
 void  Terrain_SetDecalImage(Terrain *terrain, Texture2D image);     // not owned: unload it after Terrain_Free
 
 // The same for scripts, with plain arguments (Lua: Terrain.SetOverlayColors(0, low, mid, high, 0, 100) ...)

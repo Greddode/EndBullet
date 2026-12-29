@@ -210,6 +210,7 @@ end
 -- the kept ones), and when a remembered level loads again its scene's own content entities are replaced by
 -- those records, so a monster killed there stays dead. Content.forget() clears it all (a new game).
 function Content._level_leave(name, keep)
+    if Strategy then Strategy._level_leave() end
     if pending then return end                  -- loading a game: what is here is going away unrecorded
     if forgetting then forgetting = false; return end
     local skip = {}

@@ -168,6 +168,8 @@ void Terrain_SetDecal(Terrain *t, int index, Vector2 center, Vector2 size, float
     if (index == s->decal_n) s->decal_n++;
 }
 
+int Terrain_DecalCount(const Terrain *t) { return t && t->overlays ? t->overlays->decal_n : 0; }
+
 void Terrain_ClearDecals(Terrain *t) {
     if (t && t->overlays) t->overlays->decal_n = 0;
 }

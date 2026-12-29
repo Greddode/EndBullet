@@ -3,6 +3,10 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+- **Fixed: ground markers stayed on a parked map.** Selection rings, order marks and other markers that showed when a level was parked were still on its ground when it came back. The same goes for a game saved whole.
+
 ## 0.4.3 (2026-12-28)
 
 - **Fixed: animated models could be drawn in a twisted, doubled pose** when they switched between animation on the processor and on the graphics card.
