@@ -183,10 +183,10 @@ static const char *SURFACE_STOCK =
     "void terrain_surface(inout float3 albedo, inout float3 N, inout float rough, float3 P, float4 splat, float2 uv) {}\n";
 static const char *SURFACE_DECLS =
     "cbuffer eb_user : register(b3) { float4 userParam0; float4 userParam1; float4 userParam2; float4 userParam3; float userTime; };\n"
-    "Texture2D userMap0 : register(t7); SamplerState userMap0_smp : register(s7);\n"
-    "Texture2D userMap1 : register(t8); SamplerState userMap1_smp : register(s8);\n"
-    "Texture2D userMap2 : register(t9); SamplerState userMap2_smp : register(s9);\n"
-    "Texture2D userMap3 : register(t10); SamplerState userMap3_smp : register(s10);\n";
+    "Texture2D userMap0 : register(t11); SamplerState userMap0_smp : register(s11);\n"
+    "Texture2D userMap1 : register(t12); SamplerState userMap1_smp : register(s12);\n"
+    "Texture2D userMap2 : register(t13); SamplerState userMap2_smp : register(s13);\n"
+    "Texture2D userMap3 : register(t14); SamplerState userMap3_smp : register(s14);\n";
 #else
 static const char *SURFACE_STOCK =
     "void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv) {}\n";
