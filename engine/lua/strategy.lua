@@ -43,6 +43,12 @@ local function draw_markers()
     last_count = #list
 end
 
+-- The level is about to be left (content.lua): its ground may come back later, without what is marked now
+function Strategy._level_leave()
+    if last_count > 0 then pcall(Terrain.ClearDecals) end
+    last_count = 0
+end
+
 -- ---------- Selection ----------
 
 local Selection = {}
@@ -858,6 +864,10 @@ if Save and Save.register then
                 end
             end
         end,
+    })
+    Save.register("strategy.markers", {                              -- a game saved whole has the ground with the marks on it
+        save = function() return { count = last_count } end,
+        load = function(t) last_count = t and t.count or 0 end,
     })
     Save.register("strategy.groups", {
         save = function() local out = {}; for n, g in pairs(groups) do out[tostring(n)] = g end; return out end,

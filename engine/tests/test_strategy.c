@@ -745,6 +745,27 @@ TEST(clicks_that_build_do_not_reach_the_units) {
     World_Destroy(world);
 }
 
+TEST(marks_do_not_stay_on_a_parked_ground) {
+    Project pr = { 0 };
+    World *world;
+    Terrain *map = flat_ground();
+    GameHost *h = start(&world, &pr, map);
+    CHECK(ScriptVM_RunString(h->scripts, "marks = 3; Strategy.add_markers('test', function(add) for i = 1, marks do add(i * 10, 10, 1, 1, 0, 1, { r = 255, g = 0, b = 0, a = 255 }) end end)", "mark"));
+    frames(h, 1, 0.1f);
+    CHECK_EQ_INT(Terrain_DecalCount(map), 3);
+    CHECK(ScriptVM_RunString(h->scripts, "Level.load('made:battle', { park = 'map', build = function() end })", "park"));
+    frames(h, 2, 0.1f);
+    CHECK_EQ_INT(Terrain_DecalCount(map), 0);
+    CHECK(ScriptVM_RunString(h->scripts, "marks = 0; Level.resume('map')", "back"));
+    frames(h, 2, 0.1f);
+    CHECK(h->terrain == map);
+    CHECK_EQ_INT(Terrain_DecalCount(map), 0);
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    Terrain_Free(h->terrain);
+}
+
 int main(void) {
     RUN(camera_pans_with_the_view_and_stays_inside_the_map);
     RUN(camera_zooms_toward_the_cursor);
@@ -766,5 +787,6 @@ int main(void) {
     RUN(fog_stays_with_its_level);
     RUN(a_saved_game_puts_its_fog_back);
     RUN(clicks_that_build_do_not_reach_the_units);
+    RUN(marks_do_not_stay_on_a_parked_ground);
     return TEST_RESULT();
 }
