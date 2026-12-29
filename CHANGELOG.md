@@ -3,8 +3,9 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
-## Unreleased
+## 0.4.3 (2026-12-28)
 
+- **Fixed: animated models could be drawn in a twisted, doubled pose** when they switched between animation on the processor and on the graphics card.
 - **Fixed: units left the ground on slopes.** Units of a squad (`Navigation.SetGroupTarget`) kept the height they started at, and units with their own path went in a straight line through hills between two way points. Both now stay on the navigation mesh's floor all the way, also when other units push them.
 - **Fixed: units in a squad could freeze on open ground.** Two units with a `radius` that touched near the corner of a navigation cell were put back every frame and never got anywhere.
 - **Fixed: a unit could step backwards when it got an order.** Its path began at the middle of the cell it stood in, which could be behind it. A unit that chases a target, and so gets a new path often, stuttered for the same reason.
