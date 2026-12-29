@@ -9,6 +9,7 @@
 #include "engine/particles.h"
 #include "undo/scene_cmd.h"
 #include "engine/physics.h"
+#include "engine/splinemesh.h"
 #include <raymath.h>
 #include <math.h>
 #include "engine/log.h"
@@ -79,6 +80,7 @@ void SceneEdit_Frame(void) {
     Selection_Validate();
     if (!Play_IsPlaying()) Scene_Animate(ed.world, GetFrameTime());   // previews Animators
     Scene_UpdateTransforms(ed.world);
+    if (!Play_IsPlaying()) SplineMeshes_Update(ed.world, ed.models, ed.terrain);   // walls, roads and fences follow their curves
 }
 
 // ---------- Changes (each one undo step) ----------
@@ -274,6 +276,7 @@ Entity SceneEdit_CreateTerrain(void) {
 }
 
 void SceneEdit_DeleteSelected(void) {
+    if (SplineView_DeleteSelectedPoint()) return;          // Delete over a spline with a point selected removes the point
     Entity roots[256];
     int n = Selection_Roots(roots, 256);
     if (!n) return;

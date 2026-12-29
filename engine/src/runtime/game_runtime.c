@@ -8,6 +8,7 @@
 #include "engine/game_runtime.h"
 #include "engine/hooks.h"
 #include "engine/editmesh.h"
+#include "engine/splinemesh.h"
 #include "engine/audio.h"
 #include "engine/profiler.h"
 #include "engine/crash.h"
@@ -1196,6 +1197,7 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     dt = GameSpeed_Begin(real_dt);                         // from here on the game's time: slowed, sped up or paused (strategy.h)
     AnimationGraph_Update(h->world, h->project ? h->project->root : "", dt);   // animation graphs pick the clips Scene_Animate plays
     EditMesh_Sync(h->world, h->models);                    // editable meshes' models and colliders (editmesh.h)
+    SplineMeshes_Update(h->world, h->models, h->terrain);  // meshes built along splines (splinemesh.h)
     TimelineHooks timeline_hooks = { timeline_event, timeline_audio, h };
     if (!h->scripts) {
         Timelines_Update(h->world, h->project ? h->project->root : "", dt, &timeline_hooks);

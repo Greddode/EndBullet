@@ -68,6 +68,7 @@ enum {
     FIELD_READONLY  = 1 << 1,   // shown, not editable
     FIELD_TRANSIENT = 1 << 2,   // not saved (worked out at run time)
     FIELD_ANGLE     = 1 << 3,   // radians, shown in degrees
+    FIELD_TRIM      = 1 << 4,   // an array: files hold it only up to its last element that is not zero (long arrays that are mostly empty)
 };
 
 struct TypeInfo;

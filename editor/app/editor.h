@@ -99,6 +99,15 @@ void CellView_Draw(void);                       // the world-cell grid (inside B
 bool CellView_Stats(Entity owner, int *cells_used, int *densest, int *x, int *z);   // what cutting the scene would give
 void JointView_Draw(void);                      // joints as orange drawings (inside BeginMode3D)
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
+// spline_view.c: splines (engine/spline.h) in the viewport
+void SplineView_Draw(void);                     // curves, points and the selected point's handles (inside BeginMode3D)
+bool SplineView_Frame(Camera3D cam, Ray ray, bool usable);   // dragging points and handles, Ctrl+click adding; true while it has the mouse
+Entity SplineView_PickCurve(void);              // the entity whose curve is under the mouse, or none
+bool SplineView_DeleteSelectedPoint(void);      // Delete over the view removes the selected point (true if it did)
+int  SplineView_SelectedPoint(Entity e);        // the selected point of e's curve (-1: none)
+void SplineView_SelectPoint(Entity e, int i);
+void SplineEdit_Register(void);                 // the Inspector's extras for Spline and SplineMesh (scene/spline_edit.c)
+Entity SplineView_Selected(void);               // the selected entity, if it has a Spline
 bool Viewport_Hovered(void);                      // the mouse is over the 3D view, nothing in front
 bool Viewport_Flying(void);                       // right mouse held: keys move the camera
 Ray  Viewport_MouseRay(void);
@@ -162,6 +171,9 @@ int   TerrainTool_RoadPoints(void);
 void  TerrainTool_RoadApply(void);               // lays the road along the points (one undo step), clears them
 void  TerrainTool_RoadClear(void);
 void  TerrainTool_RoadBack(void);                // drops the last point
+bool  TerrainTool_RoadFromSpline(Entity spline);  // the road's points become the spline's curve (nothing is changed until Lay road)
+// Levels and paints the terrain along a spline's curve at once (one undo step); width, shoulder in metres, layer -1 = no paint
+bool  TerrainTool_RoadAlong(Entity spline, float width, float shoulder, int layer, bool level);
 TerrainToolSettings *TerrainTool_Settings(void);
 int  TerrainTool_SizeCells(int choice);          // 0..4: 128 to 2048
 void TerrainTool_CreateNew(void);                // replaces the terrain (one can't undo it)
@@ -254,6 +266,7 @@ Entity SceneEdit_CreateTileMap(const char *tileset, const char *map, Vector3 wor
 Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos);
 Entity SceneEdit_CreatePostEffect(void);                         // a PostEffect: one pass of the post-processing chain
 Entity SceneEdit_CreatePostFx(void);                             // a PostFx: exposure, tone mapping, bloom, vignette, fog
+Entity SceneEdit_CreateSpline(int preset, Vector3 world_pos);   // 0 a curve, 1 wall, 2 road, 3 pipe: a Spline (and a SplineMesh), laid over the ground there
 Entity SceneEdit_CreateSky(void);                                 // a Sky: the background   // a particle emitter, or the fog preset
 Entity SceneEdit_CreateLight(int type, Vector3 world_pos);   // LightType (lighting.h), aimed sensibly   // main if it is the scene's first camera
 Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the scene has one

@@ -138,7 +138,12 @@ void NkTerrainTools_Panel(struct nk_context *ctx, void *user) {
         if (nk_button_label(ctx, "Lay road (Enter)")) TerrainTool_RoadApply();
         if (nk_button_label(ctx, "Back (Backspace)")) TerrainTool_RoadBack();
         if (nk_button_label(ctx, "Clear (Esc)")) TerrainTool_RoadClear();
-        hint(ctx, "Click the terrain to add points along the road");
+        Entity spline = SplineView_Selected();
+        if (spline) {
+            nk_layout_row_dynamic(ctx, ROW, 1);
+            if (nk_button_label(ctx, "Use the selected spline")) TerrainTool_RoadFromSpline(spline);
+        }
+        hint(ctx, "Click the terrain to add points along the road, or take a spline's curve");
         return;
     }
     slider(ctx, "Radius", &s->radius, 1, 200, "%.1f m");

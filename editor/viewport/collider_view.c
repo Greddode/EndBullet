@@ -3,6 +3,7 @@
 #include "engine/physics.h"
 #include <raymath.h>
 #include <math.h>
+#include <string.h>
 
 // Colliders in the viewport, as green wireframes: spheres, capsules and boxes always, a
 // mesh collider's triangles while its entity is selected (a big mesh is a lot of lines).
@@ -83,6 +84,7 @@ void ColliderView_Draw(void) {
         if (cc->shape == PHYS_SHAPE_MESH) {
             if (!Selection_Has(q.entity)) continue;
             const CModel *model = World_GetRaw(ed.world, q.entity, ed.ids.model);
+            if (model && strncmp(model->path, "gen:", 4) == 0) continue;     // a generated mesh (a spline's) is its own outline
             draw_mesh(ed.models, cc, model ? model->path : "", m, c);
             continue;
         }

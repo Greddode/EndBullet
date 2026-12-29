@@ -314,6 +314,7 @@ static void select_tool(Terrain *terrain) {
     if (flat && TilePaint_Active()) { TilePaint_Frame(usable); return; }
     Ray ray = Viewport_MouseRay();
     if (dragging) { drag_entities(); return; }
+    if (!flat && SplineView_Frame(cam, ray, usable)) return;      // a spline's points and handles have the mouse
     if (Gizmo_Frame(cam, ray, usable)) return;          // the handles have the mouse
     if (!usable || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
@@ -341,6 +342,7 @@ static void select_tool(Terrain *terrain) {
         return;
     }
     Entity entity = Scene_Pick(ed.world, ed.models, ray, NULL);
+    if (!entity && !flat) entity = SplineView_PickCurve();       // a curve with nothing built on it has no model to hit
     if (ctrl) { if (entity) Selection_Toggle(entity); }
     else if (!entity || !flat || !Selection_Has(entity)) Selection_Set(entity);
     if (flat && entity && !ctrl) begin_drag();
@@ -634,6 +636,7 @@ static void viewport_render(Terrain *terrain) {
     if (post) { Render_SetState(deep); PostFx_End(); Render_SetState(deep); }   // the tools below draw over the processed picture
     if (flat) draw_flat_grid((float)w / (float)(h > 0 ? h : 1));   // over the pictures, so it shows on full backgrounds
     if (ed.world) { draw_scene_outlines(); ColliderView_Draw(); JointView_Draw(); CellView_Draw(); NavEdit_Draw(); }
+    if (ed.world) SplineView_Draw();
     if (terrain && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(terrain);
     if (ed.tool == TOOL_TILES) TileTool_Draw3D();
     if (ed.tool == TOOL_VOXELS) VoxelTool_Draw3D();

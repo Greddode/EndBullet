@@ -397,8 +397,18 @@ static cJSON *ObjectToJSON(const TypeInfo *t, const void *obj, ReflectEntityMap 
         cJSON *v;
         if (f->count > 1) {
             uint32_t elem = REFLECT_KIND_SIZE(f->kind);
+            uint32_t used = f->count;
+            if ((f->flags & FIELD_TRIM) && !all && elem > 0) {            // trailing zero elements are left out
+                while (used > 0) {
+                    const unsigned char *e = p + elem * (used - 1);
+                    uint32_t b = 0;
+                    while (b < elem && e[b] == 0) b++;
+                    if (b < elem) break;
+                    used--;
+                }
+            }
             v = cJSON_CreateArray();
-            for (uint32_t k = 0; v && k < f->count; k++)
+            for (uint32_t k = 0; v && k < used; k++)
                 cJSON_AddItemToArray(v, ElemToJSON(f, p + elem * k, map, user, depth, all));
         } else {
             v = ElemToJSON(f, p, map, user, depth, all);

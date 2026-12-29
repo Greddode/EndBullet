@@ -8,6 +8,7 @@
 #include "engine/profiler.h"
 #include "engine/jobs.h"
 #include "engine/scene.h"
+#include "engine/splinemesh.h"
 #include "engine/animgraph.h"
 #include "engine/editmesh.h"
 #include "engine/stats.h"
@@ -171,6 +172,8 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CNetworkEntityType);       // shared between players (network.h)
     Navigation_Register(world);                                // NavSurface, NavAgent (navmesh.h)
     World_RegisterComponent(world, &CEditMeshRefType);    // editable meshes (editmesh.h)
+    World_RegisterComponent(world, &CSplineType);         // splines and what is built along them (spline.h, splinemesh.h)
+    World_RegisterComponent(world, &CSplineMeshType);
     Gui_Register(world);                                // UI elements (gui.h)
     Strategy_Register(world);                           // overhead camera, vision, map icons (strategy.h)
     return ids;

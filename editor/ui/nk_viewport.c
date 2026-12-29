@@ -144,7 +144,7 @@ void NkViewport_Menu(struct nk_context *ctx) {
     }
     if (!menu_open || Play_IsPlaying()) { menu_open = false; return; }
     Entity sel = Selection_Primary();
-    int rows = (sel ? 18 : 12) + Addons_MenuCount("Create");
+    int rows = (sel ? 18 : 12) + 4 + Addons_MenuCount("Create");
     float row_h = 24, w = 220, h = rows * (row_h + ctx->style.window.spacing.y) + 12;
     struct nk_style_button flat = ctx->style.contextual_button;
     struct nk_style_button old = ctx->style.button;
@@ -176,6 +176,10 @@ void NkViewport_Menu(struct nk_context *ctx) {
         if (item(ctx, "Create spot light here")) SceneEdit_CreateLight(2, (Vector3){ menu_at.x, menu_at.y + 4.0f, menu_at.z });
         if (item(ctx, "Create particles here")) SceneEdit_CreateParticles(false, (Vector3){ menu_at.x, menu_at.y + 1.0f, menu_at.z });
         if (item(ctx, "Create fog here")) SceneEdit_CreateParticles(true, (Vector3){ menu_at.x, menu_at.y + 2.0f, menu_at.z });
+        if (item(ctx, "Create spline here")) SceneEdit_CreateSpline(0, menu_at);
+        if (item(ctx, "Create wall along a curve here")) SceneEdit_CreateSpline(1, menu_at);
+        if (item(ctx, "Create road along a curve here")) SceneEdit_CreateSpline(2, menu_at);
+        if (item(ctx, "Create pipe along a curve here")) SceneEdit_CreateSpline(3, menu_at);
         if (item(ctx, "Create sky")) SceneEdit_CreateSky();
         if (item(ctx, "Create post-processing")) SceneEdit_CreatePostFx();
         if (item(ctx, "Create post effect")) SceneEdit_CreatePostEffect();
