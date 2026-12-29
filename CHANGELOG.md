@@ -5,7 +5,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
-- **Fixed: many sounds at once could be louder than full volume.** The mix was sent to the computer without an upper limit, so a busy moment could come out louder than the computer's volume setting should allow. The whole mix is now turned down for that moment and stays within 100%.
+- **Fixed: streamed music turned into noise at full level after about 1.5 seconds.** This affected `Audio.PlayMusic` and every `AudioStream`. It was far louder than the computer's volume setting suggests.
+- **A limit on loudness.** The finished mix is turned down while it is louder on average than usual music (above -14 dB), and never goes over full scale, so many sounds at once, or a mistake, cannot come out much louder than other programs. Normal and quiet sounds, and short hits, are not changed.
 
 ## 0.4.3 (2026-12-28)
 

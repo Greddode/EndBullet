@@ -41,9 +41,9 @@ static struct {
     bool ready; float master; struct rAudioBuffer *voices; atomic_flag lock;
     struct rAudioProcessor *mixed;     // AttachAudioMixedProcessor
     int sub_default;                   // SetAudioStreamBufferSizeDefault
-    float limit;                       // what rlc_audio_limit turns the mix down to
+    RlcLimiter limit;
     float voice[CHUNK * 2], acc[CHUNK * 2], pcm[CHUNK * 8];
-} A = { .master = 1.0f, .limit = 1.0f, .lock = ATOMIC_FLAG_INIT };
+} A = { .master = 1.0f, .limit = { .gain = 1.0f }, .lock = ATOMIC_FLAG_INIT };
 
 static void lock(void)   { while (atomic_flag_test_and_set_explicit(&A.lock, memory_order_acquire)) {} }
 static void unlock(void) { atomic_flag_clear_explicit(&A.lock, memory_order_release); }
@@ -71,7 +71,7 @@ static int render(rAudioBuffer *v, int frames, int dev) {
             i = (unsigned)v->pos;
             j = i + 1 < d->frames ? i + 1 : (v->looping ? 0 : i);
         }
-        float t = (float)(v->pos - i);
+        float t = (float)(v->pos - floor(v->pos));                   // (not - i: in a ring that starts again at 0, pos does not)
         A.voice[f * 2] = d->samples[i * 2] + (d->samples[j * 2] - d->samples[i * 2]) * t;
         A.voice[f * 2 + 1] = d->samples[i * 2 + 1] + (d->samples[j * 2 + 1] - d->samples[i * 2 + 1]) * t;
         v->pos += step;
@@ -99,26 +99,29 @@ static void mix_chunk(float *out, int frames, int channels) {
     }
 }
 
-// Many sounds at once add up to more than full scale. The computer's volume is applied after this, to samples that may be
-// any size, so without a limit a busy moment would come out louder than the volume the player has set allows. The whole
-// mix is turned down at once when it would go over, and comes back up over about a fifth of a second.
-void rlc_audio_limit(float *out, int frames, int channels, int rate, float *gain) {
-    float back = 1.0f - expf(-1.0f / (0.2f * (float)(rate > 0 ? rate : 44100)));
-    float g = *gain;
+// The computer's volume is applied to the finished mix as it is, so how loud a game is at a given setting depends on the
+// samples it sends. Music and other programs average a tenth to a fifth of full scale; many sounds at once, one that was
+// recorded at full scale, or a mistake that makes noise, average up to ten times that, and then a game sounds far louder than the setting suggests.
+// So the whole mix is turned down while its average over a moment (RMS, 50 ms) is above LOUDEST, within a few milliseconds,
+// and comes back up over about half a second. Short peaks (a hit, a click) keep their punch, up to full scale.
+#define LOUDEST 0.2f                   // 14 dB below full scale, where music services put a song
+void rlc_audio_limit(float *out, int frames, int channels, int rate, RlcLimiter *l) {
+    float hz = (float)(rate > 0 ? rate : 44100);
+    float window = 1.0f - expf(-1.0f / (0.05f * hz)), down = 1.0f - expf(-1.0f / (0.003f * hz)), up = 1.0f - expf(-1.0f / (0.5f * hz));
     for (int f = 0; f < frames; f++, out += channels) {
         float peak = 0;
         for (int c = 0; c < channels; c++) {
             if (!isfinite(out[c])) out[c] = 0;                 // (a processor's mistake)
             peak = fmaxf(peak, fabsf(out[c]));
         }
-        g += (1.0f - g) * back;
-        if (peak * g > 1.0f) g = 1.0f / peak;
-        for (int c = 0; c < channels; c++) out[c] = fmaxf(-1.0f, fminf(1.0f, out[c] * g));
+        l->power += (peak * peak - l->power) * window;
+        float want = l->power > LOUDEST * LOUDEST ? LOUDEST / sqrtf(l->power) : 1.0f;
+        l->gain += (want - l->gain) * (want < l->gain ? down : up);
+        for (int c = 0; c < channels; c++) out[c] = fmaxf(-1.0f, fminf(1.0f, out[c] * l->gain));
     }
-    *gain = g;
 }
 
-static void mix(float *out, int frames, int channels) {
+void rlc_audio_mix(float *out, int frames, int channels) {
     memset(out, 0, sizeof(float) * (size_t)frames * (size_t)channels);
     lock();
     for (int done = 0; done < frames; done += CHUNK)
@@ -129,7 +132,7 @@ static void mix(float *out, int frames, int channels) {
 
 void InitAudioDevice(void) {
     if (A.ready) return;
-    saudio_setup(&(saudio_desc){ .sample_rate = 44100, .num_channels = 2, .stream_cb = mix,
+    saudio_setup(&(saudio_desc){ .sample_rate = 44100, .num_channels = 2, .stream_cb = rlc_audio_mix,
                                  .logger.func = rlc_sokol_log });
     A.ready = saudio_isvalid();
     if (A.ready) TRACELOG(LOG_INFO, "AUDIO: Device initialized successfully (%d Hz)", saudio_sample_rate());

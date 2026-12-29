@@ -287,26 +287,77 @@ TEST(bus_settings_are_remembered) {
     remove_tree(DIR);
 }
 
-void rlc_audio_limit(float *out, int frames, int channels, int rate, float *gain);     // rl_audio_play.c
+typedef struct { float gain, power; } RlcLimiter;                                       // rl_audio_play.c
+void rlc_audio_limit(float *out, int frames, int channels, int rate, RlcLimiter *l);
 
-TEST(many_sounds_at_once_stay_within_full_scale) {
-    enum { N = 44100 };
-    static float out[N * 2];
-    float gain = 1;
-    for (int i = 0; i < N * 2; i++) out[i] = 0.9f * sinf((float)(i / 2) * 0.05f);      // one sound: left as it is
-    rlc_audio_limit(out, N, 2, 44100, &gain);
-    CHECK_NEAR(gain, 1, 1e-6);
-    CHECK_NEAR(out[200], 0.9 * sin(100 * 0.05), 1e-5);
-    float worst = 0, loudest = 0;
-    for (int i = 0; i < N * 2; i++) out[i] = 8 * sinf((float)(i / 2) * 0.05f);         // eight of them
-    rlc_audio_limit(out, N, 2, 44100, &gain);
-    for (int i = 0; i < N * 2; i++) { worst = fmaxf(worst, fabsf(out[i])); if (i > N) loudest = fmaxf(loudest, fabsf(out[i])); }
-    CHECK(worst <= 1.0f && loudest > 0.9f);
-    for (int i = 0; i < N * 2; i++) out[i] = 0.5f;                                      // and back to normal within the second
-    out[10] = NAN;
-    rlc_audio_limit(out, N, 2, 44100, &gain);
-    CHECK(out[10] == 0);
-    CHECK_NEAR(out[N * 2 - 1], 0.5, 0.01);
+enum { SECOND = 44100 };
+static float mixed[SECOND * 2];
+// A second of a tone of this height through the limiter; how loud its last half is (RMS)
+static float loudness_after(RlcLimiter *l, float height) {
+    for (int i = 0; i < SECOND * 2; i++) mixed[i] = height * sinf((float)(i / 2) * 0.05f);
+    rlc_audio_limit(mixed, SECOND, 2, SECOND, l);
+    double sum = 0;
+    for (int i = SECOND; i < SECOND * 2; i++) sum += mixed[i] * mixed[i];
+    return (float)sqrt(sum / SECOND);
+}
+
+TEST(a_game_is_not_louder_than_other_programs) {
+    RlcLimiter l = { .gain = 1 };
+    CHECK_NEAR(loudness_after(&l, 0.15f), 0.15 / sqrt(2), 0.001);                      // of a normal loudness: left as it is
+    CHECK_NEAR(l.gain, 1, 1e-4);
+    float full = loudness_after(&l, 1);                                                // recorded at full scale, and eight of those at once
+    CHECK(full > 0.15f && full < 0.22f);
+    float many = loudness_after(&l, 8);
+    CHECK(many > 0.15f && many < 0.22f);
+    for (int i = 0; i < SECOND * 2; i++) CHECK(fabsf(mixed[i]) <= 1);
+    l = (RlcLimiter){ .gain = 1 };                                                     // a sudden one is turned down within 20 ms
+    loudness_after(&l, 1);
+    float late = 0;
+    for (int i = SECOND * 2 / 50; i < SECOND * 2 / 10; i++) late = fmaxf(late, fabsf(mixed[i]));
+    CHECK(late < 0.6f);
+    for (int s = 0; s < 3; s++) loudness_after(&l, 0.1f);                              // and quiet sounds are back afterwards
+    CHECK_NEAR(l.gain, 1, 0.01);
+    mixed[10] = NAN;
+    rlc_audio_limit(mixed, 100, 2, SECOND, &l);
+    CHECK(mixed[10] == 0);
+}
+
+void rlc_audio_mix(float *out, int frames, int channels);
+
+// Ten seconds of a quiet streamed tone, as the sound device would get it: it stays the tone it is, also after the ring that
+// it is decoded into (65,536 frames) has started again at 0. (No sound device: the mix is only measured.)
+TEST(streamed_sound_stays_clean) {
+    enum { RATE = 44100, SECONDS = 10, N = RATE * SECONDS, BLOCK = 1024 };
+    static short pcm[N];
+    for (int i = 0; i < N; i++) pcm[i] = (short)(3276 * sin(i * 0.05));                // a tenth of full scale
+    Wave w = { .frameCount = N, .sampleRate = RATE, .sampleSize = 16, .channels = 1, .data = pcm };
+    CHECK(ExportWave(w, "eb_test_stream.wav"));
+    float block[BLOCK * 2];
+    for (int raw = 0; raw < 2; raw++) {                                                // music, and a stream that is given its samples
+        Music m = { 0 };
+        AudioStream s = { 0 };
+        int given = 0;
+        if (raw) { s = LoadAudioStream(RATE, 16, 1); PlayAudioStream(s); }
+        else { m = LoadMusicStream("eb_test_stream.wav"); CHECK(IsMusicValid(m)); PlayMusicStream(m); SetMusicPitch(m, 1.25f); }
+        float worst = 0, jump = 0, before = 0;
+        int heard = 0;
+        for (int f = 0; f < RATE * 7; f += BLOCK) {
+            if (!raw) UpdateMusicStream(m);
+            else if (IsAudioStreamProcessed(s) && given + 4096 <= N) { UpdateAudioStream(s, pcm + given, 4096); given += 4096; }
+            rlc_audio_mix(block, BLOCK, 2);
+            for (int i = 0; i < BLOCK; i++) {
+                worst = fmaxf(worst, fabsf(block[i * 2]));
+                jump = fmaxf(jump, fabsf(block[i * 2] - before));
+                before = block[i * 2];
+                heard += fabsf(before) > 0.05f;
+            }
+        }
+        CHECK(worst < 0.11f);
+        CHECK(jump < 0.01f);
+        CHECK(heard > RATE * 3);
+        if (raw) UnloadAudioStream(s); else UnloadMusicStream(m);
+    }
+    remove("eb_test_stream.wav");
 }
 
 int main(void) {
@@ -318,6 +369,7 @@ int main(void) {
     RUN(many_sounds_reuse_the_quietest_voice);
     RUN(music_fades);
     RUN(bus_settings_are_remembered);
-    RUN(many_sounds_at_once_stay_within_full_scale);
+    RUN(a_game_is_not_louder_than_other_programs);
+    RUN(streamed_sound_stays_clean);
     return TEST_RESULT();
 }
