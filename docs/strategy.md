@@ -71,7 +71,9 @@ Every cell is *unexplored* (black), *explored* (seen once, drawn dimmed) or *in 
 - `Fog.StateAt(team, x, z)` (0, 1, 2; -1 off the map), `Fog.Visible`, `Fog.Explored`, `Fog.ExploreAll(team, true)`, `Fog.Reveal(team, x, z, radius, eye_height)` for a flash of sight by hand.
 - `Vision.hide_in_fog`: the unit's model is not drawn (`Model.hidden`) while the viewing team cannot see where it stands. Give an enemy `Vision` with `radius` 0 to hide it without letting it see.
 - Run `Fog.RefreshHeights()` after the terrain changes shape.
-- The explored cells are saved by `Save.game`.
+- The explored cells are saved by `Save.game`. A level that is loaded from a save may call `Fog.Setup` in `start` as usual; it begins with what was explored.
+- Fog belongs to its level: another level starts without any, so call `Fog.Setup` in each level that has it. A parked level gets its fog back when it is resumed.
+- `Fog.Clear()` takes it all away: hidden units are drawn again and the ground is no longer dark.
 - Fog hides things on screen only; it does not stop a script from reading a unit's position.
 
 ## Minimap
@@ -91,7 +93,7 @@ local house = { size = { 2, 2 }, prefab = "prefabs/house.prefab", height = 4 }
 Placement.start(house)                     -- a preview follows the mouse
 ```
 
-The preview snaps to the grid (any size in cells, `R` turns it a quarter), is tinted green where it fits and red where it does not, and shows its footprint on the ground. Left click places (shift keeps going), right click or Escape cancels. A spot is refused when it is `outside` the terrain, `blocked` by another building, `steep`, `uneven` across the footprint, or (with fog) `unexplored`; your own `check(x, y, rotation, cells)` may refuse too. The building gets a `NavObstacle` the size of its footprint (`blocks = false` leaves it out), so units walk round it; `on_place(entity, x, y, rotation)` and the event `placement.placed` tell the game. A building you destroy frees its cells.
+The preview snaps to the grid (any size in cells, `R` turns it a quarter), is tinted green where it fits and red where it does not, and shows its footprint on the ground. Left click places (shift keeps going), right click or Escape cancels. While the preview shows, those clicks do not also select units or give them orders. A spot is refused when it is `outside` the terrain, `blocked` by another building, `steep`, `uneven` across the footprint, or (with fog) `unexplored`; your own `check(x, y, rotation, cells)` may refuse too. The building gets a `NavObstacle` the size of its footprint (`blocks = false` leaves it out), so units walk round it; `on_place(entity, x, y, rotation)` and the event `placement.placed` tell the game. A building you destroy frees its cells.
 
 `Placement.can_place(def, x, y, rot)`, `place`, `cell_for`, `center`, `occupy(entity, x, y, w, h)` (for buildings already in the scene), `preview(x, y)` and `confirm()` work without the mouse. The grid is the game's own: it is separate from `Grid`, which is for tile levels.
 
@@ -103,4 +105,4 @@ GameSpeed.Pause(true)       -- keeps the speed to return to
 GameSpeed.Step()            -- while paused: the next frame runs once, at 1/60 s
 ```
 
-Scripts, physics, navigation, timers, the Clock, animation graphs and a C game's `update(dt)` all get the time times the speed. The UI, the camera rig, the fog's refresh and the sound settings keep real time, so you can look round and give orders while paused (orders wait for the game to run). `GameSpeed.RealTime()` counts real seconds. Physics runs at most 4 steps a frame, so a slow computer at 8x or more falls behind. The speed is not saved. `Clock.set_scale` still works on top of it.
+Scripts, physics, navigation, timers, the Clock, animation graphs and a C game's `update(dt)` all get the time times the speed. The UI, the camera rig, the fog's refresh and the sound settings keep real time, so you can look round and give orders while paused (orders wait for the game to run). `GameSpeed.RealTime()` counts real seconds. Physics runs at most 4 steps a frame, so a slow computer at 8x or more falls behind. The speed is not saved. It stays the same when another level is loaded, and is back to 1 and not paused each time the game starts. `Clock.set_scale` still works on top of it.

@@ -128,7 +128,7 @@ static void on_draw(World *w) {
 static void on_shutdown(World *w) {
     const COverheadCamera *r = World_GetRaw(w, camera, World_FindComponent(w, "OverheadCamera"));
     printf("camera: yaw %.1f, distance %.1f, focus %.1f %.1f\n", r->yaw, r->distance, r->focus.x, r->focus.z);
-    Fog_Clear();
+    Fog_Clear(NULL);
     Minimap_Clear();
     GameRuntime_Stop(&host);
     Terrain_Free(terrain);

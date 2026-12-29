@@ -151,3 +151,8 @@ float GameSpeed_Begin(float dt) {
 }
 
 float GameSpeed_FrameScale(void) { return frame_scale; }
+
+void GameSpeed_Reset(void) {
+    speed = frame_scale = 1.0f;
+    paused = step_once = false;
+}

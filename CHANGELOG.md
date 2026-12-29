@@ -9,7 +9,13 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Fixed: units in a squad could freeze on open ground.** Two units with a `radius` that touched near the corner of a navigation cell were put back every frame and never got anywhere.
 - **Fixed: a unit could step backwards when it got an order.** Its path began at the middle of the cell it stood in, which could be behind it. A unit that chases a target, and so gets a new path often, stuttered for the same reason.
 - **Fixed: false Python errors in the editor.** Python files in a project's `tools` folder are for your computer's own Python and are no longer checked as game scripts, which know less of the language.
-- For C: `NavigationMesh_HeightAt`, `NavigationMesh_Contains` and `Navigation_GroundHeight`.
+- **Fixed: a unit sent on its own could go to its squad's old target first.** `Navigation.SetTarget` now wins until the squad gets its next `Navigation.SetGroupTarget`. Orders use it, so they were affected too.
+- **Fixed: a game could start paused or with old fog.** Pause, game speed, fog of war and the minimap's picture are reset when the game stops, so Play in the editor always starts fresh. Fog now belongs to its level: a newly loaded level has none until it calls `Fog.Setup`, and a parked level gets its own back, also from a saved game. **If a game set up its fog once and relied on it in later levels, it now has to call `Fog.Setup` in each.**
+- **Fixed: loading a saved game could lose the explored map** when the level's own script calls `Fog.Setup` as it starts.
+- **Fixed: clicks that place or cancel a building also reached the units.** They cleared the selection or sent the selected units there.
+- **Fixed: `Fog.Clear` left things dark.** Hidden units stayed invisible and the ground stayed covered.
+- **No more fixed limits on navigation.** More than 256 squad numbers, 2,048 walking agents, 8,192 agents that keep their distance and 512 obstacles that block paths now work; what went over was ignored without a word.
+- For C: `NavigationMesh_HeightAt`, `NavigationMesh_Contains` and `Navigation_GroundHeight`; `Fog_Take`, `Fog_Put`, `Fog_ToBytes`, `Fog_FromBytes`, `Fog_ClearGround` and `GameSpeed_Reset`. `Fog_Clear` now takes the world, and `NAV_MAX_OBSTACLES` is gone.
 
 ## 0.4.2 (2026-12-28)
 

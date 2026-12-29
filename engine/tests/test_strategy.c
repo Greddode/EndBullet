@@ -9,6 +9,7 @@
 #include <raylib.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static World *make_world(void) {
@@ -163,7 +164,7 @@ TEST(fog_follows_sight_and_remembers_what_was_seen) {
     Fog_Update(w);
     CHECK(!((CModel *)World_GetRaw(w, enemy, World_FindComponent(w, "Model")))->hidden);          // 5 m from a unit of the viewer's
     CHECK(((CModel *)World_GetRaw(w, far_enemy, World_FindComponent(w, "Model")))->hidden);        // out in the dark
-    Fog_Clear();
+    Fog_Clear(NULL);
     CHECK(!Fog_Active());
     Terrain_Free(t);
     World_Destroy(w);
@@ -182,7 +183,7 @@ TEST(hills_block_sight) {
     CHECK(!Fog_Visible(0, x0 + 52, z0 + 50));                                      // behind it
     CHECK(Fog_Visible(0, x0 + 20, z0 + 20));                                       // open ground elsewhere at about the same distance
     CHECK(Fog_Visible(0, x0 + 3, z0 + 50));                                        // and the other way
-    Fog_Clear();
+    Fog_Clear(NULL);
     Terrain_Free(t);
     World_Destroy(w);
 }
@@ -200,7 +201,7 @@ TEST(fog_shows_on_the_terrain) {
     CHECK_NEAR(Terrain_OverlayAt(t, 1, c.x + 25, c.z), 0, 1e-3);
     CHECK(Fog_Show(t, -1));
     CHECK(!Fog_Show(t, 5));
-    Fog_Clear();
+    Fog_Clear(NULL);
     Terrain_Free(t);
 }
 
@@ -510,7 +511,7 @@ TEST(placement_wants_explored_ground) {
         "  if not Placement.can_place(def, 20, 20) then return -3 end\n"
         "  return 1 end", c.x - 50, c.z - 50, c.x - 50 + 22, c.z - 50 + 22);
     CHECK_NEAR(run_num(h, code), 1, 0);
-    Fog_Clear();
+    Fog_Clear(NULL);
     GameRuntime_Stop(h);
     Terrain_Free(t);
     World_Destroy(world);
@@ -585,6 +586,165 @@ TEST(a_camera_loaded_from_a_scene_keeps_its_turned_view_while_playing) {
     World_Destroy(world);
 }
 
+// ---------- Nothing is left behind ----------
+
+static Entity enemy_in_the_dark(World *w) {
+    Entity e = Scene_Create(w, "enemy", ENTITY_NULL);
+    World_AddRaw(w, e, World_FindComponent(w, "Model"));
+    CVision *v = World_AddRaw(w, e, World_FindComponent(w, "Vision"));
+    *v = (CVision){ .team = 1, .hide_in_fog = true };
+    return e;
+}
+static bool is_hidden(World *w, Entity e) { return ((const CModel *)World_GetRaw(w, e, World_FindComponent(w, "Model")))->hidden; }
+
+TEST(clearing_the_fog_shows_everything_again) {
+    World *w = make_world();
+    Terrain *t = flat_ground();
+    Entity e = enemy_in_the_dark(w);
+    CHECK(Fog_Setup(t, 64, 64, 0, 0, 128, 128, 2));
+    Fog_SetViewer(0);
+    CHECK(Fog_Show(t, 0));
+    Fog_Update(w);
+    CHECK(is_hidden(w, e) && !isnan(Terrain_OverlayAt(t, 0, 5, 5)));
+    int before = Fog_Changes();
+    Fog_Clear(w);
+    Fog_Step(w, t, 0);
+    CHECK(!is_hidden(w, e) && isnan(Terrain_OverlayAt(t, 0, 5, 5)));
+    CHECK(Fog_Setup(t, 64, 64, 0, 0, 128, 128, 2) && Fog_Changes() > before);          // the minimap draws the new one
+    Fog_Clear(w);
+    // what a saved game knows waits for the level's scripts to make the fog
+    CHECK(Fog_Restore(0, "4,4:e8u8"));
+    CHECK(!Fog_Active());
+    CHECK(Fog_Setup(t, 4, 4, 0, 0, 128, 128, 1));
+    CHECK(Fog_Explored(0, 5, 5) && !Fog_Explored(0, 5, 120));
+    CHECK(Fog_Setup(t, 4, 4, 0, 0, 128, 128, 1) && !Fog_Explored(0, 5, 5));            // once
+    CHECK(Fog_Restore(0, "4,4:e8u8"));                                                 // also when there was fog: scripts make it again after the load
+    CHECK(Fog_Setup(t, 4, 4, 0, 0, 128, 128, 1) && Fog_Explored(0, 5, 5));
+    // set aside with its level, in memory and as bytes
+    Fog_ExploreAll(0, true);
+    Fog_SetViewer(0);
+    size_t size = 0;
+    unsigned char *bytes = Fog_ToBytes(NULL, &size);
+    FogKept *kept = Fog_Take(w);
+    CHECK(kept && !Fog_Active() && !Fog_ToBytes(NULL, &(size_t){ 0 }));
+    Fog_Put(kept);
+    CHECK(Fog_Active() && Fog_Explored(0, 5, 5) && Fog_Viewer() == 0);
+    kept = Fog_FromBytes(bytes, size);
+    CHECK(kept != NULL && Fog_FromBytes(bytes, size - 1) == NULL);
+    Fog_Put(NULL);
+    CHECK(!Fog_Active());
+    Fog_Put(kept);
+    Fog_Step(w, t, 0);
+    CHECK(Fog_Active() && Fog_Explored(0, 5, 5) && Fog_Viewer() == 0);
+    free(bytes);
+    Fog_Clear(w);
+    Terrain_Free(t);
+    World_Destroy(w);
+}
+
+TEST(a_new_run_starts_fresh) {
+    Project pr = { 0 };
+    World *world;
+    Terrain *t = flat_ground();
+    GameHost *h = start(&world, &pr, t);
+    CHECK(ScriptVM_RunString(h->scripts, "GameSpeed.Set(4); GameSpeed.Pause(true); Fog.Setup(16, 16, 0, 0, 128, 128, 1); Fog.Show(0); Minimap.Bake(16, 0, 0, 128, 128)", "set"));
+    CHECK(GameSpeed_Paused() && Fog_Active() && Minimap_Image(NULL));
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    CHECK(isnan(Terrain_OverlayAt(t, 0, 5, 5)));
+    h = start(&world, &pr, t);
+    CHECK(!GameSpeed_Paused() && GameSpeed_Get() == 1.0f && !Fog_Active() && !Minimap_Image(NULL));
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    Terrain_Free(t);
+}
+
+TEST(fog_stays_with_its_level) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = start(&world, &pr, flat_ground());
+    const char *other = "Level.load('made:other', { build = function() end";
+    char code[300];
+    snprintf(code, sizeof code, "Fog.Setup(4, 4, 0, 0, 128, 128, 1); Fog.ExploreAll(0, true)\n%s, park = 'map' })", other);
+    CHECK(ScriptVM_RunString(h->scripts, code, "park"));
+    frames(h, 2, 0.1f);
+    CHECK(!Fog_Active());                                                             // the battle has none
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Level.parked()[1] == 'map'); Level.resume('map')", "back"));
+    frames(h, 2, 0.1f);
+    CHECK(Fog_Active() && Fog_Explored(0, 5, 5));
+    int w = 0;
+    CHECK(Fog_Cells(0, &w, NULL, NULL, NULL, NULL, NULL) && w == 4);
+    snprintf(code, sizeof code, "%s })", other);
+    CHECK(ScriptVM_RunString(h->scripts, code, "leave"));
+    frames(h, 2, 0.1f);
+    CHECK(!Fog_Active());
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    Terrain_Free(h->terrain);
+}
+
+TEST(a_saved_game_puts_its_fog_back) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = start(&world, &pr, flat_ground());
+    CHECK(ScriptVM_RunString(h->scripts, "Level.load('made:map', { build = function() end })", "map"));
+    frames(h, 2, 0.1f);
+    Terrain *ground = flat_ground();                                                  // (a level made by code starts without)
+    h->terrain = ground;
+    ScriptVM_SetTerrain(h->scripts, ground);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Save.game('strat_none')); Fog.Setup(4, 4, 0, 0, 128, 128, 1); Fog.ExploreAll(0, true); assert(Save.game('strat_fog'))\n"
+        "Fog.ExploreAll(0, false); Save.load_game('strat_fog')", "kept"));
+    frames(h, 2, 0.1f);
+    CHECK(Fog_Active() && Fog_Explored(0, 5, 5));                                     // nobody made it anew
+    ground = flat_ground();
+    h->terrain = ground;
+    ScriptVM_SetTerrain(h->scripts, ground);
+    CHECK(ScriptVM_RunString(h->scripts, "Save.load_game('strat_none')", "none"));
+    frames(h, 2, 0.1f);
+    CHECK(!Fog_Active());
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+    Terrain_Free(h->terrain);
+}
+
+TEST(clicks_that_build_do_not_reach_the_units) {
+    Project pr = { 0 };
+    World *world;
+    GameHost *h = start(&world, &pr, NULL);
+    CHECK(ScriptVM_RunString(h->scripts, UNITS, "units"));
+    CHECK(ScriptVM_RunString(h->scripts,                                              // a mouse made of a table
+        "a = make('A', 0, 0, 0); started = 0; press = {}\n"
+        "Events.on('orders.started', function() started = started + 1 end)\n"
+        "local down = function(b) return press[b] == true end\n"
+        "local no = function() return false end\n"
+        "Input = setmetatable({ MousePressed = down, MouseDown = down, KeyPressed = no, KeyDown = no }, { __index = Input })\n"
+        "UI.mouse_position = function() return 100, 100 end; UI.mouse = UI.mouse_position; UI.wants_mouse = no; UI.entities_in_rect = function() return {} end\n"
+        "Physics.pick = function() return { point = vector3(20, 0, 20) } end\n"
+        "function click(b) press = { [b] = true } end\n"
+        "Selection.enable(); Orders.enable(); Selection.set(a); Placement.start({ size = { 2, 2 } })", "setup"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "click(Mouse.RIGHT)", "cancel"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "press = {}; assert(not Placement.active() and started == 0); Placement.start({ size = { 2, 2 } })", "again"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "click(Mouse.LEFT)", "place"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "press = {}", "up"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(not Placement.active() and Selection.contains(a)); click(Mouse.RIGHT)", "placed"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(started == 1); click(Mouse.LEFT)", "order"));      // without a preview both work again
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "press = {}", "up"));
+    frames(h, 1, 0.1f);
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Selection.count() == 0)", "cleared"));
+    CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
+    GameRuntime_Stop(h);
+    World_Destroy(world);
+}
+
 int main(void) {
     RUN(camera_pans_with_the_view_and_stays_inside_the_map);
     RUN(camera_zooms_toward_the_cursor);
@@ -601,5 +761,10 @@ int main(void) {
     RUN(placement_wants_explored_ground);
     RUN(picking_through_the_rig_finds_the_ground_under_a_point);
     RUN(a_camera_loaded_from_a_scene_keeps_its_turned_view_while_playing);
+    RUN(clearing_the_fog_shows_everything_again);
+    RUN(a_new_run_starts_fresh);
+    RUN(fog_stays_with_its_level);
+    RUN(a_saved_game_puts_its_fog_back);
+    RUN(clicks_that_build_do_not_reach_the_units);
     return TEST_RESULT();
 }

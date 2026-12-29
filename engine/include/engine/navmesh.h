@@ -155,7 +155,6 @@ typedef struct {
 
 typedef enum { NAV_IDLE, NAV_MOVING, NAV_ARRIVED, NAV_FAILED } NavigationState;
 #define NAV_AGENT_PATH 32
-#define NAV_MAX_OBSTACLES 512
 
 // "NavAgent": speed in m/s. Set target/has_target (or Navigation_SetTarget) to send it somewhere.
 typedef struct {
@@ -170,6 +169,7 @@ typedef struct {
     // State (not saved)
     Vector3  target;
     bool     has_target;
+    bool     own_way;             // its target came from Navigation_SetTarget: it finds its own path, squad or not, until the squad is sent again
     int32_t  state;               // NavigationState
     int32_t  path_count, path_index;
     Vector3  path[NAV_AGENT_PATH];
@@ -195,6 +195,7 @@ void           Navigation_SetGroups(NavGroups *groups);
 void           Navigation_FreeGroups(NavGroups *groups);
 // For a saved game: where the squads are going (those set aside, or the running ones with NULL), and squads made from such a list
 typedef struct { int32_t group; Vector3 target; Vector2 facing; } NavGroupTarget;
+// Writes up to max; returns how many there are.
 int            Navigation_ListGroups(const NavGroups *groups, NavGroupTarget *out, int max);
 NavGroups     *Navigation_MakeGroups(const NavGroupTarget *list, int count);
 // Loads the first NavSurface's file from the project folder into the active mesh; false if none

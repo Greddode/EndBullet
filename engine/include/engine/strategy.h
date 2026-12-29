@@ -80,7 +80,8 @@ extern EB_DATA const TypeInfo CVisionType;
 // Makes the fog: a grid of width x height cells over the rectangle (x, z, size_x, size_z), unexplored for every team
 // (teams 1 .. FOG_MAX_TEAMS). Heights come from the terrain, so run Fog.RefreshHeights after it changes.
 EB_SCRIPT bool  Fog_Setup(const Terrain *terrain, int width, int height, float x, float z, float size_x, float size_z, int teams);
-EB_SCRIPT void  Fog_Clear(void);                                // no fog at all
+EB_SCRIPT void  Fog_Clear(World *world);                        // no fog at all: hidden models are seen again, and its overlay leaves the ground at the next Fog_Step
+void            Fog_ClearGround(Terrain *terrain);               // ... or now
 EB_SCRIPT bool  Fog_Active(void);
 EB_SCRIPT void  Fog_RefreshHeights(const Terrain *terrain);
 // Every Vision's sight is worked out this often (seconds, default 0.2); 0: only when Fog.Update is called
@@ -98,7 +99,17 @@ EB_SCRIPT int   Fog_Viewer(void);
 EB_SCRIPT bool  Fog_Show(Terrain *terrain, int slot);
 // A team's explored cells for a save file, and back. The text is run-length coded; valid until the next call.
 EB_SCRIPT const char *Fog_Dump(int team);
+// A Fog.Setup later in the same frame, or the first one when there is no fog yet, starts with it (a saved game is read before
+// its level's scripts start).
 EB_SCRIPT bool  Fog_Restore(int team, const char *text);
+// Fog belongs to its level. The runtime sets it aside with a parked level (Take; NULL: there was none), puts it back, and
+// clears it when another level is loaded or the game stops. As bytes for a saved game: the running fog with NULL.
+typedef struct FogKept FogKept;
+FogKept       *Fog_Take(World *world);                 // after the level is parked: what is still in the world is not hidden any more
+void           Fog_Put(FogKept *kept);
+void           Fog_FreeKept(FogKept *kept);
+unsigned char *Fog_ToBytes(const FogKept *kept, size_t *size);      // free it
+FogKept       *Fog_FromBytes(const void *bytes, size_t size);
 // For the minimap: the cells (width x height, rows from z up) of the viewer's fog, 0 / 1 / 2 as StateAt
 const unsigned char *Fog_Cells(int team, int *width, int *height, float *x, float *z, float *size_x, float *size_z);
 int   Fog_Changes(void);                                        // counts up whenever a cell changed: a texture made from the cells is out of date
@@ -157,6 +168,7 @@ EB_SCRIPT void  GameSpeed_Step(void);                           // while paused:
 // was multiplied by, for a host that passes dt on (a game's own update(dt) is given the scaled one)
 float GameSpeed_Begin(float dt);
 float GameSpeed_FrameScale(void);
+void  GameSpeed_Reset(void);                                     // normal speed, not paused: the runtime does it when a game stops
 
 // Registers the components of this file (Scene_Register does it)
 void Strategy_Register(World *world);

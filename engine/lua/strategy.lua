@@ -9,6 +9,9 @@ local function plain(v) return { x = v.x, y = v.y, z = v.z } end
 local function real_time() return GameSpeed.RealTime() end
 local function alive(e) return e ~= nil and world:alive(e) end
 local function dist2(a, b) local dx, dz = a.x - b.x, a.z - b.z; return dx * dx + dz * dz end
+-- While Placement shows a preview the mouse buttons are its own: a click that places or cancels is not also a selection or an order
+local placed_frame = false
+local function placing() return placed_frame or Placement.active() ~= nil end
 local function as_list(units)
     if units == nil then return {} end
     if type(units) == "number" then return { units } end
@@ -256,7 +259,9 @@ local DIGITS = { "1", "2", "3", "4", "5", "6", "7", "8", "9" }
 local function selection_input()
     -- Mouse: press, drag, release
     local mx, my = UI.mouse_position()
-    if Input.MousePressed(Mouse.LEFT) and mx and not UI.wants_mouse() then
+    if placing() then
+        if drag then drag = nil; hide_box() end
+    elseif Input.MousePressed(Mouse.LEFT) and mx and not UI.wants_mouse() then
         drag = { x = mx, y = my, active = false }
         drag.cx, drag.cy = UI.mouse(box_element())              -- the same place in canvas units, for the box drawn
     end
@@ -544,7 +549,7 @@ function Orders.enable(opts)
     order_input.enabled = true
     if not Orders._handler then
         Orders._handler = Events.on("frame", function()
-            if not order_input.enabled or not Input.MousePressed(Mouse.RIGHT) or UI.wants_mouse() then return end
+            if not order_input.enabled or not Input.MousePressed(Mouse.RIGHT) or UI.wants_mouse() or placing() then return end
             local units = Selection.get()
             if #units == 0 then return end
             local hit = Physics.pick and Physics.pick({ models = true })
@@ -740,6 +745,7 @@ function Placement.rotation() return ghost_rot end
 
 local last_ok = false
 local function placement_frame()
+    placed_frame = ghost_def ~= nil
     if not ghost_def then return end
     if Input.KeyPressed(Key.R) then Placement.rotate(1) end
     if Input.KeyPressed(Key.ESCAPE) or Input.MousePressed(Mouse.RIGHT) then Placement.cancel(); return end
@@ -863,7 +869,10 @@ if Save and Save.register then
             if Fog.Active() then for team = 0, 7 do out[tostring(team)] = Fog.Dump(team) end end
             return out
         end,
-        load = function(t) for team, text in pairs(t or {}) do if Fog.Active() then Fog.Restore(tonumber(team), text) end end end,
+        load = function(t)
+            if next(t or {}) == nil then Fog.Clear() end               -- the saved game had none
+            for team, text in pairs(t or {}) do Fog.Restore(tonumber(team), text) end
+        end,
     })
 end
 

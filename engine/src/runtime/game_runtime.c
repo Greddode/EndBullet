@@ -382,10 +382,12 @@ typedef struct {
     Terrain *terrain;
     NavigationMesh *navigation;
     NavGroups *squads;
+    FogKept *fog;
     Touches *touches;                                      // of the last frame, so that what still touches does not begin to again
     TriggersKept *triggers;
     Physics2DTouches *touches_2d;
     Entity focused;
+    bool old_fog;                                          // from a game saved before 0.4.3, which does not say what fog it had: what there is stays
     int saved;                                             // from a saved game: a reference to its part of it (0: none). Its scripts are made from it when it is resumed
 } ParkedLevel;
 static ParkedLevel parked[LEVEL_PARKED];
@@ -401,6 +403,7 @@ static void parked_free(ParkedLevel *p) {
     GameCore_DropPark(p->core);
     WorldCells_ParkedFree(p->cells);
     Navigation_FreeGroups(p->squads);
+    Fog_FreeKept(p->fog);
     free(p->touches);
     free(p->triggers);
     Physics2D_FreeTouches(p->touches_2d);
@@ -413,6 +416,7 @@ static void parked_free_all(void) { for (int i = 0; i < LEVEL_PARKED; i++) parke
 
 // Level.load(path [, { keep = {...}, build = fn }]). With build, 'path' is only the level's name (no scene file): the level
 // starts empty and fn(name) fills it the first time; later visits get what was remembered.
+static bool level_saved;                                   // the pending level is loaded for a saved game, which says itself what fog there is
 static int l_level_load(lua_State *L) {
     const char *given = luaL_checkstring(L, 1);
     bool has_build = lua_istable(L, 2) && lua_getfield(L, 2, "build") == LUA_TFUNCTION;
@@ -435,6 +439,8 @@ static int l_level_load(lua_State *L) {
             lua_pop(L, 1);
         }
     }
+    lua_settop(L, 2);
+    level_saved = lua_istable(L, 2) && lua_getfield(L, 2, "_saved") == LUA_TBOOLEAN;
     lua_settop(L, 2);
     level_park_key[0] = level_resume_key[0] = 0;
     if (lua_istable(L, 2) && lua_getfield(L, 2, "park") == LUA_TSTRING) {
@@ -591,6 +597,7 @@ static bool park_current(GameHost *h) {
     if (h->scripts) ScriptVM_Parked(h->scripts);
     slot->core = GameCore_Park();
     slot->squads = Navigation_TakeGroups();
+    slot->fog = Fog_Take(world);
     slot->touches_2d = Physics2D_TakeTouches();
     slot->touches = malloc(sizeof *slot->touches);
     if (slot->touches) *slot->touches = touches;
@@ -610,6 +617,7 @@ static void unpark(GameHost *h, ParkedLevel *p) {
     World *world = h->world;
     Navigation_SetActive(p->navigation);                   // frees the level just left's mesh
     Navigation_SetGroups(p->squads);
+    if (!p->old_fog) Fog_Put(p->fog);
     Terrain *old = h->terrain;
     set_terrain(h, p->terrain, p->terrain_path);
     Terrain_Free(old);
@@ -684,9 +692,10 @@ static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
     lua_setfield(L, level, "scripts");
     lua_pop(L, 1);
     free(list);
-    NavGroupTarget squads[256];
-    int n = Navigation_ListGroups(p ? p->squads : NULL, squads, 256);
-    if (p && !p->squads) n = 0;
+    int n = p && !p->squads ? 0 : Navigation_ListGroups(p ? p->squads : NULL, NULL, 0);
+    NavGroupTarget *squads = malloc(sizeof *squads * (size_t)(n + 1));
+    if (!squads) n = 0;
+    if (n) Navigation_ListGroups(p ? p->squads : NULL, squads, n);
     lua_newtable(L);
     for (int i = 0; i < n; i++) {
         add_number(L, squads[i].group);
@@ -694,6 +703,12 @@ static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
         add_number(L, squads[i].facing.x); add_number(L, squads[i].facing.y);
     }
     lua_setfield(L, level, "squads");
+    free(squads);
+    size_t fog_size = 0;
+    unsigned char *fog = p && !p->fog ? NULL : Fog_ToBytes(p ? p->fog : NULL, &fog_size);
+    LevelSave_PushBytes(L, (const char *)fog, fog_size);   // (none: an empty list)
+    lua_setfield(L, level, "fog");
+    free(fog);
     const Touches *t = p ? p->touches : &touches;
     lua_newtable(L);
     for (int i = 0; t && i < t->n_before; i++) { add_number(L, t->before[i].a); add_number(L, t->before[i].b); add_number(L, t->before[i].terrain); }
@@ -825,12 +840,20 @@ static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
     if (lua_istable(L, at)) { lua_getfield(L, at, "tick"); p->core = GameCore_SavedPark((int64_t)lua_tointeger(L, -1)); }
     lua_settop(L, top);
     if (lua_getfield(L, level, "squads") == LUA_TTABLE) {
-        NavGroupTarget squads[256];
-        for (int i = 1; i + 5 <= (int)lua_rawlen(L, at) && n < 256; i += 6)
+        int size = (int)lua_rawlen(L, at);
+        NavGroupTarget *squads = malloc(sizeof *squads * (size_t)(size / 6 + 1));
+        for (int i = 1; squads && i + 5 <= size; i += 6)
             squads[n++] = (NavGroupTarget){ (int32_t)number_at(L, at, i), { (float)number_at(L, at, i + 1), (float)number_at(L, at, i + 2), (float)number_at(L, at, i + 3) },
                                             { (float)number_at(L, at, i + 4), (float)number_at(L, at, i + 5) } };
         p->squads = Navigation_MakeGroups(squads, n);
+        free(squads);
     }
+    lua_settop(L, top);
+    p->old_fog = lua_getfield(L, level, "fog") != LUA_TTABLE;
+    size_t fog_size = 0;
+    char *fog = LevelSave_GetBytes(L, &fog_size);
+    p->fog = Fog_FromBytes(fog, fog_size);
+    free(fog);
     lua_settop(L, top);
     p->touches = calloc(1, sizeof *p->touches);
     if (lua_getfield(L, level, "touches") == LUA_TTABLE && p->touches)
@@ -975,6 +998,8 @@ static void apply_level(GameHost *h) {
         if (!level_kept(world, r)) Scene_DestroyTree(world, r);
     }
     Profiler_End(z_unload);
+    if (!was_parked && (resuming || !level_saved)) { Fog_Clear(world); Fog_ClearGround(h->terrain); }        // the level's own, like its squads
+    level_saved = false;
     Network_LevelGone();
     memset(&touches, 0, sizeof touches);
     trig_old_n = 0;                                        // new level: everything entering counts as new
@@ -1278,6 +1303,11 @@ void GameRuntime_Stop(GameHost *h) {
     WorldCells_Reset();
     GameCore_Close();
     Navigation_SetActive(NULL);
+    Navigation_SetGroups(NULL);
+    Fog_Clear(h->world);                                   // what a script set for this run does not reach the next one
+    Fog_ClearGround(h->terrain);
+    Minimap_Clear();
+    GameSpeed_Reset();
     parked_free_all();
     level_park_key[0] = level_resume_key[0] = 0;
     Audio_StopAll();

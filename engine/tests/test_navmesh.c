@@ -511,6 +511,87 @@ static void check_nobody_freezes(float radius, float gap) {
 }
 TEST(squads_do_not_freeze_on_open_ground) { check_nobody_freezes(0.2f, 0.1f); check_nobody_freezes(0.4f, 0.5f); }
 
+// ---------- Many of everything ----------
+
+static Rig flat_rig(void) {
+    Rig r = make();
+    NavigationMesh *m = bake(&r, PHYS_LAYER_ALL);
+    CHECK(m != NULL);
+    Navigation_SetActive(m);
+    return r;
+}
+static void end(Rig *r) {
+    Navigation_SetActive(NULL);
+    Navigation_SetGroups(NULL);
+    Physics_Destroy(r->p);
+    World_Destroy(r->w);
+}
+
+TEST(a_target_of_its_own_beats_the_squads) {
+    Rig r = flat_rig();
+    ComponentId tid = World_FindComponent(r.w, "Transform");
+    Entity e = walker(&r, (Vector3){ 0, 0, 0 }, 1, 0);
+    CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, 1, (Vector3){ 9, 0, 0 }), 1);
+    for (int f = 0; f < 10; f++) Navigation_Update(r.w, 1.0f / 60, NULL);
+    const CTransform *t = World_GetRaw(r.w, e, tid);
+    float from = t->position.x;
+    CHECK(from > 0.4f);
+    CHECK(Navigation_SetTarget(r.w, e, (Vector3){ -9, 0, 0 }));
+    for (int f = 0; f < 60 * 5; f++) { Navigation_Update(r.w, 1.0f / 60, NULL); CHECK(t->position.x <= from + 1e-3f); }
+    CHECK_EQ_INT(Navigation_State(r.w, e), NAV_ARRIVED);
+    CHECK_NEAR(t->position.x, -9, 0.5);
+    CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, 1, (Vector3){ 9, 0, 0 }), 1);          // and the squad's next order takes it along again
+    for (int f = 0; f < 60 * 6; f++) Navigation_Update(r.w, 1.0f / 60, NULL);
+    CHECK_NEAR(t->position.x, 9, 0.5);
+    end(&r);
+}
+
+TEST(squad_numbers_never_run_out) {
+    Rig r = flat_rig();
+    ComponentId nid = World_FindComponent(r.w, "NavAgent");
+    Entity e = walker(&r, (Vector3){ 0, 0, 0 }, 1, 0);
+    for (int g = 1; g <= 1000; g++) {                                                  // a new number for each order
+        ((CNavAgent *)World_GetRaw(r.w, e, nid))->group = g;
+        CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, g, (Vector3){ 5, 0, 5 }), 1);
+    }
+    CHECK(Navigation_ListGroups(NULL, NULL, 0) <= 256);                                // the old ones are forgotten
+    enum { N = 400 };                                                                  // that many at once
+    for (int i = 0; i < N; i++) walker(&r, (Vector3){ -9, 0, -9 + (float)i * 0.04f }, 2000 + i, 0);
+    for (int i = 0; i < N; i++) CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, 2000 + i, (Vector3){ 0, 0, 0 }), 1);
+    CHECK(Navigation_ListGroups(NULL, NULL, 0) >= N);
+    NavGroups *kept = Navigation_TakeGroups();
+    int n = Navigation_ListGroups(kept, NULL, 0);
+    CHECK(n >= N);
+    CHECK_EQ_INT(Navigation_ListGroups(NULL, NULL, 0), 0);
+    Navigation_SetGroups(kept);
+    CHECK_EQ_INT(Navigation_ListGroups(NULL, NULL, 0), n);
+    end(&r);
+}
+
+TEST(every_agent_walks_and_every_obstacle_blocks) {
+    Rig r = flat_rig();
+    ComponentId tid = World_FindComponent(r.w, "Transform"), oid = World_FindComponent(r.w, "NavObstacle");
+    enum { N = 3000, OBSTACLES = 700 };
+    static Entity es[N];
+    for (int i = 0; i < N; i++) es[i] = walker(&r, (Vector3){ -9, 0, -9 + (float)i * 0.003f }, 1, 0);
+    CHECK_EQ_INT(Navigation_SetGroupTarget(r.w, 1, (Vector3){ 9, 0, -4 }), N);
+    for (int f = 0; f < 60; f++) Navigation_Update(r.w, 1.0f / 60, NULL);
+    int walked = 0;
+    for (int i = 0; i < N; i++) walked += ((const CTransform *)World_GetRaw(r.w, es[i], tid))->position.x > -8;
+    CHECK_EQ_INT(walked, N);
+    static Entity obs[OBSTACLES];
+    for (int i = 0; i < OBSTACLES; i++) {                                              // all but the last in one place
+        obs[i] = Scene_Create(r.w, "o", ENTITY_NULL);
+        CNavObstacle *o = World_AddRaw(r.w, obs[i], oid);
+        *o = *(const CNavObstacle *)CNavObstacleType.defaults;
+        ((CTransform *)World_GetRaw(r.w, obs[i], tid))->position = (Vector3){ i == OBSTACLES - 1 ? 5.25f : 0.25f + (float)i * 0.001f, 0, 5.25f };
+    }
+    Scene_UpdateTransforms(r.w);
+    Navigation_Update(r.w, 1.0f / 60, NULL);
+    CHECK(Navigation_BlockedAt((Vector3){ 5.25f, 0, 5.25f }));
+    end(&r);
+}
+
 int main(void) {
     RUN(open_floor);
     RUN(walls_and_gaps);
@@ -528,5 +609,8 @@ int main(void) {
     RUN(single_agents_stay_on_a_hill);
     RUN(an_order_never_starts_with_a_step_back);
     RUN(squads_do_not_freeze_on_open_ground);
+    RUN(a_target_of_its_own_beats_the_squads);
+    RUN(squad_numbers_never_run_out);
+    RUN(every_agent_walks_and_every_obstacle_blocks);
     return TEST_RESULT();
 }

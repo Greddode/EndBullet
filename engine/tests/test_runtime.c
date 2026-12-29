@@ -920,12 +920,12 @@ TEST(a_saved_game_keeps_changed_ground_buildings_and_navigation) {
         "world:destroy(find('tower'))\n"
         "local fort = world:spawn('fort'); world:set_position(fort, vector3(24, 1, 24)); world:add(fort, 'Collider', { shape = 'Box', half_extents = vector3(2, 2, 2) })", "battered"));
     frames(h, 2);
-    CHECK(ScriptVM_RunString(h->scripts, "assert(Navigation.bake()); map_as_left(); Level.load('battle.scene', { park = 'map' })", "away"));
+    CHECK(ScriptVM_RunString(h->scripts, "assert(Navigation.bake()); map_as_left(); Fog.Setup(8, 8, 0, 0, 64, 64, 1); Fog.ExploreAll(0, true); Fog.Show(1); Level.load('battle.scene', { park = 'map' })", "away"));
     frames(h, 2);
     CHECK(ScriptVM_RunString(h->scripts, "assert(Scatter.Count(find('ground')) == 2 and Scatter.Erase(find('ground'), vector3(5, 0, 5), 2) == 1)\n"
         "Terrain.Raise(20, 20, 5, -1); TileMap.Set(find('tiles'), 3, -4, 5); TileMap.Set(find('tiles'), 0, 0, -1)\n"
         "local m = Mesh.Shape('Cube'); m:DeleteFaces(1); faces = m:FaceCount(); m:Show(find('wall')); shown = world:get(find('wall'), 'Model').path\n"
-        "battle_as_left(); assert(Save.game('one'))", "battle"));
+        "battle_as_left(); assert(not Fog.Active()); Fog.Setup(4, 4, 0, 0, 64, 64, 2); Fog.ExploreAll(1, true); assert(Save.game('one'))", "battle"));
     char holes[64], shown[128];
     snprintf(holes, sizeof holes, "holes = %d", (int)run_num(h, "function q() return holes end"));
     CHECK_NEAR(run_num(h, "function q() return shown == '.script_meshes/mesh1.emesh' and 1 or 0 end"), 1, 0);
@@ -943,22 +943,22 @@ TEST(a_saved_game_keeps_changed_ground_buildings_and_navigation) {
         CHECK(EditMesh_Live(shown) == NULL);
         CHECK(ScriptVM_RunString(h->scripts, pass ? "assert(Save.load_game('two'))" : "assert(Save.load_game('one'))", "load"));
         frames(h, 2);
-        CHECK(ScriptVM_RunString(h->scripts, "battle_as_left()", "battle"));
+        CHECK(ScriptVM_RunString(h->scripts, "battle_as_left(); assert(Fog.Explored(1, 5, 5) and not Fog.Explored(0, 5, 5))", "battle"));       // each level its own fog
         CHECK(EditMesh_Live(shown) && EditMesh_Live(shown)->face_count == faces);
         CHECK(Physics_Terrain(h->physics) == h->terrain);
         if (!pass) CHECK(ScriptVM_RunString(h->scripts, "assert(Save.game('two'))", "again"));
         CHECK(ScriptVM_RunString(h->scripts, "Level.resume('map')", "resume"));
         frames(h, 2);
-        CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Save.game('three', nil, { whole = true })); Level.load('map.scene')", "map"));
+        CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Fog.Explored(0, 5, 5) and not Fog.Explored(1, 5, 5)); assert(Save.game('three', nil, { whole = true })); Level.load('map.scene')", "map"));
         frames(h, 2);
-        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and Terrain.HoleCount() == 0 and find('tower'), 'a level that is loaded is as its files')\n"
+        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and not Fog.Active() and Terrain.HoleCount() == 0 and find('tower'), 'a level that is loaded is as its files')\n"
             "assert(not Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)))\n"
             "assert(Save.game('files', nil, { whole = true })); local d = Save.read('files').whole[1]; assert(not d.ground and not d.navigation, 'only changes are saved')\n"
             "assert(Save.load_game('three'))", "fresh"));
         frames(h, 2);
-        CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Save.load_game('files'))", "third"));
+        CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Fog.Explored(0, 5, 5)); assert(Save.load_game('files'))", "third"));
         frames(h, 2);
-        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and #Level.parked() == 0 and find('tower'))", "files"));
+        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and #Level.parked() == 0 and find('tower') and not Fog.Active())", "files"));
         CHECK_EQ_INT(ScriptVM_ErrorCount(h->scripts), 0);
         GameRuntime_Stop(h);
         Terrain_Free(h->terrain);

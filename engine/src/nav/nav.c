@@ -123,6 +123,18 @@ bool Navigation_BakeScene(World *world, PhysicsWorld *physics, NavigationMesh **
 
 // ---------- Obstacles ----------
 
+// Makes a list that is kept between frames hold at least n items
+static bool room_for(void **list, int *cap, int n, size_t item) {
+    if (n <= *cap) return true;
+    int more = *cap ? *cap : 256;
+    while (more < n) more *= 2;
+    void *grown = realloc(*list, item * (size_t)more);
+    if (!grown) { Log_Error("Navigation: out of memory"); return false; }
+    *list = grown;
+    *cap = more;
+    return true;
+}
+
 static uint64_t fnv(uint64_t h, const void *data, size_t n) {
     const unsigned char *p = data;
     for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
@@ -154,15 +166,17 @@ static bool obstacle_block(World *world, Entity entity, const CNavObstacle *o, C
 bool Navigation_ApplyObstacles(World *world, NavigationMesh *navigation_mesh) {
     if (!world || !navigation_mesh) return false;
     ComponentId oid = World_FindComponent(world, "NavObstacle"), wt = World_FindComponent(world, "WorldTransform");
-    NavBlock list[NAV_MAX_OBSTACLES];
-    uint64_t keys[NAV_MAX_OBSTACLES];
+    static NavBlock *list;
+    static uint64_t *keys;
+    static int list_cap, keys_cap;
     int n = 0;
     uint64_t sig = 14695981039346656037ull;
     if (oid != COMPONENT_NONE) {
         ComponentId ids[1] = { oid };
-        for (Query q = World_Query(world, ids, 1); Query_Next(&q) && n < NAV_MAX_OBSTACLES;) {
+        for (Query q = World_Query(world, ids, 1); Query_Next(&q);) {
             const CNavObstacle *o = q.data[0];
             if (!o->enabled || !World_IsAlive(world, q.entity)) continue;
+            if (!room_for((void **)&list, &list_cap, n + 1, sizeof *list) || !room_for((void **)&keys, &keys_cap, n + 1, sizeof *keys)) break;
             if (!obstacle_block(world, q.entity, o, wt, &list[n])) continue;
             // Positions are rounded to a centimetre so a resting body does not flicker the signature
             float key[11] = { roundf(list[n].center.x * 100), roundf(list[n].center.y * 100), roundf(list[n].center.z * 100),
@@ -202,6 +216,7 @@ bool Navigation_SetTarget(World *world, Entity entity, Vector3 target) {
     if (!a) return false;
     a->target = target;
     a->has_target = true;
+    a->own_way = true;
     a->state = NAV_MOVING;
     a->path_count = a->path_index = 0;
     a->stuck_time = 0;
@@ -240,58 +255,82 @@ static void finish(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *
 
 // ---------- Squads: one flow field each ----------
 
-#define MAX_GROUPS 256
-typedef struct { int id; bool used; Vector3 target; float fx, fz; NavFlow *flow; unsigned advanced; } Group;
+typedef struct { int id; Vector3 target; float fx, fz; NavFlow *flow; unsigned advanced; } Group;
+struct NavGroups { int count, cap; Group *list; };
 static unsigned frame_no;               // counts Navigation_Update calls, so a flow field is searched on once a frame, not once an agent
-static Group groups[MAX_GROUPS];
+static NavGroups groups;
 
-static Group *group_find(int id, bool make) {
-    Group *free_slot = NULL;
-    for (int i = 0; i < MAX_GROUPS; i++) {
-        if (groups[i].used && groups[i].id == id) return &groups[i];
-        if (!groups[i].used && !free_slot) free_slot = &groups[i];
-    }
-    if (!make || !free_slot) return NULL;
-    *free_slot = (Group){ .id = id, .used = true };
-    return free_slot;
+static Group *group_find(int id) {
+    for (int i = 0; i < groups.count; i++) if (groups.list[i].id == id) return &groups.list[i];
+    return NULL;
 }
 
-struct NavGroups { Group list[MAX_GROUPS]; };
+// Forgets the squads nobody walks with any more, so that a game may number each order's squad anew
+static void groups_tidy(World *world) {
+    ComponentId id = World_FindComponent(world, "NavAgent");
+    bool *walked = calloc((size_t)groups.count + 1, sizeof *walked);
+    if (!walked) return;
+    for (Query q = World_Query(world, &id, 1); Query_Next(&q);) {
+        const CNavAgent *a = q.data[0];
+        Group *g = a->has_target && !a->own_way && a->group ? group_find(a->group) : NULL;
+        if (g) walked[g - groups.list] = true;
+    }
+    int n = 0;
+    for (int i = 0; i < groups.count; i++) {
+        if (walked[i]) groups.list[n++] = groups.list[i];
+        else NavFlow_Free(groups.list[i].flow);
+    }
+    groups.count = n;
+    free(walked);
+}
+
+static Group *group_make(World *world, int id) {
+    Group *g = group_find(id);
+    if (g) return g;
+    if (groups.count == groups.cap) groups_tidy(world);
+    if (!room_for((void **)&groups.list, &groups.cap, groups.count + 1, sizeof *groups.list)) return NULL;
+    groups.list[groups.count] = (Group){ .id = id };
+    return &groups.list[groups.count++];
+}
+
+static void groups_free(NavGroups *of) {
+    for (int i = 0; i < of->count; i++) NavFlow_Free(of->list[i].flow);
+    free(of->list);
+    *of = (NavGroups){ 0 };
+}
 
 NavGroups *Navigation_TakeGroups(void) {
-    bool any = false;
-    for (int i = 0; i < MAX_GROUPS; i++) any = any || groups[i].used;
-    NavGroups *taken = any ? malloc(sizeof *taken) : NULL;
+    NavGroups *taken = groups.count ? malloc(sizeof *taken) : NULL;
     if (!taken) return NULL;
-    memcpy(taken->list, groups, sizeof groups);
-    memset(groups, 0, sizeof groups);
+    *taken = groups;
+    groups = (NavGroups){ 0 };
     return taken;
 }
 
 void Navigation_FreeGroups(NavGroups *taken) {
     if (!taken) return;
-    for (int i = 0; i < MAX_GROUPS; i++) NavFlow_Free(taken->list[i].flow);
+    groups_free(taken);
     free(taken);
 }
 
 void Navigation_SetGroups(NavGroups *put) {
-    for (int i = 0; i < MAX_GROUPS; i++) NavFlow_Free(groups[i].flow);
-    if (put) memcpy(groups, put->list, sizeof groups); else memset(groups, 0, sizeof groups);
+    groups_free(&groups);
+    if (put) groups = *put;
     free(put);
 }
 
 int Navigation_ListGroups(const NavGroups *taken, NavGroupTarget *out, int max) {
-    const Group *list = taken ? taken->list : groups;
-    int n = 0;
-    for (int i = 0; i < MAX_GROUPS && n < max; i++)
-        if (list[i].used) out[n++] = (NavGroupTarget){ list[i].id, list[i].target, { list[i].fx, list[i].fz } };
-    return n;
+    const NavGroups *of = taken ? taken : &groups;
+    for (int i = 0; i < of->count && i < max; i++)
+        out[i] = (NavGroupTarget){ of->list[i].id, of->list[i].target, { of->list[i].fx, of->list[i].fz } };
+    return of->count;
 }
 
 NavGroups *Navigation_MakeGroups(const NavGroupTarget *list, int count) {
     NavGroups *made = count > 0 ? calloc(1, sizeof *made) : NULL;
-    for (int i = 0; made && i < count && i < MAX_GROUPS; i++)          // the flow fields are made when they are needed
-        made->list[i] = (Group){ .id = list[i].group, .used = true, .target = list[i].target, .fx = list[i].facing.x, .fz = list[i].facing.y };
+    if (made && !room_for((void **)&made->list, &made->cap, count, sizeof *made->list)) { free(made); return NULL; }
+    for (int i = 0; made && i < count; i++)                            // the flow fields are made when they are needed
+        made->list[made->count++] = (Group){ .id = list[i].group, .target = list[i].target, .fx = list[i].facing.x, .fz = list[i].facing.y };
     return made;
 }
 
@@ -304,8 +343,6 @@ int Navigation_SetGroupTarget(World *world, int group, Vector3 target) {
     ComponentId id = World_FindComponent(world, "NavAgent");
     ComponentId tid = World_FindComponent(world, "Transform");
     if (id == COMPONENT_NONE || group == 0) return 0;
-    Group *g = group_find(group, true);
-    if (!g) return 0;
     ComponentId ids[2] = { id, tid };
     float cx = 0, cz = 0;
     int n = 0;
@@ -313,7 +350,8 @@ int Navigation_SetGroupTarget(World *world, int group, Vector3 target) {
         if (((const CNavAgent *)q.data[0])->group != group) continue;
         cx += ((const CTransform *)q.data[1])->position.x; cz += ((const CTransform *)q.data[1])->position.z; n++;
     }
-    if (!n) return 0;
+    Group *g = n ? group_make(world, group) : NULL;
+    if (!g) return 0;
     float dx = target.x - cx / (float)n, dz = target.z - cz / (float)n, len = hypotf(dx, dz);
     g->fx = len > 1e-3f ? dx / len : 0; g->fz = len > 1e-3f ? dz / len : 1;     // the squad faces the way it goes
     g->target = target;
@@ -324,6 +362,7 @@ int Navigation_SetGroupTarget(World *world, int group, Vector3 target) {
         if (a->group != group) continue;
         a->target = slot_point(g, a);
         a->has_target = true;
+        a->own_way = false;
         a->state = NAV_MOVING;
         a->path_count = a->path_index = 0;
         a->stuck_time = 0;
@@ -334,7 +373,6 @@ int Navigation_SetGroupTarget(World *world, int group, Vector3 target) {
 // ---------- Keeping agents apart ----------
 
 typedef struct { Entity e; CTransform *t; CNavAgent *a; bool moving, edge; } Body;
-#define MAX_BODIES 8192
 
 // A grid of the bodies' positions, rebuilt each pass
 typedef struct { int *start, *items; int w, h; float x0, z0, size; } Grid;
@@ -420,7 +458,9 @@ static void follow_floor(CTransform *t, Vector3 was) {
 // Agents with a radius that overlap are pushed apart, in a few passes (a push ripples through a dense crowd). Where the
 // result would leave the mesh the agent is put back on its edge.
 static void separate(const Body *b, int n, float max_radius) {
-    static Vector3 before[MAX_BODIES];
+    static Vector3 *before;
+    static int before_cap;
+    if (!room_for((void **)&before, &before_cap, n, sizeof *before)) return;
     const NavigationMesh *m = Navigation_Active();
     for (int i = 0; i < n; i++) { before[i] = b[i].t->position; ((Body *)b)[i].edge = m ? NavigationMesh_NearEdge(m, before[i]) : false; }
     for (int pass = 0; pass < 6; pass++) separate_pass(b, n, max_radius, m);
@@ -534,7 +574,7 @@ static int skip_start(CNavAgent *a, Vector3 pos, int n, float cell) {
 static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavAgent *a, float dt) {
     CTransform *t = World_GetRaw(world, entity, c_transform);
     if (!t || !a->has_target) return;
-    Group *grp = a->group ? group_find(a->group, false) : NULL;
+    Group *grp = a->group && !a->own_way ? group_find(a->group) : NULL;
     if (grp) { update_grouped(world, vm, entity, a, t, grp); return; }
     Vector3 pos = t->position;
     if (!Navigation_Ready()) { finish(world, vm, entity, a, NAV_FAILED); return; }
@@ -586,18 +626,20 @@ static void update_agent(World *world, struct ScriptVM *vm, Entity entity, CNavA
     walk(world, entity, a, t, dx, dz, dist, wp.y);
 }
 
-#define MAX_AGENTS 2048
-
 static void update_agents(World *world, float dt, struct ScriptVM *vm) {
     ComponentId id = World_FindComponent(world, "NavAgent");
     if (active) Navigation_ApplyObstacles(world, active);
     NavTiles_ApplyObstacles(world);
     if (id == COMPONENT_NONE || dt <= 0) return;
-    static Entity list[MAX_AGENTS];
+    static Entity *list;
+    static int list_cap;
     int n = 0;
     ComponentId ids[1] = { id };
-    for (Query q = World_Query(world, ids, 1); Query_Next(&q) && n < MAX_AGENTS;)
-        if (((const CNavAgent *)q.data[0])->has_target) list[n++] = q.entity;
+    for (Query q = World_Query(world, ids, 1); Query_Next(&q);) {
+        if (!((const CNavAgent *)q.data[0])->has_target) continue;
+        if (!room_for((void **)&list, &list_cap, n + 1, sizeof *list)) break;
+        list[n++] = q.entity;
+    }
     static int first;                             // where the last frame ran out of searching
     walk_dt = dt;
     c_transform = World_FindComponent(world, "Transform");
@@ -617,14 +659,16 @@ static void update_agents(World *world, float dt, struct ScriptVM *vm) {
     }
     first = next;
     // Agents with a radius keep apart (after everyone has moved)
-    static Body bodies[MAX_BODIES];
+    static Body *bodies;
+    static int bodies_cap;
     int nb = 0;
     float max_r = 0;
     ComponentId tid = c_transform, cid = c_controller;
     ComponentId bids[2] = { id, tid };
-    for (Query q = World_Query(world, bids, 2); Query_Next(&q) && nb < MAX_BODIES;) {
+    for (Query q = World_Query(world, bids, 2); Query_Next(&q);) {
         CNavAgent *a = q.data[0];
         if (a->radius <= 0 || (cid != COMPONENT_NONE && World_Has(world, q.entity, cid))) continue;
+        if (!room_for((void **)&bodies, &bodies_cap, nb + 1, sizeof *bodies)) break;
         bodies[nb++] = (Body){ .e = q.entity, .t = q.data[1], .a = a, .moving = a->has_target };
         if (a->radius > max_r) max_r = a->radius;
     }

@@ -21,7 +21,7 @@ A parked level rests in memory and goes on exactly where it was:
   language: Lua, visual scripts, JavaScript, Python, C++ and Rust. `start` and `stop` are not called.
 - **Timers and events** wait. A `Clock` job that a parked script made has as many ticks left as when the level was left, and so has a stat
   modifier with a duration. The functions a parked script gave to `Events.on` are not called, and go on hearing events after the return.
-- **The world**: terrain, navigation mesh with its blocked cells, squads, world cells with the changes made in them, dug voxels, and what was
+- **The world**: terrain, navigation mesh with its blocked cells, squads, fog of war, world cells with the changes made in them, dug voxels, and what was
   inside a trigger (it does not enter again).
 
 A script that wants to know has two functions for it:
@@ -52,7 +52,7 @@ the middle of a battle goes on in the middle of that battle, and the map is ther
 - all entities with all their components, under the same handles, so a handle in a variable is still good after loading;
 - the variables of the scripts. Tables, lists and objects keep their shape: what two scripts shared is still shared, and a table may refer to itself;
 - `Clock` jobs that emit an event, with the ticks they had left, and stat modifiers with a duration;
-- `Content.data()`, AI brains, squads, dug voxels, world cell changes and what was inside a trigger;
+- `Content.data()`, AI brains, squads, fog of war, dug voxels, world cell changes and what was inside a trigger;
 - what the game changed in the world while it ran (see below).
 
 `Save.load_game("slot")` puts it all in place at the start of the next frame. Everything that was there goes, entities passed in `keep` too, because the

@@ -358,13 +358,13 @@ function Save.load_game(slot, opts)
     pending = d
     local keep = opts and opts.keep
     if d.level and d.level ~= "" then
-        if Content._exists(d.level) then Level.load(d.level, { keep = keep })
-        else Level.load(d.level, { keep = keep, build = function() end }) end   -- a level made by code: its entities are in the save
+        if Content._exists(d.level) then Level.load(d.level, { keep = keep, _saved = true })
+        else Level.load(d.level, { keep = keep, _saved = true, build = function() end }) end   -- a level made by code: its entities are in the save
     elseif Level.current() == "" then             -- saved in the starting scene, which is still loaded: do it now
         Content._level_enter("")
     else                                          -- saved in the starting scene, now elsewhere: the project's main scene
         local start = Content._start_scene()
-        if start ~= "" and Content._exists(start) then Level.load(start, { keep = keep })
+        if start ~= "" and Content._exists(start) then Level.load(start, { keep = keep, _saved = true })
         else Content._level_enter("") end
     end
     return true
