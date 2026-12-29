@@ -6,6 +6,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 ## 0.5 (unreleased)
 
 - **Normal maps.** A material (.mat) has a `normal_map` and a `normal_strength`. The map bends the surface normal pixel by pixel, so lighting shows bumps, grooves and seams without more triangles. It works on plain models, Scatter copies and animated models, and needs no tangents in the model (they are worked out when drawing). Green is up, as glTF and Blender export it.
+- **Your own shader on a whole forest.** A Scatter's material can now have a shader of its own (it used to be ignored). Put a line `//@instance` at the top of the shader's vertex section (OpenGL) and the copies are drawn many at a time: write `mat4 m = eb_instance();` for each copy's matrix and `eb_viewproj()` for the camera's, and the trees can sway in the wind (`userTime`). Without that line, or on Direct3D 11, each copy is drawn one by one with the same shader. Shadows still come from the standard depth shader, so they do not sway.
 
 ## 0.4.4 (2026-12-29)
 

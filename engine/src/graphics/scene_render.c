@@ -1151,6 +1151,18 @@ void Scene_SetBatching(bool on) { batching = on; }
 
 static const char *model_root;     // the project root the models were loaded from (materials' shaders are found there)
 
+// What a material's own shader is given besides the mesh (images, parameters, time, lights)
+static void custom_bind(RenderDraw *d, const MaterialShader *ms, const CustomRef *m, const Shade *s) {
+    d->diffuse = s->color;
+    if (ms->tex_albedo >= 0 && ms->tex_albedo < RENDER_MAX_IMAGES) d->images[ms->tex_albedo].id = s->albedo;
+    if (ms->tex_rough >= 0 && ms->tex_rough < RENDER_MAX_IMAGES) d->images[ms->tex_rough].id = s->rough;
+    for (int k = 0; k < 4; k++)
+        if (ms->tex_map[k] >= 0 && ms->tex_map[k] < RENDER_MAX_IMAGES) d->images[ms->tex_map[k]].id = m->map[k];
+    for (int k = 0; k < 4; k++) if (ms->param[k] >= 0) Render_SetUniform(ms->sh, ms->param[k], &m->param[k], 16);
+    if (ms->time >= 0) { float t = (float)GetTime(); Render_SetUniform(ms->sh, ms->time, &t, 4); }
+    Lighting_Apply(ms->sh, &ms->locs, view_eye());
+}
+
 // A mesh with its material's own shader (material_shader.h); false if the shader is not usable: the normal one draws it
 static bool draw_custom(const Model *model, int i, Matrix world, const Shade *s) {
     const CustomRef *m = &custom_refs[s->custom - 1];
@@ -1161,14 +1173,30 @@ static bool draw_custom(const Model *model, int i, Matrix world, const Shade *s)
     for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
-    d.diffuse = s->color;
-    if (ms->tex_albedo >= 0 && ms->tex_albedo < RENDER_MAX_IMAGES) d.images[ms->tex_albedo].id = s->albedo;
-    if (ms->tex_rough >= 0 && ms->tex_rough < RENDER_MAX_IMAGES) d.images[ms->tex_rough].id = s->rough;
-    for (int k = 0; k < 4; k++)
-        if (ms->tex_map[k] >= 0 && ms->tex_map[k] < RENDER_MAX_IMAGES) d.images[ms->tex_map[k]].id = m->map[k];
-    for (int k = 0; k < 4; k++) if (ms->param[k] >= 0) Render_SetUniform(ms->sh, ms->param[k], &m->param[k], 16);
-    if (ms->time >= 0) { float t = (float)GetTime(); Render_SetUniform(ms->sh, ms->time, &t, 4); }
-    Lighting_Apply(ms->sh, &ms->locs, view_eye());
+    custom_bind(&d, ms, m, s);
+    mesh_draw_calls++;
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+    return true;
+}
+
+// n copies of a mesh at once with the material's own shader, when its file asks for it (//@instance); mats are the
+// copies' full model matrices. False: not instanced (draw_custom, one by one, then)
+static bool draw_custom_instanced(const Model *model, int i, const Matrix *mats, int n, const Shade *s) {
+    const CustomRef *m = &custom_refs[s->custom - 1];
+    const MaterialShader *ms = MaterialShader_GetInstanced(model_root, m->shader);
+    const Mesh *mesh = &model->meshes[i];
+    if (!ms || ms->models < 0 || !mesh->vboId || !mesh->vaoId || n > MATERIAL_SHADER_INSTANCES) return false;
+    RenderDraw d = { .shader = ms->sh, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    custom_bind(&d, ms, m, s);
+    float packed[MATERIAL_SHADER_INSTANCES * 16];
+    for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
+    Render_SetUniform(ms->sh, ms->models, packed, n * 64);
     mesh_draw_calls++;
     RenderState saved = Render_GetState();
     if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
@@ -1410,7 +1438,15 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
                 }
                 scatter_stats.drawn += kept;
                 scatter_stats.culled += n - kept;
-                for (int m = 0; m < ms; m++) draw_mesh_instanced(model, m, mats, kept, &shades[m]);
+                for (int m = 0; m < ms; m++) {
+                    if (shades[m].custom) {                                // the material's own shader: all at once, or one by one
+                        if (draw_custom_instanced(model, m, mats, kept, &shades[m])) continue;
+                        bool all = true;
+                        for (int k = 0; k < kept && all; k++) all = draw_custom(model, m, MatrixMultiply(MatrixInvert(model->transform), mats[k]), &shades[m]);
+                        if (all) continue;
+                    }
+                    draw_mesh_instanced(model, m, mats, kept, &shades[m]);
+                }
             }
         }
     }

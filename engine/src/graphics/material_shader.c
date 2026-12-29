@@ -3,6 +3,7 @@
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include <raylib.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,7 @@ typedef struct {
     long mtime;
     double checked;
     bool failed;
-    MaterialShader s;
+    MaterialShader s, inst;       // inst.sh.id == 0: no instanced variant
 } Entry;
 
 static Entry entries[MAX_SHADERS];
@@ -64,9 +65,9 @@ static char *section(const char *text, const char *marker) {
     return out;
 }
 
-static void locate(Entry *e) {
-    MaterialShader *s = &e->s;
+static void locate(MaterialShader *s) {
     RenderShader sh = s->sh;
+    s->models = Render_ShaderLocation(sh, "instModel");
     char name[24];
     for (int i = 0; i < 4; i++) {
         snprintf(name, sizeof name, "userParam%d", i);
@@ -84,7 +85,9 @@ static void locate(Entry *e) {
 
 static void build(Entry *e) {
     if (e->s.sh.id) Render_FreeShader(e->s.sh);
+    if (e->inst.sh.id) Render_FreeShader(e->inst.sh);
     memset(&e->s, 0, sizeof e->s);
+    memset(&e->inst, 0, sizeof e->inst);
     e->failed = true;
     e->mtime = VirtualFiles_ModTime(e->full);
     char *text = VirtualFiles_ReadText(e->full);
@@ -94,10 +97,30 @@ static void build(Entry *e) {
     else {
         char *full_fs = replace_first(fs, "//@lighting", LIGHTING_FS);       // the engine's lights, if asked for
         if (full_fs) {
+#if !defined(RLC_HLSL)
+            // //@instance: the vertex section asks for eb_instance() (the copy's matrix) and eb_viewproj. One text, two builds:
+            // one for a single draw, one for many copies (instModel[gl_InstanceID]; the unused-looking tangent keeps the
+            // draw instanced, see render_draw.c)
+            if (strstr(vs, "//@instance")) {
+                char *one = replace_first(vs, "//@instance",
+                    "uniform mat4 matModel; uniform mat4 matView; uniform mat4 matProjection;\n"
+                    "mat4 eb_instance() { return matModel; }\nmat4 eb_viewproj() { return matProjection * matView; }\n");
+                char *many = replace_first(vs, "//@instance",
+                    "uniform mat4 instModel[128]; uniform mat4 matView; uniform mat4 matProjection; in vec4 vertexTangent;\n"
+                    "mat4 eb_instance() { mat4 m = instModel[gl_InstanceID]; m[3][3] += step(1e30, abs(vertexTangent.w)); return m; }\n"
+                    "mat4 eb_viewproj() { return matProjection * matView; }\n");
+                if (one && many) {
+                    e->s.sh = Render_LoadShader(one, full_fs);
+                    e->inst.sh = Render_LoadShader(many, full_fs);
+                    if (!e->inst.sh.id) Log_Warning("Material shader: %s did not build for many copies", e->full);
+                }
+                free(one); free(many);
+            } else
+#endif
             e->s.sh = Render_LoadShader(vs, full_fs);
             free(full_fs);
         }
-        if (e->s.sh.id) { locate(e); e->failed = false; }
+        if (e->s.sh.id) { locate(&e->s); if (e->inst.sh.id) locate(&e->inst); e->failed = false; }
         else Log_Warning("Material shader: %s did not build", e->full);
     }
     free(vs); free(fs);
@@ -132,7 +155,17 @@ const MaterialShader *MaterialShader_Get(const char *root, const char *base) {
     return e->failed ? NULL : &e->s;
 }
 
+const MaterialShader *MaterialShader_GetInstanced(const char *root, const char *base) {
+    const MaterialShader *s = MaterialShader_Get(root, base);
+    if (!s) return NULL;
+    const Entry *e = (const Entry *)((const char *)s - offsetof(Entry, s));
+    return e->inst.sh.id ? &e->inst : NULL;
+}
+
 void MaterialShader_Clear(void) {
-    for (int i = 0; i < n_entries; i++) if (entries[i].s.sh.id) Render_FreeShader(entries[i].s.sh);
+    for (int i = 0; i < n_entries; i++) {
+        if (entries[i].s.sh.id) Render_FreeShader(entries[i].s.sh);
+        if (entries[i].inst.sh.id) Render_FreeShader(entries[i].inst.sh);
+    }
     n_entries = 0;
 }
