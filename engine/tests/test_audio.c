@@ -287,6 +287,28 @@ TEST(bus_settings_are_remembered) {
     remove_tree(DIR);
 }
 
+void rlc_audio_limit(float *out, int frames, int channels, int rate, float *gain);     // rl_audio_play.c
+
+TEST(many_sounds_at_once_stay_within_full_scale) {
+    enum { N = 44100 };
+    static float out[N * 2];
+    float gain = 1;
+    for (int i = 0; i < N * 2; i++) out[i] = 0.9f * sinf((float)(i / 2) * 0.05f);      // one sound: left as it is
+    rlc_audio_limit(out, N, 2, 44100, &gain);
+    CHECK_NEAR(gain, 1, 1e-6);
+    CHECK_NEAR(out[200], 0.9 * sin(100 * 0.05), 1e-5);
+    float worst = 0, loudest = 0;
+    for (int i = 0; i < N * 2; i++) out[i] = 8 * sinf((float)(i / 2) * 0.05f);         // eight of them
+    rlc_audio_limit(out, N, 2, 44100, &gain);
+    for (int i = 0; i < N * 2; i++) { worst = fmaxf(worst, fabsf(out[i])); if (i > N) loudest = fmaxf(loudest, fabsf(out[i])); }
+    CHECK(worst <= 1.0f && loudest > 0.9f);
+    for (int i = 0; i < N * 2; i++) out[i] = 0.5f;                                      // and back to normal within the second
+    out[10] = NAN;
+    rlc_audio_limit(out, N, 2, 44100, &gain);
+    CHECK(out[10] == 0);
+    CHECK_NEAR(out[N * 2 - 1], 0.5, 0.01);
+}
+
 int main(void) {
     RUN(distance_gain_and_pan_maths);
     RUN(buses);
@@ -296,5 +318,6 @@ int main(void) {
     RUN(many_sounds_reuse_the_quietest_voice);
     RUN(music_fades);
     RUN(bus_settings_are_remembered);
+    RUN(many_sounds_at_once_stay_within_full_scale);
     return TEST_RESULT();
 }

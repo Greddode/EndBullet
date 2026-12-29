@@ -41,8 +41,9 @@ static struct {
     bool ready; float master; struct rAudioBuffer *voices; atomic_flag lock;
     struct rAudioProcessor *mixed;     // AttachAudioMixedProcessor
     int sub_default;                   // SetAudioStreamBufferSizeDefault
+    float limit;                       // what rlc_audio_limit turns the mix down to
     float voice[CHUNK * 2], acc[CHUNK * 2], pcm[CHUNK * 8];
-} A = { .master = 1.0f, .lock = ATOMIC_FLAG_INIT };
+} A = { .master = 1.0f, .limit = 1.0f, .lock = ATOMIC_FLAG_INIT };
 
 static void lock(void)   { while (atomic_flag_test_and_set_explicit(&A.lock, memory_order_acquire)) {} }
 static void unlock(void) { atomic_flag_clear_explicit(&A.lock, memory_order_release); }
@@ -98,12 +99,32 @@ static void mix_chunk(float *out, int frames, int channels) {
     }
 }
 
+// Many sounds at once add up to more than full scale. The computer's volume is applied after this, to samples that may be
+// any size, so without a limit a busy moment would come out louder than the volume the player has set allows. The whole
+// mix is turned down at once when it would go over, and comes back up over about a fifth of a second.
+void rlc_audio_limit(float *out, int frames, int channels, int rate, float *gain) {
+    float back = 1.0f - expf(-1.0f / (0.2f * (float)(rate > 0 ? rate : 44100)));
+    float g = *gain;
+    for (int f = 0; f < frames; f++, out += channels) {
+        float peak = 0;
+        for (int c = 0; c < channels; c++) {
+            if (!isfinite(out[c])) out[c] = 0;                 // (a processor's mistake)
+            peak = fmaxf(peak, fabsf(out[c]));
+        }
+        g += (1.0f - g) * back;
+        if (peak * g > 1.0f) g = 1.0f / peak;
+        for (int c = 0; c < channels; c++) out[c] = fmaxf(-1.0f, fminf(1.0f, out[c] * g));
+    }
+    *gain = g;
+}
+
 static void mix(float *out, int frames, int channels) {
     memset(out, 0, sizeof(float) * (size_t)frames * (size_t)channels);
     lock();
     for (int done = 0; done < frames; done += CHUNK)
         mix_chunk(out + (size_t)done * (size_t)channels, frames - done < CHUNK ? frames - done : CHUNK, channels);
     unlock();
+    rlc_audio_limit(out, frames, channels, saudio_sample_rate(), &A.limit);
 }
 
 void InitAudioDevice(void) {

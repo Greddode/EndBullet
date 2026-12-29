@@ -3,6 +3,10 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+- **Fixed: many sounds at once could be louder than full volume.** The mix was sent to the computer without an upper limit, so a busy moment could come out louder than the computer's volume setting should allow. The whole mix is now turned down for that moment and stays within 100%.
+
 ## 0.4.3 (2026-12-28)
 
 - **Fixed: animated models could be drawn in a twisted, doubled pose** when they switched between animation on the processor and on the graphics card.
