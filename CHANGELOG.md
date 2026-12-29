@@ -3,6 +3,10 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## 0.5 (unreleased)
+
+- **Normal maps.** A material (.mat) has a `normal_map` and a `normal_strength`. The map bends the surface normal pixel by pixel, so lighting shows bumps, grooves and seams without more triangles. It works on plain models, Scatter copies and animated models, and needs no tangents in the model (they are worked out when drawing). Green is up, as glTF and Blender export it.
+
 ## 0.4.4 (2026-12-29)
 
 - **Fixed: streamed music turned into noise at full level after about 1.5 seconds.** This affected `Audio.PlayMusic` and every `AudioStream`. It was far louder than the computer's volume setting suggests.

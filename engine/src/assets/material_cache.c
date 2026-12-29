@@ -61,6 +61,7 @@ static void load_mat(MatEntry *e) {
     if (!e->ok) Material_Defaults(&e->lm.m);
     e->lm.albedo = MatCache_Texture(e->root, e->lm.m.albedo_map);
     e->lm.rough = MatCache_Texture(e->root, e->lm.m.roughness_map);
+    e->lm.normal = MatCache_Texture(e->root, e->lm.m.normal_map);
     e->lm.map[0] = MatCache_Texture(e->root, e->lm.m.map0); e->lm.map[1] = MatCache_Texture(e->root, e->lm.m.map1);
     e->lm.map[2] = MatCache_Texture(e->root, e->lm.m.map2); e->lm.map[3] = MatCache_Texture(e->root, e->lm.m.map3);
 }
@@ -92,6 +93,7 @@ void MatCache_ReloadChanged(void) {
     for (int i = 0; i < mat_n; i++) {                 // a texture reloaded: its new id
         mats[i].lm.albedo = MatCache_Texture(mats[i].root, mats[i].lm.m.albedo_map);
         mats[i].lm.rough = MatCache_Texture(mats[i].root, mats[i].lm.m.roughness_map);
+        mats[i].lm.normal = MatCache_Texture(mats[i].root, mats[i].lm.m.normal_map);
         mats[i].lm.map[0] = MatCache_Texture(mats[i].root, mats[i].lm.m.map0); mats[i].lm.map[1] = MatCache_Texture(mats[i].root, mats[i].lm.m.map1);
         mats[i].lm.map[2] = MatCache_Texture(mats[i].root, mats[i].lm.m.map2); mats[i].lm.map[3] = MatCache_Texture(mats[i].root, mats[i].lm.m.map3);
     }

@@ -8,7 +8,7 @@
 
 typedef struct {
     SurfaceMaterial m;
-    Texture2D albedo, rough;      // id 0: none (white)
+    Texture2D albedo, rough, normal;    // id 0: none (white)
     Texture2D map[4];             // the material's map0..3 (for its own shader)
 } LoadedMaterial;
 

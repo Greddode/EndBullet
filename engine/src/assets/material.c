@@ -19,6 +19,9 @@ static const FieldInfo fields[] = {
                   .tooltip = "0 = mirror smooth, 1 = chalk (times the roughness map)"),
     REFLECT_FIELD(SurfaceMaterial, albedo_map, FIELD_ASSET, .tooltip = "Colour texture"),
     REFLECT_FIELD(SurfaceMaterial, roughness_map, FIELD_ASSET, .tooltip = "Greyscale texture: white = rough, black = smooth"),
+    REFLECT_FIELD(SurfaceMaterial, normal_map, FIELD_ASSET, .tooltip = "Normal map: bumps and grooves lit without extra triangles (green = up, as glTF and Blender export it)"),
+    REFLECT_FIELD(SurfaceMaterial, normal_strength, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .drawer = "slider",
+                  .tooltip = "0 = flat, 1 = as painted"),
     REFLECT_FIELD(SurfaceMaterial, tiling, FIELD_VEC2, .step = 0.05f, .tooltip = "Texture repeats"),
     REFLECT_FIELD(SurfaceMaterial, blend, FIELD_ENUM, .enum_names = blend_names, .enum_count = 3,
                   .tooltip = "Opaque; Cutout (holes where opacity < 0.5); Transparent (see-through)"),
@@ -37,7 +40,7 @@ static const FieldInfo fields[] = {
 };
 
 static const SurfaceMaterial defaults = {
-    .albedo = { 255, 255, 255, 255 }, .opacity = 1, .metallic = 0, .roughness = 0.6f,
+    .albedo = { 255, 255, 255, 255 }, .opacity = 1, .metallic = 0, .roughness = 0.6f, .normal_strength = 1,
     .tiling = { 1, 1 }, .blend = MATERIAL_OPAQUE, .emission = { 0, 0, 0, 255 },
 };
 

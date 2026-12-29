@@ -5,11 +5,12 @@
 // like a component:
 //
 //     { "albedo": [200, 180, 160, 255], "opacity": 1, "metallic": 0, "roughness": 0.6,
-//       "albedo_map": "assets/textures/rock.png", "roughness_map": "", "tiling": [1, 1],
+//       "albedo_map": "assets/textures/rock.png", "roughness_map": "", "normal_map": "", "tiling": [1, 1],
 //       "blend": "Opaque", "emission": [0, 0, 0, 255], "emission_strength": 0 }
 //
 // albedo times albedo_map gives the colour; roughness times roughness_map's red channel
-// (a greyscale picture: white = rough) gives the roughness. opacity matters for Cutout
+// (a greyscale picture: white = rough) gives the roughness. normal_map bends the surface normal per pixel (strength
+// normal_strength), so lighting shows fine detail without more triangles; it needs no tangents in the model. opacity matters for Cutout
 // (pixels below 0.5 are cut) and Transparent (blended, drawn after the opaque things).
 // Texture paths are project-relative or asset references ("guid:...").
 // A material may name a shader of its own ("shader": "assets/shaders/ripple"): the model is then drawn with it, with
@@ -32,6 +33,8 @@ typedef struct {
     float   roughness;                        // 0..1
     char    albedo_map[MATERIAL_PATH_MAX];
     char    roughness_map[MATERIAL_PATH_MAX];
+    char    normal_map[MATERIAL_PATH_MAX];    // tangent-space normals (glTF / OpenGL convention: green up); "" = none
+    float   normal_strength;                  // 0 = flat, 1 = as painted, up to 4
     Vector2 tiling;                           // texture repeats per UV unit
     int32_t blend;                            // MaterialBlend
     Color   emission;                         // glow colour (alpha unused)
