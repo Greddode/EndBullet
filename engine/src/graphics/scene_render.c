@@ -1063,6 +1063,19 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
         const char *tex = Terrain_LayerTexture(terrain, i);
         if (tex[0]) Terrain_SetLayer(terrain, i, MatCache_Texture(c->root, tex), Terrain_LayerTint(terrain, i), Terrain_LayerTiling(terrain, i));
     }
+    if (terrain && c && c->gpu) {                                            // the ground's own shader, if the Terrain component names one
+        ComponentId tid = World_FindComponent(world, "Terrain");
+        const CTerrain *tc = NULL;
+        if (tid != COMPONENT_NONE) for (Query q = World_Query((World *)world, &tid, 1); Query_Next(&q) && !tc;) if (((const CTerrain *)q.data[0])->path[0]) tc = q.data[0];
+        float pr[16] = { 0 };
+        unsigned mp[4] = { 0 };
+        if (tc && tc->surface[0]) {
+            memcpy(pr, &tc->param0, 16); memcpy(pr + 4, &tc->param1, 16); memcpy(pr + 8, &tc->param2, 16); memcpy(pr + 12, &tc->param3, 16);
+            const char *mpath[4] = { tc->map0, tc->map1, tc->map2, tc->map3 };
+            for (int k = 0; k < 4; k++) mp[k] = MatCache_Texture(c->root, mpath[k]).id;
+        }
+        Terrain_SetSurfaceShader(c->root, tc ? tc->surface : "", pr, mp);
+    }
     if (c && c->gpu) {
         Profiler_Begin(z_shadow);
         Shadows_Render(world, c, terrain, eye);

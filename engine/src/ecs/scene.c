@@ -80,6 +80,15 @@ static const FieldInfo camera_fields[] = {
 };
 static const FieldInfo terrain_fields[] = {
     REFLECT_FIELD(CTerrain, path, FIELD_ASSET, .tooltip = "The .terrain file, relative to the project"),
+    REFLECT_FIELD(CTerrain, surface, FIELD_STRING, .tooltip = "A shader of your own for the ground: the project path without the extension (.glsl, OpenGL); snow, moss, blending. Empty = the standard look"),
+    REFLECT_FIELD(CTerrain, param0, FIELD_VEC4, .tooltip = "userParam0 in the surface shader"),
+    REFLECT_FIELD(CTerrain, param1, FIELD_VEC4, .tooltip = "userParam1 in the surface shader"),
+    REFLECT_FIELD(CTerrain, param2, FIELD_VEC4, .tooltip = "userParam2 in the surface shader"),
+    REFLECT_FIELD(CTerrain, param3, FIELD_VEC4, .tooltip = "userParam3 in the surface shader"),
+    REFLECT_FIELD(CTerrain, map0, FIELD_ASSET, .tooltip = "userMap0 in the surface shader"),
+    REFLECT_FIELD(CTerrain, map1, FIELD_ASSET, .tooltip = "userMap1 in the surface shader"),
+    REFLECT_FIELD(CTerrain, map2, FIELD_ASSET, .tooltip = "userMap2 in the surface shader"),
+    REFLECT_FIELD(CTerrain, map3, FIELD_ASSET, .tooltip = "userMap3 in the surface shader"),
 };
 static const FieldInfo animator_fields[] = {
     REFLECT_FIELD(CAnimator, clip, FIELD_STRING, .tooltip = "The clip to play, by name (empty: the model's first clip)"),
@@ -99,7 +108,7 @@ static const FieldInfo viewmodel_fields[] = {
 };
 static const CViewModel viewmodel_defaults = { 60.0f, true };
 static const CCamera camera_defaults = { 60.0f, true };
-static const CTerrain terrain_defaults = { "terrain/main.terrain" };
+static const CTerrain terrain_defaults = { .path = "terrain/main.terrain" };
 
 static const CTransform transform_defaults = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } };
 static const CWorldTransform world_defaults = { .matrix = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } };

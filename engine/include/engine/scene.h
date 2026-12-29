@@ -45,7 +45,9 @@ typedef struct { char path[128]; Color tint; char material[128]; float draw_dist
 typedef struct { char mesh1[128]; float distance1; char mesh2[128]; float distance2; } CModelLod;
 // Looks down its -Z axis with +Y up (raylib's and glTF's convention), like any entity.
 typedef struct { float fov; bool main; } CCamera;   // fov: vertical, in degrees
-typedef struct { char path[128]; } CTerrain;        // relative to the project
+// path: the .terrain file, relative to the project. surface: a shader of its own for the ground (terrain.h,
+// Terrain_SetSurfaceShader) with param0..3 / map0..3 as its userParam0..3 / userMap0..3; "" = the standard look
+typedef struct { char path[128]; char surface[128]; Vector4 param0, param1, param2, param3; char map0[128], map1[128], map2[128], map3[128]; } CTerrain;
 // Plays one of its entity's Model's animation clips (Scene_Animate moves it on, Scene_Draw
 // poses the model). clip: the clip's name, "" for the first one.
 // Animator_Play changes clip with a crossfade: from/from_time is the clip fading out, for

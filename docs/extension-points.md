@@ -68,6 +68,20 @@ The shader gets what the engine's own gets, by name: `mvp`, `matModel`, `matView
 
 Notes: a model with such a material is drawn one mesh at a time, not batched or skinned on the GPU. A shader that does not build, or is missing, is logged once and the model is drawn with the normal one. The file is read again when it changes (checked once a second). Shadows of the model still come from the standard depth shader.
 
+## Your own shader on the ground
+
+The Terrain component's `surface` field names a file (`assets/shaders/snow`, read as `snow.glsl`; OpenGL only for now). It holds one function that the standard terrain shader calls for every pixel, after the layers are blended and before the lights:
+
+```glsl
+void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv) {
+    float up = smoothstep(userParam0.x, 1.0, N.y);           // snow on flat ground
+    albedo = mix(albedo, vec3(0.95, 0.97, 1.0), up);
+    rough = mix(rough, 0.4, up);
+}
+```
+
+`P` is the world position, `splat` the four layer weights, `uv` the layer texture coordinates. `userParam0..3` (the component's `param0..3`), `userMap0..3` (`map0..3`) and `userTime` are declared for you. Overlays and decals, fog and shadows still apply after it. A file that does not build is logged and the standard look is used.
+
 ## Per-instance buffers and data images (`render.h`)
 
 `RenderDraw.instance_attrs` marks vertex attributes whose buffer holds one value per instance, not per vertex: give `instances = n`, the attribute buffers with n values, and the shader reads them as ordinary vertex inputs, one set per copy (a colour in `vertexColor`, an offset in `vertexTexCoord2`, a matrix in four attributes, and so on). A buffer changed with `Render_UpdateBuffer` streams again on the next draw.

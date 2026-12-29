@@ -238,6 +238,14 @@ EB_SCRIPT void Terrain_ClearDecals(Terrain *terrain);
 void     Terrain_Draw(Terrain *terrain, Vector3 eye);
 void     Terrain_SetWireframe(bool on);
 int      Terrain_TilesDrawn(void);          // by the last Terrain_Draw
+// A shader of your own for the ground's surface (OpenGL; the Terrain component's "surface" calls this every frame,
+// so a game rarely does). file: the project path without ".glsl". The file holds one GLSL function the standard
+// terrain shader calls for every pixel, after the layers are blended and before the lights:
+//     void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv)
+// albedo: the blended colour; N: the normal; rough: roughness (0.9); P: the world position; splat: the four layer weights.
+// Also declared for you: uniform vec4 userParam0..3, uniform sampler2D userMap0..3, uniform float userTime.
+// "" (or a file that does not build) = the standard look. The file is read again when it changes.
+void     Terrain_SetSurfaceShader(const char *root, const char *file, const float params[16], const unsigned maps[4]);
 void     Terrain_UnloadShared(void);        // the shader; call before CloseWindow
 
 // ---------- Streaming: terrain bigger than memory ----------
