@@ -3,7 +3,7 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
-## Unreleased
+## 0.4.4 (2026-12-29)
 
 - **Fixed: streamed music turned into noise at full level after about 1.5 seconds.** This affected `Audio.PlayMusic` and every `AudioStream`. It was far louder than the computer's volume setting suggests.
 - **A limit on loudness.** The finished mix is turned down while it is louder on average than usual music (above -14 dB), and never goes over full scale, so many sounds at once, or a mistake, cannot come out much louder than other programs. Normal and quiet sounds, and short hits, are not changed.
