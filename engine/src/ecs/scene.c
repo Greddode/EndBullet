@@ -80,7 +80,7 @@ static const FieldInfo camera_fields[] = {
 };
 static const FieldInfo terrain_fields[] = {
     REFLECT_FIELD(CTerrain, path, FIELD_ASSET, .tooltip = "The .terrain file, relative to the project"),
-    REFLECT_FIELD(CTerrain, surface, FIELD_STRING, .tooltip = "A shader of your own for the ground: the project path without the extension (.glsl, OpenGL); snow, moss, blending. Empty = the standard look"),
+    REFLECT_FIELD(CTerrain, surface, FIELD_STRING, .tooltip = "A shader of your own for the ground: the project path without the extension (.glsl, or .hlsl on Direct3D 11); snow, moss, blending. Empty = the standard look"),
     REFLECT_FIELD(CTerrain, param0, FIELD_VEC4, .tooltip = "userParam0 in the surface shader"),
     REFLECT_FIELD(CTerrain, param1, FIELD_VEC4, .tooltip = "userParam1 in the surface shader"),
     REFLECT_FIELD(CTerrain, param2, FIELD_VEC4, .tooltip = "userParam2 in the surface shader"),

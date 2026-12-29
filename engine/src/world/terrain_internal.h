@@ -122,6 +122,8 @@ int     terrain_pass_region(TerrainPass *p, Terrain *r, Vector3 eye, int *budget
 void    terrain_import_part(Terrain *terrain, const float *p, int w, int h, float min_h, float max_h, int ox, int oz, int total);
 void    terrain_reset_drawn(void);
 void    terrain_ensure_shader(void);
+char   *terrain_fs_source(const char *surface_code);      // the fragment shader's text (free it); NULL code: the standard look
+const char *terrain_vs_source(void);
 RenderShader terrain_shader(void);
 
 

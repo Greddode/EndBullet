@@ -21,5 +21,6 @@ const MaterialShader *MaterialShader_Get(const char *root, const char *base);
 // (OpenGL only). NULL otherwise: the copies are then drawn one at a time with MaterialShader_Get's shader.
 const MaterialShader *MaterialShader_GetInstanced(const char *root, const char *base);
 #define MATERIAL_SHADER_INSTANCES 128
+const char *MaterialShader_InstanceText(bool many);     // what an //@instance line becomes (for tests)
 void MaterialShader_Clear(void);              // frees them all (the GPU is about to go)
 #endif

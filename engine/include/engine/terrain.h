@@ -238,7 +238,7 @@ EB_SCRIPT void Terrain_ClearDecals(Terrain *terrain);
 void     Terrain_Draw(Terrain *terrain, Vector3 eye);
 void     Terrain_SetWireframe(bool on);
 int      Terrain_TilesDrawn(void);          // by the last Terrain_Draw
-// A shader of your own for the ground's surface (OpenGL; the Terrain component's "surface" calls this every frame,
+// A shader of your own for the ground's surface (.glsl, or .hlsl on Direct3D 11; the Terrain component's "surface" calls this every frame,
 // so a game rarely does). file: the project path without ".glsl". The file holds one GLSL function the standard
 // terrain shader calls for every pixel, after the layers are blended and before the lights:
 //     void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv)

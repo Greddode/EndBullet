@@ -887,6 +887,15 @@ static const char *INST_VS =
     "}\n";
 #endif
 
+// The lit model shaders' text, for tests that compile it without a GPU (free the fragment text)
+const char *scene_model_vs_source(void) { return MODEL_VS; }
+char *scene_model_fs_source(void) {
+    size_t n = strlen(MODEL_FS_HEAD) + strlen(LIGHTING_FS) + strlen(MODEL_FS_MAIN) + 1;
+    char *fs = malloc(n);
+    if (fs) snprintf(fs, n, "%s%s%s", MODEL_FS_HEAD, LIGHTING_FS, MODEL_FS_MAIN);
+    return fs;
+}
+
 static RenderShader model_shader;
 static bool         model_shader_failed;
 static LightingLocs model_locs;

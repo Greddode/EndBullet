@@ -30,6 +30,11 @@ static int      loc_tint, loc_tiling, loc_morph;
 static int      loc_ov_rect, loc_ov_on, loc_decal_a, loc_decal_b, loc_decal_c;
 static int      tex_overlay[2], tex_decal;     // where the overlays' and the decal picture's textures bind
 static LightingLocs locs;
+#if defined(RLC_HLSL)
+    #define SURFACE_EXT ".hlsl"
+#else
+    #define SURFACE_EXT ".glsl"
+#endif
 static char     surf_file[1024];                  // the ground's own shader (Terrain_SetSurfaceShader): its path,
 static char    *surf_src;                         // its text (NULL: the standard look),
 static long     surf_mtime;
@@ -81,7 +86,9 @@ static const char *FS_MAIN =
     "             + texture1.Sample(texture1_smp, i.uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
     "             + texture2.Sample(texture2_smp, i.uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
     "             + texture3.Sample(texture3_smp, i.uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    float3 lit = eb_lit(c, 0.0, 0.9, normalize(i.normal), i.world);\n"
+    "    float3 Nn = normalize(i.normal); float rough = 0.9;\n"
+    "    terrain_surface(c, Nn, rough, i.world, w, i.uv);\n"
+    "    float3 lit = eb_lit(c, 0.0, rough, Nn, i.world);\n"
     "    float2 xz = i.world.xz;\n"
     "    if (overlayOn.x > 0.5) { float2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
     "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { float4 t = overlayMap0.SampleLevel(overlayMap0_smp, uv, 0); lit = lerp(lit, t.rgb, t.a); } }\n"
@@ -171,7 +178,16 @@ static const char *FS_MAIN =
     "}\n";
 #endif
 
-#if !defined(RLC_HLSL)
+#if defined(RLC_HLSL)
+static const char *SURFACE_STOCK =
+    "void terrain_surface(inout float3 albedo, inout float3 N, inout float rough, float3 P, float4 splat, float2 uv) {}\n";
+static const char *SURFACE_DECLS =
+    "cbuffer eb_user : register(b3) { float4 userParam0; float4 userParam1; float4 userParam2; float4 userParam3; float userTime; };\n"
+    "Texture2D userMap0 : register(t7); SamplerState userMap0_smp : register(s7);\n"
+    "Texture2D userMap1 : register(t8); SamplerState userMap1_smp : register(s8);\n"
+    "Texture2D userMap2 : register(t9); SamplerState userMap2_smp : register(s9);\n"
+    "Texture2D userMap3 : register(t10); SamplerState userMap3_smp : register(s10);\n";
+#else
 static const char *SURFACE_STOCK =
     "void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv) {}\n";
 static const char *SURFACE_DECLS =
@@ -180,24 +196,22 @@ static const char *SURFACE_DECLS =
     "uniform float userTime;\n";
 #endif
 
-static void shader_init(void) {
-    if (shader_ready) return;
-#if defined(RLC_HLSL)
-    const char *decls = "", *surface = "";
-#else
-    const char *decls = surf_src && !surf_failed ? SURFACE_DECLS : "";
-    const char *surface = surf_src && !surf_failed ? surf_src : SURFACE_STOCK;
-#endif
+// The terrain's fragment shader with a surface function (the text of a surface file; NULL: the standard look)
+char *terrain_fs_source(const char *surface_code) {
+    const char *decls = surface_code ? SURFACE_DECLS : "";
+    const char *surface = surface_code ? surface_code : SURFACE_STOCK;
     size_t n = strlen(FS_HEAD) + strlen(decls) + strlen(LIGHTING_FS) + strlen(surface) + strlen(FS_MAIN) + 2;
     char *fs = malloc(n);
-#if defined(RLC_HLSL)
-    if (fs) snprintf(fs, n, "%s%s%s", FS_HEAD, LIGHTING_FS, FS_MAIN);
-#else
     if (fs) snprintf(fs, n, "%s%s%s\n%s%s", FS_HEAD, decls, LIGHTING_FS, surface, FS_MAIN);
-#endif
+    return fs;
+}
+const char *terrain_vs_source(void) { return VS; }
+
+static void shader_init(void) {
+    if (shader_ready) return;
+    char *fs = terrain_fs_source(surf_src && !surf_failed ? surf_src : NULL);
     shader = fs ? Render_LoadShader(VS, fs) : (RenderShader){ 0 };
     free(fs);
-#if !defined(RLC_HLSL)
     if (!shader.id && surf_src && !surf_failed) {                 // the file's code does not build: the standard look
         Log_Warning("Terrain surface shader %s did not build: using the standard look", surf_file);
         surf_failed = true;
@@ -205,7 +219,6 @@ static void shader_init(void) {
         shader_init();
         return;
     }
-#endif
     for (int i = 0; i < 4; i++) {
         char name[16];
         snprintf(name, sizeof name, "userParam%d", i); loc_uparam[i] = Render_ShaderLocation(shader, name);
@@ -236,15 +249,12 @@ static void shader_init(void) {
 }
 
 void Terrain_SetSurfaceShader(const char *root, const char *file, const float params[16], const unsigned maps[4]) {
-#if defined(RLC_HLSL)
-    (void)root; (void)file; (void)params; (void)maps;
-#else
     if (params) memcpy(surf_param, params, sizeof surf_param);
     if (maps) memcpy(surf_map, maps, sizeof surf_map);
     char full[1024] = "";
     if (file && file[0]) {
         bool absolute = file[0] == '/' || file[0] == '\\' || (file[0] && file[1] == ':');
-        snprintf(full, sizeof full, "%s%s%s.glsl", absolute || !root || !root[0] ? "" : root, absolute || !root || !root[0] ? "" : "/", file);
+        snprintf(full, sizeof full, "%s%s%s" SURFACE_EXT, absolute || !root || !root[0] ? "" : root, absolute || !root || !root[0] ? "" : "/", file);
     }
     double now = GetTime();
     bool same = strcmp(full, surf_file) == 0;
@@ -259,7 +269,6 @@ void Terrain_SetSurfaceShader(const char *root, const char *file, const float pa
     surf_src = full[0] ? VirtualFiles_ReadText(full) : NULL;       // 
     if (full[0] && !surf_src) { Log_Warning("Terrain surface shader: cannot read %s", full); surf_failed = true; }
     if (shader_ready) { Render_FreeShader(shader); shader_ready = false; }      // built again with the new code on the next draw
-#endif
 }
 
 void Terrain_UnloadShared(void) {
