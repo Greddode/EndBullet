@@ -137,7 +137,7 @@ EB_SCRIPT void Terrain_CutHole(Terrain *terrain, float x, float z, float radius,
 // A road along a polyline of world points (their y is the road's height where 'level' is on):
 // the ground under it is levelled to that line, blending back into the land over 'shoulder'
 // metres on each side, and the layer is painted on the road itself (width wide, with a soft edge
-// one cell wide). Corners are straight; use more points for curves. One call = one edit
+// one cell wide). Corners are straight, so a curve needs many points (the editor takes them from a Spline's curve). One call = one edit
 // (wrap it in Terrain_BeginEdit/EndEdit for undo).
 typedef struct {
     float width;               // metres, the surface

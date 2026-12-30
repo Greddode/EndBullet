@@ -258,4 +258,5 @@ static void add_builtins(void) {
     Inspector_AddComponentDrawer("Script", ScriptEdit_Drawer);
     Inspector_AddComponentDrawer("Light", light);
     NavEdit_Register();
+    SplineEdit_Register();
 }

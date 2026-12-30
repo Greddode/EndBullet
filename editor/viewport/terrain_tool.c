@@ -1,4 +1,6 @@
 #include "app/editor.h"
+#include "engine/spline.h"
+#include <stdlib.h>
 #include "engine/draw3d.h"
 #include "engine/log.h"
 #include "engine/scatter.h"
@@ -20,7 +22,7 @@ static TerrainToolSettings set = {
 };
 static bool    stroking, has_hit;
 static float   stroke_h;                         // Level: the ground height where the stroke began
-#define ROAD_MAX 64
+#define ROAD_MAX 2048
 static Vector3 road[ROAD_MAX];
 static int     road_n;
 static Vector3 hit;
@@ -153,6 +155,46 @@ static void scatter_frame(Terrain *terrain) {
 int  TerrainTool_RoadPoints(void) { return road_n; }
 void TerrainTool_RoadClear(void) { road_n = 0; }
 void TerrainTool_RoadBack(void) { if (road_n > 0) road_n--; }
+
+// The curve of a spline as road points, in the world, about every half metre
+static bool spline_points(Entity entity, Vector3 **out, int *n) {
+    CSpline w;
+    if (!ed.world || !Spline_ToWorld(ed.world, entity, &w, NULL) || w.count < 2) return false;
+    SplineLine line;
+    if (!SplineLine_Build(&line, &w, 0.5f)) return false;
+    *out = line.pos;                                      // the caller frees it; the other arrays go now
+    *n = line.n;
+    free(line.dir); free(line.dist); free(line.at_point);
+    return true;
+}
+
+bool TerrainTool_RoadFromSpline(Entity spline) {
+    Vector3 *pts;
+    int n;
+    if (!spline_points(spline, &pts, &n)) return false;
+    road_n = 0;
+    int stride = n > ROAD_MAX ? (n + ROAD_MAX - 1) / ROAD_MAX : 1;       // a very long curve: every few samples
+    for (int i = 0; i < n && road_n < ROAD_MAX; i += stride) road[road_n++] = pts[i];
+    if (road_n < ROAD_MAX && (n - 1) % stride) road[road_n++] = pts[n - 1];
+    free(pts);
+    ed.tool = TOOL_TERRAIN;
+    set.op = TERRAIN_OP_ROAD;
+    return true;
+}
+
+bool TerrainTool_RoadAlong(Entity spline, float width, float shoulder, int layer, bool level) {
+    if (!ed.terrain || Play_IsPlaying()) return false;
+    Vector3 *pts;
+    int n;
+    if (!spline_points(spline, &pts, &n)) return false;
+    TerrainRoad r = { width, shoulder, layer, level };
+    Terrain_BeginEdit(ed.terrain);
+    Terrain_ApplyRoad(ed.terrain, pts, n, &r);
+    TerrainUndo *u = Terrain_EndEdit(ed.terrain);
+    free(pts);
+    if (u) { History_Push(u); Editor_MarkDirty(); }
+    return true;
+}
 
 void TerrainTool_RoadApply(void) {
     if (!ed.terrain || road_n < 2) return;

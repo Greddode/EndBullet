@@ -927,6 +927,7 @@ const char *Assets_Resolve(const char *root, const char *name) {
 
 const char *Assets_Problem(const char *root, const char *name) {
     if (!name || !name[0]) return NULL;
+    if (strncmp(name, "gen:", 4) == 0) return NULL;          // a generated model (scene_render.h): made at run time
     const char *path = Assets_Resolve(root, name);
     if (!path) return "no asset has this GUID (deleted, or its .meta file was lost)";
     char full[PATH_UTIL_MAX * 2 + 2];

@@ -50,6 +50,14 @@ void         ModelCache_Refresh(ModelCache *c, const char *path);
 // The file a path names (an asset ref resolved, under the cache's root)
 void         ModelCache_FullPath(const ModelCache *c, const char *path, char *out, size_t size);
 int          ModelCache_Count(const ModelCache *c);          // paths in the cache
+// GENERATED MODELS. A path starting "gen:" names a model made in memory, never read from a file (a SplineMesh's, splinemesh.h).
+// Until one is set, drawing it draws nothing. SetGenerated gives the cache the model (a raylib Model on the GPU, with the
+// meshes and arrays allocated with MemAlloc: it is freed with the cache; textures its materials point to are not unloaded, so
+// they may be shared with another model). NULL clears it. False without a GPU or for a path not starting "gen:".
+bool         ModelCache_SetGenerated(ModelCache *c, const char *path, const Model *model);
+// How many times a path has been loaded or set: it changes when a model is reloaded, for things built from it
+unsigned     ModelCache_Loads(ModelCache *c, const char *path);
+bool         ModelCache_Gpu(const ModelCache *c);
 // The model's triangles in its own space (its transform included): 3 * count vertices,
 // valid until the model is reloaded or the cache destroyed. 0 when gpu = false or the
 // file is missing or bad.

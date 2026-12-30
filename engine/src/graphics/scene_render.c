@@ -232,7 +232,10 @@ typedef struct {
     BoundingBox bounds;        // local
     long        mtime;         // of the file when last loaded, 0 if it did not exist
     bool        cooked;        // loaded from a cooked file (model_cook.h)
+    bool        generated;     // a path starting "gen:": made in memory (ModelCache_SetGenerated), never read from a file
+    unsigned    loads;         // how many times it has been (re)loaded or generated
     Vector3    *tris;          // ModelCache_Triangles, made when first asked for
+    Vector3    *tris_old;      // a generated model's last triangles, kept until the new ones exist (physics tells a changed mesh by its address)
     int         tri_count;
     ModelAnimation *clips;     // loaded when an Animator first asks
     int         clip_count;
@@ -375,6 +378,7 @@ static void read_slots(ModelCache *c, CacheEntry *e) {
 
 // (Re)loads an entry from its file
 static void load_entry(ModelCache *c, CacheEntry *e) {
+    if (e->generated) return;                              // nothing to read: it is set from code
     char full[1024];
     ModelCache_FullPath(c, e->path, full, sizeof full);
     if (e->loaded) { UnloadModel(e->model); e->loaded = false; }
@@ -421,6 +425,7 @@ static void load_entry(ModelCache *c, CacheEntry *e) {
     }
     if (!bad) e->warned = false;
     if (box_empty(e->bounds)) e->bounds = UNIT_CUBE;       // missing, bad, or unknown without GL
+    e->loads++;
 }
 
 
@@ -508,11 +513,48 @@ static CacheEntry *entry_of(ModelCache *c, const char *path) {
     CacheEntry *e = calloc(1, sizeof *e);
     if (!e || !(e->path = malloc(strlen(path) + 1))) { free(e); return NULL; }
     strcpy(e->path, path);
-    load_entry(c, e);
+    if (strncmp(path, "gen:", 4) == 0) { e->generated = true; e->warned = true; e->bounds = EMPTY_BOX; }
+    else load_entry(c, e);
     c->slots[find_slot(c->slots, c->cap, path)] = e;
     c->count++;
     return e;
 }
+
+// Generated models (scene_render.h): meshes and the array of materials belong to the cache; a
+// material's textures may be borrowed from another model, so they are not unloaded here
+static void unload_generated(Model *m) {
+    for (int i = 0; i < m->meshCount; i++) UnloadMesh(m->meshes[i]);
+    for (int i = 0; i < m->materialCount; i++) MemFree(m->materials[i].maps);
+    MemFree(m->meshes);
+    MemFree(m->materials);
+    MemFree(m->meshMaterial);
+    *m = (Model){ 0 };
+}
+
+bool ModelCache_SetGenerated(ModelCache *c, const char *path, const Model *model) {
+    if (!c || !c->gpu || !path || strncmp(path, "gen:", 4) != 0) return false;
+    CacheEntry *e = entry_of(c, path);
+    if (!e || !e->generated) return false;
+    if (e->loaded) { unload_generated(&e->model); e->loaded = false; }
+    free(e->tris_old);
+    e->tris_old = e->tris;
+    e->tris = NULL;
+    e->tri_count = 0;
+    e->bounds = EMPTY_BOX;
+    e->loads++;
+    if (!model || model->meshCount <= 0) return true;
+    e->model = *model;
+    e->loaded = true;
+    e->bounds = model_bounds(e->model);
+    return true;
+}
+
+unsigned ModelCache_Loads(ModelCache *c, const char *path) {
+    CacheEntry *e = c && path && path[0] && c->cap ? c->slots[find_slot(c->slots, c->cap, path)] : NULL;
+    return e ? e->loads : 0;
+}
+
+bool ModelCache_Gpu(const ModelCache *c) { return c && c->gpu; }
 
 ModelCache *ModelCache_Create(const char *root, bool gpu) {
     ModelCache *c = calloc(1, sizeof *c);
@@ -537,8 +579,9 @@ void ModelCache_Destroy(ModelCache *c) {
     for (int i = 0; i < c->cap; i++) {
         CacheEntry *e = c->slots[i];
         if (!e) continue;
-        if (e->loaded) UnloadModel(e->model);
+        if (e->loaded) { if (e->generated) unload_generated(&e->model); else UnloadModel(e->model); }
         free(e->tris);
+        free(e->tris_old);
         if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
         free(e->slot_mat);
         free(e->slot_tex);
@@ -558,6 +601,7 @@ const Model *ModelCache_Get(ModelCache *c, const char *path) {
     CacheEntry *e = entry_of(c, path);
     if (!e) return NULL;
     if (e->loaded) return &e->model;
+    if (e->generated) return NULL;                         // not made yet (or made empty): nothing to draw
     if (!c->has_placeholder) {
         // Magenta and black checks: unmistakably not a real model
         c->placeholder = LoadModelFromMesh(GenMeshCube(1, 1, 1));
@@ -581,7 +625,7 @@ void ModelCache_ReloadChanged(ModelCache *c) {
     char full[1024];
     for (int i = 0; i < c->cap; i++) {
         CacheEntry *e = c->slots[i];
-        if (!e) continue;
+        if (!e || e->generated) continue;
         ModelCache_FullPath(c, e->path, full, sizeof full);
         long mtime = VirtualFiles_ModTime(full);
         if (mtime != e->mtime) {
@@ -715,6 +759,8 @@ static void make_triangles(CacheEntry *e) {
     for (int i = 0; i < m->meshCount; i++)
         if (m->meshes[i].vertices) total += m->meshes[i].indices ? m->meshes[i].triangleCount : m->meshes[i].vertexCount / 3;
     if (total <= 0 || !(e->tris = malloc((size_t)total * 3 * sizeof(Vector3)))) return;
+    free(e->tris_old);                                 // (made while the old ones still existed: the new ones are at another address)
+    e->tris_old = NULL;
     int n = 0;
     for (int i = 0; i < m->meshCount; i++) {
         const Mesh *mesh = &m->meshes[i];
