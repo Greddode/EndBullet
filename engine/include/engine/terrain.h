@@ -169,9 +169,10 @@ void         Terrain_FreeUndo(TerrainUndo *u);
 // (id 0) the layer is a plain colour. The terrain does not own the texture: unload it
 // yourself after Terrain_Free.
 void     Terrain_SetLayer(Terrain *terrain, int layer, Texture2D tex, Color tint, float tiling);
-Color    Terrain_LayerTint(const Terrain *terrain, int layer);
+EB_SCRIPT Color Terrain_LayerTint(const Terrain *terrain, int layer);            // layer 0..3
 float    Terrain_LayerTiling(const Terrain *terrain, int layer);
-void     Terrain_SetLayerTint(Terrain *terrain, int layer, Color tint);
+EB_SCRIPT void Terrain_SetLayerTint(Terrain *terrain, int layer, Color tint);    // at once and without cost: grass that turns yellow in autumn
+bool     Terrain_TintsChanged(const Terrain *terrain);     // by Terrain_SetLayerTint, since it was made or loaded
 void     Terrain_SetLayerTiling(Terrain *terrain, int layer, float tiling);
 // A layer's texture file (relative to the project, or an asset reference; "" = none). It is
 // saved with the terrain; Scene_Lighting loads it and hands it to Terrain_SetLayer.

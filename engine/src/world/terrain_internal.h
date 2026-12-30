@@ -56,6 +56,7 @@ struct Terrain {
     Texture2D layer_tex[TERRAIN_LAYERS];
     char      layer_path[TERRAIN_LAYERS][TERRAIN_PATH_MAX];   // "" = plain white
     Color     layer_tint[TERRAIN_LAYERS];
+    bool      tints_changed;                      // Terrain_SetLayerTint was used
     float     layer_tiling[TERRAIN_LAYERS];
     char      layer_surface[TERRAIN_LAYERS][TERRAIN_SURFACE_MAX];   // what the layer is, for footsteps and the like
 

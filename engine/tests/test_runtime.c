@@ -878,6 +878,7 @@ static const char *GROUND_CHECKS =
     "function map_as_left()\n"
     "  assert(near(Terrain.HeightAt(20, 20), 0) and near(Terrain.HeightAt(12, 12), -3) and near(Terrain.HeightAt(50, 12), 4), 'heights')\n"
     "  assert(Terrain.IsHole(12.5, 50.5) and Terrain.HoleCount() == holes and Terrain.LayerAt(50, 50) == 2 and Terrain.LayerAt(5, 5) == 0, 'holes and paint')\n"
+    "  assert(Terrain.LayerTint(1).r == 200 and Terrain.LayerTint(1).g == 120, 'tint')\n"
     "  assert(Terrain.OverlayAt(0, 10, 10) == 7 and Terrain.OverlayAt(0, 40, 40) == 0, 'overlay')\n"
     "  assert(not find('tower') and find('wall') and find('fort'), 'buildings')\n"
     "  assert(Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)), 'the tower is gone')\n"
@@ -903,8 +904,7 @@ TEST(a_saved_game_keeps_changed_ground_buildings_and_navigation) {
     CHECK(TileData_Save(&tiles, DIR "/floor.tilemap"));
     TileData_Free(&tiles);
     Scatter_FreeAll();
-    Scatter_SetRoot(DIR);
-    ScatterSet *trees = Scatter_Get(NULL, "trees.scatter");
+    ScatterSet *trees = Scatter_Get(DIR, "trees.scatter");                      // the ones that are drawn (the renderer asks with the project's folder)
     ScatterSet_Add(trees, (ScatterInstance){ 5, 0, 5, 0, 1 });
     CHECK(ScatterSet_Save(trees));
     ScatterSet_Add(trees, (ScatterInstance){ 50, 0, 50, 0, 1 });               // not saved yet, as in the editor
@@ -915,7 +915,7 @@ TEST(a_saved_game_keeps_changed_ground_buildings_and_navigation) {
     frames(h, 2);
     CHECK(ScriptVM_RunString(h->scripts, "assert(Navigation.bake()); assert(not Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)))\n"
         "assert(Navigation.save('map.navmesh')); \n"
-        "Terrain.Raise(12, 12, 5, -3); Terrain.Flatten(50, 12, 4, 4); Terrain.CutHole(12, 50, 3, true); Terrain.Paint(50, 50, 4, 2, 1); holes = Terrain.HoleCount()\n"
+        "Terrain.Raise(12, 12, 5, -3); Terrain.Flatten(50, 12, 4, 4); Terrain.CutHole(12, 50, 3, true); Terrain.Paint(50, 50, 4, 2, 1); Terrain.SetLayerTint(1, color(200, 120, 40)); holes = Terrain.HoleCount()\n"
         "assert(holes > 0)\nTerrain.SetOverlay(0, 64, 64, 0, 0, 64, 64); Terrain.PaintOverlay(0, 10, 10, 3, 7); Terrain.SetDecal(0, vector2(3, 4), vector2(1, 1), 0, 1, color(255, 0, 0), 0.2)\n"
         "world:destroy(find('tower'))\n"
         "local fort = world:spawn('fort'); world:set_position(fort, vector3(24, 1, 24)); world:add(fort, 'Collider', { shape = 'Box', half_extents = vector3(2, 2, 2) })", "battered"));
@@ -951,7 +951,7 @@ TEST(a_saved_game_keeps_changed_ground_buildings_and_navigation) {
         frames(h, 2);
         CHECK(ScriptVM_RunString(h->scripts, "map_as_left(); assert(Fog.Explored(0, 5, 5) and not Fog.Explored(1, 5, 5)); assert(Save.game('three', nil, { whole = true })); Level.load('map.scene')", "map"));
         frames(h, 2);
-        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and not Fog.Active() and Terrain.HoleCount() == 0 and find('tower'), 'a level that is loaded is as its files')\n"
+        CHECK(ScriptVM_RunString(h->scripts, "assert(near(Terrain.HeightAt(12, 12), 0) and not Fog.Active() and Terrain.LayerTint(1).r ~= 200 and Terrain.HoleCount() == 0 and find('tower'), 'a level that is loaded is as its files')\n"
             "assert(not Navigation.walkable(vector3(18, 0, 32), vector3(30, 0, 32)))\n"
             "assert(Save.game('files', nil, { whole = true })); local d = Save.read('files').whole[1]; assert(not d.ground and not d.navigation, 'only changes are saved')\n"
             "assert(Save.load_game('three'))", "fresh"));

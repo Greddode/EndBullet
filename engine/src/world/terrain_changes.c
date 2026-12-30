@@ -70,7 +70,7 @@ static void put_map(TerrainBytes *out, const Terrain *t, int region, const char 
 
 unsigned char *Terrain_SaveChanges(const Terrain *terrain, const char *path, size_t *size) {
     *size = 0;
-    if (!terrain || (!Terrain_IsDirty(terrain) && !terrain->overlays)) return NULL;
+    if (!terrain || (!Terrain_IsDirty(terrain) && !terrain->overlays && !terrain->tints_changed)) return NULL;
     TerrainBytes out = { 0 };
     put_u32(&out, CHANGES_MAGIC);
     put_u32(&out, (uint32_t)Terrain_Regions(terrain));
@@ -88,6 +88,10 @@ unsigned char *Terrain_SaveChanges(const Terrain *terrain, const char *path, siz
     bool ground = out.size > empty;
     put_u32(&out, BLOCKS_END);
     bool drawn = terrain_overlay_write(terrain, &out);
+    if (terrain->tints_changed) {                          // last, and left out when they are the file's: older saves end here
+        terrain_put(&out, terrain->layer_tint, sizeof terrain->layer_tint);
+        drawn = true;
+    }
     if (out.failed) Log_Error("Terrain: out of memory: what changed in the ground is not saved");
     if (out.failed || (!ground && !drawn)) { free(out.bytes); return NULL; }
     *size = out.size;
@@ -154,5 +158,12 @@ bool Terrain_LoadChanges(Terrain *terrain, const void *bytes, size_t size) {
         if (!get_block(&in, t, what, (int)x0, (int)z0)) return false;
     }
     if (terrain->sw && t) ts_region_changed(terrain, last);
-    return terrain_overlay_read(terrain, &in);
+    if (!terrain_overlay_read(terrain, &in)) return false;
+    if (in.pos < in.len) {
+        Color tints[TERRAIN_LAYERS];
+        Bytes_Get(&in, tints, sizeof tints);
+        if (!in.ok) return false;
+        for (int i = 0; i < TERRAIN_LAYERS; i++) Terrain_SetLayerTint(terrain, i, tints[i]);
+    }
+    return true;
 }

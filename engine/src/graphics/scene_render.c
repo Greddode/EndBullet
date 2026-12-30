@@ -844,7 +844,7 @@ static const char *MODEL_FS_MAIN =
     "        if (matEmission.w > 0.0) N = eb_bump(N, i.world, uv, matEmission.w);\n"
     "        lit = eb_lit(c.rgb, matParams.x, rough, N, i.world);\n"
     "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
-    "    return float4(eb_fog(lit + matEmission.rgb, i.world), c.a);\n"
+    "    return float4(eb_fog(lit + matEmission.rgb, i.world), matParams.z >= 0.5 ? 1.0 : c.a);\n"       // (Cutout: what is left is solid, or what is behind shows through the edges of leaves)
     "}\n";
 #else
 static const char *MODEL_VS =
@@ -893,7 +893,7 @@ static const char *MODEL_FS_MAIN =
     "        if (matEmission.w > 0.0) N = eb_bump(N, world, t, matEmission.w);\n"
     "        lit = eb_lit(c.rgb, matParams.x, rough, N, world);\n"
     "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
-    "    finalColor = vec4(eb_fog(lit + matEmission.rgb, world), c.a);\n"
+    "    finalColor = vec4(eb_fog(lit + matEmission.rgb, world), matParams.z >= 0.5 ? 1.0 : c.a);\n"
     "}\n";
 #endif
 

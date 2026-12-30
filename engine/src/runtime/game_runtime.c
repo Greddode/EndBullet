@@ -535,7 +535,7 @@ static const char *full_path(const GameHost *h, const char *path) { return h->pr
 
 static void swap_terrain(GameHost *h) {
     const char *want = Scene_TerrainPath(h->world, NULL);
-    if (strcmp(want, terrain_path) == 0 && (!want[0] || !Terrain_IsDirty(h->terrain))) return;        // (one that was changed is read again: a level starts as its files are)
+    if (strcmp(want, terrain_path) == 0 && (!want[0] || !(Terrain_IsDirty(h->terrain) || Terrain_TintsChanged(h->terrain)))) return;        // (one that was changed is read again: a level starts as its files are)
     Terrain *terrain = NULL;
     if (want[0]) {
         terrain = Terrain_Load(full_path(h, want));
@@ -1138,6 +1138,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     Gui_SetRoot(root);
     TileMaps_Clear();                                       // maps as their files have them
     TileMaps_SetRoot(root);
+    Scatter_SetRoot(root);                                  // so that scripts change the copies that are drawn
     Scatter_SetPlaying(true);
     Physics2D_Reset();
     Physics2D_SetGravity((Vector2){ 0, -20 });
