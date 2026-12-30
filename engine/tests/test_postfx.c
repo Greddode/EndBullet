@@ -29,6 +29,12 @@ TEST(defaults_and_registration) {
     CHECK(!PostFx_NeedsPasses(p));                  // untouched picture: no passes
     p->exposure = 2.0f;
     CHECK(PostFx_NeedsPasses(p));
+    p->exposure = 1.0f;
+    CHECK(!p->occlusion && !p->focus && p->focus_on == ENTITY_NULL);
+    p->occlusion = true;
+    CHECK(PostFx_NeedsPasses(p));
+    p->occlusion = false; p->focus = true;
+    CHECK(PostFx_NeedsPasses(p));
     p->enabled = false;
     CHECK(PostFx_Find(world) == NULL);
     CHECK(!PostFx_NeedsPasses(NULL));

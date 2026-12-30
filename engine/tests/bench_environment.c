@@ -1,4 +1,4 @@
-// Checks the sky's light, reflection probes, materials and their preview by their pixels (needs a display; under Xvfb it runs on software
+// Checks the sky's light, reflection probes, materials and their preview, and the effects that read depth, by their pixels (needs a display; under Xvfb it runs on software
 // GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
 //
 //   ./bench_environment [--dir tmp_folder] [--shots folder] [--time]      --shots: a PNG of each scene; --time: frame times
@@ -7,6 +7,7 @@
 #include "engine/lighting.h"
 #include "engine/light_volume.h"
 #include "engine/material.h"
+#include "engine/postfx.h"
 #include "engine/reflection_probe.h"
 #include "engine/render.h"
 #include "engine/scene.h"
@@ -492,12 +493,125 @@ static void show_build(void) {                    // nothing to check: the pictu
 }
 static void show_check(void) {}
 
+static CPostFx *post(void) {                      // changes nothing until something is switched on
+    CPostFx *p = add(Scene_Create(w, "Post", ENTITY_NULL), "PostFx", &CPostFxType);
+    p->tonemap = TONEMAP_NONE;
+    p->bloom = false;
+    return p;
+}
+
+static void crease_build(void) {                  // a floor, a wall and a box in flat light: only occlusion can darken anything
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    const char *white = material("white_matte", WHITE, 0, 1);
+    char path[640];
+    SurfaceMaterial glass;
+    Material_Defaults(&glass);
+    glass.albedo = (Color){ 0, 0, 0, 255 }; glass.emission = (Color){ 0, 200, 0, 255 }; glass.emission_strength = 1; glass.blend = MATERIAL_TRANSPARENT; glass.roughness = 1;
+    snprintf(path, sizeof path, "%s/pane.mat", dir);
+    Material_Save(&glass, path);
+    thing("gen:box", white, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 40, 1, 12 });
+    thing("gen:box", white, (Vector3){ 0, 3, -6 }, (Vector3){ 40, 8, 1 });
+    thing("gen:box", white, (Vector3){ 2, 0.5f, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:box", white, (Vector3){ 5, 2, 1 }, (Vector3){ 1, 3, 3 });      // its side shows, near the picture's edge
+    thing("gen:card", "pane.mat", (Vector3){ -2.5f, 0.5f, -5 }, (Vector3){ 1.5f, 2, 1 });     // in front of the corner of floor and wall
+    CPostFx *p = post();
+    p->occlusion = true;
+    look((Vector3){ 0, 2.5f, 7 }, (Vector3){ 0, 0.5f, -2 }, 50);
+}
+static void crease_check(void) {
+    Vector3 open = at((Vector3){ 0, 0, 1 }), corner = at((Vector3){ 0, 0.03f, -5.47f }), wall = at((Vector3){ 0, 2, -5.5f });
+    Vector3 foot = at((Vector3){ 2, 0, 0.55f }), top = at((Vector3){ 2, 1, 0 }), edge = at((Vector3){ 2, 0.97f, 0.5f }), pane = at((Vector3){ -2.5f, 0.02f, -5 });
+    CHECK(open.x > 193 && wall.x > 193 && top.x > 193, "open places: floor %.0f, wall %.0f, box %.0f, wanted near 200", open.x, wall.x, top.x);
+    CHECK(corner.x < 150 && corner.x > 40, "the corner: %.0f, wanted well under 200", corner.x);
+    CHECK(foot.x < 175, "the foot of the box: %.0f, wanted under 175", foot.x);
+    CHECK(edge.x > 180, "the box's free edge: %.0f, wanted near 200", edge.x);
+    Vector3 side = at((Vector3){ 4.5f, 2, 2.35f });
+    CHECK(side.x > 193, "a box's side by its free edge: %.0f, wanted near 200", side.x);
+    CHECK(pane.y > 190, "a see-through pane over the corner: %.0f %.0f %.0f, wanted 200 of green", RGB(pane));
+}
+
+static void stripes(const char *name, Vector3 at_, float size) {     // black and white bars, standing
+    static unsigned char bars[64 * 64 * 4];
+    for (int i = 0; i < 64 * 64; i++) memset(bars + i * 4, (i % 64) / 4 & 1 ? 255 : 0, 3), bars[i * 4 + 3] = 255;
+    char path[640];
+    snprintf(path, sizeof path, "%s/bars.png", dir);
+    Image img = { bars, 64, 64, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    ExportImage(img, path);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 1;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "bars.png");
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    Material_Save(&m, path);
+    thing("gen:card", name, at_, (Vector3){ size, size, size });
+}
+static float contrast(Vector3 middle, float half) {     // between the lightest and darkest pixel along a line
+    float lo = 255, hi = 0;
+    for (int i = 0; i <= 60; i++) {
+        float v = at(Vector3Add(middle, (Vector3){ half * ((float)i / 30.0f - 1), 0, 0 })).x;
+        lo = fminf(lo, v); hi = fmaxf(hi, v);
+    }
+    return hi - lo;
+}
+static Entity focus_target;
+static void focus_build(void) {                   // bars near, in focus and far, each as big on the screen
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    stripes("bars.mat", (Vector3){ -0.9f, 0, -2 }, 0.7f);
+    stripes("bars.mat", (Vector3){ 0, 0, -8 }, 2.8f);
+    stripes("bars.mat", (Vector3){ 18, 0, -40 }, 14);
+    CPostFx *p = post();
+    p->focus = true;
+    p->focus_distance = 2;                        // (the entity wins)
+    p->focus_range = 2; p->focus_falloff = 3; p->focus_blur = 24;
+    focus_target = Scene_Create(w, "Target", ENTITY_NULL);
+    p->focus_on = focus_target;
+    Scene_SetWorldPosition(w, focus_target, (Vector3){ 1, 1, -8 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void focus_check(void) {
+    float near = contrast((Vector3){ -0.9f, 0, -2 }, 0.2f), mid = contrast((Vector3){ 0, 0, -8 }, 0.8f), far = contrast((Vector3){ 18, 0, -40 }, 4);
+    CHECK(mid > 235, "bars in focus: contrast %.0f, wanted 255", mid);
+    CHECK(near < 90, "bars too near: contrast %.0f, wanted a blur", near);
+    CHECK(far < 90, "bars too far: contrast %.0f, wanted a blur", far);
+}
+
+static void depth_build(void) {                   // a Custom effect that shows the distance; an arm in front
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:card", white, (Vector3){ -3, 0, -5 }, (Vector3){ 2, 2, 1 });
+    thing("gen:card", white, (Vector3){ 4, 0, -10 }, (Vector3){ 4, 4, 1 });
+    Entity arm = Scene_Create(w, "Arm", ENTITY_NULL);
+    CModel *m = add(arm, "Model", &CModelType);
+    snprintf(m->path, sizeof m->path, "gen:card");
+    snprintf(m->material, sizeof m->material, "%s", white);
+    CTransform *t = World_GetRaw(w, arm, World_FindComponent(w, "Transform"));
+    t->position = (Vector3){ 0, -0.3f, -1 };
+    t->scale = (Vector3){ 0.3f, 0.3f, 0.3f };
+    CViewModel *v = add(arm, "ViewModel", &CViewModelType);
+    v->fov = 60;
+    char path[640];
+    snprintf(path, sizeof path, "%s/depth.postfx", dir);
+    SaveFileText(path, "float4 effect(float2 uv) { float d = scene_depth(uv); return float4(d / 20.0, d > 1000.0 ? 1.0 : 0.0, S0(uv).b, 1.0); }\n");
+    CPostEffect *e = add(Scene_Create(w, "Effect", ENTITY_NULL), "PostEffect", &CPostEffectType);
+    e->kind = POSTEFFECT_CUSTOM;
+    snprintf(e->shader, sizeof e->shader, "depth.postfx");
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void depth_check(void) {
+    Vector3 a = at((Vector3){ -3, 0, -5 }), b = at((Vector3){ 4, 0, -10 }), back = at((Vector3){ 0, 2, -5 }), arm = at((Vector3){ 0, -0.3f, -1 });
+    CHECK(fabsf(a.x - 63.75f) < 2 && a.y < 2, "a card 5 m away: %.0f, wanted 64", a.x);
+    CHECK(fabsf(b.x - 127.5f) < 2 && b.y < 2, "a card 10 m away: %.0f, wanted 128", b.x);
+    CHECK(back.x > 250 && back.y > 250, "the background: %.0f %.0f %.0f, wanted far", RGB(back));
+    CHECK(arm.x < 2 && arm.z > 240, "first-person arms: %.0f %.0f %.0f, wanted distance 0", RGB(arm));
+}
+
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
     { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
-    { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "show", show_build, show_check },
+    { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
+    { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4
@@ -540,11 +654,15 @@ static void on_draw(World *world) {
         began = GetTime();
     }
     if (scenes[scene_at].build == preview_build) CHECK(Material_DrawPreview(models, "mirror.mat", PREVIEW_BALL, 0, preview), "no preview drawn");
+    PostFx_SetRoot(dir);
+    bool passes = PostFx_Begin(w);
     ClearBackground((Color){ 20, 20, 30, 255 });
     BeginMode3D(cam);
     Scene_Lighting(w, models, NULL, cam.position);
     Scene_Draw(w, models);
+    Scene_DrawViewModels(w, models);
     EndMode3D();
+    if (passes) PostFx_End();
     Render_Flush();
     int frames = timing ? 60 : FRAMES;
     if (++frame < frames) return;
@@ -566,6 +684,7 @@ static void on_shutdown(World *world) {
     (void)world;
     ModelCache_Destroy(models);
     Shadows_Unload();
+    PostFx_Unload();
 }
 
 int main(int argc, char **argv) {

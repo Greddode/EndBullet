@@ -5,7 +5,7 @@
 #include "engine/hooks.h"
 #include "graphics/material_shader.h"
 #include "engine/sky.h"
-#include "engine/postfx.h"
+#include "postfx_internal.h"
 #include "engine/assets.h"
 #include "engine/terrain.h"
 #include "engine/voxelworld.h"
@@ -2020,6 +2020,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         if (lit) draw_scatter(w, c, &view, eye, NULL);
         stats.drawn += scatter_stats.drawn;
         stats.culled += scatter_stats.culled;
+        PostFx_Solids(w);                       // ambient occlusion goes under what is see-through
     }
     if (later_n) {
         qsort(later, (size_t)later_n, sizeof *later, farthest_first);
@@ -2074,6 +2075,7 @@ int Scene_DrawViewModels(const World *world, ModelCache *c) {
     int tw, th;
     Render_TargetSize(&tw, &th);
     Matrix saved = Render_Projection();
+    PostFx_ViewModels();
     Render_ClearDepth();
     Render_SetProjection(MatrixPerspective(Clamp(fov, 20, 120) * DEG2RAD, (double)tw / (double)(th > 0 ? th : 1), 0.01, 20.0));
     int n = draw_models(world, c, true);

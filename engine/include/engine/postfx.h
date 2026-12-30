@@ -1,7 +1,8 @@
 #ifndef ENGINE_POSTFX_H
 #define ENGINE_POSTFX_H
 // Post-processing: a PostFx component on any entity (the main camera's, else the first found)
-// sets how the finished picture is treated: exposure, tone mapping, bloom, vignette, and
+// sets how the finished picture is treated: exposure, tone mapping, bloom, vignette, ambient
+// occlusion, depth of field, and
 // the distance fog the lit shaders apply. That fixed set is the built-in part.
 //
 // On top of it, a PostEffect component (any entity) adds one more pass to a chain that runs on
@@ -9,6 +10,10 @@
 // pixelate, chromatic aberration, film grain, or a Custom shader of your own (a text file; see
 // PostEffect_ShaderHelp). The chain needs no PostFx: with only effects, the picture is
 // not tone mapped.
+//
+// Ambient occlusion is worked out in the middle of Scene_Draw, when the solid models are drawn and
+// water, glass and particles are not, so it lies under those. A Custom effect can read how far
+// each pixel is with scene_depth(uv).
 //
 // The scene is drawn into a high-range (16-bit float) image, then PostFx_End runs the
 // passes and writes the result to the target PostFx_Begin was called on. Fog is not a
@@ -37,6 +42,15 @@ typedef struct {
     Color   fog_color;
     float   fog_density;          // exponential: 0.001 is a light haze over a kilometre
     float   fog_start;            // metres before the fog begins
+    bool    occlusion;            // ambient occlusion: creases and where things touch get darker
+    float   occlusion_radius;     // metres
+    float   occlusion_intensity;
+    bool    focus;                // depth of field: what is not at the focus distance is blurred
+    Entity  focus_on;             // the focus follows this entity; ENTITY_NULL: focus_distance
+    float   focus_distance;       // metres from the camera
+    float   focus_range;          // metres around the focus that stay sharp
+    float   focus_falloff;        // metres from there to the full blur
+    float   focus_blur;           // the full blur's radius, in pixels of a 1080-line picture
 } CPostFx;
 
 extern EB_DATA const TypeInfo CPostFxType;
@@ -79,8 +93,8 @@ const char *PostEffect_ShaderHelp(void);
 
 // The PostFx in w that applies (NULL if none, or it is switched off)
 const CPostFx *PostFx_Find(const World *world);
-// Whether p changes the picture itself (tone mapping, exposure, bloom, vignette): the
-// image-space passes. Fog alone needs none.
+// Whether p changes the picture itself (tone mapping, exposure, bloom, vignette,
+// occlusion, focus): the image-space passes. Fog alone needs none.
 bool PostFx_NeedsPasses(const CPostFx *p);
 
 // Hands the fog (colour, density, start) to the shaders; with no PostFx, or its fog off,
@@ -94,6 +108,8 @@ void PostFx_ApplyFog(const World *world);
 // clear: what is drawn after (tool gizmos, a HUD) lands over the processed picture.
 bool PostFx_Begin(const World *world);
 void PostFx_End(void);
+// Off: no depth of field, whatever the component says (the editor's own camera is not the game's)
+void PostFx_AllowFocus(bool allow);
 // Frees the images and shaders (the GPU is about to go)
 void PostFx_Unload(void);
 

@@ -35,6 +35,7 @@ typedef struct {
     sg_pixel_format format;             // a target's colour format
     sg_image depth;
     sg_view color_att, depth_att;
+    uint32_t depth_image;               // the image that Render_TargetDepth gave out for it, or 0
 } RImage;
 
 RImage  *r_image(uint32_t id);          // NULL for an unknown id

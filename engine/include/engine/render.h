@@ -110,6 +110,7 @@ RenderImage     Render_MakeDataImage(int width, int height, const float *rgba); 
 void            Render_UpdateDataImage(RenderImage image, const float *rgba);   // a data image's new numbers, all of them (the size stays); changes what later draws read, like a storage buffer written by the CPU
 RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank
 RenderImage     Render_MakeTarget(int width, int height, RenderFormat format);   // with a depth buffer; nearest, clamp
+RenderImage     Render_TargetDepth(RenderImage target);        // a target's depth buffer, to read in a shader while another target is drawn (a sampler2D named data..., red = 0 near to 1 far, not linear); freed with the target
 bool            Render_TargetFormatOk(RenderFormat format);
 void            Render_FreeImage(RenderImage image);
 bool            Render_ImageValid(RenderImage image);
