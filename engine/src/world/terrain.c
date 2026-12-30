@@ -205,7 +205,7 @@ static const char *GROUND =
     "    float vary = clamp(0.5 + 0.35 * sin(P.x * 0.13 + 1.9 * sin(P.z * 0.071)) + 0.35 * sin(P.z * 0.17 + 2.3 * sin(P.x * 0.053)), 0.0, 1.0);\n"
     "    for (int l = 0; l < 8; l++) {\n"
     "        if (w[l] < 0.002) continue;\n"
-    "        float t = l < 4 ? layerTiling[0][l] : layerTiling[1][l - 4], h = 0.5, r = 0.9, o = 1.0; " V3 " k = " V3 "(1.0, 1.0, 1.0), d = " V3 "(0.0, 0.0, 0.0);\n"
+    "        float t = layerTiling[l / 4][l - l / 4 * 4], h = 0.5, r = 0.9, o = 1.0; " V3 " k = " V3 "(1.0, 1.0, 1.0), d = " V3 "(0.0, 0.0, 0.0);\n"
     "        if (layerTint[l].w > 0.5) {\n"
     "            " V4 " a, b, sa = " V4 "(0.0, 0.0, 0.0, 0.0), sb = sa;\n"
     "            if (side.y > 0.01) { eb_layer(layerTint[l].w - 1.0, uv * t, gx.xz * t, gy.xz * t, vary, a, b); sa += a * side.y; sb += b * side.y; d += " V3 "(b.x * 2.0 - 1.0, 0.0, 1.0 - b.y * 2.0) * side.y; }\n"
