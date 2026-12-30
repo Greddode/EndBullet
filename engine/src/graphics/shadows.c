@@ -20,7 +20,7 @@ static const char *VS =
     "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
     "struct vs_in { float3 vertexPosition : POSITION; };\n"
     "struct vs_out { float depth : TEXCOORD0; float4 pos : SV_Position; };\n"
-    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); o.depth = o.pos.z / o.pos.w * 0.5 + 0.5; return o; }\n";
+    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); o.depth = o.pos.z / o.pos.w; return o; }\n";
 static const char *FS =
     "struct ps_in { float depth : TEXCOORD0; };\n"
     "float4 main(ps_in i) : SV_Target0 { return float4(i.depth, 0.0, 0.0, 1.0); }\n";
@@ -186,6 +186,7 @@ void Shadows_Apply(RenderShader s, const LightingLocs *l) {
 
 void Shadows_Unload(void) {
     LocalShadows_Unload();
+    Environment_Unload();
     for (int i = 0; i < MAX_CASCADES; i++) { Render_FreeImage(realtime_map[i]); realtime_map[i] = (RenderImage){ 0 }; realtime_size[i] = 0; }
     Render_FreeImage(baked_map);
     baked_map = (RenderImage){ 0 };

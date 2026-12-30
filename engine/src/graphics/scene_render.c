@@ -947,6 +947,7 @@ static bool         model_shader_failed;
 static LightingLocs model_locs;
 static int          loc_params, loc_tiling, loc_emission, tex_albedo, tex_rough, tex_normal;
 static bool         lighting_ready;          // Scene_Lighting ran for this frame
+static bool         still_models_only;       // leave out animated models (scene_draw_surroundings)
 
 static bool model_shader_ready(void) {
     if (!model_shader.id && !model_shader_failed) {
@@ -1131,6 +1132,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
         }
         Terrain_SetSurfaceShader(c->root, tc ? tc->surface : "", pr, mp);
     }
+    if (c && c->gpu) Environment_Update(world, c, c->root, terrain, eye);    // the sky's light, and the reflection probes that are due
     if (c && c->gpu) {
         Profiler_Begin(z_shadow);
         Shadows_Render(world, c, terrain, eye);
@@ -1371,7 +1373,7 @@ static void draw_mesh_skinned(const Model *model, int i, RenderImage bones, cons
 static const char *DEPTH_FS =
     "struct ps_in { float depth : TEXCOORD0; };\n"
     "float4 main(ps_in i) : SV_Target0 { return float4(i.depth, 0.0, 0.0, 1.0); }\n";
-static const char *DEPTH_VS_SUN = DEPTH_VS("o.pos.z / o.pos.w * 0.5 + 0.5");
+static const char *DEPTH_VS_SUN = DEPTH_VS("o.pos.z / o.pos.w");
 static const char *DEPTH_VS_LOCAL = DEPTH_VS("o.pos.w * 0.01");
 #else
 #define DEPTH_VS(DEPTH) \
@@ -1414,7 +1416,7 @@ static const char *DEPTH_VS_LOCAL = DEPTH_VS("gl_Position.w * 0.01");
     "    gl_Position = mvp * (instModel[gl_InstanceID] * vec4(sp, 1.0 + step(1e30, abs(vertexTangent.w)))); depth = " DEPTH "; }\n"
 #endif
 #if defined(RLC_HLSL)
-static const char *SKIN_DEPTH_SUN = SKIN_DEPTH_VS("o.pos.z / o.pos.w * 0.5 + 0.5");
+static const char *SKIN_DEPTH_SUN = SKIN_DEPTH_VS("o.pos.z / o.pos.w");
 static const char *SKIN_DEPTH_LOCAL = SKIN_DEPTH_VS("o.pos.w * 0.01");
 #else
 static const char *SKIN_DEPTH_SUN = SKIN_DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 + 0.5");
@@ -1700,6 +1702,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return NULL;
     for (Query q = World_Query((World *)p->world, ids, 2); Query_Next(&q);) {
         if (((const CModel *)q.data[0])->hidden) continue;           // fog of war, or a game, says not drawn
+        if (still_models_only && p->anim_id != COMPONENT_NONE && World_GetRaw(p->world, q.entity, p->anim_id)) continue;
         if (n == cap) {
             int next = cap ? cap * 2 : 256;
             Candidate *grown = realloc(items, sizeof *items * (size_t)next);
@@ -1960,6 +1963,16 @@ void Scene_Draw(const World *world, ModelCache *c) {
     VoxelWorlds_Draw(world);
     Sprites_Draw(world, c->root);
     Hooks_RunDrawNow(DRAW_AFTER_MODELS);
+}
+
+void scene_draw_surroundings(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye, bool still_only) {
+    Sky_Draw(world, c->root, eye);
+    PostFx_ApplyFog(world);
+    if (terrain) Terrain_Draw(terrain, eye);
+    lighting_ready = true;
+    still_models_only = still_only;
+    Scene_Draw(world, c);
+    still_models_only = false;
 }
 
 int Scene_DrawViewModels(const World *world, ModelCache *c) {

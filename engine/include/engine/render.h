@@ -141,7 +141,8 @@ void         Render_FreeBuffer(RenderBuffer b);
 // Source is GLSL 330 on OpenGL. With Direct3D 11 (RLC_HLSL is defined) it is HLSL shader
 // model 5, entry point main: uniforms in cbuffers with a register(bN); vertex inputs are
 // struct members named as below, with any semantic; each `Texture2D name : register(tN)` is
-// sampled with a SamplerState at register(sN); matrices are column-major (mul(m, v) is GLSL's
+// sampled with `SamplerState name_smp : register(sN)`, N from 0 to 13 (there are 14; maps named ...shadowMap
+// share the first one's: sample them all with it); matrices are column-major (mul(m, v) is GLSL's
 // m * v), no packoffset, no row_major; put SV_Position last in the vertex output.
 //
 // Vertex inputs by name: vertexPosition (vec3), vertexTexCoord (vec2), vertexNormal (vec3),

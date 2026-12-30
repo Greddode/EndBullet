@@ -7,6 +7,7 @@
 // and   vec3 eb_fog(vec3 color, vec3 P).
 // The HLSL version keeps its uniforms in cbuffer register(b1) and the shadow map at t7.
 #include "engine/render.h"
+#include "graphics/environment.h"
 #include <raylib.h>
 
 extern const char *const LIGHTING_FS;
@@ -17,6 +18,7 @@ bool Lighting_Local(int i, LocalLight *out);
 void Lighting_SetShadowTile(int i, int first_tile);   // -1: no shadow
 
 typedef struct {
+    EnvironmentLocs env;
     int light_shadow, local_vp, local_map;
     int sun_dir, sun_color, ambient, fog, view, count, pos, color, dir, right, up, shadow_vp, shadow, shadow_map, shadow_map1, shadow_map2, cascade, cascade_b;
 } LightingLocs;

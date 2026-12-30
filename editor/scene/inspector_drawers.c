@@ -1,6 +1,7 @@
 #include "scene/inspector.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
+#include "engine/reflection_probe.h"
 #include "engine/gui.h"
 #include "engine/prefab.h"
 #include "engine/assets.h"
@@ -43,6 +44,16 @@ static bool light(struct nk_context *ctx, Entity entity, void *data) {
     snprintf(text, sizeof text, "Baked %d time%s", Shadows_BakeCount(), Shadows_BakeCount() == 1 ? "" : "s");
     nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
     if (nk_button_label(ctx, "Bake shadows")) Shadows_Bake();
+    return false;
+}
+
+// ---------- ReflectionProbe: take its picture again ----------
+
+static bool reflection_probe(struct nk_context *ctx, Entity entity, void *data) {
+    if (((const CReflectionProbe *)data)->mode != PROBE_ONCE) return false;
+    nk_layout_row_dynamic(ctx, 26, 2);
+    if (nk_button_label(ctx, "Capture")) ReflectionProbe_Capture(entity);
+    if (nk_button_label(ctx, "Capture all")) ReflectionProbe_Capture(ENTITY_NULL);
     return false;
 }
 
@@ -257,6 +268,7 @@ static void add_builtins(void) {
     Inspector_AddComponentDrawer("Prefab", prefab);
     Inspector_AddComponentDrawer("Script", ScriptEdit_Drawer);
     Inspector_AddComponentDrawer("Light", light);
+    Inspector_AddComponentDrawer("ReflectionProbe", reflection_probe);
     NavEdit_Register();
     SplineEdit_Register();
 }

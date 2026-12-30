@@ -117,7 +117,7 @@ void Render_Draw(const RenderDraw *d) {
         uint32_t want = d->images[k].id ? d->images[k].id : s->image_val[k] ? s->image_val[k] : r_white();
         RImage *img = r_image(r_shader_image(s, k, want));
         bind.views[k] = img->view;
-        bind.samplers[k] = img->sampler;
+        bind.samplers[s->image_smp[k]] = img->sampler;
     }
     if (d->diffuse) r_shader_put(s, s->role[RENDER_ROLE_DIFFUSE], d->diffuse, 16);
     if (d->specular) r_shader_put(s, s->role[RENDER_ROLE_SPECULAR], d->specular, 16);

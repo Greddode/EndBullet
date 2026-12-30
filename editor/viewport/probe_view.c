@@ -1,0 +1,42 @@
+#include "app/editor.h"
+#include "engine/draw3d.h"
+#include "engine/reflection_probe.h"
+#include <raymath.h>
+#include <math.h>
+
+// Reflection probes in the viewport: a small ball where the picture is taken; a selected one shows the box it
+// lights, and inside it, thinner, where it has faded in all the way.
+
+static void box(Matrix m, Vector3 half, Color c) {
+    Vector3 p[8];
+    for (int i = 0; i < 8; i++)
+        p[i] = Vector3Transform((Vector3){ i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z }, m);
+    for (int i = 0; i < 8; i++)
+        for (int b = 1; b < 8; b <<= 1) if (!(i & b)) Draw3D_Line(p[i], p[i | b], c);
+}
+
+void ProbeView_Draw(void) {
+    ComponentId id = World_FindComponent(ed.world, "ReflectionProbe");
+    if (id == COMPONENT_NONE) return;
+    ComponentId ids[] = { id, ed.ids.world_transform };
+    for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
+        const CReflectionProbe *p = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        bool selected = Selection_Has(q.entity);
+        Color c = selected ? (Color){ 120, 220, 255, 255 } : (Color){ 90, 170, 210, 200 };
+        Vector3 at = { m.m12, m.m13, m.m14 }, axis[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        for (int a = 0; a < 3; a++)                                  // three rings
+            for (int i = 0; i < 16; i++) {
+                float t = (float)i * PI / 8, u = (float)(i + 1) * PI / 8;
+                Vector3 x = Vector3Scale(axis[a], 0.2f), y = Vector3Scale(axis[(a + 1) % 3], 0.2f);
+                Draw3D_Line(Vector3Add(at, Vector3Add(Vector3Scale(x, cosf(t)), Vector3Scale(y, sinf(t)))),
+                            Vector3Add(at, Vector3Add(Vector3Scale(x, cosf(u)), Vector3Scale(y, sinf(u)))), c);
+            }
+        if (!selected) continue;
+        Vector3 half = Vector3Scale(p->size, 0.5f);
+        box(m, half, c);
+        float len[3] = { Vector3Length((Vector3){ m.m0, m.m1, m.m2 }), Vector3Length((Vector3){ m.m4, m.m5, m.m6 }), Vector3Length((Vector3){ m.m8, m.m9, m.m10 }) };
+        Vector3 in = { half.x - p->blend / fmaxf(len[0], 1e-4f), half.y - p->blend / fmaxf(len[1], 1e-4f), half.z - p->blend / fmaxf(len[2], 1e-4f) };
+        if (p->blend > 0 && in.x > 0 && in.y > 0 && in.z > 0) box(m, in, (Color){ c.r, c.g, c.b, 80 });
+    }
+}

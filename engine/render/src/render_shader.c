@@ -71,7 +71,25 @@ static void add_image(RShader *s, const char *name, sg_shader_stage stage, int r
     s->image_stage[s->ni] = stage;
     s->image_cube[s->ni] = cube;
     s->image_data[s->ni] = strncmp(name, "data", 4) == 0;
+    s->image_smp_reg[s->ni] = reg;
     s->image_reg[s->ni++] = reg;
+}
+
+// Gives each image a sampler slot; the shadow maps (shadowMap, shadowMap1, localShadowMap) share the first one's
+static bool share_samplers(RShader *s) {
+    int shadows = -1;
+    s->nsmp = 0;
+    for (int i = 0; i < s->ni; i++) {
+        bool shadow = strstr(s->images[i], "hadowMap") != NULL && s->image_stage[i] == SG_SHADERSTAGE_FRAGMENT;
+        if (shadow && shadows >= 0) { s->image_smp[i] = s->image_smp[shadows]; continue; }
+        if (shadow) shadows = i;
+        if (s->nsmp == SG_MAX_SAMPLER_BINDSLOTS) {
+            R_LOG(RENDER_LOG_WARNING, "SHADER: more than %d textures (the shadow maps count as one)", SG_MAX_SAMPLER_BINDSLOTS);
+            return false;
+        }
+        s->image_smp[i] = s->nsmp++;
+    }
+    return true;
 }
 
 // --- GLSL ---
@@ -261,6 +279,14 @@ static bool parse_hlsl(RShader *s, const char *text, sg_shader_stage stage) {
             s->sem_index[a] = d < len ? atoi(sem + d) : 0;
         }
     }
+    for (int i = 0; ok && i + 1 < k.n; i++) {                   // `SamplerState NAME_smp : register(sN)`
+        if (!tok_is(&k, i, "SamplerState")) continue;
+        int reg = read_register(&k, i + 2, 's');
+        for (int j = 0; j < s->ni && reg >= 0; j++) {
+            size_t len = strlen(s->images[j]);
+            if (strncmp(k.t[i + 1], s->images[j], len) == 0 && strcmp(k.t[i + 1] + len, "_smp") == 0) s->image_smp_reg[j] = reg;
+        }
+    }
     free(k.buf);
     free(k.t);
     return ok;
@@ -301,7 +327,7 @@ static bool read_source(RShader *s, const char *vs, const char *fs) {
 #endif
     free(v);
     free(f);
-    return ok;
+    return ok && share_samplers(s);
 }
 
 static sg_shader_desc describe(const RShader *s, const char *vs, const char *fs) {
@@ -326,10 +352,13 @@ static sg_shader_desc describe(const RShader *s, const char *vs, const char *fs)
         d.views[i].texture = (sg_shader_texture_view){ .stage = s->image_stage[i], .image_type = s->image_cube[i] ? SG_IMAGETYPE_CUBE : SG_IMAGETYPE_2D,
                                                        .sample_type = s->image_data[i] ? SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT : SG_IMAGESAMPLETYPE_FLOAT,
                                                        .hlsl_register_t_n = (uint8_t)s->image_reg[i] };
-        d.samplers[i] = (sg_shader_sampler){ .stage = s->image_stage[i], .sampler_type = s->image_data[i] ? SG_SAMPLERTYPE_NONFILTERING : SG_SAMPLERTYPE_FILTERING,
-                                             .hlsl_register_s_n = (uint8_t)s->image_reg[i] };
+        int smp = s->image_smp[i];
+        bool first = true;                          // (the image that brought the sampler describes it)
+        for (int j = 0; j < i; j++) first = first && s->image_smp[j] != smp;
+        if (first) d.samplers[smp] = (sg_shader_sampler){ .stage = s->image_stage[i], .sampler_type = s->image_data[i] ? SG_SAMPLERTYPE_NONFILTERING : SG_SAMPLERTYPE_FILTERING,
+                                             .hlsl_register_s_n = (uint8_t)s->image_smp_reg[i] };
         d.texture_sampler_pairs[i] = (sg_shader_texture_sampler_pair){ .stage = s->image_stage[i], .view_slot = (uint8_t)i,
-                                                                       .sampler_slot = (uint8_t)i, .glsl_name = s->images[i] };
+                                                                       .sampler_slot = (uint8_t)smp, .glsl_name = s->images[i] };
     }
     return d;
 }

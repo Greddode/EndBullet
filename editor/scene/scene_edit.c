@@ -5,6 +5,7 @@
 #include "engine/scatter.h"
 #include "engine/lighting.h"
 #include "engine/sky.h"
+#include "engine/reflection_probe.h"
 #include "engine/postfx.h"
 #include "engine/particles.h"
 #include "undo/scene_cmd.h"
@@ -163,9 +164,31 @@ Entity SceneEdit_CreateSky(void) {
     Entity entity = Scene_Create(ed.world, "Sky", ENTITY_NULL);
     if (!entity) return ENTITY_NULL;
     CSky *s = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CSkyType));
-    if (s) Reflect_SetDefaults(&CSkyType, s);
+    if (s) {
+        Reflect_SetDefaults(&CSkyType, s);
+        s->mode = SKY_GRADIENT;
+        s->light = 0.6f;                     // (off by default, so scenes made before it look as they did)
+    }
     Scene_UpdateTransforms(ed.world);
     begin("Create sky");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Reflection probe", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CReflectionProbe *p = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CReflectionProbeType));
+    if (p) {
+        Reflect_SetDefaults(&CReflectionProbeType, p);
+        world_pos.y += p->size.y * 0.5f - 0.1f;                            // the box stands on what was clicked, and holds its surface
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create reflection probe");
     SceneCmd_Created(&ed.world, entity);
     Selection_Set(entity);
     end();

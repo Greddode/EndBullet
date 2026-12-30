@@ -83,8 +83,11 @@ typedef struct {
     sg_shader_stage image_stage[RENDER_MAX_IMAGES];
     bool image_cube[RENDER_MAX_IMAGES];
     bool image_data[RENDER_MAX_IMAGES];           // a sampler named data...: unfiltered float numbers
-    int image_reg[RENDER_MAX_IMAGES];             // HLSL: Texture2D at register tN, its SamplerState at sN
+    int image_reg[RENDER_MAX_IMAGES];             // HLSL: Texture2D at register tN
+    int image_smp_reg[RENDER_MAX_IMAGES];         // and its SamplerState, NAME_smp, at sN (the same N if it has none)
     int ni;
+    int image_smp[RENDER_MAX_IMAGES];             // the sampler slot each image uses: there are fewer (SG_MAX_SAMPLER_BINDSLOTS) than images,
+    int nsmp;                                     // so the shadow maps, which are all read the same way, share one
     int attr[RENDER_ATTR_COUNT];                  // sokol attribute i reads RenderAttr attr[i]
     char sem_name[RENDER_ATTR_COUNT][32];         // HLSL: its semantic, as written
     int sem_index[RENDER_ATTR_COUNT];

@@ -97,6 +97,7 @@ void NavEdit_Draw(void);                        // the NavSurface box and baked 
 void NavEdit_Shutdown(void);
 void CellView_Draw(void);                       // the world-cell grid (inside BeginMode3D)
 bool CellView_Stats(Entity owner, int *cells_used, int *densest, int *x, int *z);   // what cutting the scene would give
+void ProbeView_Draw(void);                      // reflection probes: a small ball, and the box of a selected one
 void JointView_Draw(void);                      // joints as orange drawings (inside BeginMode3D)
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
 // spline_view.c: splines (engine/spline.h) in the viewport
@@ -267,6 +268,7 @@ Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos);
 Entity SceneEdit_CreatePostEffect(void);                         // a PostEffect: one pass of the post-processing chain
 Entity SceneEdit_CreatePostFx(void);                             // a PostFx: exposure, tone mapping, bloom, vignette, fog
 Entity SceneEdit_CreateSpline(int preset, Vector3 world_pos);   // 0 a curve, 1 wall, 2 road, 3 pipe: a Spline (and a SplineMesh), laid over the ground there
+Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos);       // a ReflectionProbe standing there
 Entity SceneEdit_CreateSky(void);                                 // a Sky: the background   // a particle emitter, or the fog preset
 Entity SceneEdit_CreateLight(int type, Vector3 world_pos);   // LightType (lighting.h), aimed sensibly   // main if it is the scene's first camera
 Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the scene has one

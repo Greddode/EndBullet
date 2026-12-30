@@ -3,6 +3,8 @@
 #include "engine/material.h"
 #include "engine/lighting.h"
 #include "engine/scene.h"
+#include "engine/sky.h"
+#include "graphics/environment.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,7 +56,36 @@ TEST(gathering) {
     World_Destroy(world);
 }
 
+// Every direction has its place on the map, and a point past an edge is the one across it
+TEST(octahedral_map) {
+    for (int i = 0; i < 500; i++) {
+        float y = 1 - 2 * ((float)i + 0.5f) / 500, r = sqrtf(1 - y * y), a = (float)i * 2.399963f;
+        Vector3 d = { r * cosf(a), y, r * sinf(a) };
+        Vector2 at = Environment_Encode(d);
+        CHECK(at.x >= 0 && at.x <= 1 && at.y >= 0 && at.y <= 1);
+        CHECK(Vector3Distance(Environment_Decode(at), d) < 1e-3f);
+    }
+    for (int i = 1; i < 20; i++) {
+        float k = (float)i / 20;
+        CHECK(Vector3Distance(Environment_Decode((Vector2){ -0.001f, k }), Environment_Decode((Vector2){ 0.001f, k })) < 0.05f);
+        CHECK(Vector3Distance(Environment_Decode((Vector2){ k, 1.001f }), Environment_Decode((Vector2){ k, 0.999f })) < 0.05f);
+    }
+}
+
+// Old scenes keep their look: a Sky lights nothing unless it is told to
+TEST(sky_defaults) {
+    CSky s;
+    Reflect_SetDefaults(&CSkyType, &s);
+    CHECK(s.light == 0 && s.reflections == 1);
+    CReflectionProbe p;
+    Reflect_SetDefaults(&CReflectionProbeType, &p);
+    CHECK(p.mode == PROBE_ONCE && p.intensity == 1 && p.box_projection);
+    CHECK(Reflect_Validate(&CSkyType) && Reflect_Validate(&CReflectionProbeType));
+}
+
 int main(void) {
+    RUN(octahedral_map);
+    RUN(sky_defaults);
     RUN(material_files);
     RUN(gathering);
     return TEST_RESULT();

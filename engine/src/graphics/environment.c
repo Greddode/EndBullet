@@ -1,0 +1,570 @@
+// The sky's light and the reflection probes (environment.h, reflection_probe.h)
+#include "graphics/environment.h"
+#include "graphics/lighting_internal.h"
+#include "graphics/shadows_internal.h"
+#include "graphics/local_shadows.h"
+#include "assets/material_cache.h"
+#include "engine/lighting.h"
+#include "engine/log.h"
+#include "engine/profiler.h"
+#include "engine/scene.h"
+#include "engine/sky.h"
+#include "engine/terrain.h"
+#include <raymath.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const mode_names[] = { "Once", "Realtime" };
+
+static const FieldInfo fields[] = {
+    REFLECT_FIELD(CReflectionProbe, mode, FIELD_ENUM, .enum_names = mode_names, .enum_count = 2,
+                  .tooltip = "Once: its picture is taken when the scene starts or the probe moves; costs nothing afterwards. Realtime: taken all the time, so moving things show; draws the scene once more a frame"),
+    REFLECT_FIELD(CReflectionProbe, size, FIELD_VEC3, .step = 0.1f, .tooltip = "The box it lights, metres; what is inside reflects its picture"),
+    REFLECT_FIELD(CReflectionProbe, blend, FIELD_F32, .min = 0, .max = 100, .step = 0.05f, .tooltip = "Metres over which it fades in from the box's walls"),
+    REFLECT_FIELD(CReflectionProbe, intensity, FIELD_F32, .min = 0, .max = 8, .step = 0.01f),
+    REFLECT_FIELD(CReflectionProbe, box_projection, FIELD_BOOL, .tooltip = "Reflections line up with the box's walls: for rooms. Off: as if everything were far away, for open places"),
+    REFLECT_FIELD(CReflectionProbe, distance, FIELD_F32, .min = 1, .max = 6000, .step = 1, .tooltip = "Metres: how far it sees"),
+};
+
+static const CReflectionProbe defaults = {
+    .mode = PROBE_ONCE, .size = { 10, 5, 10 }, .blend = 0.5f, .intensity = 1, .box_projection = true, .distance = 200,
+};
+
+const TypeInfo CReflectionProbeType = REFLECT_NAMED_TYPE(CReflectionProbe, "ReflectionProbe", fields, &defaults,
+                                                         .tooltip = "Lights what is inside its box with a picture of the place, and shows it in reflections");
+
+// ---------- Octahedral maps ----------
+
+static float sign1(float x) { return x < 0 ? -1.0f : 1.0f; }
+
+Vector2 Environment_Encode(Vector3 d) {
+    float s = fabsf(d.x) + fabsf(d.y) + fabsf(d.z);
+    if (s < 1e-20f) return (Vector2){ 0.5f, 0.5f };
+    d = Vector3Scale(d, 1.0f / s);
+    Vector2 p = { d.x, d.z };
+    if (d.y < 0) p = (Vector2){ (1 - fabsf(d.z)) * sign1(d.x), (1 - fabsf(d.x)) * sign1(d.z) };
+    return (Vector2){ p.x * 0.5f + 0.5f, p.y * 0.5f + 0.5f };
+}
+
+Vector3 Environment_Decode(Vector2 at) {
+    Vector2 p = { at.x * 2 - 1, at.y * 2 - 1 };
+    if (fabsf(p.x) > 1) p = (Vector2){ sign1(p.x) * (2 - fabsf(p.x)), -p.y };
+    if (fabsf(p.y) > 1) p = (Vector2){ -p.x, sign1(p.y) * (2 - fabsf(p.y)) };
+    Vector3 d = { p.x, 1 - fabsf(p.x) - fabsf(p.y), p.y };
+    if (d.y < 0) { d.x = (1 - fabsf(p.y)) * sign1(p.x); d.z = (1 - fabsf(p.x)) * sign1(p.y); }
+    return Vector3Normalize(d);
+}
+
+// ---------- The shader that makes the maps ----------
+
+enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS_BACKGROUND };
+
+// k[0]: pass, the source's size, the map's size, roughness.  k[1..3]: right, up, forward (a face's, or the view's rays)
+// k[4..9]: the sky: colour + mode, top + turn, ground + cos of the sun's radius, tint, to the sun + glow, sun colour + 1 to draw its disc
+#define MAPS_FS \
+    OCT_FS \
+    V3 " eb_dir(" V2 " e) {\n" \
+    "    " V2 " p = e * 2.0 - 1.0;\n" \
+    "    if (abs(p.x) > 1.0) p = " V2 "((p.x < 0.0 ? -1.0 : 1.0) * (2.0 - abs(p.x)), -p.y);\n" \
+    "    if (abs(p.y) > 1.0) p = " V2 "(-p.x, (p.y < 0.0 ? -1.0 : 1.0) * (2.0 - abs(p.y)));\n" \
+    "    " V3 " d = " V3 "(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);\n" \
+    "    if (d.y < 0.0) { d.x = (1.0 - abs(p.y)) * (p.x < 0.0 ? -1.0 : 1.0); d.z = (1.0 - abs(p.x)) * (p.y < 0.0 ? -1.0 : 1.0); }\n" \
+    "    return normalize(d);\n" \
+    "}\n" \
+    V3 " around(" V3 " d) { return tap((eb_oct(d) * (k[0].y - 2.0) + 1.0) / k[0].y); }\n" \
+    V3 " sky(" V3 " d) {\n" \
+    "    if (k[4].w > 0.5 && k[4].w < 1.5) {\n" \
+    "        float a = atan2_(d.x, -d.z) - k[5].w; " V2 " at = " V2 "(a / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);\n" \
+    "        return tap(" V2 "(at.x - floor(at.x), at.y)) * k[7].rgb;\n" \
+    "    }\n" \
+    "    " V3 " c = k[4].rgb; float down = clamp(-d.y * 6.0, 0.0, 1.0);\n" \
+    "    if (k[4].w > 1.5) {\n" \
+    "        c += (k[5].rgb - c) * sqrt(clamp(d.y, 0.0, 1.0));\n" \
+    "        float s = max(dot(d, k[8].xyz), 0.0);\n" \
+    "        c += k[9].rgb * (k[8].w * (0.25 * pow(s, 24.0) + 0.5 * pow(s, 400.0)));\n" \
+    "        if (k[9].w > 0.5) c += k[9].rgb * (4.0 * smoothstep(k[6].w - (1.0 - k[6].w) * 0.3, k[6].w, s));\n" \
+    "    }\n" \
+    "    return c + (k[6].rgb - c) * down;\n" \
+    "}\n" \
+    V4 " frag(" V2 " at) {\n" \
+    "    float mode = k[0].x;\n" \
+    "    if (mode > 5.5) return " V4 "(sky(normalize(k[3].xyz + k[1].xyz * at.x + k[2].xyz * at.y)), 1.0);\n" \
+    "    " V2 " e = (at - 1.0) / (k[0].z - 2.0); " V3 " N = eb_dir(e);\n" \
+    "    if (mode > 4.5) return " V4 "(around(N), 1.0);\n" \
+    "    if (mode > 0.5 && mode < 1.5) {\n" \
+    "        float f = dot(N, k[3].xyz), r = dot(N, k[1].xyz), u = dot(N, k[2].xyz);\n" \
+    "        if (f < max(abs(r), abs(u)) - 0.004) discard;\n" \
+    "        return " V4 "(min(tap(" V2 "(r, u) / (f * k[0].w) * 0.5 + 0.5), " V3 "(64.0, 64.0, 64.0)), 1.0);\n" \
+    "    }\n" \
+    "    " V3 " sum = " V3 "(0.0, 0.0, 0.0);\n" \
+    "    if (mode < 2.5) {\n"               /* the sky, or the map made smaller: 4 x 4 samples a pixel */ \
+    "        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {\n" \
+    "            " V3 " d = eb_dir(e + (" V2 "(float(x), float(y)) - 1.5) * 0.25 / (k[0].z - 2.0));\n" \
+    "            if (mode < 0.5) sum += sky(d); else sum += around(d);\n" \
+    "        }\n" \
+    "        return " V4 "(sum / 16.0, 1.0);\n" \
+    "    }\n" \
+    "    " V3 " T = normalize(cross(abs(N.y) < 0.9 ? " V3 "(0.0, 1.0, 0.0) : " V3 "(1.0, 0.0, 0.0), N)), B = cross(N, T);\n" \
+    "    float total = 0.0, a = k[0].w * k[0].w;\n" \
+    "    for (int i = 0; i < 128; i++) {\n"        /* a spiral over the lobe */ \
+    "        float u1 = (float(i) + 0.5) / 128.0, phi = float(i) * 2.39996323;\n" \
+    "        float c = mode > 3.5 ? sqrt(1.0 - u1) : sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1)), s = sqrt(max(1.0 - c * c, 0.0));\n" \
+    "        " V3 " H = T * (cos(phi) * s) + B * (sin(phi) * s) + N * c;\n" \
+    "        if (mode > 3.5) { sum += around(H); total += 1.0; continue; }\n" \
+    "        " V3 " L = H * (2.0 * c) - N; float w = dot(L, N); if (w <= 0.0) continue;\n" \
+    "        sum += around(L) * w; total += w;\n" \
+    "    }\n" \
+    "    return " V4 "(sum / max(total, 0.001), 1.0);\n" \
+    "}\n"
+
+#if defined(RLC_HLSL)
+static const char *VS =
+    "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float4 pos : SV_Position; };\n"
+    "vs_out main(vs_in i) { vs_out o; o.uv = i.vertexTexCoord; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); return o; }\n";
+static const char *FS =
+    "cbuffer fs_params : register(b0) { float4 k[10]; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "float3 tap(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0).rgb; }\n"
+    "float atan2_(float y, float x) { return atan2(y, x); }\n"
+    MAPS_FS
+    "struct ps_in { float2 uv : TEXCOORD0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { return frag(i.uv); }\n";
+#else
+static const char *VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord;\n"
+    "uniform mat4 mvp;\n"
+    "out vec2 fragTexCoord;\n"
+    "void main() { fragTexCoord = vertexTexCoord; gl_Position = mvp * vec4(vertexPosition, 1.0); }\n";
+static const char *FS =
+    "#version 330\n"
+    "in vec2 fragTexCoord; out vec4 finalColor;\n"
+    "uniform sampler2D texture0; uniform vec4 k[10];\n"
+    "vec3 tap(vec2 uv) { return textureLod(texture0, uv, 0.0).rgb; }\n"
+    "float atan2_(float y, float x) { return atan(y, x); }\n"
+    MAPS_FS
+    "void main() { finalColor = frag(fragTexCoord); }\n";
+#endif
+
+const char *environment_vs_source(void) { return VS; }      // for tests that compile them without a GPU
+const char *environment_fs_source(void) { return FS; }
+
+// ---------- State ----------
+
+#define FACE 256
+static const int WORK[3] = { 512, 128, 32 };    // the picture being made: sharp, and smaller ones the blurring reads
+static const int PLACE[ENV_LEVELS][3] = {       // as eb_env_place has them
+    { 0, 0, 512 }, { 512, 0, 256 }, { 512, 256, 128 }, { 640, 256, 128 }, { 512, 384, 64 }, { 576, 384, 64 }, { 640, 384, 64 },
+};
+static const int COLS = 4, ROWS = 3;            // slots in the atlas once there are probes
+
+typedef struct {
+    Entity  entity;                             // ENTITY_NULL: free
+    bool    done, asked, wanted;                // it has a picture; another is asked for; in use this frame
+    Vector3 taken, seen;                        // where the picture was taken, and the probe stood last frame
+    int     still;                              // frames it has not moved
+} Slot;
+
+typedef struct { Entity entity; const CReflectionProbe *p; Vector3 pos, axis[3], half; float dist, volume; int slot; } Probe;
+
+typedef struct { float v[24]; uint32_t tex; const World *world; } SkyKey;
+
+static struct {
+    RenderShader shader;
+    bool failed;
+    int loc;
+    uint8_t opaque;
+    RenderImage atlas, face, work[3];
+    int cols, rows;
+    SkyKey sky;
+    bool sky_done;
+    const World *world;
+    Slot slot[ENV_PROBES];
+    int job, job_face, turn;                    // the probe being taken (-1: none), its next side; whose turn it is among the realtime ones
+    int captures;
+    bool capturing;
+    float strength[4];
+    int probe_n;
+    float pos[ENV_PROBES * 4], x[ENV_PROBES * 4], y[ENV_PROBES * 4], z[ENV_PROBES * 4], half[ENV_PROBES * 4], info[ENV_PROBES * 4];
+} E = { .job = -1 };
+
+bool Environment_Capturing(void) { return E.capturing; }
+int  ReflectionProbe_Captures(void) { return E.captures; }
+
+void ReflectionProbe_Capture(Entity entity) {
+    for (int i = 0; i < ENV_PROBES; i++)
+        if (E.slot[i].entity && (entity == ENTITY_NULL || E.slot[i].entity == entity)) E.slot[i].asked = true;
+}
+
+static bool shader_ready(void) {
+    if (!E.shader.id && !E.failed) {
+        E.shader = Render_LoadShader(VS, FS);
+        E.failed = !E.shader.id;
+        if (E.failed) Log_Error("Sky: the lighting shader did not build; no light from the sky and no reflections");
+        else { E.loc = Render_ShaderLocation(E.shader, "k"); E.opaque = Render_Blend((RenderBlend){ 0 }); }
+    }
+    return E.shader.id != 0;
+}
+
+static RenderImage make_target(int w, int h) {
+    RenderImage t = Render_MakeTarget(w, h, Render_TargetFormatOk(RENDER_FORMAT_RGBA16F) ? RENDER_FORMAT_RGBA16F : RENDER_FORMAT_RGBA8);
+    if (t.id) {
+        RenderSampling s = Render_GetSampling(t);
+        s.min = s.mag = RENDER_FILTER_LINEAR;
+        Render_SetSampling(t, s);
+    }
+    return t;
+}
+
+static bool images_ready(bool probes) {
+    int cols = probes || E.cols > 1 ? COLS : 1, rows = probes || E.cols > 1 ? ROWS : 1;
+    if (!E.atlas.id || cols != E.cols) {
+        Render_FreeImage(E.atlas);
+        E.atlas = make_target(cols * ENV_SLOT_W, rows * ENV_SLOT_H);
+        E.cols = cols;
+        E.rows = rows;
+        E.sky_done = false;
+        for (int i = 0; i < ENV_PROBES; i++) E.slot[i].done = false;
+        E.job = -1;
+        if (E.atlas.id) { Render_SetTarget(E.atlas); Render_Clear(BLACK); }
+    }
+    for (int i = 0; i < 3; i++) if (!E.work[i].id) E.work[i] = make_target(WORK[i], WORK[i]);
+    if (probes && !E.face.id) E.face = make_target(FACE, FACE);
+    return E.atlas.id && E.work[0].id && E.work[1].id && E.work[2].id && (!probes || E.face.id);
+}
+
+// ---------- Passes ----------
+
+// Fills the square of 'size' pixels at x, y (from the corner clip space calls -1, -1) of a w x h target
+static void pass(RenderImage target, int w, int h, int x, int y, int size, RenderImage source, int source_size, int kind, float param, float k[10][4]) {
+    k[0][0] = (float)kind; k[0][1] = (float)source_size; k[0][2] = (float)size; k[0][3] = param;
+    Render_SetTarget(target);
+    Render_SetView(MatrixIdentity());
+    Render_SetProjection(MatrixIdentity());
+    RenderState st = Render_GetState();
+    st.depth_test = st.depth_write = st.scissor = st.wire = false;
+    st.cull = RENDER_CULL_NONE;
+    st.blend = E.opaque;
+    Render_SetState(st);
+    Render_SetUniform(E.shader, E.loc, k, 160);
+    Render_SetBatchShader(E.shader);
+    float x0 = 2.0f * (float)x / (float)w - 1, x1 = 2.0f * (float)(x + size) / (float)w - 1, s = (float)size;
+    float y0 = 2.0f * (float)y / (float)h - 1, y1 = 2.0f * (float)(y + size) / (float)h - 1;
+    RenderVertex v[6] = {
+        { x0, y0, 0, 0, 0, 255, 255, 255, 255 }, { x1, y0, 0, s, 0, 255, 255, 255, 255 }, { x1, y1, 0, s, s, 255, 255, 255, 255 },
+        { x0, y0, 0, 0, 0, 255, 255, 255, 255 }, { x1, y1, 0, s, s, 255, 255, 255, 255 }, { x0, y1, 0, 0, s, 255, 255, 255, 255 },
+    };
+    Render_Vertices(RENDER_TRIANGLES, source, v, 6);
+    Render_Flush();
+    Render_SetBatchShader((RenderShader){ 0 });
+}
+
+// The picture in work[0] becomes slot's maps
+static void blur_into(int slot) {
+    float k[10][4] = { 0 };
+    for (int i = 1; i < 3; i++) pass(E.work[i], WORK[i], WORK[i], 0, 0, WORK[i], E.work[i - 1], WORK[i - 1], PASS_SHRINK, 0, k);
+    int aw = E.cols * ENV_SLOT_W, ah = E.rows * ENV_SLOT_H;
+    int sx = slot % E.cols * ENV_SLOT_W, sy = slot / E.cols * ENV_SLOT_H;
+    for (int l = 0; l < ENV_LEVELS; l++) {
+        int src = l == 0 ? 0 : l < 3 ? 1 : 2;
+        pass(E.atlas, aw, ah, sx + PLACE[l][0], sy + PLACE[l][1], PLACE[l][2], E.work[src], WORK[src],
+             l == 0 ? PASS_COPY : l == ENV_LEVELS - 1 ? PASS_MATTE : PASS_ROUGH, (float)l * 0.2f, k);
+    }
+}
+
+// ---------- The sky ----------
+
+static void put(float *v, Color c, float w) { v[0] = c.r / 255.0f; v[1] = c.g / 255.0f; v[2] = c.b / 255.0f; v[3] = w; }
+
+static Texture2D sky_params(const CSky *s, const char *root, bool disc, float k[10][4]) {
+    Texture2D tex = s->mode == SKY_PICTURE && s->texture[0] ? MatCache_Texture(root, s->texture) : (Texture2D){ 0 };
+    put(k[4], s->color, tex.id ? 1.0f : s->mode == SKY_GRADIENT ? 2.0f : 0.0f);
+    put(k[5], s->top, s->rotation * DEG2RAD);
+    put(k[6], s->ground, cosf(Clamp(s->sun_size, 0, 90) * 0.5f * DEG2RAD));
+    put(k[7], s->tint, 0);
+    Vector3 dir;
+    const CLight *sun;
+    if (s->mode == SKY_GRADIENT && Lighting_Sun(&dir, &sun, NULL)) {
+        dir = Vector3Negate(dir);
+        float up = Clamp((dir.y + 0.1f) / 0.15f, 0, 1);            // gone once it has set
+        memcpy(k[8], (float[4]){ dir.x, dir.y, dir.z, s->sun_glow * up }, 16);
+        put(k[9], sun->color, disc && s->sun_size > 0 ? 1.0f : 0.0f);
+    }
+    return tex;
+}
+
+bool environment_draw_sky(const CSky *s, const char *root) {
+    if (!shader_ready()) return false;
+    Matrix view = Render_View(), proj = Render_Projection(), back = MatrixInvert(view);
+    Vector3 right = { back.m0, back.m1, back.m2 }, up = { back.m4, back.m5, back.m6 }, fwd = { -back.m8, -back.m9, -back.m10 };
+    float k[10][4] = { { PASS_BACKGROUND } };
+    if (proj.m15 == 0 && proj.m0 != 0 && proj.m5 != 0) {           // perspective: the rays through the picture (an orthographic camera sees one point of the sky)
+        Vector3 x = Vector3Scale(right, 1 / proj.m0), y = Vector3Scale(up, 1 / proj.m5);
+        fwd = Vector3Add(fwd, Vector3Add(Vector3Scale(x, proj.m8), Vector3Scale(y, proj.m9)));
+        memcpy(k[1], &x, 12);
+        memcpy(k[2], &y, 12);
+    }
+    memcpy(k[3], &fwd, 12);
+    Texture2D tex = sky_params(s, root, !E.capturing, k);
+    RenderState before = Render_GetState(), st = before;
+    st.depth_test = st.depth_write = st.wire = false;
+    st.cull = RENDER_CULL_NONE;
+    Render_Flush();
+    Render_SetState(st);
+    Render_SetView(MatrixIdentity());
+    Render_SetProjection(MatrixIdentity());
+    Render_SetUniform(E.shader, E.loc, k, 160);
+    Render_SetBatchShader(E.shader);
+    RenderVertex v[6] = {
+        { -1, -1, 0, -1, -1, 255, 255, 255, 255 }, { 1, -1, 0, 1, -1, 255, 255, 255, 255 }, { 1, 1, 0, 1, 1, 255, 255, 255, 255 },
+        { -1, -1, 0, -1, -1, 255, 255, 255, 255 }, { 1, 1, 0, 1, 1, 255, 255, 255, 255 }, { -1, 1, 0, -1, 1, 255, 255, 255, 255 },
+    };
+    Render_Vertices(RENDER_TRIANGLES, (RenderImage){ tex.id }, v, 6);
+    Render_Flush();
+    Render_SetBatchShader((RenderShader){ 0 });
+    Render_SetView(view);
+    Render_SetProjection(proj);
+    Render_SetState(before);
+    return true;
+}
+
+static void update_sky(const CSky *s, const char *root, const World *world) {
+    float k[10][4] = { 0 };
+    Texture2D tex = sky_params(s, root, false, k);
+    SkyKey key;
+    memset(&key, 0, sizeof key);                                   // (compared as bytes)
+    memcpy(key.v, k[4], sizeof key.v);
+    key.tex = tex.id;
+    key.world = world;
+    if (E.sky_done && memcmp(&key, &E.sky, sizeof key) == 0) return;
+    E.sky = key;
+    E.sky_done = true;
+    if (E.job >= 0) E.job_face = 0;                                // it was using the same images: that picture starts again
+    pass(E.work[0], WORK[0], WORK[0], 0, 0, WORK[0], (RenderImage){ tex.id }, 1, PASS_SKY, 0, k);
+    blur_into(0);
+}
+
+// ---------- Probes ----------
+
+static const Vector3 FWD[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+static const Vector3 UP[6]  = { { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
+
+static void take_side(const Probe *p, int f, const World *world, ModelCache *c, Terrain *terrain) {
+    const float wide = 1.0f + 2.0f / FACE;                         // a little over 90 degrees, so the sides meet without a seam
+    Render_SetTarget(E.face);
+    const CSky *sky = Sky_Find(world);
+    Render_Clear(sky ? sky->color : (Color){ 150, 182, 214, 255 });
+    Render_SetView(MatrixLookAt(p->pos, Vector3Add(p->pos, FWD[f]), UP[f]));
+    Render_SetProjection(MatrixPerspective(2.0 * atan(wide), 1.0, 0.05, fmaxf(p->p->distance, 1.0f)));
+    RenderState st = Render_GetState();
+    st.depth_test = st.depth_write = true;
+    st.cull = RENDER_CULL_BACK;
+    st.blend = 0;
+    st.scissor = st.wire = false;
+    Render_SetState(st);
+    scene_draw_surroundings(world, c, terrain, p->pos, p->p->mode == PROBE_ONCE);
+    float k[10][4] = { 0 };
+    Vector3 right = Vector3CrossProduct(FWD[f], UP[f]);
+    memcpy(k[1], &right, 12);
+    memcpy(k[2], &UP[f], 12);
+    memcpy(k[3], &FWD[f], 12);
+    pass(E.work[0], WORK[0], WORK[0], 0, 0, WORK[0], E.face, FACE, PASS_FACE, wide, k);
+}
+
+static float box_distance(const Probe *p, Vector3 at) {
+    Vector3 d = Vector3Subtract(at, p->pos);
+    float l[3] = { fabsf(Vector3DotProduct(d, p->axis[0])) - p->half.x, fabsf(Vector3DotProduct(d, p->axis[1])) - p->half.y, fabsf(Vector3DotProduct(d, p->axis[2])) - p->half.z };
+    return Vector3Length((Vector3){ fmaxf(l[0], 0), fmaxf(l[1], 0), fmaxf(l[2], 0) });
+}
+
+static int nearest(const void *a, const void *b) {
+    const Probe *p = a, *q = b;
+    return p->dist != q->dist ? (p->dist > q->dist) - (p->dist < q->dist) : (p->entity > q->entity) - (p->entity < q->entity);
+}
+static int smallest(const void *a, const void *b) {
+    const Probe *p = a, *q = b;
+    return p->volume != q->volume ? (p->volume > q->volume) - (p->volume < q->volume) : (p->entity > q->entity) - (p->entity < q->entity);
+}
+
+#define GATHER 512
+static int gather(const World *world, Vector3 eye, Probe *out) {
+    ComponentId ids[] = { World_FindComponent(world, CReflectionProbeType.name), World_FindComponent(world, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return 0;
+    int n = 0;
+    for (Query q = World_Query((World *)world, ids, 2); Query_Next(&q);) {
+        if (n == GATHER) continue;
+        const CReflectionProbe *c = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        Probe *p = &out[n++];
+        *p = (Probe){ .entity = q.entity, .p = c, .pos = { m.m12, m.m13, m.m14 }, .slot = -1,
+                      .axis = { { m.m0, m.m1, m.m2 }, { m.m4, m.m5, m.m6 }, { m.m8, m.m9, m.m10 } } };
+        float len[3];
+        for (int i = 0; i < 3; i++) { len[i] = Vector3Length(p->axis[i]); p->axis[i] = Vector3Normalize(p->axis[i]); }
+        p->half = (Vector3){ fabsf(c->size.x) * len[0] * 0.5f, fabsf(c->size.y) * len[1] * 0.5f, fabsf(c->size.z) * len[2] * 0.5f };
+        p->volume = p->half.x * p->half.y * p->half.z;
+        p->dist = box_distance(p, eye);
+    }
+    qsort(out, (size_t)n, sizeof *out, nearest);
+    return n < ENV_PROBES ? n : ENV_PROBES;
+}
+
+// Each probe in use has a slot, and keeps it while it is
+static void assign(Probe *p, int n) {
+    for (int i = 0; i < ENV_PROBES; i++) E.slot[i].wanted = false;
+    for (int i = 0; i < n; i++)
+        for (int s = 0; s < ENV_PROBES; s++) if (E.slot[s].entity == p[i].entity) { p[i].slot = s; E.slot[s].wanted = true; }
+    for (int s = 0; s < ENV_PROBES; s++) if (!E.slot[s].wanted && E.slot[s].entity) { E.slot[s] = (Slot){ 0 }; if (E.job == s) E.job = -1; }
+    for (int i = 0, s = 0; i < n; i++) {
+        if (p[i].slot >= 0) continue;
+        while (E.slot[s].entity) s++;
+        E.slot[s] = (Slot){ .entity = p[i].entity, .wanted = true, .seen = p[i].pos };
+        p[i].slot = s;
+    }
+}
+
+// The next picture to take: one that is missing first, then one out of date, then the realtime ones in turn
+static const Probe *next_probe(const Probe *p, int n) {
+    const Probe *stale = NULL;
+    for (int i = 0; i < n; i++) {
+        Slot *s = &E.slot[p[i].slot];
+        s->still = Vector3Distance(s->seen, p[i].pos) < 1e-4f ? s->still + 1 : 0;
+        s->seen = p[i].pos;
+        if (!s->done) return &p[i];
+        bool moved = Vector3Distance(s->taken, p[i].pos) > 1e-3f && s->still > 10;       // not on every frame of a drag
+        if (p[i].p->mode == PROBE_ONCE && (s->asked || moved) && !stale) stale = &p[i];
+    }
+    if (stale) return stale;
+    for (int i = 0; i < n; i++) {
+        const Probe *q = &p[(E.turn + 1 + i) % n];
+        if (q->p->mode == PROBE_REALTIME) { E.turn = (int)(q - p); return q; }
+    }
+    return NULL;
+}
+
+// One frame's share of the pictures. True: the lights were gathered for a probe
+static bool update_probes(const World *world, ModelCache *c, Terrain *terrain, const Probe *p, int n) {
+    const Probe *now = NULL;
+    const Probe *due = next_probe(p, n);                           // (also when one is under way: it watches the probes move)
+    for (int i = 0; i < n && E.job >= 0; i++) if (p[i].slot == E.job) now = &p[i];
+    if (due && !E.slot[due->slot].done) { if (now != due) now = NULL; }          // a missing one goes before a realtime one half way
+    if (!now) {
+        now = due;
+        if (!now) { E.job = -1; return false; }
+        E.job = now->slot;
+        E.job_face = 0;
+    }
+    Slot *s = &E.slot[now->slot];
+    bool whole = now->p->mode == PROBE_ONCE || !s->done;
+    E.capturing = true;
+    Lighting_Collect(world, now->pos);
+    if (whole) {                                                   // (a realtime one uses the sun's shadows of the last frame)
+        Shadows_Render(world, c, terrain, now->pos);
+        LocalShadows_Render(world, c, terrain, now->pos);
+        E.job_face = 0;
+    }
+    if (E.job_face == 0) s->taken = now->pos;
+    do take_side(now, E.job_face++, world, c, terrain); while (whole && E.job_face < 6);
+    E.capturing = false;
+    if (E.job_face >= 6) {
+        blur_into(now->slot + 1);
+        s->done = true;
+        s->asked = false;
+        E.job = -1;
+        E.captures++;
+    }
+    return true;
+}
+
+void Environment_Update(const World *world, ModelCache *c, const char *root, Terrain *terrain, Vector3 eye) {
+    memset(E.strength, 0, sizeof E.strength);
+    E.probe_n = 0;
+    if (!world || !c || !ModelCache_Gpu(c) || E.capturing) return;
+    const CSky *sky = Sky_Find(world);
+    bool lit = sky && sky->light > 0;
+    static Probe probes[GATHER];
+    int n = gather(world, eye, probes);
+    if (world != E.world) {                                        // another scene: nothing here is its
+        E.world = world;
+        memset(E.slot, 0, sizeof E.slot);
+        E.job = -1;
+    }
+    assign(probes, n);
+    if (!lit && !n) return;
+    if (!shader_ready()) return;
+    PROFILE_ZONE(zone, "Sky and probes");
+    Profiler_Begin(zone);
+    RenderImage target = Render_Target();
+    Matrix view = Render_View(), proj = Render_Projection();
+    RenderState state = Render_GetState();
+    if (images_ready(n > 0)) {
+        if (lit) {
+            update_sky(sky, root, world);
+            E.strength[0] = sky->light;
+            E.strength[1] = sky->reflections;
+        }
+        if (n && update_probes(world, c, terrain, probes, n)) Lighting_Collect(world, eye);
+        qsort(probes, (size_t)n, sizeof *probes, smallest);
+        for (int i = 0; i < n; i++) {
+            const Probe *p = &probes[i];
+            if (!E.slot[p->slot].done) continue;
+            int o = E.probe_n++ * 4;
+            float *row[3] = { E.x + o, E.y + o, E.z + o };
+            for (int a = 0; a < 3; a++) memcpy(row[a], (float[4]){ p->axis[a].x, p->axis[a].y, p->axis[a].z, -Vector3DotProduct(p->axis[a], p->pos) }, 16);
+            Vector3 at = E.slot[p->slot].taken;
+            memcpy(E.pos + o, (float[4]){ at.x, at.y, at.z, (float)(p->slot + 1) }, 16);
+            memcpy(E.half + o, (float[4]){ p->half.x, p->half.y, p->half.z, p->p->blend }, 16);
+            memcpy(E.info + o, (float[4]){ p->p->intensity, p->p->box_projection ? 1.0f : 0.0f, 0, 0 }, 16);
+        }
+        E.strength[2] = (float)E.probe_n;
+    }
+    Render_SetTarget(target);
+    Render_SetView(view);
+    Render_SetProjection(proj);
+    Render_SetState(state);
+    Profiler_End(zone);
+}
+
+void Environment_Locate(RenderShader s, EnvironmentLocs *l) {
+    l->strength = Render_ShaderLocation(s, "ebEnv");
+    l->atlas_size = Render_ShaderLocation(s, "ebEnvAtlas");
+    l->pos = Render_ShaderLocation(s, "ebProbePos");
+    l->row_x = Render_ShaderLocation(s, "ebProbeX");
+    l->row_y = Render_ShaderLocation(s, "ebProbeY");
+    l->row_z = Render_ShaderLocation(s, "ebProbeZ");
+    l->half = Render_ShaderLocation(s, "ebProbeHalf");
+    l->info = Render_ShaderLocation(s, "ebProbeInfo");
+    l->map = Render_ShaderLocation(s, "envMap");
+}
+
+void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
+    float strength[4];
+    memcpy(strength, E.strength, 16);
+    if (E.capturing) strength[2] = 0;                              // a probe's picture has no other probes' light in it
+    Render_SetUniform(s, l->strength, strength, 16);
+    if (strength[0] <= 0 && strength[2] <= 0) return;
+    float size[4] = { 1.0f / (float)(E.cols * ENV_SLOT_W), 1.0f / (float)(E.rows * ENV_SLOT_H), (float)E.cols, 0 };
+    Render_SetUniform(s, l->atlas_size, size, 16);
+    if (E.probe_n) {
+        Render_SetUniform(s, l->pos, E.pos, (int)sizeof E.pos);
+        Render_SetUniform(s, l->row_x, E.x, (int)sizeof E.x);
+        Render_SetUniform(s, l->row_y, E.y, (int)sizeof E.y);
+        Render_SetUniform(s, l->row_z, E.z, (int)sizeof E.z);
+        Render_SetUniform(s, l->half, E.half, (int)sizeof E.half);
+        Render_SetUniform(s, l->info, E.info, (int)sizeof E.info);
+    }
+    if (l->map >= 0) Render_SetUniformImage(s, l->map, E.atlas);
+}
+
+void Environment_Unload(void) {
+    Render_FreeImage(E.atlas);
+    Render_FreeImage(E.face);
+    for (int i = 0; i < 3; i++) Render_FreeImage(E.work[i]);
+    if (E.shader.id) Render_FreeShader(E.shader);
+    int captures = E.captures;
+    memset(&E, 0, sizeof E);
+    E.job = -1;
+    E.captures = captures;
+}

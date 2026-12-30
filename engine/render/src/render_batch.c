@@ -158,7 +158,7 @@ static void bind_and_set(RShader *s, const Cmd *c, sg_bindings *bind) {
         uint32_t id = k == main ? c->image : s->image_val[k] ? s->image_val[k] : r_white();
         RImage *x = r_image(r_shader_image(s, k, id));
         bind->views[k] = x->view;
-        bind->samplers[k] = x->sampler;
+        bind->samplers[s->image_smp[k]] = x->sampler;
     }
     for (int i = 0; i < s->na; i++) {
         int a = s->attr[i];

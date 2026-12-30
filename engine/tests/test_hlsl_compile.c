@@ -37,6 +37,13 @@ TEST(model_shader) {
     free(fs);
 }
 
+const char *environment_vs_source(void);
+const char *environment_fs_source(void);
+TEST(environment_shader) {
+    CHECK(compiles(environment_vs_source(), "vs_5_0", "sky and probes vertex"));
+    CHECK(compiles(environment_fs_source(), "ps_5_0", "sky and probes fragment"));
+}
+
 TEST(terrain_shader) {
     CHECK(compiles(terrain_vs_source(), "vs_5_0", "terrain vertex"));
     char *fs = terrain_fs_source(NULL);
@@ -69,7 +76,7 @@ int main(void) {
     if (!dll) { printf("d3dcompiler_47.dll not found: skipped\n"); return 0; }
     compile_fn = (CompileFn)(void *)GetProcAddress(dll, "D3DCompile");
     CHECK(compile_fn != NULL);
-    if (compile_fn) { RUN(model_shader); RUN(terrain_shader); RUN(instanced_material_shader); }
+    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(terrain_shader); RUN(instanced_material_shader); }
     return TEST_RESULT();
 }
 #else
