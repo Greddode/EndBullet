@@ -138,6 +138,7 @@ enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS
     "}\n" \
     V4 " frag(" V2 " at) {\n" \
     "    float mode = k[0].x;\n" \
+    "    if (mode > 6.5 && k[0].y > 0.5) return tap4(at);\n"     /* as it is */ \
     "    if (mode > 6.5) {\n"                /* baked light: a colour and its power of two, 0 where there is none */ \
     "        " V4 " c = tap4(at); float e = floor(c.a * 255.0 + 0.5); if (e < 0.5) return " V4 "(0.0, 0.0, 0.0, 0.0);\n" \
     "        float w = e > 159.5 ? 0.02 : 1.0;\n" \
@@ -262,7 +263,7 @@ typedef struct {
     LightBox grid[LIGHT_VOLUMES];               // the baked boxes in use; their light is in the atlas below the slots, for these stamps
     int grid_n, grid_h;                         // rows of pixels there is room for
     unsigned grid_stamp[LIGHT_VOLUMES];
-    float grid_x[LIGHT_VOLUMES * 4], grid_y[LIGHT_VOLUMES * 4], grid_z[LIGHT_VOLUMES * 4], grid_half[LIGHT_VOLUMES * 4], grid_size[LIGHT_VOLUMES * 4], grid_info[LIGHT_VOLUMES * 4];
+    float grid_x[LIGHT_VOLUMES * 4], grid_y[LIGHT_VOLUMES * 4], grid_z[LIGHT_VOLUMES * 4], grid_half[LIGHT_VOLUMES * 4], grid_size[LIGHT_VOLUMES * 4], grid_info[LIGHT_VOLUMES * 4], grid_fine[LIGHT_VOLUMES * 8];
     int screen_w, screen_h, screen_room;        // the last frame's picture (0: not wanted), below the grids; rows of pixels there is room for
     float screen_reach, screen_row[16];
     bool screen_taken;
@@ -665,7 +666,33 @@ static bool update_probes(const World *world, ModelCache *c, Terrain *terrain, c
 // ---------- Baked light ----------
 
 static int per_row(const LightGrid *g) { return E.cols * ENV_SLOT_W / g->n[0]; }
-static int rows_of(const LightGrid *g) { int p = per_row(g); return (g->n[1] * 6 + p - 1) / p * g->n[2]; }
+static int coarse_rows(const LightGrid *g) { int p = per_row(g); return (g->n[1] * 6 + p - 1) / p * g->n[2]; }
+static int index_rows(const LightGrid *g) { const int wide = E.cols * ENV_SLOT_W; return g->tiles ? (g->cells[0] * g->cells[1] * g->cells[2] * 3 + wide - 1) / wide : 0; }
+static int tile_rows(const LightGrid *g) { const int p = E.cols * ENV_SLOT_W / LIGHT_TILE; return (g->tiles + p - 1) / p * LIGHT_TILE; }
+static int rows_of(const LightGrid *g) { return coarse_rows(g) + index_rows(g) + tile_rows(g); }
+
+// Bytes into the atlas as they are, over its whole width
+static void put_rows(const unsigned char *px, int y, int rows) {
+    RenderImage img = Render_MakeImage(atlas_w(), rows, px);
+    float k[SKY_K][4] = { { PASS_GRID, 1 } };
+    pass_rect(E.atlas, atlas_w(), atlas_h(), 0, y, atlas_w(), rows, 1, 1, img, k);
+    Render_FreeImage(img);
+}
+
+static void put_fine(const LightGrid *g, int y) {
+    const int wide = atlas_w(), p = wide / LIGHT_TILE, a = index_rows(g), t = tile_rows(g);
+    unsigned char *px = calloc((size_t)wide * (size_t)(a > t ? a : t), 4);
+    if (!px) return;
+    const size_t n = (size_t)g->cells[0] * (size_t)g->cells[1] * (size_t)g->cells[2] * 6;
+    for (size_t i = 0; i < n; i++) { px[i * 2] = (unsigned char)(g->index[i] & 255); px[i * 2 + 1] = (unsigned char)(g->index[i] >> 8); }
+    put_rows(px, y, a);
+    memset(px, 0, (size_t)wide * (size_t)t * 4);
+    for (int i = 0; i < g->tiles; i++)
+        for (int r = 0; r < LIGHT_TILE; r++)
+            memcpy(px + ((size_t)(i / p * LIGHT_TILE + r) * (size_t)wide + (size_t)(i % p * LIGHT_TILE)) * 4, g->tile + (i * LIGHT_TILE + r) * LIGHT_TILE * 4, LIGHT_TILE * 4);
+    put_rows(px, y + a, t);
+    free(px);
+}
 
 // The boxes' light into the atlas, when they or the atlas changed; then their numbers for the shaders
 static void update_grids(void) {
@@ -673,7 +700,7 @@ static void update_grids(void) {
     for (int i = 0; i < E.grid_n; i++) {
         LightBox *b = &E.grid[i];
         const LightGrid *g = b->grid;
-        int p = per_row(g), h = rows_of(g), w = p * g->n[0];
+        int p = per_row(g), h = coarse_rows(g), w = p * g->n[0];
         if (E.grid_stamp[i] != b->stamp) {
             unsigned char *px = calloc((size_t)w * (size_t)h, 4);
             if (!px) continue;
@@ -686,6 +713,7 @@ static void update_grids(void) {
             float k[SKY_K][4] = { { PASS_GRID } };
             pass_rect(E.atlas, atlas_w(), atlas_h(), 0, y, w, h, 1, 1, img, k);
             Render_FreeImage(img);
+            if (g->tiles) put_fine(g, y + h);
             for (int j = i + 1; j < LIGHT_VOLUMES; j++) E.grid_stamp[j] = 0;        // (they may lie elsewhere now)
             E.grid_stamp[i] = b->stamp;
         }
@@ -695,7 +723,9 @@ static void update_grids(void) {
         memcpy(E.grid_half + o, (float[4]){ fmaxf(b->half.x, 1e-4f), fmaxf(b->half.y, 1e-4f), fmaxf(b->half.z, 1e-4f), b->v->blend }, 16);
         memcpy(E.grid_size + o, (float[4]){ (float)g->n[0], (float)g->n[1], (float)g->n[2], (float)y }, 16);
         memcpy(E.grid_info + o, (float[4]){ (float)p, b->v->intensity, g->offset, 0 }, 16);
-        y += h;
+        memset(E.grid_fine + o * 2, 0, 32);
+        if (g->tiles) memcpy(E.grid_fine + o * 2, (float[8]){ (float)g->cells[0], (float)g->cells[1], (float)g->cells[2], 1 / g->cell, (float)(y + h), (float)(y + h + index_rows(g)), (float)(E.cols * ENV_SLOT_W / LIGHT_TILE), 0 }, 32);
+        y += rows_of(g);
     }
     E.strength[3] = (float)kept;
 }
@@ -784,6 +814,7 @@ void Environment_Locate(RenderShader s, EnvironmentLocs *l) {
     l->grid_z = Render_ShaderLocation(s, "ebGridZ");
     l->grid_half = Render_ShaderLocation(s, "ebGridHalf");
     l->grid_size = Render_ShaderLocation(s, "ebGridSize");
+    l->grid_fine = Render_ShaderLocation(s, "ebGridFine");
     l->grid_info = Render_ShaderLocation(s, "ebGridInfo");
     l->screen = Render_ShaderLocation(s, "ebScreen");
     l->screen_row = Render_ShaderLocation(s, "ebScreenRow");
@@ -816,6 +847,7 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
         Render_SetUniform(s, l->grid_z, E.grid_z, (int)sizeof E.grid_z);
         Render_SetUniform(s, l->grid_half, E.grid_half, (int)sizeof E.grid_half);
         Render_SetUniform(s, l->grid_size, E.grid_size, (int)sizeof E.grid_size);
+        Render_SetUniform(s, l->grid_fine, E.grid_fine, (int)sizeof E.grid_fine);
         Render_SetUniform(s, l->grid_info, E.grid_info, (int)sizeof E.grid_info);
     }
     if (l->map >= 0) Render_SetUniformImage(s, l->map, E.atlas);

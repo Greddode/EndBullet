@@ -458,12 +458,15 @@ static void leaf_check(void) {
     CHECK(board < 10 && leaf > 200, "lit from behind: %.0f with translucency, %.0f without", leaf, board);
 }
 
+static float bake_detail;
+static void turn(CModel *m, Vector3 axis, float degrees);
 // Bakes a box of light around a place, there and then
 static CLightVolume *bake(const char *name, Vector3 at, Vector3 size, float spacing) {
     Entity e = Scene_Create(w, "Volume", ENTITY_NULL);
     CLightVolume *v = add(e, "LightVolume", &CLightVolumeType);
     v->size = size;
     v->spacing = spacing;
+    v->detail = bake_detail;
     Scene_SetWorldPosition(w, e, at);
     Scene_UpdateTransforms(w);
     char path[640];
@@ -516,7 +519,7 @@ static void open_check(void) {
 
 static void lamp_build(void) {                    // a baked lamp in a shut room with one red wall, a post in its way
     sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
-    const char *white = material("white_matte", (Color){ 200, 200, 200, 255 }, 0, 1), *red = material("red_matte", (Color){ 230, 0, 0, 255 }, 0, 1);
+    const char *white = material("pale_matte", (Color){ 200, 200, 200, 255 }, 0, 1), *red = material("red_matte", (Color){ 230, 0, 0, 255 }, 0, 1);
     walls(red, white);
     thing("gen:ball", white, (Vector3){ -2.6f, -1.5f, 0 }, (Vector3){ 1, 1, 1 });
     thing("gen:box", white, (Vector3){ 1.5f, -1.5f, 0 }, (Vector3){ 1, 3, 1 });
@@ -536,6 +539,39 @@ static void lamp_check(void) {
     Vector3 lit = at((Vector3){ 0, -3, 0 }), dark = at((Vector3){ 3, -3, 0 }), ball = at((Vector3){ -2.95f, -1.5f, 0.35f });
     CHECK(lit.x > 60 && dark.x > 3 && lit.x > dark.x * 1.8f, "a baked lamp: floor %.0f under it, %.0f behind the post", lit.x, dark.x);
     CHECK(ball.x > ball.y * 1.15f && ball.y > 5, "a white ball by the red wall: %.0f %.0f %.0f", RGB(ball));
+}
+
+static void sharp_build(void) {                   // the same, with fine light on the surfaces
+    bake_detail = 0.05f;
+    lamp_build();
+    bake_detail = 0;
+}
+static void sharp_check(void) {
+    // The post's shadow on the floor, 3 m from the middle, ends at z = 1.06
+    const Vector3 in = at((Vector3){ 3, -3, 0.85f }), out = at((Vector3){ 3, -3, 1.3f }), lit = at((Vector3){ 0, -3, 0 }), wall = at((Vector3){ -1, 0.5f, -4 });
+    CHECK(out.x > in.x * 1.5f, "the edge of a baked shadow: %.0f inside, %.0f half a metre on", in.x, out.x);
+    CHECK(lit.x > 60 && wall.x > 60, "in the light: floor %.0f, wall %.0f", lit.x, wall.x);
+}
+
+static void yard_build(void) {                    // things on the ground under an even sky, in a box that is turned
+    bake_detail = 0.05f;
+    CSky *k = sky(SKY_COLOR, 1);
+    k->color = GREY(200); k->ground = GREY(60);
+    sun(0, (Vector3){ 0, -1, 0 });
+    const char *white = material("yard_matte", GREY(200), 0, 1);
+    thing("gen:box", white, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 12, 1, 12 });
+    turn(thing("gen:box", white, (Vector3){ -1.5f, 0.75f, 0 }, (Vector3){ 1.5f, 1.5f, 1.5f }), (Vector3){ 0, 1, 0 }, 25);
+    thing("gen:ball", white, (Vector3){ 1, 0.7f, 0.5f }, (Vector3){ 1.4f, 1.4f, 1.4f });
+    for (int i = 0; i < 5; i++) thing("gen:box", white, (Vector3){ 3.2f, 0.1f + 0.2f * (float)i, 0.8f - 0.3f * (float)i }, (Vector3){ 1.6f, 0.2f, 0.3f });
+    thing("gen:box", white, (Vector3){ -1, 1, -2.5f }, (Vector3){ 8, 2, 0.2f });
+    CLightVolume *v = bake("yard", (Vector3){ 0, 1, 0 }, (Vector3){ 10, 4, 8 }, 1);
+    (void)v;
+    bake_detail = 0;
+    look((Vector3){ 1, 3.2f, 5.5f }, (Vector3){ 0.4f, 0.4f, 0 }, 55);
+}
+static void yard_check(void) {
+    const Vector3 open_ = at((Vector3){ 0, 0, 3 }), under = at((Vector3){ 1, 0, 0.95f }), corner = at((Vector3){ 0.2f, 0.02f, -2.38f });
+    CHECK(open_.x > 170 && under.x < open_.x * 0.6f && corner.x < open_.x * 0.75f, "in the open %.0f, under a ball %.0f, in a corner %.0f", open_.x, under.x, corner.x);
 }
 
 static CLight *lamp(int type, Vector3 at, Color c, float intensity, float range) {
@@ -1767,7 +1803,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
     { "packs", packs_build, packs_check }, { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
-    { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
+    { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "sharp", sharp_build, sharp_check }, { "yard", yard_build, yard_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
     { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, 
     { "jagged", jagged_build, jagged_check }, { "edges", edges_build, edges_check }, { "frames", frames_build, frames_check }, { "trail", trail_build, trail_check }, { "spin", spin_build, spin_check },

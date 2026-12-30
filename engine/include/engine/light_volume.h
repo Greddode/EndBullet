@@ -24,6 +24,7 @@ typedef struct {
     float   spacing;         // metres between points
     float   blend;           // metres over which it fades in from the box's walls
     float   intensity;       // multiplies its light
+    float   detail;          // metres between fine points on every surface inside (0: none): sharp shadows of baked lamps, dark corners
     int32_t bounces;         // 0: only what comes straight from the sky, glowing things and baked lamps
     int32_t rays;            // from each point: more is smoother and slower to bake
     char    data[128];       // the baked file (.light), "" = not baked yet
@@ -34,6 +35,8 @@ extern EB_DATA const TypeInfo CLightVolumeType;
 #define LIGHT_VOLUMES       4                // used at a time
 #define LIGHT_VOLUME_POINTS 262144           // in one box; a finer spacing than that allows is made coarser
 #define LIGHT_VOLUME_EXT    ".light"
+
+#define LIGHT_VOLUME_TILES  65535            // of 8 x 8 fine points each; a finer detail than that allows is made coarser
 
 // How many points a box gets each way (at least 2), and their number
 int  LightVolume_Points(const CLightVolume *v, const Matrix *world, int out[3]);

@@ -5,6 +5,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## 0.5 (unreleased)
 
+- **Sharp baked shadows.** `LightVolume` has a **Detail**: a bake now also works out the light on the surfaces themselves, every 5 cm unless you change it, so baked lamps throw sharp shadows and things sit on the ground. Models need no extra UVs. Bake again to get it; it takes longer. Bakes also know the realistic sky. See `docs/baked-lighting.md`.
 - **A realistic sky with moving clouds.** `Sky` mode **Realistic**: the colours follow the sun, from blue noon to a red dusk and a night with stars. Clouds drift with the wind and throw shadows on the ground. Create > sky now makes one. See `docs/clouds-and-water.md`.
 - **Better water.** Give a `Water` a **Clarity** (or use the new Create > water): waves, ripples, a bottom that fades with depth, foam at the shore, lines of sunlight on the ground, flowing rivers, and a view from below. `Water.WaveAt(x, z)` is the surface with its waves, for things that float. Water you already have looks the same.
 - **Materials for a whole asset pack.** Right-click a folder > **Make materials from pictures**: `T_Wall_BC`, `T_Wall_N` and `T_Wall_ORM` become the material `Wall`, and models whose slots are called `M_Wall` get it. It works out which way normal maps point and which pictures have holes. See `docs/asset-packs.md`.
