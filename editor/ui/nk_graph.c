@@ -1,5 +1,5 @@
 // The Graph panel: a node canvas for visual scripts (.vcode) and animation graphs
-// (.animgraph), drawn from engine/graph.h's node descriptions, so it knows nothing about
+// (.animgraph) and shader graphs (.shadergraph), drawn from engine/graph.h's node descriptions, so it knows nothing about
 // what a graph means. The canvas is the same for both; the node list and the properties
 // shown come from the graph's kind.
 //
@@ -19,6 +19,10 @@
 #include "app/editor.h"
 #include "script/graph_edit.h"
 #include "engine/graph.h"
+#include "engine/material.h"
+#include "assets/material_preview.h"
+#include "assets/files.h"
+#include "scene/inspector.h"
 #include "engine/log.h"
 #include "engine/script.h"
 #include "lua.h"
@@ -80,6 +84,7 @@ static struct nk_color pin_color(char kind) {
     case 'b': return nk_rgb(235, 105, 105);
     case 's': return nk_rgb(225, 125, 225);
     case 'e': return nk_rgb(105, 205, 235);
+    case '2': return nk_rgb(170, 225, 90);
     case '3': return nk_rgb(240, 212, 95);
     case 't': return nk_rgb(240, 160, 70);
     default:  return nk_rgb(175, 175, 175);
@@ -91,6 +96,8 @@ static struct nk_color head_color(const GraphNodeDef *d) {
         { "Events", { 170, 65, 65, 255 } },   { "Flow", { 85, 110, 165, 255 } },     { "Variables", { 190, 125, 55, 255 } },
         { "Values", { 75, 150, 115, 255 } },  { "Math", { 80, 140, 95, 255 } },      { "Logic", { 140, 95, 165, 255 } },
         { "Vector", { 180, 160, 65, 255 } },  { "Entity", { 65, 140, 180, 255 } },   { "Other", { 115, 115, 115, 255 } },
+        { "Result", { 170, 65, 65, 255 } },   { "Material", { 190, 125, 55, 255 } }, { "Input", { 65, 140, 180, 255 } },
+        { "Coordinates", { 120, 150, 60, 255 } }, { "Pattern", { 140, 95, 165, 255 } }, { "Colour", { 180, 90, 130, 255 } },
         { "States", { 190, 130, 55, 255 } },
     };
     for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (strcmp(table[i].cat, d->category) == 0) return table[i].c;
@@ -272,7 +279,7 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
     nk_stroke_rect(out, r, round, sel || bad ? 2.0f : 1.0f, bad ? nk_rgb(235, 80, 70) : sel ? nk_rgb(250, 200, 80) : nk_rgb(25, 26, 29));
     struct nk_rect dot = break_dot(v);
     if (GraphEdit_HasBreakpoint(doc, v->id)) nk_fill_circle(out, dot, nk_rgb(225, 55, 55));
-    else if (sel) nk_stroke_circle(out, dot, 1.0f, nk_rgb(150, 70, 70));
+    else if (sel && doc->graph->kind == GRAPH_SCRIPT) nk_stroke_circle(out, dot, 1.0f, nk_rgb(150, 70, 70));
     if (titled) text(out, f, r.x + 8 * Z, r.y + (hh - f->height) / 2, r.w - 16 * Z, v->def.title, nk_rgb(245, 245, 245), false);
     if (!labels) {                                                       // zoomed out: the pins as dots, no text
         for (int i = 0; i < v->def.pin_count; i++) {
@@ -306,7 +313,9 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
                     typed = "";
                 }
         }
-        if (typed[0]) text(out, f, c.x + 14 * Z + lw, c.y - f->height / 2, half - 18 * Z - lw, typed, nk_rgb(150, 190, 235), false);
+        if (!typed[0] && !linked && doc->graph->kind == GRAPH_SHADER)      // what it is when left alone
+            text(out, f, c.x + 18 * Z + lw, c.y - f->height / 2, half - 22 * Z - lw, p->fallback, nk_rgb(120, 125, 135), false);
+        if (typed[0]) text(out, f, c.x + 18 * Z + lw, c.y - f->height / 2, half - 22 * Z - lw, typed, nk_rgb(150, 190, 235), false);
     }
     for (int i = 0; i < v->out_n; i++) {
         const GraphPin *p = &v->def.pins[v->out_pin[i]];
@@ -407,7 +416,7 @@ static void node_menu(struct nk_context *ctx, GraphDoc *doc) {
         GraphEdit_DeleteSelected(doc);
         nk_contextual_close(ctx);
     }
-    {
+    if (doc->graph->kind == GRAPH_SCRIPT) {
         GraphDoc *cur = doc;
         bool has = GraphEdit_HasBreakpoint(cur, menu_node);
         if (nk_contextual_item_label(ctx, has ? "Clear breakpoint (F9)" : "Set breakpoint (F9)", NK_TEXT_LEFT)) {
@@ -543,7 +552,7 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
                     drag_moved = true;
                 }
             }
-        } else if (break_dot_at(m, &node)) {
+        } else if (g->kind == GRAPH_SCRIPT && break_dot_at(m, &node)) {
             GraphEdit_ToggleBreakpoint(doc, node);
             drag = DRAG_NONE;
         } else if ((node = node_at(m)) != 0) {
@@ -593,7 +602,7 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
         drag = DRAG_NONE;
     }
     if (drag != DRAG_NONE && !down && !released) drag = DRAG_NONE;
-    if (over && !NkShell_TextEditing() && IsKeyPressed(KEY_F9) && doc->selected_count) {      // breakpoints on the selected nodes
+    if (over && !NkShell_TextEditing() && IsKeyPressed(KEY_F9) && g->kind == GRAPH_SCRIPT && doc->selected_count) {      // breakpoints on the selected nodes
         bool all_set = true;
         for (int i = 0; i < doc->selected_count; i++) all_set &= GraphEdit_HasBreakpoint(doc, doc->selected[i]);
         for (int i = 0; i < doc->selected_count; i++)
@@ -688,15 +697,40 @@ static bool field_row(struct nk_context *ctx, const char *label, float label_w, 
     return edit_text(ctx, value, size, filter);
 }
 
+// The shader on a ball, as it is now, saved or not
+static void shader_side(struct nk_context *ctx, GraphDoc *doc) {
+    char look[300];                                          // a material only in memory
+    snprintf(look, sizeof look, "preview of %s", doc->rel);
+    static char shown[300];
+    static double shown_at;
+    if (strcmp(shown, look) != 0 || GetTime() - shown_at > 0.25) {
+        SurfaceMaterial m;
+        AssetInspector_GraphMaterial(doc->graph, doc->rel, &m);
+        Material_Show(ed.project.root, look, &m);
+        snprintf(shown, sizeof shown, "%s", look);
+        shown_at = GetTime();
+    }
+    bool moves = false;
+    for (int i = 0; i < doc->graph->node_count && !moves; i++)
+        moves = strcmp(doc->graph->nodes[i].type, "in.time") == 0 || strcmp(doc->graph->nodes[i].type, "uv.scroll") == 0;
+    MaterialPreview_Draw(ctx, PREVIEW_GRAPH, look, moves);
+    nk_layout_row_dynamic(ctx, 26, 1);
+    if (nk_button_label(ctx, "Make a material with it")) {
+        char mat[1024];
+        if (GraphEdit_Save(doc) && AssetInspector_MaterialFromGraph(doc->rel, mat, sizeof mat)) { Files_Refresh(); Files_Reveal(mat); Files_Select(mat); }
+    }
+}
+
 static void side(struct nk_context *ctx, GraphDoc *doc) {
     Graph *g = doc->graph;
     bool changed = false;
     uintptr_t field = 0;                 // which field changed this frame: typing in one keeps one undo step
     GraphNode *n = doc->selected_count == 1 ? Graph_FindNode(g, doc->selected[0]) : NULL;
+    if (g->kind == GRAPH_SHADER) shader_side(ctx, doc);
     nk_layout_row_dynamic(ctx, 22, 1);
     if (doc->selected_link >= 0 && doc->selected_link < g->link_count) {
         GraphLink *l = &g->links[doc->selected_link];
-        nk_label_colored(ctx, "Transition", NK_TEXT_LEFT, nk_rgb(240, 180, 90));
+        nk_label_colored(ctx, g->kind == GRAPH_ANIM ? "Transition" : "Link", NK_TEXT_LEFT, nk_rgb(240, 180, 90));
         if (g->kind == GRAPH_ANIM) {
             static const struct { const char *key, *label; } keys[] = { { "when", "When" }, { "fade", "Fade (s)" }, { "min_time", "After (s)" } };
             for (int i = 0; i < 3; i++) {
@@ -727,14 +761,22 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
                     field = 0x2000 + (uintptr_t)(n->id * 32 + i);
                 }
             }
+            const char *picked = Files_Selected();
+            if (g->kind == GRAPH_SHADER && strncmp(n->type, "mat.", 4) == 0 && strcmp(n->type, "mat.values") != 0 && strlen(picked) < 64 && IsFileExtension(picked, ".png;.jpg;.jpeg;.bmp;.tga")) {
+                nk_layout_row_dynamic(ctx, 24, 1);
+                if (nk_button_label(ctx, TextFormat("Use %s", GetFileName(picked)))) { Graph_SetProp(n, "file", picked); changed = true; field = 0; }
+            }
             bool header = false;
-            for (int i = 0; i < d.pin_count && g->kind == GRAPH_SCRIPT; i++) {                         // values for unlinked inputs
+            for (int i = 0; i < d.pin_count && g->kind != GRAPH_ANIM; i++) {                         // values for unlinked inputs
                 const GraphPin *pin = &d.pins[i];
                 if (pin->output || pin->kind == '>' || Graph_LinkInto(g, n->id, pin->name) >= 0) continue;
                 if (!header) { nk_layout_row_dynamic(ctx, 22, 1); nk_label_colored(ctx, "Values", NK_TEXT_LEFT, nk_rgb(150, 150, 150)); header = true; }
                 char tmp[64];
                 snprintf(tmp, sizeof tmp, "%s", Graph_Prop(n, pin->name));
-                if (field_row(ctx, pin->name, 90, tmp, sizeof tmp, nk_filter_default)) {
+                char label[72];                                  // a shader's inputs say what they are when left empty
+                if (g->kind == GRAPH_SHADER) snprintf(label, sizeof label, "%s (%s)", pin->name, pin->fallback);
+                else snprintf(label, sizeof label, "%s", pin->name);
+                if (field_row(ctx, label, g->kind == GRAPH_SHADER ? 150.0f : 90.0f, tmp, sizeof tmp, nk_filter_default)) {
                     Graph_SetProp(n, pin->name, tmp);
                     changed = true;
                     field = 0x2000 + (uintptr_t)(n->id * 32 + 16 + i);
@@ -764,6 +806,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
         if (nk_button_label(ctx, "Step")) Play_Step();
     }
 
+    if (g->kind == GRAPH_SHADER) goto done;                  // (its values are nodes: Material values, Texture)
     // variables (script) or parameters (animation)
     bool anim = g->kind == GRAPH_ANIM;
     nk_layout_row_dynamic(ctx, 26, 1);
@@ -796,6 +839,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
         changed = true;
         field = 0;
     }
+done:
     if (changed) {
         bool join = field && field == last_commit_field && GetTime() - last_commit_time < 3.0;
         GraphEdit_Commit(doc, join);
@@ -809,7 +853,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
 static void tabs(struct nk_context *ctx) {
     int shown = 0;
     for (int i = 0; i < GraphEdit_Count(); i++) if (GraphEdit_At(i)->shown) shown++;
-    nk_layout_row_begin(ctx, NK_STATIC, 26, shown * 2 + 9);
+    nk_layout_row_begin(ctx, NK_STATIC, 26, shown * 2 + 10);
     for (int i = 0; i < GraphEdit_Count(); i++) {
         GraphDoc *d = GraphEdit_At(i);
         if (!d->shown) continue;
@@ -847,6 +891,8 @@ static void tabs(struct nk_context *ctx) {
     if (nk_button_label(ctx, "New script")) { char rel[256]; if (GraphEdit_New(GRAPH_SCRIPT, rel, sizeof rel)) NkGraph_Open(rel); }
     nk_layout_row_push(ctx, 96);
     if (nk_button_label(ctx, "New animation")) { char rel[256]; if (GraphEdit_New(GRAPH_ANIM, rel, sizeof rel)) NkGraph_Open(rel); }
+    nk_layout_row_push(ctx, 86);
+    if (nk_button_label(ctx, "New shader")) { char rel[256]; if (GraphEdit_New(GRAPH_SHADER, rel, sizeof rel)) { NkGraph_Open(rel); Files_Refresh(); } }
     nk_layout_row_end(ctx);
 }
 
@@ -863,7 +909,7 @@ void NkGraph_Panel(struct nk_context *ctx, void *user) {
     }
     if (!doc) {
         nk_layout_row_dynamic(ctx, 60, 1);
-        nk_label_wrap(ctx, "No graph open. Double-click a .vcode (visual script) or .animgraph (animation graph) in the Files panel, or make one with the buttons above.");
+        nk_label_wrap(ctx, "No graph open. Double-click a .vcode (visual script), .animgraph (animation graph) or .shadergraph (a material's shader) in the Files panel, or make one with the buttons above.");
         return;
     }
     struct nk_rect area = nk_window_get_content_region(ctx);

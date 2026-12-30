@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define MAGIC   0x314D4245u        // "EBM1"
-#define VERSION 2u
+#define VERSION 3u
 #define TEX_MAGIC 0x31544245u     // "EBT1"
 
 enum {                             // which arrays a mesh has
@@ -112,11 +112,17 @@ static uint64_t put_texture(const char *dir, Texture2D t) {
     return h;
 }
 
+// What the lit shader takes from a model's own materials
+static const int cooked_maps[] = { MATERIAL_MAP_DIFFUSE, MATERIAL_MAP_METALNESS, MATERIAL_MAP_NORMAL, MATERIAL_MAP_ROUGHNESS, MATERIAL_MAP_OCCLUSION, MATERIAL_MAP_EMISSION };
+
 static void put_material(Out *o, const char *dir, const Material *mat) {
-    const MaterialMap *d = &mat->maps[MATERIAL_MAP_DIFFUSE];
-    put(o, &d->color, sizeof d->color);
-    uint64_t tex = put_texture(dir, d->texture);
-    put(o, &tex, sizeof tex);
+    for (size_t i = 0; i < sizeof cooked_maps / sizeof *cooked_maps; i++) {
+        const MaterialMap *m = &mat->maps[cooked_maps[i]];
+        put(o, &m->color, sizeof m->color);
+        put(o, &m->value, sizeof m->value);
+        uint64_t tex = put_texture(dir, m->texture);
+        put(o, &tex, sizeof tex);
+    }
 }
 
 bool ModelCook_Write(const char *path, uint64_t stamp, const Model *m, const ModelAnimation *clips, int clip_count) {
@@ -225,24 +231,29 @@ static Texture2D load_texture(const char *dir, uint64_t hash) {
 }
 
 // 'loaded' remembers this model's textures, so materials sharing one load it once
-typedef struct { uint64_t hash[64]; Texture2D tex[64]; int count; } TexCache;
+#define COOKED_TEXTURES 256
+typedef struct { uint64_t hash[COOKED_TEXTURES]; Texture2D tex[COOKED_TEXTURES]; int count; } TexCache;
 
 static void get_material(In *in, const char *dir, TexCache *tc, Material *mat) {
     *mat = LoadMaterialDefault();
-    get(in, &mat->maps[MATERIAL_MAP_DIFFUSE].color, sizeof(Color));
-    uint64_t hash = 0;
-    get(in, &hash, sizeof hash);
-    if (!hash || !in->ok) return;
-    Texture2D tex = { 0 };
-    int i = 0;
-    while (i < tc->count && tc->hash[i] != hash) i++;
-    if (i < tc->count) tex = tc->tex[i];
-    else {
-        tex = load_texture(dir, hash);
-        if (tc->count < 64) { tc->hash[tc->count] = hash; tc->tex[tc->count++] = tex; }
+    for (size_t k = 0; k < sizeof cooked_maps / sizeof *cooked_maps; k++) {
+        MaterialMap *m = &mat->maps[cooked_maps[k]];
+        uint64_t hash = 0;
+        get(in, &m->color, sizeof m->color);
+        get(in, &m->value, sizeof m->value);
+        get(in, &hash, sizeof hash);
+        if (!hash || !in->ok) continue;
+        Texture2D tex = { 0 };
+        int i = 0;
+        while (i < tc->count && tc->hash[i] != hash) i++;
+        if (i < tc->count) tex = tc->tex[i];
+        else {
+            tex = load_texture(dir, hash);
+            if (tc->count < COOKED_TEXTURES) { tc->hash[tc->count] = hash; tc->tex[tc->count++] = tex; }
+        }
+        if (tex.id) m->texture = tex;
+        else in->ok = false;                             // its texture is gone: cook again
     }
-    if (tex.id) mat->maps[MATERIAL_MAP_DIFFUSE].texture = tex;
-    else in->ok = false;                                 // its texture is gone: cook again
 }
 
 static bool read_header(In *in, uint64_t *stamp) {
@@ -351,9 +362,10 @@ int ModelCook_Textures(const char *path, char (*out)[1100], int max) {
         get_i32(&in);
         int32_t materials = get_i32(&in);
         get(&in, NULL, 2 * sizeof(int32_t) + sizeof(Matrix));
-        for (int i = 0; i < materials && in.ok; i++) {
+        int maps = (int)(sizeof cooked_maps / sizeof *cooked_maps);
+        for (int i = 0; i < materials * maps && in.ok; i++) {       // as put_material has them
             uint64_t hash = 0;
-            get(&in, NULL, sizeof(Color));
+            get(&in, NULL, sizeof(Color) + sizeof(float));
             get(&in, &hash, sizeof hash);
             if (!hash || !in.ok) continue;
             char file[1100];

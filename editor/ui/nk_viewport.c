@@ -144,19 +144,20 @@ void NkViewport_Menu(struct nk_context *ctx) {
     }
     if (!menu_open || Play_IsPlaying()) { menu_open = false; return; }
     Entity sel = Selection_Primary();
-    int rows = (sel ? 18 : 12) + 4 + Addons_MenuCount("Create");
-    float row_h = 24, w = 220, h = rows * (row_h + ctx->style.window.spacing.y) + 12;
+    int rows = (sel ? 8 : 4) + 19 + Addons_MenuCount("Create");
+    float row_h = 24, sw = sapp_widthf() / NkShell_Scale(), sh = sapp_heightf() / NkShell_Scale();
+    int columns = (float)rows * (row_h + ctx->style.window.spacing.y) + 12 > sh ? 2 : 1;          // a low window: side by side, or its top would be cut off
+    float w = 220 * (float)columns, h = (float)((rows + columns - 1) / columns) * (row_h + ctx->style.window.spacing.y) + 12;
     struct nk_style_button flat = ctx->style.contextual_button;
     struct nk_style_button old = ctx->style.button;
     ctx->style.button = flat;
     ctx->style.button.text_alignment = NK_TEXT_LEFT;
-    float sw = sapp_widthf() / NkShell_Scale(), sh = sapp_heightf() / NkShell_Scale();
     if (menu_pos.x + w > sw) menu_pos.x = sw - w;                 // inside the window
     if (menu_pos.y + h > sh) menu_pos.y = sh - h;
     if (nk_begin(ctx, "##viewport_menu", nk_rect(menu_pos.x, menu_pos.y, w, h), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
         menu_rect = nk_rect(menu_pos.x, menu_pos.y, w, h);
         nk_window_set_bounds(ctx, "##viewport_menu", menu_rect);
-        nk_layout_row_dynamic(ctx, row_h, 1);
+        nk_layout_row_dynamic(ctx, row_h, columns);
         if (sel) {
             if (item(ctx, keyed("Frame", "view.frame"))) Viewport_FrameSelection();
             if (item(ctx, keyed("Duplicate", "scene.duplicate"))) SceneEdit_DuplicateSelected();
@@ -180,6 +181,14 @@ void NkViewport_Menu(struct nk_context *ctx) {
         if (item(ctx, "Create wall along a curve here")) SceneEdit_CreateSpline(1, menu_at);
         if (item(ctx, "Create road along a curve here")) SceneEdit_CreateSpline(2, menu_at);
         if (item(ctx, "Create pipe along a curve here")) SceneEdit_CreateSpline(3, menu_at);
+        if (item(ctx, "Create decal here")) {
+            Vector3 on, facing;
+            Viewport_MenuSurface(&on, &facing);
+            SceneEdit_CreateDecal(on, facing);
+        }
+        if (item(ctx, "Create reflection probe here")) SceneEdit_CreateReflectionProbe(menu_at);
+        if (item(ctx, "Create baked light volume here")) SceneEdit_CreateLightVolume(menu_at);
+        if (item(ctx, "Create mist volume here")) SceneEdit_CreateMistVolume(menu_at);
         if (item(ctx, "Create sky")) SceneEdit_CreateSky();
         if (item(ctx, "Create post-processing")) SceneEdit_CreatePostFx();
         if (item(ctx, "Create post effect")) SceneEdit_CreatePostEffect();

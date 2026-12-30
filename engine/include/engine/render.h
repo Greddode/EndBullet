@@ -61,6 +61,7 @@ typedef enum { RENDER_CULL_NONE, RENDER_CULL_BACK, RENDER_CULL_FRONT } RenderCul
 typedef struct {
     bool depth_test, depth_write;    // test: less-or-equal
     bool wire;                       // meshes as lines (Render_Draw only)
+    bool depth_beyond;               // with depth_test: only where something nearer is already drawn (what is hidden)
     bool scissor;                    // clip to sx, sy, sw, sh: target pixels, top left
     uint8_t cull;                    // RenderCull
     uint8_t blend;                   // from Render_Blend; 0 is alpha blending
@@ -110,6 +111,7 @@ RenderImage     Render_MakeDataImage(int width, int height, const float *rgba); 
 void            Render_UpdateDataImage(RenderImage image, const float *rgba);   // a data image's new numbers, all of them (the size stays); changes what later draws read, like a storage buffer written by the CPU
 RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank
 RenderImage     Render_MakeTarget(int width, int height, RenderFormat format);   // with a depth buffer; nearest, clamp
+RenderImage     Render_TargetDepth(RenderImage target);        // a target's depth buffer, to read in a shader while another target is drawn (a sampler2D named data..., red = 0 near to 1 far, not linear); freed with the target
 bool            Render_TargetFormatOk(RenderFormat format);
 void            Render_FreeImage(RenderImage image);
 bool            Render_ImageValid(RenderImage image);
@@ -141,7 +143,8 @@ void         Render_FreeBuffer(RenderBuffer b);
 // Source is GLSL 330 on OpenGL. With Direct3D 11 (RLC_HLSL is defined) it is HLSL shader
 // model 5, entry point main: uniforms in cbuffers with a register(bN); vertex inputs are
 // struct members named as below, with any semantic; each `Texture2D name : register(tN)` is
-// sampled with a SamplerState at register(sN); matrices are column-major (mul(m, v) is GLSL's
+// sampled with `SamplerState name_smp : register(sN)`, N from 0 to 13 (there are 14; maps named ...shadowMap
+// share the first one's: sample them all with it); matrices are column-major (mul(m, v) is GLSL's
 // m * v), no packoffset, no row_major; put SV_Position last in the vertex output.
 //
 // Vertex inputs by name: vertexPosition (vec3), vertexTexCoord (vec2), vertexNormal (vec3),

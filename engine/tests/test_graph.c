@@ -342,7 +342,95 @@ TEST(breakpoint_reports_node_and_input_values) {
     Graph_Free(g);
 }
 
+// Shader graphs: what they become, for both kinds of graphics
+static bool has(const char *text, const char *what) { return text && strstr(text, what) != NULL; }
+TEST(shader_graph_text) {
+    char err[200];
+    Graph *g = Graph_New(GRAPH_SHADER);
+    CHECK(!Graph_CompileShader(g, false, err, sizeof err) && has(err, "Surface"));
+    int out = Graph_AddNode(g, "out.surface", 0, 0), col = Graph_AddNode(g, "const.color", 0, 0), mul = Graph_AddNode(g, "math.mul", 0, 0), t = Graph_AddNode(g, "in.time", 0, 0);
+    Graph_SetProp(Graph_FindNode(g, col), "value", "#ff8000");
+    CHECK(Graph_Connect(g, col, "rgb", mul, "a") && Graph_Connect(g, t, "sine", mul, "b") && Graph_Connect(g, mul, "r", out, "albedo"));
+    for (int hlsl = 0; hlsl < 2; hlsl++) {
+        char *text = Graph_CompileShader(g, hlsl, err, sizeof err);
+        CHECK(has(text, "//@vertex") && has(text, "//@fragment") && has(text, "//@lighting") && has(text, "//@instance"));
+        CHECK(has(text, "float3(1.0, 0.501961, 0.0)"));
+        CHECK(has(text, "float3 n3_r = n2_rgb * float3(n4_sine, n4_sine, n4_sine)"));      // a number becomes as wide as the colour
+        CHECK(has(text, hlsl ? "SV_Target" : "#version 330"));
+        free(text);
+    }
+    // the same after saving and reading it
+    char *json = Graph_ToJson(g);
+    Graph *again = Graph_FromJson(json, Graph_KindOfPath("a/b.shadergraph"), err, sizeof err);
+    char *one = Graph_CompileShader(g, false, NULL, 0), *two = again ? Graph_CompileShader(again, false, NULL, 0) : NULL;
+    CHECK(one && two && strcmp(one, two) == 0);
+    free(one); free(two); free(json);
+    Graph_Free(again);
+    Graph_Free(g);
+}
+
+TEST(shader_graph_mistakes) {
+    char err[200];
+    Graph *g = Graph_New(GRAPH_SHADER);
+    int out = Graph_AddNode(g, "out.surface", 0, 0), a = Graph_AddNode(g, "math.add", 0, 0), b = Graph_AddNode(g, "math.add", 0, 0);
+    Graph_Connect(g, a, "r", b, "a"); Graph_Connect(g, b, "r", a, "a"); Graph_Connect(g, a, "r", out, "albedo");
+    CHECK(!Graph_CompileShader(g, false, err, sizeof err) && has(err, "round"));
+    Graph_RemoveNode(g, b);
+    Graph_SetProp(Graph_FindNode(g, a), "b", "blue");
+    CHECK(!Graph_CompileShader(g, false, err, sizeof err) && has(err, "node 2") && has(err, "blue"));
+    Graph_SetProp(Graph_FindNode(g, a), "b", "0.5");
+    int code = Graph_AddNode(g, "math.code", 0, 0), tex = Graph_AddNode(g, "mat.texture", 0, 0);
+    Graph_Connect(g, code, "r", out, "emission");
+    Graph_SetProp(Graph_FindNode(g, code), "code", "a; } void x() {");
+    CHECK(!Graph_CompileShader(g, false, err, sizeof err) && has(err, "formula"));
+    Graph_SetProp(Graph_FindNode(g, code), "code", "a + b");
+    char *text = Graph_CompileShader(g, false, err, sizeof err);
+    CHECK(text != NULL);
+    free(text);
+    Graph_Connect(g, tex, "rgb", out, "offset");                 // no pictures where the vertices move
+    CHECK(!Graph_CompileShader(g, false, err, sizeof err) && has(err, "offset"));
+    Graph_Free(g);
+}
+
+TEST(shader_nodes_are_sound) {                                   // each links by name, and compiles alone
+    for (int i = 0; i < Graph_DefCount(GRAPH_SHADER); i++) {
+        GraphNodeDef d;
+        Graph_DefAt(GRAPH_SHADER, i, &d);
+        for (int p = 0; p < d.pin_count; p++)
+            for (int k = 0; k < p; k++) CHECK(strcmp(d.pins[p].name, d.pins[k].name) != 0);
+        if (strcmp(d.type, "out.surface") == 0) continue;
+        Graph *g = Graph_New(GRAPH_SHADER);
+        int out = Graph_AddNode(g, "out.surface", 0, 0), n = Graph_AddNode(g, d.type, 0, 0);
+        for (int p = 0; p < d.pin_count; p++) if (d.pins[p].output) CHECK(Graph_Connect(g, n, d.pins[p].name, out, "albedo"));
+        char err[200] = "", *text = Graph_CompileShader(g, true, err, sizeof err);
+        if (!text) printf("    %s: %s\n", d.type, err);
+        CHECK(text && !strchr(strstr(text, "sg_surface"), '$'));
+        free(text);
+        Graph_Free(g);
+    }
+}
+
+TEST(shader_slots) {
+    Graph *g = Graph_New(GRAPH_SHADER);
+    int v = Graph_AddNode(g, "mat.values", 0, 0), t = Graph_AddNode(g, "mat.texture", 0, 0);
+    Graph_SetProp(Graph_FindNode(g, v), "slot", "2");
+    Graph_SetProp(Graph_FindNode(g, v), "name", "Rust colour");
+    Graph_SetProp(Graph_FindNode(g, v), "value", "0.5, 0.2, 0");
+    Graph_SetProp(Graph_FindNode(g, t), "file", "assets/rust.png");
+    GraphShaderSlots s;
+    Graph_ShaderSlots(g, &s);
+    CHECK(!s.param[0].used && s.param[1].used && strcmp(s.param[1].name, "Rust colour") == 0);
+    CHECK_NEAR(s.param[1].value[1], 0.2f, 0.0001f);
+    CHECK_NEAR(s.param[1].value[3], 1.0f, 0.0001f);
+    CHECK(s.map[0].used && !s.map[1].used && strcmp(s.map[0].file, "assets/rust.png") == 0);
+    Graph_Free(g);
+}
+
 int main(void) {
+    RUN(shader_graph_text);
+    RUN(shader_graph_mistakes);
+    RUN(shader_nodes_are_sound);
+    RUN(shader_slots);
     RUN(connect_rules);
     RUN(json_round_trip);
     RUN(compiles_and_runs);

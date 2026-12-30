@@ -3,6 +3,7 @@
 #include "app/editor.h"
 #include "assets/files.h"
 #include "engine/asset_deps.h"
+#include "engine/material.h"
 #include "engine/render.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
@@ -29,7 +30,7 @@ static RenderImage scratch;             // models are drawn here, then turned to
 static bool is_model(const char *rel) { return IsFileExtension(rel, ".glb;.gltf;.obj;.fbx;.iqm;.vox;.m3d"); }
 static bool is_texture(const char *rel) { return IsFileExtension(rel, ".png;.jpg;.jpeg;.tga;.bmp;.gif;.psd;.hdr"); }
 
-bool Thumbs_Has(const char *rel) { return is_model(rel) || is_texture(rel) || IsFileExtension(rel, ".prefab"); }
+bool Thumbs_Has(const char *rel) { return is_model(rel) || is_texture(rel) || IsFileExtension(rel, ".prefab;" MATERIAL_EXT); }
 
 static void drop(Thumb *t) {
     if (t->made) snk_destroy_image(t->snk);
@@ -101,6 +102,12 @@ static const char *model_of(const char *rel) {
     return NULL;
 }
 
+static RenderImage material_thumb(const char *rel) {
+    RenderImage img = ed.models ? Render_MakeTarget(THUMB_SIZE, THUMB_SIZE, RENDER_FORMAT_RGBA8) : (RenderImage){ 0 };
+    if (img.id && !Material_DrawPreview(ed.models, rel, PREVIEW_BALL, 0, img)) { Render_FreeImage(img); img.id = 0; }
+    return img;
+}
+
 static RenderImage model_thumb(const char *rel) {
     const char *path = model_of(rel);
     const Model *m = path && ed.models ? ModelCache_Get(ed.models, path) : NULL;
@@ -149,7 +156,7 @@ void Thumbs_Render(void) {
     next->mtime = GetFileModTime(Project_Path(&ed.project, next->rel));
     next->checked = now;
     next->img = a && a->error[0] ? (RenderImage){ 0 }
-              : is_texture(next->rel) ? texture_thumb(next->rel) : model_thumb(next->rel);
+              : is_texture(next->rel) ? texture_thumb(next->rel) : IsFileExtension(next->rel, MATERIAL_EXT) ? material_thumb(next->rel) : model_thumb(next->rel);
     uint32_t view = 0, smp = 0;
     if (!next->img.id || !Render_NativeImage(next->img, &view, &smp)) { Render_FreeImage(next->img); next->img.id = 0; next->failed = true; return; }
     next->snk = snk_make_image(&(snk_image_desc_t){ .texture_view = { view }, .sampler = { smp } });

@@ -1,7 +1,8 @@
 #ifndef ENGINE_POSTFX_H
 #define ENGINE_POSTFX_H
 // Post-processing: a PostFx component on any entity (the main camera's, else the first found)
-// sets how the finished picture is treated: exposure, tone mapping, bloom, vignette, and
+// sets how the finished picture is treated: exposure, tone mapping, bloom, vignette, ambient
+// occlusion, depth of field, and
 // the distance fog the lit shaders apply. That fixed set is the built-in part.
 //
 // On top of it, a PostEffect component (any entity) adds one more pass to a chain that runs on
@@ -10,12 +11,19 @@
 // PostEffect_ShaderHelp). The chain needs no PostFx: with only effects, the picture is
 // not tone mapped.
 //
+// Ambient occlusion is worked out in the middle of Scene_Draw, when the solid models are drawn and
+// water, glass and particles are not, so it lies under those. A Custom effect can read how far
+// each pixel is with scene_depth(uv).
+//
+// Screen reflections are drawn by the lit shaders, from the picture of the frame before.
+//
 // The scene is drawn into a high-range (16-bit float) image, then PostFx_End runs the
 // passes and writes the result to the target PostFx_Begin was called on. Fog is not a
 // pass: Scene_Lighting hands it to the lit shaders (terrain, models), so it needs no
 // extra image and works the same with every backend.
 #include "engine/ecs.h"
 #include "engine/reflect.h"
+#include "engine/render.h"
 #include <raylib.h>
 
 typedef enum { TONEMAP_NONE, TONEMAP_REINHARD, TONEMAP_ACES, TONEMAP_FILMIC } Tonemap;
@@ -37,6 +45,32 @@ typedef struct {
     Color   fog_color;
     float   fog_density;          // exponential: 0.001 is a light haze over a kilometre
     float   fog_start;            // metres before the fog begins
+    bool    occlusion;            // ambient occlusion: creases and where things touch get darker
+    float   occlusion_radius;     // metres
+    float   occlusion_intensity;
+    bool    focus;                // depth of field: what is not at the focus distance is blurred
+    Entity  focus_on;             // the focus follows this entity; ENTITY_NULL: focus_distance
+    float   focus_distance;       // metres from the camera
+    float   focus_range;          // metres around the focus that stay sharp
+    float   focus_falloff;        // metres from there to the full blur
+    float   focus_blur;           // the full blur's radius, in pixels of a 1080-line picture
+    bool    screen_reflections;   // smooth surfaces reflect what is on the screen
+    float   reflection_reach;     // metres a reflected ray goes
+    bool    sun_rays;             // light shafts from the Directional light past what stands before it
+    float   sun_rays_intensity;
+    float   sun_rays_length;      // 0..1: of the way to the sun on the screen
+    bool    motion_blur;          // the camera's and moving models' motion, smeared
+    float   motion_blur_amount;   // 0..1: how much of a frame's motion shows (0.5: a film camera's shutter)
+    bool    mist;                 // volumetric fog (mist.h): light shows in the air. The nearer part of the scene; fog is for the far part
+    Color   mist_color;
+    float   mist_density;         // 0.02: a light mist; 0.2: a few metres of sight
+    float   mist_light;           // how strongly the sun, the sky and lamps light it
+    float   mist_glow;            // -0.9..0.9: 0 scatters evenly, more: brighter towards a light
+    float   mist_ground;          // world height it lies on
+    float   mist_height;          // metres above that in which it thins out; 0: the same at every height
+    float   mist_distance;        // metres from the camera it is drawn for
+    float   mist_patches;         // 0..1: how uneven it is
+    float   mist_drift;           // metres a second the patches move
 } CPostFx;
 
 extern EB_DATA const TypeInfo CPostFxType;
@@ -79,8 +113,8 @@ const char *PostEffect_ShaderHelp(void);
 
 // The PostFx in w that applies (NULL if none, or it is switched off)
 const CPostFx *PostFx_Find(const World *world);
-// Whether p changes the picture itself (tone mapping, exposure, bloom, vignette): the
-// image-space passes. Fog alone needs none.
+// Whether p changes the picture itself (tone mapping, exposure, bloom, vignette,
+// occlusion, focus, reflections, sun rays, motion blur, mist): the image-space passes. Fog alone needs none.
 bool PostFx_NeedsPasses(const CPostFx *p);
 
 // Hands the fog (colour, density, start) to the shaders; with no PostFx, or its fog off,
@@ -94,6 +128,12 @@ void PostFx_ApplyFog(const World *world);
 // clear: what is drawn after (tool gizmos, a HUD) lands over the processed picture.
 bool PostFx_Begin(const World *world);
 void PostFx_End(void);
+// The picture of the solid things, before water and anything see-through, with each pixel's distance in metres in its alpha (the
+// sky: 60000). For draw hooks (hooks.h) from DRAW_AFTER_SOLIDS on. Asking makes the next frames keep it: id 0 until then, and
+// where there is no such picture (a reflection probe, a preview). Its texture rows lie as the target's do.
+RenderImage PostFx_Behind(void);
+// Off: no depth of field and motion blur, whatever the component says (the editor's own camera is not the game's)
+void PostFx_AllowLens(bool allow);
 // Frees the images and shaders (the GPU is about to go)
 void PostFx_Unload(void);
 

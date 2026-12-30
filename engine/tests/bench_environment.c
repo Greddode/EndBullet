@@ -1,0 +1,1345 @@
+// Checks the sky's light, reflection probes, materials and their preview, and the effects that read depth, by their pixels (needs a display; under Xvfb it runs on software
+// GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
+//
+//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time] [--from scene]      --shots: a PNG of each scene; --time: frame times
+#include "engine/app.h"
+#include "engine/graph.h"
+#include "engine/jobs.h"
+#include "engine/lighting.h"
+#include "engine/light_volume.h"
+#include "engine/material.h"
+#include "engine/mist.h"
+#include "engine/postfx.h"
+#include "engine/quality.h"
+#include "engine/reflection_probe.h"
+#include "engine/render.h"
+#include "engine/scene.h"
+#include "engine/scene_render.h"
+#include "engine/shadows.h"
+#include "engine/sky.h"
+#include "engine/decal.h"
+#include "engine/extra_pass.h"
+#include "engine/water.h"
+#include <raylib.h>
+#include "rlcompat.h"
+#include <raymath.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(RLC_HLSL)
+#define HLSL true
+#else
+#define HLSL false
+#endif
+
+static char dir[512] = "bench_environment_tmp";
+static const char *shots;
+static bool timing;
+static ModelCache *models;
+static int frame, scene_at, failed;
+static Camera3D cam;
+static World *w;
+
+#define CHECK(ok, ...) do { if (!(ok)) { failed++; printf("  FAILED: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// ---------- Building ----------
+
+static void *add(Entity e, const char *type, const TypeInfo *t) {
+    void *c = World_AddRaw(w, e, World_FindComponent(w, type));
+    Reflect_SetDefaults(t, c);
+    return c;
+}
+
+static CModel *thing(const char *model, const char *material, Vector3 at, Vector3 size) {
+    Entity e = Scene_Create(w, model, ENTITY_NULL);
+    CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+    t->position = at;
+    t->scale = size;
+    CModel *m = add(e, "Model", &CModelType);
+    snprintf(m->path, sizeof m->path, "%s", model);
+    snprintf(m->material, sizeof m->material, "%s", material);
+    return m;
+}
+
+static const char *material(const char *name, Color c, float metallic, float roughness) {
+    static char file[8][64];
+    static int k;
+    char path[640], *f = file[k++ & 7];
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = c; m.metallic = metallic; m.roughness = roughness;
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+
+static CLight *sun(float intensity, Vector3 to) {
+    Entity e = Scene_Create(w, "Sun", ENTITY_NULL);
+    CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+    t->rotation = QuaternionFromVector3ToVector3((Vector3){ 0, 0, -1 }, Vector3Normalize(to));
+    CLight *l = add(e, "Light", &CLightType);
+    l->type = LIGHT_DIRECTIONAL;
+    l->intensity = intensity;
+    return l;
+}
+
+static CSky *sky(int mode, float light) {
+    CSky *s = add(Scene_Create(w, "Sky", ENTITY_NULL), "Sky", &CSkyType);
+    s->mode = mode;
+    s->light = light;
+    return s;
+}
+
+static void look(Vector3 from, Vector3 to, float fov) {
+    cam = (Camera3D){ .position = from, .target = to, .up = { 0, 1, 0 }, .fovy = fov, .projection = CAMERA_PERSPECTIVE };
+}
+
+// ---------- Looking ----------
+
+static unsigned char *px;
+static int W, H;
+static Vector3 at(Vector3 world) {                // the 3 x 3 pixels around where a point shows
+    Vector2 p = GetWorldToScreen(world, cam);
+    Vector3 sum = { 0 };
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            int X = (int)Clamp(p.x + (float)x, 0, (float)W - 1), Y = (int)Clamp(p.y + (float)y, 0, (float)H - 1);
+            const unsigned char *c = px + ((size_t)Y * (size_t)W + (size_t)X) * 4;
+            sum = Vector3Add(sum, (Vector3){ c[0], c[1], c[2] });
+        }
+    return Vector3Scale(sum, 1.0f / 9.0f);
+}
+#define RGB(v) v.x, v.y, v.z
+
+// ---------- The scenes ----------
+
+static void flat_build(void) {                    // no light from the sky: as it always was
+    sky(SKY_COLOR, 0)->color = (Color){ 255, 0, 0, 255 };
+    CLight *l = sun(0, (Vector3){ 0, -1, 0 });
+    l->ambient = (Color){ 100, 100, 100, 255 };
+    thing("gen:ball", material("white_matte", WHITE, 0, 1), (Vector3){ 0 }, (Vector3){ 2, 2, 2 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void flat_check(void) {
+    Vector3 c = at((Vector3){ 0, 0, 1 });
+    CHECK(fabsf(c.x - 100.8f) < 3 && fabsf(c.x - c.y) < 2, "flat ambient: %.0f %.0f %.0f, wanted 101", RGB(c));
+}
+
+static void even_build(void) {                    // the same light from everywhere: a white thing gives all of it back
+    CSky *s = sky(SKY_COLOR, 1);
+    s->color = s->ground = (Color){ 128, 128, 128, 255 };
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = RED;
+    for (int i = 0; i < 5; i++) {
+        char name[32];
+        snprintf(name, sizeof name, "white_%d", i);
+        thing("gen:ball", material(name, WHITE, i < 3 ? 1.0f : 0.0f, i < 3 ? (float)i * 0.5f : (float)(i - 3)), (Vector3){ (float)i * 2.2f - 4.4f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    }
+    look((Vector3){ 0, 0, 9 }, (Vector3){ 0 }, 45);
+}
+static void even_check(void) {
+    for (int i = 0; i < 5; i++) {
+        Vector3 c = at((Vector3){ (float)i * 2.2f - 4.4f, 0, 1 });
+        CHECK(c.x > 122 && c.x < 134 && fabsf(c.x - c.z) < 2, "even light, ball %d: %.0f %.0f %.0f, wanted near 128", i, RGB(c));
+    }
+}
+
+static void gradient_build(void) {
+    CSky *s = sky(SKY_GRADIENT, 1);
+    s->color = (Color){ 0, 200, 0, 255 };
+    s->top = (Color){ 0, 0, 255, 255 };
+    s->ground = (Color){ 255, 0, 0, 255 };
+    s->sun_glow = 0;
+    sun(0, (Vector3){ 0, 0.6f, 1 });
+    thing("gen:ball", material("white_matte", WHITE, 0, 1), (Vector3){ -1.5f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    thing("gen:ball", material("mirror", WHITE, 1, 0), (Vector3){ 1.5f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    look((Vector3){ 0, 0, 6 }, (Vector3){ 0 }, 50);
+}
+static void gradient_check(void) {
+    Vector3 up = at((Vector3){ -1.5f, 0.95f, 0.3f }), down = at((Vector3){ -1.5f, -0.95f, 0.3f });
+    CHECK(up.z > 90 && up.z > up.x * 2 && down.x > 110 && down.x > down.z * 2, "matte ball: %.0f %.0f %.0f above, %.0f %.0f %.0f below", RGB(up), RGB(down));
+    Vector3 r_up = at((Vector3){ 1.5f, 0.7f, 0.7141f }), r_down = at((Vector3){ 1.5f, -0.7f, 0.7141f });
+    CHECK(r_up.z > 200 && r_up.x < 20 && r_down.x > 200 && r_down.z < 20, "mirror ball: %.0f %.0f %.0f above, %.0f %.0f %.0f below", RGB(r_up), RGB(r_down));
+    Vector3 b_top = at((Vector3){ 0, 2.7f, 0 }), b_low = at((Vector3){ 0, -2.7f, 0 });
+    CHECK(b_top.z > 120 && b_low.x > 200, "background: %.0f %.0f %.0f high, %.0f %.0f %.0f low", RGB(b_top), RGB(b_low));
+}
+
+// A material's preview, drawn between the frames of a scene, which must not show it
+static RenderImage preview;
+static void preview_build(void) {
+    gradient_build();
+    material("mirror", WHITE, 1, 0);
+    if (!preview.id) preview = Render_MakeTarget(64, 64, RENDER_FORMAT_RGBA8);
+}
+static void preview_check(void) {
+    gradient_check();
+    unsigned char *p = Render_ReadImage(preview);
+    CHECK(p != NULL, "no preview");
+    if (!p) return;
+    const unsigned char *high = p + (2 * 64 + 2) * 4, *low = p + (61 * 64 + 2) * 4, *ball_high = p + (18 * 64 + 32) * 4, *ball_low = p + (48 * 64 + 32) * 4;
+    CHECK(high[2] > high[0] + 30 && low[0] > low[2], "the preview's sky is not above its ground: %d %d, %d %d", high[0], high[2], low[0], low[2]);
+    CHECK(ball_high[2] > ball_high[0] + 30 && ball_low[0] > ball_low[2], "the preview's mirror ball: %d %d above, %d %d below", ball_high[0], ball_high[2], ball_low[0], ball_low[2]);
+    free(p);
+}
+
+static Entity probe_entity;
+static void room_build(void) {                    // red wall left, green right, blue behind the camera, under a white sky
+    sky(SKY_COLOR, 1)->color = WHITE;
+    sun(0, (Vector3){ 0, -1, 0 });
+    struct { const char *name; Color c; Vector3 at, size; } wall[] = {
+        { "red", { 255, 0, 0, 255 }, { -4.1f, 0, 0 }, { 0.2f, 6, 8 } }, { "green", { 0, 255, 0, 255 }, { 4.1f, 0, 0 }, { 0.2f, 6, 8 } },
+        { "blue", { 0, 0, 255, 255 }, { 0, 0, 4.1f }, { 8, 6, 0.2f } }, { "grey", { 90, 90, 90, 255 }, { 0, 0, -4.1f }, { 8, 6, 0.2f } },
+        { "yellow", { 255, 255, 0, 255 }, { 0, 3.1f, 0 }, { 8, 0.2f, 8 } }, { "cyan", { 0, 255, 255, 255 }, { 0, -3.1f, 0 }, { 8, 0.2f, 8 } },
+    };
+    for (int i = 0; i < 6; i++) {                 // they glow, so nothing else is needed to see them
+        char path[640];
+        SurfaceMaterial m;
+        Material_Defaults(&m);
+        m.albedo = BLACK; m.roughness = 1; m.emission = wall[i].c; m.emission_strength = 1;
+        snprintf(path, sizeof path, "%s/%s.mat", dir, wall[i].name);
+        Material_Save(&m, path);
+        thing("gen:box", TextFormat("%s.mat", wall[i].name), wall[i].at, wall[i].size);
+    }
+    thing("gen:ball", material("mirror", WHITE, 1, 0), (Vector3){ 0, 0, -1 }, (Vector3){ 2, 2, 2 });
+    thing("gen:ball", material("white_matte", WHITE, 0, 1), (Vector3){ 2.5f, -1, -1 }, (Vector3){ 1, 1, 1 });
+    probe_entity = Scene_Create(w, "Probe", ENTITY_NULL);
+    CReflectionProbe *p = add(probe_entity, "ReflectionProbe", &CReflectionProbeType);
+    p->size = (Vector3){ 8, 6, 8 };
+    p->blend = 0;
+    Scene_SetWorldPosition(w, probe_entity, (Vector3){ 0, 0, 2 });
+    look((Vector3){ 0, 0, 3.8f }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void room_check(void) {
+    // Where the ray from the camera leaves the ball for each wall
+    Vector3 left = at((Vector3){ -0.75f, 0, -0.34f }), right = at((Vector3){ 0.75f, 0, -0.34f }), up = at((Vector3){ 0, 0.75f, -0.34f }), down = at((Vector3){ 0, -0.75f, -0.34f }), mid = at((Vector3){ 0 });
+    CHECK(left.x > 200 && left.y < 40, "the mirror's left: %.0f %.0f %.0f, wanted red", RGB(left));
+    CHECK(right.y > 200 && right.x < 40, "its right: %.0f %.0f %.0f, wanted green", RGB(right));
+    CHECK(up.x > 200 && up.y > 200 && up.z < 40, "its top: %.0f %.0f %.0f, wanted yellow", RGB(up));
+    CHECK(down.y > 200 && down.z > 200 && down.x < 40, "its bottom: %.0f %.0f %.0f, wanted cyan", RGB(down));
+    CHECK(mid.z > 200 && mid.x < 40, "its middle: %.0f %.0f %.0f, wanted blue", RGB(mid));
+    Vector3 matte = at((Vector3){ 2.95f, -1, -0.78f });
+    CHECK(matte.y > matte.x + 20 && matte.x < 200, "a matte ball by the green wall: %.0f %.0f %.0f", RGB(matte));
+}
+
+static void shadow_build(void) {                  // the sun from the left, a lamp over the far end; a box in the way of each
+    CLight *l = sun(1, (Vector3){ 1, -1, 0 });
+    l->ambient = BLACK;
+    l->shadows = SHADOWS_HARD;
+    l->shadow_strength = 1;
+    l->color = (Color){ 255, 0, 0, 255 };
+    Entity e = Scene_Create(w, "Lamp", ENTITY_NULL);
+    CLight *lamp = add(e, "Light", &CLightType);
+    lamp->type = LIGHT_POINT;
+    lamp->color = (Color){ 0, 0, 255, 255 };
+    lamp->intensity = 40;
+    lamp->range = 20;
+    lamp->cast_shadows = true;
+    lamp->shadow_strength = 1;
+    Scene_SetWorldPosition(w, e, (Vector3){ 0, 4, -3 });
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:box", white, (Vector3){ 0, -0.1f, 0 }, (Vector3){ 30, 0.2f, 30 });
+    thing("gen:box", white, (Vector3){ 0, 1.5f, 0.5f }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0, 9, 9 }, (Vector3){ 0 }, 50);
+}
+static void shadow_check(void) {
+    Vector3 sun_lit = at((Vector3){ -1.5f, 0, 0.5f }), sun_dark = at((Vector3){ 1.5f, 0, 0.5f });       // the box's shadow falls 1.5 m to its right
+    CHECK(sun_lit.x > 120 && sun_dark.x < 20, "the sun's red light: %.0f beside the shadow, %.0f in it", sun_lit.x, sun_dark.x);
+    CHECK(at((Vector3){ 1.5f, 0, -2 }).x > 120 && at((Vector3){ 1.5f, 0, 3 }).x > 120, "the sun's shadow is not where the box is");
+    Vector3 lit = at((Vector3){ 2, 0, -3 }), dark = at((Vector3){ 0, 0, 3.5f });       // away from the lamp, behind the box
+    CHECK(lit.z > 120 && dark.z < 20, "the lamp's blue light: %.0f under it, %.0f behind the box", lit.z, dark.z);
+    CHECK(at((Vector3){ 2.5f, 0, 2.6f }).z > 60 && at((Vector3){ -2.5f, 0, 2.6f }).z > 60, "the lamp's shadow is not where the box is");
+}
+
+// Pictures for the maps: four squares, a b over c d (32 pixels each, so that filtering leaves their middles alone)
+static void picture(const char *name, Color a, Color b, Color c, Color d) {
+    char path[640];
+    Image i = GenImageColor(64, 64, a);
+    ImageDrawRectangle(&i, 32, 0, 32, 32, b);
+    ImageDrawRectangle(&i, 0, 32, 32, 32, c);
+    ImageDrawRectangle(&i, 32, 32, 32, 32, d);
+    snprintf(path, sizeof path, "%s/%s.png", dir, name);
+    ExportImage(i, path);
+    UnloadImage(i);
+}
+#define GREY(v) ((Color){ v, v, v, 255 })
+#define SET(field, name) snprintf(m.field, sizeof m.field, "%s.png", name)
+
+// A 2 m card facing +z, its picture upright, with a material the caller fills in
+static void card(const char *name, const SurfaceMaterial *m, Vector3 at) {
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s.mat", dir, name);
+    Material_Save(m, path);
+    thing("gen:card", TextFormat("%s.mat", name), at, (Vector3){ 2, 2, 2 });
+}
+static SurfaceMaterial matte(void) {
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 1;
+    return m;
+}
+
+static void bumps_build(void) {                   // squares leaning left, right, up and down; the sun from the right, then from above
+    sun(1, (Vector3){ -1, -0.5f, -1 })->ambient = BLACK;
+    picture("lean", (Color){ 38, 128, 218, 255 }, (Color){ 218, 128, 218, 255 }, (Color){ 128, 218, 218, 255 }, (Color){ 128, 38, 218, 255 });
+    SurfaceMaterial m = matte();
+    SET(normal_map, "lean");
+    card("bump", &m, (Vector3){ -1.2f, 0, 0 });
+    m = matte();
+    SET(detail_normal_map, "lean");
+    m.detail_tiling = (Vector2){ 1, 1 };
+    card("fine_bump", &m, (Vector3){ 1.2f, 0, 0 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void bumps_check(void) {
+    for (int i = 0; i < 2; i++) {
+        float x = i ? 1.2f : -1.2f;
+        float left = at((Vector3){ x - 0.5f, 0.5f, 0 }).x, right = at((Vector3){ x + 0.5f, 0.5f, 0 }).x, up = at((Vector3){ x - 0.5f, -0.5f, 0 }).x, down = at((Vector3){ x + 0.5f, -0.5f, 0 }).x;
+        CHECK(right > left + 60 && up > down + 30, "%s: %.0f leaning to the light, %.0f away from it; %.0f up, %.0f down", i ? "detail bumps" : "normal map", right, left, up, down);
+    }
+}
+
+static void maps_build(void) {
+    sky(SKY_COLOR, 1)->color = GREY(128);
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    picture("dark_left", BLACK, WHITE, BLACK, WHITE);
+    picture("colours", (Color){ 255, 0, 0, 255 }, (Color){ 0, 255, 0, 255 }, (Color){ 0, 0, 255, 255 }, WHITE);
+    picture("packed", (Color){ 0, 255, 0, 255 }, (Color){ 255, 255, 0, 255 }, (Color){ 255, 255, 255, 255 }, (Color){ 255, 0, 255, 255 });
+    SurfaceMaterial m = matte();
+    SET(occlusion_map, "dark_left");
+    card("occlusion", &m, (Vector3){ -3.3f, 0, 0 });
+    m = matte();
+    m.albedo = BLACK; m.emission = WHITE; m.emission_strength = 1;
+    SET(emission_map, "colours");
+    card("emission", &m, (Vector3){ -1.1f, 0, 0 });
+    m = matte();
+    m.albedo = GREY(100);
+    m.detail_tiling = (Vector2){ 1, 1 };
+    SET(detail_map, "dark_left");
+    card("detail", &m, (Vector3){ 1.1f, 0, 0 });
+    m = matte();
+    SET(packed_map, "packed");
+    m.metallic = 1;
+    card("packed", &m, (Vector3){ 3.3f, 0, 0 });
+    look((Vector3){ 0, 0, 7 }, (Vector3){ 0 }, 45);
+}
+static void maps_check(void) {
+    float dark = at((Vector3){ -3.8f, 0, 0 }).x, open = at((Vector3){ -2.8f, 0, 0 }).x;
+    CHECK(dark < 12 && open > 115, "occlusion map: %.0f in the crease, %.0f outside", dark, open);
+    Vector3 r = at((Vector3){ -1.6f, 0.5f, 0 }), g = at((Vector3){ -0.6f, 0.5f, 0 }), b = at((Vector3){ -1.6f, -0.5f, 0 });
+    CHECK(r.x > 240 && r.y < 20 && g.y > 240 && g.x < 20 && b.z > 240 && b.x < 20, "emission map: %.0f %.0f %.0f, %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(r), RGB(g), RGB(b));
+    float low = at((Vector3){ 0.6f, 0, 0 }).x, high = at((Vector3){ 1.6f, 0, 0 }).x;
+    CHECK(low < 12 && high > 90, "detail map: %.0f under black, %.0f under white", low, high);
+    float hid = at((Vector3){ 2.8f, 0.5f, 0 }).x, seen = at((Vector3){ 3.8f, 0.5f, 0 }).x;
+    CHECK(hid < 12 && seen > 115, "packed map's occlusion: %.0f and %.0f", hid, seen);
+}
+
+static void metal_build(void) {                   // lit by the sun alone: metal has no colour of its own to show, matte things do
+    sun(1, (Vector3){ -1, 0, -1 })->ambient = BLACK;
+    picture("dark_left", BLACK, WHITE, BLACK, WHITE);
+    picture("packed", (Color){ 0, 255, 0, 255 }, (Color){ 255, 255, 0, 255 }, (Color){ 255, 255, 255, 255 }, (Color){ 255, 0, 255, 255 });
+    SurfaceMaterial m = matte();
+    m.metallic = 1; m.roughness = 0.3f;
+    SET(metallic_map, "dark_left");
+    card("metal", &m, (Vector3){ -1.2f, 0, 0 });
+    m = matte();
+    m.metallic = 1;
+    SET(packed_map, "packed");
+    card("packed", &m, (Vector3){ 1.2f, 0, 0 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void metal_check(void) {
+    float plain = at((Vector3){ -1.7f, 0, 0 }).x, metal = at((Vector3){ -0.7f, 0, 0 }).x;
+    CHECK(plain > 130 && metal < 60, "metallic map: %.0f where black, %.0f where white", plain, metal);
+    plain = at((Vector3){ 1.7f, 0.5f, 0 }).x; metal = at((Vector3){ 1.7f, -0.5f, 0 }).x;
+    CHECK(plain > 130 && metal < 60, "packed map's metal: %.0f where black, %.0f where white and smooth", plain, metal);
+}
+
+static void relief_build(void) {                  // a height map that is black all over: the picture lies 0.2 m below the card
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    picture("colours", (Color){ 255, 0, 0, 255 }, (Color){ 0, 255, 0, 255 }, (Color){ 0, 0, 255, 255 }, WHITE);
+    picture("deep", BLACK, BLACK, BLACK, BLACK);
+    SurfaceMaterial m = matte();
+    m.albedo = BLACK; m.emission = WHITE; m.emission_strength = 1; m.height_depth = 0.2f;
+    SET(emission_map, "colours");
+    SET(height_map, "deep");
+    card("relief", &m, (Vector3){ 0 });
+    look((Vector3){ 40, 40, 40 }, (Vector3){ 0 }, 3);
+}
+static void relief_check(void) {                  // seen along (-1, -1, -1), its middle shows 0.2 m up and to the right
+    Vector3 a = at((Vector3){ 0.12f, 0.28f, 0 }), b = at((Vector3){ 0.28f, 0.28f, 0 }), c = at((Vector3){ 0.12f, 0.12f, 0 }), d = at((Vector3){ 0.28f, 0.12f, 0 });
+    CHECK(a.x > 200 && a.y < 50 && b.y > 200 && b.x < 50 && c.z > 200 && c.x < 50 && d.x > 200 && d.y > 200 && d.z > 200,
+          "relief: %.0f %.0f %.0f, %.0f %.0f %.0f, %.0f %.0f %.0f, %.0f %.0f %.0f around the middle, wanted red, green, blue, white", RGB(a), RGB(b), RGB(c), RGB(d));
+}
+
+static void coat_build(void) {                    // black and rough, with and without a clear layer; the sun from the camera
+    sun(1, (Vector3){ 0, 0, -1 })->ambient = BLACK;
+    SurfaceMaterial m = matte();
+    m.albedo = BLACK; m.clear_coat_roughness = 0.2f;
+    for (int i = 0; i < 2; i++) {
+        char path[640];
+        m.clear_coat = (float)i;
+        snprintf(path, sizeof path, "%s/coat_%d.mat", dir, i);
+        Material_Save(&m, path);
+        thing("gen:ball", TextFormat("coat_%d.mat", i), (Vector3){ (float)i * 2.2f - 1.1f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    }
+    look((Vector3){ 0, 0, 20 }, (Vector3){ 0 }, 12);
+}
+static void coat_check(void) {
+    float plain = at((Vector3){ -1.1f, 0, 1 }).x, coat = at((Vector3){ 1.1f, 0, 1 }).x, beside = at((Vector3){ 1.6f, 0, 0.866f }).x;
+    CHECK(plain < 15 && coat > 180 && beside < 15, "clear coat: highlight %.0f, %.0f without the coat, %.0f beside it", coat, plain, beside);
+}
+
+static void leaf_build(void) {                    // the sun behind two cards, shadows on
+    CLight *l = sun(1, (Vector3){ 0, 0, 1 });
+    l->ambient = BLACK;
+    l->shadows = SHADOWS_HARD;
+    l->shadow_strength = 1;
+    for (int i = 0; i < 2; i++) {
+        SurfaceMaterial m = matte();
+        m.double_sided = true;
+        m.translucency = (float)i;
+        card(i ? "leaf" : "board", &m, (Vector3){ (float)i * 2.2f - 1.1f, 0, 0 });
+    }
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void leaf_check(void) {
+    float board = at((Vector3){ -1.1f, 0, 0 }).x, leaf = at((Vector3){ 1.1f, 0, 0 }).x;
+    CHECK(board < 10 && leaf > 200, "lit from behind: %.0f with translucency, %.0f without", leaf, board);
+}
+
+// Bakes a box of light around a place, there and then
+static CLightVolume *bake(const char *name, Vector3 at, Vector3 size, float spacing) {
+    Entity e = Scene_Create(w, "Volume", ENTITY_NULL);
+    CLightVolume *v = add(e, "LightVolume", &CLightVolumeType);
+    v->size = size;
+    v->spacing = spacing;
+    Scene_SetWorldPosition(w, e, at);
+    Scene_UpdateTransforms(w);
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s.light", dir, name);
+    LightBake *b = LightBake_Start(w, models, NULL, e);
+    CHECK(b != NULL, "the bake does not start");
+    double t = GetTime();
+    while (LightBake_Step(b, 100) < 1) {}
+    if (timing) printf("%s: baked %d triangles in %.2f s\n", name, LightBake_Triangles(b), GetTime() - t);
+    CHECK(LightBake_Finish(b, path), "cannot write %s", path);
+    LightBake_Free(b);
+    snprintf(v->data, sizeof v->data, "%s.light", name);
+    return v;
+}
+
+static void walls(const char *left, const char *rest) {      // a closed room, 8 x 6 x 8 m inside; the camera's side is seen through from outside
+    thing("gen:box", left, (Vector3){ -4.5f, 0, 0 }, (Vector3){ 1, 8, 10 });
+    thing("gen:box", rest, (Vector3){ 4.5f, 0, 0 }, (Vector3){ 1, 8, 10 });
+    thing("gen:box", rest, (Vector3){ 0, 0, 4.5f }, (Vector3){ 8, 8, 1 });
+    thing("gen:box", rest, (Vector3){ 0, 0, -4.5f }, (Vector3){ 8, 8, 1 });
+    thing("gen:box", rest, (Vector3){ 0, 3.5f, 0 }, (Vector3){ 8, 1, 8 });
+    thing("gen:box", rest, (Vector3){ 0, -3.5f, 0 }, (Vector3){ 8, 1, 8 });
+}
+
+static void closed_build(void) {                  // a bright even sky; a shut room beside an open place, both baked
+    CSky *s = sky(SKY_COLOR, 1);
+    s->color = s->ground = GREY(128);
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = RED;
+    const char *white = material("white_matte", WHITE, 0, 1), *mirror = material("mirror", WHITE, 1, 0);
+    walls(white, white);
+    thing("gen:ball", white, (Vector3){ -1.2f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    thing("gen:ball", mirror, (Vector3){ 1.2f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    bake("closed", (Vector3){ 0 }, (Vector3){ 9, 7, 9 }, 1);
+    look((Vector3){ 0, 0, 3.9f }, (Vector3){ 0 }, 60);
+}
+static void closed_check(void) {
+    Vector3 c = at((Vector3){ -1.2f, 0, 1 }), m = at((Vector3){ 1.2f, 0, 1 }), wall = at((Vector3){ 0, 1.6f, -4 });
+    CHECK(c.x < 6 && m.x < 6 && wall.x < 6, "in a shut room: matte %.0f, mirror %.0f, wall %.0f, wanted dark", c.x, m.x, wall.x);
+}
+
+static void open_build(void) {                    // the same light from everywhere, baked: white gives all of it back
+    even_build();
+    bake("open", (Vector3){ 0 }, (Vector3){ 14, 4, 4 }, 0.5f);
+}
+static void open_check(void) {
+    Vector3 c = at((Vector3){ 2.2f, 0, 1 }), d = at((Vector3){ 4.4f, 0, 1 }), m = at((Vector3){ -4.4f, 0, 1 });
+    CHECK(c.x > 112 && c.x < 134 && d.x > 112 && d.x < 134 && fabsf(c.x - c.y) < 4, "baked in the open: %.0f %.0f, wanted near 128", c.x, d.x);
+    CHECK(m.x > 100 && m.x < 134, "its mirror: %.0f", m.x);
+}
+
+static void lamp_build(void) {                    // a baked lamp in a shut room with one red wall, a post in its way
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    const char *white = material("white_matte", (Color){ 200, 200, 200, 255 }, 0, 1), *red = material("red_matte", (Color){ 230, 0, 0, 255 }, 0, 1);
+    walls(red, white);
+    thing("gen:ball", white, (Vector3){ -2.6f, -1.5f, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:box", white, (Vector3){ 1.5f, -1.5f, 0 }, (Vector3){ 1, 3, 1 });
+    Entity e = Scene_Create(w, "Lamp", ENTITY_NULL);
+    CLight *l = add(e, "Light", &CLightType);
+    l->type = LIGHT_POINT;
+    l->color = WHITE;
+    l->intensity = 2;
+    l->range = 20;
+    l->baked = true;
+    Scene_SetWorldPosition(w, e, (Vector3){ -0.8f, 0, 0 });
+    bake("lamp", (Vector3){ 0 }, (Vector3){ 9, 7, 9 }, 0.5f);
+    look((Vector3){ 0, 1.5f, 3.9f }, (Vector3){ 0, -1.2f, 0 }, 75);
+}
+static void lamp_check(void) {
+    CHECK(Lighting_Count() == 0, "%d lamps are still drawn", Lighting_Count());
+    Vector3 lit = at((Vector3){ 0, -3, 0 }), dark = at((Vector3){ 3, -3, 0 }), ball = at((Vector3){ -2.95f, -1.5f, 0.35f });
+    CHECK(lit.x > 60 && dark.x > 3 && lit.x > dark.x * 1.8f, "a baked lamp: floor %.0f under it, %.0f behind the post", lit.x, dark.x);
+    CHECK(ball.x > ball.y * 1.15f && ball.y > 5, "a white ball by the red wall: %.0f %.0f %.0f", RGB(ball));
+}
+
+static CLight *lamp(int type, Vector3 at, Color c, float intensity, float range) {
+    Entity e = Scene_Create(w, "Lamp", ENTITY_NULL);
+    Scene_SetWorldPosition(w, e, at);
+    CLight *l = add(e, "Light", &CLightType);
+    l->type = type; l->color = c; l->intensity = intensity; l->range = range;
+    return l;
+}
+static void down(void) {                          // the lamp made last looks at the floor
+    ComponentId id = World_FindComponent(w, "Light");
+    Entity last = ENTITY_NULL;
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) if (((const CLight *)q.data[0])->type != LIGHT_DIRECTIONAL && q.entity > last) last = q.entity;
+    CTransform *t = World_GetRaw(w, last, World_FindComponent(w, "Transform"));
+    t->rotation = QuaternionFromAxisAngle((Vector3){ 1, 0, 0 }, -PI / 2);
+}
+
+// 900 lamps over a floor far from the world's middle: each lights its own spot in its own colour
+#define MANY_AT(x, z) ((Vector3){ 4003.0f + (float)(x) * 3, 0, -2997.0f - (float)(z) * 3 })
+static Color many_color(int x, int z) { return (Color){ (x + z) % 3 == 0 ? 255 : 0, (x + z) % 3 == 1 ? 255 : 0, (x + z) % 3 == 2 ? 255 : 0, 255 }; }
+static void many_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:box", material("white_matte", WHITE, 0, 1), Vector3Add(MANY_AT(0, 15), (Vector3){ 0, -0.1f, 0 }), (Vector3){ 200, 0.2f, 200 });
+    for (int z = 0; z < 30; z++)
+        for (int x = -15; x < 15; x++) lamp(LIGHT_POINT, Vector3Add(MANY_AT(x, z), (Vector3){ 0, 1, 0 }), many_color(x + 15, z), 1, 1.8f);
+    look(Vector3Add(MANY_AT(0, 0), (Vector3){ 0, 9, 9 }), Vector3Add(MANY_AT(0, 4), (Vector3){ 0, 0, 0 }), 60);
+}
+static void many_check(void) {
+    CHECK(Lighting_Count() == 900, "%d lamps, wanted 900", Lighting_Count());
+    int bad = 0, seen = 0;
+    for (int z = 0; z < 12; z++)
+        for (int x = -4; x <= 4; x++) {
+            Vector3 c = at(MANY_AT(x, z)), dark = at(Vector3Add(MANY_AT(x, z), (Vector3){ 1.5f, 0, 1.5f }));
+            Color k = many_color(x + 15, z);
+            float on = k.r ? c.x : k.g ? c.y : c.z, off = c.x + c.y + c.z - on;
+            seen++;
+            if (on < 90 || on > 112 || off > 3 || dark.x + dark.y + dark.z > 3) { if (!bad++) printf("  %d %d: %.0f, others %.0f, between %.0f %.0f %.0f\n", x, z, on, off, RGB(dark)); }    // 255 * 0.96 * (1 - (1 / 1.8)^4)^2 / 2 = 100
+        }
+    CHECK(bad == 0, "%d of %d lamps do not light their spot", bad, seen);
+}
+
+// Each kind of lamp, and a shadow
+static void kinds_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:box", white, (Vector3){ 0, -0.1f, 0 }, (Vector3){ 30, 0.2f, 30 });
+    lamp(LIGHT_SPOT, (Vector3){ -4, 2, 0 }, (Color){ 255, 0, 0, 255 }, 3, 6)->spot_angle = 60;
+    down();
+    lamp(LIGHT_AREA, (Vector3){ 0, 1, 0 }, (Color){ 0, 255, 0, 255 }, 1, 3)->area_size = (Vector2){ 3, 1 };
+    down();
+    CLight *l = lamp(LIGHT_POINT, (Vector3){ 6, 2, 0 }, WHITE, 3, 8);
+    l->cast_shadows = true;
+    l->shadow_strength = 1;
+    l->range = 4;
+    thing("gen:box", white, (Vector3){ 6, 1, 0 }, (Vector3){ 1, 0.1f, 1 });
+    look((Vector3){ 1, 9, 7 }, (Vector3){ 1, 0, 0 }, 60);
+}
+static void kinds_check(void) {
+    Vector3 spot = at((Vector3){ -4, 0, 0 }), rim = at((Vector3){ -4, 0, 1.5f });
+    CHECK(spot.x > 135 && spot.x < 155 && spot.y < 8 && rim.x < 3, "a spot light: %.0f %.0f %.0f in it, %.0f beside it", RGB(spot), rim.x);
+    Vector3 mid = at((Vector3){ 0, 0, 0 }), end = at((Vector3){ 1.3f, 0, 0 }), off = at((Vector3){ 0, 0, 3.6f });
+    CHECK(mid.y > 100 && fabsf(end.y - mid.y) < 8 && off.y < 3, "a panel: %.0f under it, %.0f at its end, %.0f far off", mid.y, end.y, off.y);
+    Vector3 lit = at((Vector3){ 7.6f, 0, 0 }), dark = at((Vector3){ 6, 0, 0.8f });
+    CHECK(lit.x > 50 && dark.x < 6, "a lamp's shadow: %.0f beside it, %.0f in it", lit.x, dark.x);
+}
+
+static CPostFx *mist(float density) {             // and nothing else that changes the picture
+    CPostFx *p = add(Scene_Create(w, "Post", ENTITY_NULL), "PostFx", &CPostFxType);
+    p->tonemap = TONEMAP_NONE;
+    p->bloom = false;
+    p->mist = true;
+    p->mist_density = density;
+    p->mist_color = WHITE;
+    p->mist_glow = p->mist_height = p->mist_patches = 0;
+    return p;
+}
+static void mist_box(Vector3 at_, Vector3 size, float density, Color c) {
+    Entity e = Scene_Create(w, "Mist", ENTITY_NULL);
+    Scene_SetWorldPosition(w, e, at_);
+    CMistVolume *v = add(e, "MistVolume", &CMistVolumeType);
+    v->size = size; v->density = density; v->color = c; v->blend = 0;
+}
+
+// Even air before a black wall 10 metres off, under a flat light: exp(-density * way) of the wall is left. A box adds red, another clears
+static void mist_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0, 0, -10.5f }, (Vector3){ 40, 40, 1 });
+    mist(0.1f);
+    mist_box((Vector3){ 3, 0, -8 }, (Vector3){ 2, 2, 2 }, 0.5f, RED);
+    mist_box((Vector3){ -3, 0, -5 }, (Vector3){ 3, 3, 10 }, -1, WHITE);
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void mist_check(void) {
+    Vector3 mid = at((Vector3){ 0, 0, -10 }), up = at((Vector3){ 0, 4, -10 }), red = at((Vector3){ 3, 0, -8 }), clear = at((Vector3){ -3.8f, 0, -10 });
+    float want = 200 * (1 - expf(-1)), slant = 200 * (1 - expf(-1.077f));
+    CHECK(fabsf(mid.x - want) < 6 && fabsf(up.x - slant) < 6, "even mist: %.0f and %.0f, wanted %.0f and %.0f", mid.x, up.x, want, slant);
+    CHECK(red.x > red.y * 1.25f && red.x > mid.x, "a red box: %.0f %.0f %.0f", RGB(red));
+    CHECK(clear.x < mid.x * 0.75f, "a clear box: %.0f, beside it %.0f", clear.x, mid.x);
+}
+
+static void box_build(void) {                     // no mist but in a box, further off than the mist's distance
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0, 0, -310.5f }, (Vector3){ 400, 400, 1 });
+    mist(0);
+    mist_box((Vector3){ 0, 0, -300 }, (Vector3){ 60, 60, 10 }, 0.1f, WHITE);
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void box_check(void) {
+    Vector3 in = at((Vector3){ 0, 0, -300 }), out = at((Vector3){ 60, 0, -300 });
+    CHECK(fabsf(in.x - 126) < 6 && out.x < 3, "a far box: %.0f, wanted 126; beside it %.0f", in.x, out.x);
+}
+
+// A spot light's cone, and the shadow a slab leaves in it; the sun past a wall with a gap
+static void cone_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0, 0, -6 }, (Vector3){ 60, 60, 1 });
+    CLight *l = lamp(LIGHT_SPOT, (Vector3){ 0, 3, 0 }, WHITE, 20, 12);
+    l->spot_angle = 50; l->cast_shadows = true; l->shadow_strength = 1;
+    down();
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0.6f, 1, 0 }, (Vector3){ 1.2f, 0.1f, 3 });
+    mist(0.05f);
+    look((Vector3){ 0, 0, 9 }, (Vector3){ 0 }, 60);
+}
+static void cone_check(void) {
+    Vector3 in = at((Vector3){ -0.7f, -1, 0 }), out = at((Vector3){ -3.5f, 0, 0 }), dark = at((Vector3){ 0.8f, -1, 0 });
+    CHECK(in.x > 12 && out.x < in.x * 0.2f && dark.x < in.x * 0.35f, "a spot light's cone: %.0f in it, %.0f beside it, %.0f in its shadow", in.x, out.x, dark.x);
+}
+
+static void shafts_build(void) {                  // nothing to check: the picture. Trunks in low sun, mist on the ground, a lamp
+    CSky *s = sky(SKY_GRADIENT, 0.4f);
+    s->color = (Color){ 150, 150, 150, 255 }; s->top = (Color){ 96, 130, 176, 255 }; s->ground = (Color){ 60, 56, 48, 255 };
+    CLight *l = sun(1.5f, (Vector3){ 0.35f, -0.42f, 1 });
+    l->color = (Color){ 255, 214, 160, 255 }; l->shadow_distance = 120; l->shadow_strength = 1;
+    thing("gen:box", material("moss", (Color){ 72, 84, 50, 255 }, 0, 0.95f), (Vector3){ 0, -0.1f, 0 }, (Vector3){ 120, 0.2f, 120 });
+    const char *bark = material("bark", (Color){ 70, 54, 42, 255 }, 0, 0.9f), *leaf = material("leaves", (Color){ 60, 92, 40, 255 }, 0, 0.9f);
+    for (int i = 0; i < 70; i++) {
+        float a = (float)i * 2.399963f, r = 3.5f + sqrtf((float)i) * 3.2f, x = cosf(a) * r, z = sinf(a) * r - 12;
+        if (fabsf(x) < 1.8f && z > -8) continue;
+        thing("gen:box", bark, (Vector3){ x, 4, z }, (Vector3){ 0.5f + (float)(i % 3) * 0.12f, 8, 0.5f + (float)(i % 3) * 0.12f });
+        thing("gen:ball", leaf, (Vector3){ x, 9.2f, z }, (Vector3){ 4.4f, 3.6f, 4.4f });
+    }
+    lamp(LIGHT_POINT, (Vector3){ 3.2f, 1.6f, 1.5f }, (Color){ 255, 150, 70, 255 }, 5, 6);
+    CPostFx *p = mist(0.035f);
+    p->tonemap = TONEMAP_ACES; p->mist_glow = 0.6f; p->mist_height = 6; p->mist_patches = 0.5f; p->mist_distance = 60; p->mist_light = 0.55f;
+    look((Vector3){ 1.2f, 1.7f, 11 }, (Vector3){ -0.4f, 2.8f, 0 }, 62);
+}
+static const char *skin(const char *name, Color c, float amount, float radius) {
+    static char file[4][64];
+    static int k;
+    char path[640], *f = file[k++ & 3];
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = c; m.roughness = 0.45f; m.subsurface = amount; m.subsurface_radius = radius;
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+// Two balls lit from the side, one with light under its surface: past the edge of the light it glows red, and is as bright where it is lit
+static void skin_build(void) {
+    sun(1, (Vector3){ 1, 0, 0 })->ambient = BLACK;
+    thing("gen:ball", skin("plain", (Color){ 200, 200, 200, 255 }, 0, 1), (Vector3){ -1.2f, 1.1f, 0 }, (Vector3){ 2, 2, 2 });
+    thing("gen:ball", skin("skin", (Color){ 200, 200, 200, 255 }, 1, 0.25f), (Vector3){ 1.2f, -1.1f, 0 }, (Vector3){ 2, 2, 2 });
+    look((Vector3){ 0, 0, 6 }, (Vector3){ 0 }, 45);
+}
+static void skin_check(void) {
+    float a = 80 * DEG2RAD, b = 97 * DEG2RAD;                // from the light's side to the edge and a little past it
+    Vector3 edge0 = at((Vector3){ -1.2f - cosf(b), 1.1f, sinf(b) }), edge = at((Vector3){ 1.2f - cosf(b), -1.1f, sinf(b) }), lit = at((Vector3){ 1.2f - cosf(a - 0.6f), -1.1f, sinf(a - 0.6f) });
+    CHECK(edge0.x < 4 && edge.x > 15 && edge.x > edge.z * 3, "past the light's edge: %.0f %.0f %.0f, without %.0f", RGB(edge), edge0.x);
+    Vector3 lit0 = at((Vector3){ -1.2f - cosf(a - 0.6f), 1.1f, sinf(a - 0.6f) });
+    CHECK(lit.y > lit0.y * 0.9f && lit.x < lit0.x * 1.35f && lit.x >= lit.z, "in the light: %.0f %.0f %.0f", RGB(lit));
+}
+
+static void heads_build(void) {                   // nothing to check: the picture. The same head without and with it
+    sky(SKY_COLOR, 0)->color = (Color){ 26, 28, 34, 255 };
+    CLight *l = sun(1.15f, (Vector3){ 0.9f, -0.35f, -0.35f });
+    l->ambient = (Color){ 26, 30, 40, 255 }; l->shadows = SHADOWS_OFF;
+    Color c = { 224, 172, 146, 255 };
+    thing("gen:head", skin("head_plain", c, 0, 1), (Vector3){ -0.1f, 0, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:head", skin("head_skin", c, 1, 0.012f), (Vector3){ 0.1f, 0, 0 }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0, 0.01f, 0.72f }, (Vector3){ 0, 0, 0 }, 23);
+}
+static void town_build(void) {                    // nothing to check: the picture. A town at night, a lamp at every corner
+    CSky *s = sky(SKY_GRADIENT, 0.25f);
+    s->color = (Color){ 34, 40, 66, 255 }; s->top = (Color){ 6, 8, 20, 255 }; s->ground = (Color){ 8, 8, 12, 255 };
+    sun(0.05f, (Vector3){ -0.5f, -0.6f, -0.6f });
+    thing("gen:box", material("wet_street", (Color){ 70, 70, 76, 255 }, 0, 0.3f), (Vector3){ 0, -0.1f, -45 }, (Vector3){ 130, 0.2f, 130 });
+    const char *wall = material("plaster", (Color){ 170, 160, 148, 255 }, 0, 0.9f);
+    static const Color tone[4] = { { 255, 170, 90, 255 }, { 255, 205, 140, 255 }, { 110, 170, 255, 255 }, { 255, 90, 130, 255 } };
+    for (int z = 0; z < 14; z++)
+        for (int x = -7; x < 7; x++) {
+            Vector3 c = { (float)x * 8 + 4, 0, -(float)z * 8 };
+            float high = 2.5f + (float)((x * 7 + z * 5 + 70) % 5) * 1.1f;
+            thing("gen:box", wall, Vector3Add(c, (Vector3){ 0, high / 2, 0 }), (Vector3){ 4.5f, high, 4.5f });
+            for (int k = 0; k < 4; k++) lamp(LIGHT_POINT, Vector3Add(c, (Vector3){ k & 1 ? 2.8f : -2.8f, 1.6f, k & 2 ? 2.8f : -2.8f }), tone[(x * 3 + z + k / 2 + 21) % 4], 7, 6);
+        }
+    look((Vector3){ 0, 13, 17 }, (Vector3){ 1, 0, -14 }, 55);
+}
+static void show_build(void) {                    // nothing to check: the picture
+    CSky *s = sky(SKY_GRADIENT, 1);
+    s->color = (Color){ 186, 204, 222, 255 };
+    CLight *l = sun(1.1f, (Vector3){ -0.5f, -0.55f, -0.6f });
+    l->shadow_distance = 40;
+    thing("gen:box", material("floor", (Color){ 120, 116, 110, 255 }, 0, 0.35f), (Vector3){ 0, -0.1f, 0 }, (Vector3){ 40, 0.2f, 40 });
+    for (int i = 0; i < 6; i++) {
+        char name[2][32];
+        snprintf(name[0], 32, "gold_%d", i);
+        snprintf(name[1], 32, "red_%d", i);
+        thing("gen:ball", material(name[0], (Color){ 255, 200, 100, 255 }, 1, (float)i * 0.2f), (Vector3){ (float)i * 1.2f - 3, 1.6f, -0.6f }, (Vector3){ 1, 1, 1 });
+        thing("gen:ball", material(name[1], (Color){ 190, 40, 30, 255 }, 0, (float)i * 0.2f), (Vector3){ (float)i * 1.2f - 3, 0.5f, 0.4f }, (Vector3){ 1, 1, 1 });
+    }
+    look((Vector3){ 0, 1.9f, 6.5f }, (Vector3){ 0, 0.9f, 0 }, 45);
+}
+static void show_check(void) {}
+
+static CPostFx *post(void) {                      // changes nothing until something is switched on
+    CPostFx *p = add(Scene_Create(w, "Post", ENTITY_NULL), "PostFx", &CPostFxType);
+    p->tonemap = TONEMAP_NONE;
+    p->bloom = false;
+    return p;
+}
+
+static void crease_build(void) {                  // a floor, a wall and a box in flat light: only occlusion can darken anything
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    const char *white = material("white_matte", WHITE, 0, 1);
+    char path[640];
+    SurfaceMaterial glass;
+    Material_Defaults(&glass);
+    glass.albedo = (Color){ 0, 0, 0, 255 }; glass.emission = (Color){ 0, 200, 0, 255 }; glass.emission_strength = 1; glass.blend = MATERIAL_TRANSPARENT; glass.roughness = 1;
+    snprintf(path, sizeof path, "%s/pane.mat", dir);
+    Material_Save(&glass, path);
+    thing("gen:box", white, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 40, 1, 12 });
+    thing("gen:box", white, (Vector3){ 0, 3, -6 }, (Vector3){ 40, 8, 1 });
+    thing("gen:box", white, (Vector3){ 2, 0.5f, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:box", white, (Vector3){ 5, 2, 1 }, (Vector3){ 1, 3, 3 });      // its side shows, near the picture's edge
+    thing("gen:card", "pane.mat", (Vector3){ -2.5f, 0.5f, -5 }, (Vector3){ 1.5f, 2, 1 });     // in front of the corner of floor and wall
+    CPostFx *p = post();
+    p->occlusion = true;
+    look((Vector3){ 0, 2.5f, 7 }, (Vector3){ 0, 0.5f, -2 }, 50);
+}
+static void crease_check(void) {
+    Vector3 open = at((Vector3){ 0, 0, 1 }), corner = at((Vector3){ 0, 0.03f, -5.47f }), wall = at((Vector3){ 0, 2, -5.5f });
+    Vector3 foot = at((Vector3){ 2, 0, 0.55f }), top = at((Vector3){ 2, 1, 0 }), edge = at((Vector3){ 2, 0.97f, 0.5f }), pane = at((Vector3){ -2.5f, 0.02f, -5 });
+    CHECK(open.x > 193 && wall.x > 193 && top.x > 193, "open places: floor %.0f, wall %.0f, box %.0f, wanted near 200", open.x, wall.x, top.x);
+    CHECK(corner.x < 150 && corner.x > 40, "the corner: %.0f, wanted well under 200", corner.x);
+    CHECK(foot.x < 175, "the foot of the box: %.0f, wanted under 175", foot.x);
+    CHECK(edge.x > 180, "the box's free edge: %.0f, wanted near 200", edge.x);
+    Vector3 side = at((Vector3){ 4.5f, 2, 2.35f });
+    CHECK(side.x > 193, "a box's side by its free edge: %.0f, wanted near 200", side.x);
+    CHECK(pane.y > 190, "a see-through pane over the corner: %.0f %.0f %.0f, wanted 200 of green", RGB(pane));
+}
+
+static void stripes(const char *name, Vector3 at_, float size) {     // black and white bars, standing
+    static unsigned char bars[64 * 64 * 4];
+    for (int i = 0; i < 64 * 64; i++) memset(bars + i * 4, (i % 64) / 4 & 1 ? 255 : 0, 3), bars[i * 4 + 3] = 255;
+    char path[640];
+    snprintf(path, sizeof path, "%s/bars.png", dir);
+    Image img = { bars, 64, 64, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    ExportImage(img, path);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 1;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "bars.png");
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    Material_Save(&m, path);
+    thing("gen:card", name, at_, (Vector3){ size, size, size });
+}
+static float contrast(Vector3 middle, float half) {     // between the lightest and darkest pixel along a line
+    float lo = 255, hi = 0;
+    for (int i = 0; i <= 60; i++) {
+        float v = at(Vector3Add(middle, (Vector3){ half * ((float)i / 30.0f - 1), 0, 0 })).x;
+        lo = fminf(lo, v); hi = fmaxf(hi, v);
+    }
+    return hi - lo;
+}
+static Entity focus_target;
+static void focus_build(void) {                   // bars near, in focus and far, each as big on the screen
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    stripes("bars.mat", (Vector3){ -0.9f, 0, -2 }, 0.7f);
+    stripes("bars.mat", (Vector3){ 0, 0, -8 }, 2.8f);
+    stripes("bars.mat", (Vector3){ 18, 0, -40 }, 14);
+    CPostFx *p = post();
+    p->focus = true;
+    p->focus_distance = 2;                        // (the entity wins)
+    p->focus_range = 2; p->focus_falloff = 3; p->focus_blur = 24;
+    focus_target = Scene_Create(w, "Target", ENTITY_NULL);
+    p->focus_on = focus_target;
+    Scene_SetWorldPosition(w, focus_target, (Vector3){ 1, 1, -8 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void focus_check(void) {
+    float near = contrast((Vector3){ -0.9f, 0, -2 }, 0.2f), mid = contrast((Vector3){ 0, 0, -8 }, 0.8f), far = contrast((Vector3){ 18, 0, -40 }, 4);
+    CHECK(mid > 235, "bars in focus: contrast %.0f, wanted 255", mid);
+    CHECK(near < 90, "bars too near: contrast %.0f, wanted a blur", near);
+    CHECK(far < 90, "bars too far: contrast %.0f, wanted a blur", far);
+}
+
+static void depth_build(void) {                   // a Custom effect that shows the distance; an arm in front
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:card", white, (Vector3){ -3, 0, -5 }, (Vector3){ 2, 2, 1 });
+    thing("gen:card", white, (Vector3){ 4, 0, -10 }, (Vector3){ 4, 4, 1 });
+    Entity arm = Scene_Create(w, "Arm", ENTITY_NULL);
+    CModel *m = add(arm, "Model", &CModelType);
+    snprintf(m->path, sizeof m->path, "gen:card");
+    snprintf(m->material, sizeof m->material, "%s", white);
+    CTransform *t = World_GetRaw(w, arm, World_FindComponent(w, "Transform"));
+    t->position = (Vector3){ 0, -0.3f, -1 };
+    t->scale = (Vector3){ 0.3f, 0.3f, 0.3f };
+    CViewModel *v = add(arm, "ViewModel", &CViewModelType);
+    v->fov = 60;
+    char path[640];
+    snprintf(path, sizeof path, "%s/depth.postfx", dir);
+    SaveFileText(path, "float4 effect(float2 uv) { float d = scene_depth(uv); return float4(d / 20.0, d > 1000.0 ? 1.0 : 0.0, S0(uv).b, 1.0); }\n");
+    CPostEffect *e = add(Scene_Create(w, "Effect", ENTITY_NULL), "PostEffect", &CPostEffectType);
+    e->kind = POSTEFFECT_CUSTOM;
+    snprintf(e->shader, sizeof e->shader, "depth.postfx");
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void depth_check(void) {
+    Vector3 a = at((Vector3){ -3, 0, -5 }), b = at((Vector3){ 4, 0, -10 }), back = at((Vector3){ 0, 2, -5 }), arm = at((Vector3){ 0, -0.3f, -1 });
+    CHECK(fabsf(a.x - 63.75f) < 2 && a.y < 2, "a card 5 m away: %.0f, wanted 64", a.x);
+    CHECK(fabsf(b.x - 127.5f) < 2 && b.y < 2, "a card 10 m away: %.0f, wanted 128", b.x);
+    CHECK(back.x > 250 && back.y > 250, "the background: %.0f %.0f %.0f, wanted far", RGB(back));
+    CHECK(arm.x < 2 && arm.z > 240, "first-person arms: %.0f %.0f %.0f, wanted distance 0", RGB(arm));
+}
+
+static void glow(const char *name, Color c, Vector3 at_, Vector3 size) {      // a box of one plain colour, whatever the light
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = BLACK; m.roughness = 1; m.emission = c; m.emission_strength = 1;
+    Material_Save(&m, TextFormat("%s/%s", dir, name));
+    thing("gen:box", name, at_, size);
+}
+static void mirror_build(void) {                  // a mirror floor and a half rough one, with nothing but the screen to reflect
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:box", material("mirror", WHITE, 1, 0), (Vector3){ -5, -0.5f, 0 }, (Vector3){ 10, 1, 20 });
+    thing("gen:box", material("brushed", WHITE, 1, 0.35f), (Vector3){ 5, -0.5f, 0 }, (Vector3){ 10, 1, 20 });
+    glow("glow_red.mat", (Color){ 255, 0, 0, 255 }, (Vector3){ -2, 1, -2 }, (Vector3){ 1.5f, 2, 0.5f });
+    glow("glow_green.mat", (Color){ 0, 255, 0, 255 }, (Vector3){ 2, 1, -2 }, (Vector3){ 1.5f, 2, 0.5f });
+    post()->screen_reflections = true;
+    look((Vector3){ 0, 2, 6 }, (Vector3){ 0, 0.3f, -2 }, 50);
+}
+static void mirror_check(void) {
+    // The floor shows a point where the line from the eye to the point's image below the floor meets it
+    Vector3 eye = cam.position, low = { -2, -1, -1.75f }, high = { -2, -3.2f, -1.75f };
+    Vector3 hit = at(Vector3Lerp(eye, low, eye.y / (eye.y - low.y))), miss = at(Vector3Lerp(eye, high, eye.y / (eye.y - high.y)));
+    CHECK(hit.x > 235 && hit.y < 12, "the red box in the floor: %.0f %.0f %.0f", RGB(hit));
+    CHECK(miss.x < 40, "above it in the floor: %.0f %.0f %.0f, wanted dark", RGB(miss));
+    low.x = high.x = 2;
+    Vector3 rough = at(Vector3Lerp(eye, low, eye.y / (eye.y - low.y)));
+    CHECK(rough.y > 90 && rough.x < 12, "the green box in the brushed floor: %.0f %.0f %.0f", RGB(rough));
+    Vector3 front = at((Vector3){ -2, 1, -1.75f });
+    CHECK(front.x > 250 && front.y < 5, "the red box itself: %.0f %.0f %.0f", RGB(front));
+}
+
+static void rays_build(void) {                    // the sun low behind a wall
+    sun(1, (Vector3){ 0, -0.05f, 1 })->ambient = BLACK;
+    glow("black.mat", BLACK, (Vector3){ 2.2f, 0, -5 }, (Vector3){ 4, 1.5f, 0.2f });
+    CPostFx *p = post();
+    p->sun_rays = true;
+    p->sun_rays_intensity = 1;
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void rays_check(void) {
+    Vector3 near = at((Vector3){ 0.25f, 0.2f, -4.9f }), far = at((Vector3){ 4, -0.6f, -4.9f }), sky_ = at((Vector3){ 0, 0.25f, -5 });
+    CHECK(near.x > 25 && near.x > far.x + 15, "light over the wall: %.0f by the sun, %.0f far from it", near.x, far.x);
+    CHECK(sky_.x > 120, "the sky at the sun: %.0f", sky_.x);
+}
+
+static Entity mover_entity;
+static void move_step(int n) {                    // 0.25 m a frame past a still copy
+    CTransform *t = World_GetRaw(w, mover_entity, World_FindComponent(w, "Transform"));
+    t->position.x = -2 + 0.25f * (float)(n % 4);
+    Scene_UpdateTransforms(w);
+}
+static void moving_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    stripes("bars.mat", (Vector3){ 1.6f, 0, -5 }, 2);
+    stripes("bars.mat", (Vector3){ -2, 0, -5 }, 2);
+    ComponentId id = World_FindComponent(w, "Model");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) if (((CTransform *)World_GetRaw(w, q.entity, World_FindComponent(w, "Transform")))->position.x < 0) mover_entity = q.entity;
+    CPostFx *p = post();
+    p->motion_blur = true;
+    p->motion_blur_amount = 1;
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void moving_check(void) {
+    float x = ((CTransform *)World_GetRaw(w, mover_entity, World_FindComponent(w, "Transform")))->position.x;
+    float still = contrast((Vector3){ 1.6f, 0, -5 }, 0.8f), moves = contrast((Vector3){ x, 0, -5 }, 0.5f);
+    CHECK(still > 235, "still bars: contrast %.0f, wanted 255", still);
+    CHECK(moves < 110, "moving bars: contrast %.0f, wanted a smear", moves);
+}
+static void turn_step(int n) { cam.target = (Vector3){ sinf(0.04f * (float)n), 0, -cosf(0.04f * (float)n) }; }
+static void turning_build(void) {
+    moving_build();
+    mover_entity = ENTITY_NULL;
+}
+static void turning_check(void) {
+    float bars = contrast((Vector3){ 1.6f, 0, -5 }, 0.6f);
+    CHECK(bars < 200, "bars while the camera turns: contrast %.0f, wanted a smear", bars);
+}
+
+// Shader graphs: a material whose colour, glow and shape come from nodes
+static Graph *graph(int *out) {
+    Graph *g = Graph_New(GRAPH_SHADER);
+    *out = Graph_AddNode(g, "out.surface", 600, 0);
+    return g;
+}
+static void prop(Graph *g, int node, const char *key, const char *value) { Graph_SetProp(Graph_FindNode(g, node), key, value); }
+static const char *graph_material(const char *name, Graph *g, Vector4 param0) {
+    static char file[8][64];
+    static int k;
+    char path[640], *f = file[k++ & 7];
+    snprintf(path, sizeof path, "%s/%s.shadergraph", dir, name);
+    Graph_Save(g, path);
+    Graph_Free(g);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    snprintf(m.shader, sizeof m.shader, "%s.shadergraph", name);
+    m.param0 = param0;
+    snprintf(m.map0, sizeof m.map0, "bars.png");
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+static void nodes_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    int o, a, b;
+    Graph *g = graph(&o);                                       // the material's own colour, lit
+    a = Graph_AddNode(g, "mat.values", 0, 0);
+    Graph_Connect(g, a, "rgb", o, "albedo");
+    prop(g, o, "roughness", "1");
+    thing("gen:card", graph_material("own", g, (Vector4){ 1, 0.5f, 0, 1 }), (Vector3){ -2, 0, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // a picture tiled, unlit
+    a = Graph_AddNode(g, "uv.tile", 0, 0); b = Graph_AddNode(g, "mat.texture", 0, 0);
+    prop(g, a, "tiling", "0.0625,1");                           // one bar of bars.png
+    prop(g, a, "offset", "0.0625,0");
+    Graph_Connect(g, a, "r", b, "uv"); Graph_Connect(g, b, "rgb", o, "albedo");
+    prop(g, o, "lit", "no");
+    thing("gen:card", graph_material("picture", g, (Vector4){ 0 }), (Vector3){ 0, 0, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // moved up 1.5 m by its nodes, glowing green
+    a = Graph_AddNode(g, "mat.values", 0, 0); b = Graph_AddNode(g, "vec.make", 0, 0);
+    Graph_Connect(g, a, "x", b, "y"); Graph_Connect(g, b, "xyz", o, "offset");
+    prop(g, o, "albedo", "0"); prop(g, o, "emission", "0,1,0"); prop(g, o, "roughness", "1");
+    thing("gen:card", graph_material("moved", g, (Vector4){ 1.5f, 0, 0, 0 }), (Vector3){ 2, 0, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // holes on the left half
+    a = Graph_AddNode(g, "in.uv", 0, 0);
+    Graph_Connect(g, a, "u", o, "opacity");
+    prop(g, o, "cutoff", "0.5"); prop(g, o, "lit", "no"); prop(g, o, "albedo", "#ff0000");
+    thing("gen:card", graph_material("holes", g, (Vector4){ 0 }), (Vector3){ 0, 1.5f, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // a picture on three sides of a box, by where it is
+    a = Graph_AddNode(g, "mat.triplanar", 0, 0);
+    Graph_Connect(g, a, "rgb", o, "albedo");
+    prop(g, a, "scale", "0.125"); prop(g, o, "lit", "no");
+    thing("gen:box", graph_material("sides", g, (Vector4){ 0 }), (Vector3){ -2, 1.5f, -5 }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+    for (int i = 0; i < Graph_DefCount(GRAPH_SHADER); i++) {    // every node by itself builds on this machine's graphics
+        GraphNodeDef d;
+        Graph_DefAt(GRAPH_SHADER, i, &d);
+        g = graph(&o);
+        if (strcmp(d.type, "out.surface") == 0) { Graph_Free(g); continue; }
+        a = Graph_AddNode(g, d.type, 0, 0);
+        static const char *const into[] = { "albedo", "emission", "metallic", "roughness", "bump", "normal" };
+        for (int p = 0, k = 0; p < d.pin_count; p++)
+            if (d.pins[p].output) CHECK(Graph_Connect(g, a, d.pins[p].name, o, into[k++ % 6]), "%s: no link from %s", d.type, d.pins[p].name);
+        char err[200], *text = Graph_CompileShader(g, HLSL, err, sizeof err);
+        CHECK(text && Material_ShowShader(dir, "holes.shadergraph", text), "the node %s does not build: %s", d.type, err);
+        free(text);
+        Graph_Free(g);
+    }
+    Material_ShowShader(dir, "holes.shadergraph", NULL);
+}
+static void nodes_check(void) {
+    Vector3 own = at((Vector3){ -2, 0, -5 }), pic = at((Vector3){ 0, 0, -5 }), was = at((Vector3){ 2, 0, -5 }), now = at((Vector3){ 2, 1.5f, -5 });
+    Vector3 hole = at((Vector3){ -0.25f, 1.5f, -5 }), solid = at((Vector3){ 0.25f, 1.5f, -5 });
+    CHECK(fabsf(own.x - 200) < 8 && fabsf(own.y - 100) < 8 && own.z < 8, "a colour from the material: %.0f %.0f %.0f, wanted 200 100 0", RGB(own));
+    CHECK(pic.x > 248, "one white bar of a picture: %.0f, wanted 255", pic.x);
+    CHECK(was.y < 60 && now.y > 240 && now.x < 8, "moved by its nodes: %.0f %.0f %.0f there, %.0f where it was", RGB(now), was.y);
+    CHECK(hole.x < 40 && solid.x > 248, "holes: %.0f, solid %.0f", hole.x, solid.x);
+    Vector3 white = at((Vector3){ -2.25f, 1.5f, -4.5f }), black = at((Vector3){ -1.75f, 1.5f, -4.5f });
+    CHECK(fabsf(white.x - black.x) > 200, "bars laid on by place: %.0f and %.0f", white.x, black.x);
+}
+
+// Lower quality: the same scenes, at a smaller size and with less
+static void small_build(void) {
+    shadow_build();
+    GraphicsQuality q = *Quality_Now();
+    q.render_scale = 0.5f; q.shadow_size = 512; q.shadow_cascades = 1; q.shadow_distance = 0.5f;
+    Quality_Use(&q);
+}
+static void small_check(void) {
+    int sharp = 0;                                // half the size: pixels come in soft pairs, so no hard step from one to the next
+    int y = H / 2;
+    for (int x = 1; x < W; x++) {
+        const unsigned char *a = px + ((size_t)y * (size_t)W + (size_t)x) * 4;
+        if (abs(a[0] - a[-4]) > 150) sharp++;
+    }
+    CHECK(sharp == 0, "%d hard steps in a picture drawn at half size", sharp);
+    shadow_check();
+    Quality_Use(NULL);
+}
+static void bare_build(void) {
+    shadow_build();
+    GraphicsQuality q = *Quality_Now();
+    q.shadow_cascades = 0; q.lamp_shadows = 0;
+    Quality_Use(&q);
+}
+static void bare_check(void) {
+    CHECK(at((Vector3){ 1.5f, 0, 0.5f }).x > 120 && at((Vector3){ 0, 0, 3.5f }).z > 20, "shadows are drawn at a level without them");
+    Quality_Use(NULL);
+}
+
+// Decals: a floor, a wall and a box in flat light, painted on
+static CDecal *decal(Vector3 at_, Color c, Vector3 size, int order) {
+    Entity e = Scene_Create(w, "Decal", ENTITY_NULL);
+    ((CTransform *)World_GetRaw(w, e, World_FindComponent(w, "Transform")))->position = at_;
+    CDecal *d = add(e, "Decal", &CDecalType);
+    d->color = c; d->size = size; d->order = order;
+    return d;
+}
+static void four_colors(void) {                   // red, green over blue, and a hole; and a material of it
+    static unsigned char p[32 * 32 * 4];
+    for (int i = 0; i < 32 * 32; i++) {
+        bool right = i % 32 >= 16, low = i / 32 >= 16;
+        p[i * 4] = !right && !low ? 255 : 0; p[i * 4 + 1] = right && !low ? 255 : 0; p[i * 4 + 2] = !right && low ? 255 : 0; p[i * 4 + 3] = right && low ? 0 : 255;
+    }
+    char path[640];
+    snprintf(path, sizeof path, "%s/four.png", dir);
+    ExportImage((Image){ p, 32, 32, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }, path);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 1;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "four.png");
+    snprintf(path, sizeof path, "%s/four.mat", dir);
+    Material_Save(&m, path);
+}
+static void decals_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    const char *white = material("white_matte", WHITE, 0, 1);
+    four_colors();
+    thing("gen:box", white, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 40, 1, 12 });
+    thing("gen:box", white, (Vector3){ 0, 3, -6 }, (Vector3){ 40, 8, 1 });
+    thing("gen:box", white, (Vector3){ 2, 0.5f, 1 }, (Vector3){ 1, 1, 1 })->no_decals = true;
+    thing("gen:box", white, (Vector3){ 4, 0.5f, 1 }, (Vector3){ 1, 1, 1 });
+    decal((Vector3){ -2, 0, 1 }, RED, (Vector3){ 1, 0.5f, 1 }, 1);
+    decal((Vector3){ -1.6f, 0, 1 }, BLUE, (Vector3){ 1, 0.5f, 1 }, 0);
+    decal((Vector3){ 2, 0.5f, 1 }, YELLOW, (Vector3){ 1.6f, 1.5f, 1.6f }, 0);
+    decal((Vector3){ 4, 0.5f, 1 }, YELLOW, (Vector3){ 1.6f, 1.5f, 1.6f }, 0);
+    decal((Vector3){ -4, 0.5f, -5.5f }, GREEN, (Vector3){ 1, 2, 1 }, 0);          // on the floor by the wall
+    Decal_Place(w, "four.mat", (Vector3){ 0, 2, -5.5f }, (Vector3){ 0, 0, 1 }, 2, 0, 0);
+    look((Vector3){ 0, 2.5f, 7 }, (Vector3){ 0, 0.5f, -2 }, 60);
+}
+static void decals_check(void) {
+    Vector3 red = at((Vector3){ -2.2f, 0, 1 }), over = at((Vector3){ -1.6f, 0, 1 }), blue = at((Vector3){ -1.25f, 0, 1 }), none = at((Vector3){ -2.7f, 0, 1 });
+    CHECK(red.x > 170 && red.y < 60, "a red decal on the floor: %.0f %.0f %.0f", RGB(red));
+    CHECK(over.x > 170 && over.z < 80 && blue.z > 180 && blue.x < 20, "the higher order lies on top: %.0f %.0f %.0f, beside it %.0f %.0f %.0f", RGB(over), RGB(blue));
+    CHECK(none.x > 193 && none.y > 193, "the floor beside it: %.0f %.0f %.0f, wanted 200", RGB(none));
+    Vector3 box = at((Vector3){ 2, 1, 1 }), foot = at((Vector3){ 2, 0, 1.65f }), top = at((Vector3){ 4, 1, 1 }), side = at((Vector3){ 4, 0.5f, 1.5f });
+    CHECK(box.z > 190 && foot.z < 30, "a model without decals: %.0f %.0f %.0f, the floor by it %.0f %.0f %.0f", RGB(box), RGB(foot));
+    CHECK(top.z < 30 && side.z > 190, "a box's top %.0f %.0f %.0f takes it, its side %.0f %.0f %.0f does not", RGB(top), RGB(side));
+    Vector3 low = at((Vector3){ -4, 0, -5.2f }), wall = at((Vector3){ -4, 0.6f, -5.5f });
+    CHECK(low.x < 60 && wall.x > 193, "by the wall: floor %.0f %.0f %.0f, wall %.0f %.0f %.0f", RGB(low), RGB(wall));
+    Vector3 a = at((Vector3){ -0.5f, 2.5f, -5.5f }), b = at((Vector3){ 0.5f, 2.5f, -5.5f }), c = at((Vector3){ -0.5f, 1.5f, -5.5f }), d = at((Vector3){ 0.5f, 1.5f, -5.5f });
+    CHECK(a.x > 190 && a.y < 10 && b.y > 190 && b.x < 10 && c.z > 190 && c.x < 10 && d.x > 193 && d.z > 193, "a picture on the wall: %.0f %.0f %.0f, %.0f %.0f %.0f over %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(a), RGB(b), RGB(c), RGB(d));
+}
+
+static const char *surface(const char *name, Color albedo, Color glow, int blend, float opacity, float roughness, float refraction, float thickness) {
+    static char file[16][64];
+    static int k;
+    char path[640], *f = file[k++ & 15];
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = albedo; m.emission = glow; m.emission_strength = 1; m.blend = blend; m.opacity = opacity; m.roughness = roughness; m.refraction = refraction; m.thickness = thickness;
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+static void turn(CModel *m, Vector3 axis, float degrees) {
+    ComponentId id = World_FindComponent(w, "Model"), t = World_FindComponent(w, "Transform");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);)
+        if (q.data[0] == m) ((CTransform *)World_GetRaw(w, q.entity, t))->rotation = QuaternionFromAxisAngle(axis, degrees * DEG2RAD);
+}
+
+// Glass, with no light but the glow of what is behind it: the left half red, the right half green
+static void glass_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:card", surface("behind_red", BLACK, (Color){ 200, 0, 0, 255 }, MATERIAL_OPAQUE, 1, 1, 0, 0), (Vector3){ -5, 0, -4 }, (Vector3){ 10, 10, 1 });
+    thing("gen:card", surface("behind_green", BLACK, (Color){ 0, 200, 0, 255 }, MATERIAL_OPAQUE, 1, 1, 0, 0), (Vector3){ 5, 0, -4 }, (Vector3){ 10, 10, 1 });
+    thing("gen:card", surface("tinted", (Color){ 128, 128, 128, 255 }, BLACK, MATERIAL_TRANSPARENT, 0, 0.05f, 0.01f, 0.01f), (Vector3){ -2, 1, 0 }, (Vector3){ 1, 1, 1 });
+    CModel *thick = thing("gen:card", surface("thick", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 0.05f, 1, 1), (Vector3){ 0, 1.3f, 0 }, (Vector3){ 1.4f, 1, 1 });
+    thing("gen:card", surface("frosted", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 1, 0.01f, 0.01f), (Vector3){ 0, -0.5f, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:card", surface("beam", BLACK, (Color){ 0, 0, 150, 255 }, MATERIAL_ADDITIVE, 1, 1, 0, 0), (Vector3){ 2, 1, 0 }, (Vector3){ 1, 1, 1 });
+    turn(thick, (Vector3){ 0, 1, 0 }, 45);
+    int o, a, b, c;                                             // a graph that shows how far away what is behind it is
+    Graph *g = graph(&o);
+    a = Graph_AddNode(g, "scene.behind", 0, 0); b = Graph_AddNode(g, "vec.make", 0, 0); c = Graph_AddNode(g, "math.mul", 0, 0);
+    CHECK(Graph_Connect(g, a, "distance", b, "x") && Graph_Connect(g, a, "gap", b, "y") && Graph_Connect(g, b, "xyz", c, "a") && Graph_Connect(g, c, "r", o, "albedo"), "a graph's links");
+    prop(g, c, "b", "0.1"); prop(g, o, "lit", "no");
+    const char *far_ = graph_material("far", g, (Vector4){ 0 });
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s", dir, far_);
+    SurfaceMaterial m;
+    Material_Load(&m, path);
+    m.blend = MATERIAL_TRANSPARENT;
+    Material_Save(&m, path);
+    thing("gen:card", far_, (Vector3){ 2, -1, 0 }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0, 0, 0 }, 50);
+}
+static void glass_check(void) {
+    Vector3 t = at((Vector3){ -2, 1, 0 }), thick = at((Vector3){ 0.08f, 1.3f, -0.08f }), plain = at((Vector3){ 0.08f, 0.4f, 0 }), beam = at((Vector3){ 2, 1, 0 });
+    CHECK(fabsf(t.x - 100) < 6 && t.y < 6, "through grey glass: %.0f %.0f %.0f, wanted 100 0 0", RGB(t));
+    CHECK(plain.y > 190 && thick.x > 190 && thick.y < 10, "thick glass shows what is further left: %.0f %.0f %.0f, beside it %.0f %.0f %.0f", RGB(thick), RGB(plain));
+    Vector3 l = at((Vector3){ -0.1f, -0.5f, 0 }), r = at((Vector3){ 0.1f, -0.5f, 0 }), far = at((Vector3){ 0.45f, -0.5f, 0 });
+    CHECK(l.y > 15 && r.x > 15 && l.x > l.y && r.y > r.x && far.y > 120, "frosted glass blurs: %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(l), RGB(r));
+    Vector3 far_ = at((Vector3){ 2, -1, 0 });
+    CHECK(fabsf(far_.x - 229.5f) < 4 && fabsf(far_.y - 102) < 4, "a graph reads 9 m, and 4 m behind itself: %.0f %.0f, wanted 230 102", far_.x, far_.y);
+    CHECK(beam.y > 190 && fabsf(beam.z - 150) < 8, "light added: %.0f %.0f %.0f, wanted 0 200 150", RGB(beam));
+}
+
+// What is under water, on it and over it, seen from above
+static void layers_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    Entity e = Scene_Create(w, "Water", ENTITY_NULL);
+    CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+    t->position = (Vector3){ 60, 0, 0 };
+    CWater *water = add(e, "Water", &CWaterType);
+    water->size = (Vector2){ 200, 200 }; water->color = BLUE; water->opacity = 1;
+    Vector3 x = { 1, 0, 0 };
+    turn(thing("gen:card", surface("below", GREEN, BLACK, MATERIAL_TRANSPARENT, 1, 1, 0, 0), (Vector3){ -1, -0.5f, 0 }, (Vector3){ 1, 1, 1 }), x, -90);
+    turn(thing("gen:card", surface("above", RED, BLACK, MATERIAL_TRANSPARENT, 1, 1, 0, 0), (Vector3){ 1, 0.5f, 0 }, (Vector3){ 1, 1, 1 }), x, -90);
+    look((Vector3){ 0, 5, 3 }, (Vector3){ 0, 0, 0 }, 50);
+}
+static void layers_check(void) {
+    Vector3 below = at((Vector3){ -1, -0.5f, 0 }), above = at((Vector3){ 1, 0.5f, 0 });
+    CHECK(below.z > 200 && below.y < 180, "under opaque water: %.0f %.0f %.0f, wanted the water", RGB(below));
+    CHECK(above.x > 200 && above.z < 80, "over water: %.0f %.0f %.0f, wanted red", RGB(above));
+}
+
+static CExtraPass *pass_on(CModel *m, int mode, Color c) {
+    ComponentId id = World_FindComponent(w, "Model");
+    Entity e = ENTITY_NULL;
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) if (q.data[0] == m) e = q.entity;
+    CExtraPass *p = add(e, "ExtraPass", &CExtraPassType);
+    p->mode = mode; p->color = c;
+    return p;
+}
+static void again_build(void) {                   // models drawn once more
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:box", white, (Vector3){ -2, -0.5f, 0 }, (Vector3){ 3, 1, 0.2f });
+    pass_on(thing("gen:ball", white, (Vector3){ -2.6f, 0, -1 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_HIDDEN, GREEN);
+    pass_on(thing("gen:ball", white, (Vector3){ -1.4f, 0, -1 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_ALWAYS, BLUE);
+    pass_on(thing("gen:ball", white, (Vector3){ 0.6f, 0, 0 }, (Vector3){ 2, 2, 2 }), EXTRA_PASS_OUTLINE, YELLOW)->width = 0.1f;
+    pass_on(thing("gen:ball", white, (Vector3){ 2.6f, 0, 0 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_OVER, (Color){ 255, 0, 0, 128 })->width = 0.01f;
+    look((Vector3){ 0, 0, 7 }, (Vector3){ 0 }, 45);
+}
+static void again_check(void) {
+    Vector3 hid = at((Vector3){ -2.6f, -0.2f, -1 }), seen = at((Vector3){ -2.6f, 0.3f, -1 }), all = at((Vector3){ -1.4f, 0.3f, -1 }), all2 = at((Vector3){ -1.4f, -0.2f, -1 });
+    CHECK(hid.x < 30 && hid.y > 200 && seen.x > 190, "behind a wall: %.0f %.0f %.0f, over it %.0f %.0f %.0f", RGB(hid), RGB(seen));
+    CHECK(all.z > 220 && all.x < 20 && all2.z > 220, "over everything: %.0f %.0f %.0f", RGB(all));
+    Vector3 rim = at((Vector3){ 0.6f, 1.06f, 0 }), ball = at((Vector3){ 0.6f, 0.8f, 0 }), out = at((Vector3){ 0.6f, 1.2f, 0 }), over = at((Vector3){ 2.6f, 0, 0 });
+    CHECK(rim.x > 220 && rim.z < 60 && ball.z > 190 && out.x < 40, "an outline: rim %.0f %.0f %.0f, inside %.0f, outside %.0f", RGB(rim), ball.z, out.x);
+    CHECK(over.x > 210 && fabsf(over.y - 100) < 12, "over its surface: %.0f %.0f %.0f, wanted 228 100 100", RGB(over));
+}
+
+static void gallery_build(void) {                 // nothing to check: the picture
+    sky(SKY_GRADIENT, 1)->color = (Color){ 186, 204, 222, 255 };
+    sun(1.0f, (Vector3){ -0.5f, -0.6f, -0.55f })->shadow_distance = 40;
+    static unsigned char p[128 * 128 * 4];        // a splash
+    for (int i = 0; i < 128 * 128; i++) {
+        float x = (float)(i % 128) / 64.0f - 1, y = (float)(i / 128) / 64.0f - 1, a = atan2f(y, x), r = sqrtf(x * x + y * y);
+        float edge = 0.62f + 0.16f * sinf(a * 5 + 1) + 0.1f * sinf(a * 11) + 0.07f * sinf(a * 23 + 2);
+        p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = 255;
+        p[i * 4 + 3] = (unsigned char)(255 * Clamp((edge - r) * 20, 0, 1));
+    }
+    char path[640];
+    snprintf(path, sizeof path, "%s/splash.png", dir);
+    ExportImage((Image){ p, 128, 128, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }, path);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 0.12f;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "splash.png");
+    snprintf(path, sizeof path, "%s/splash.mat", dir);
+    Material_Save(&m, path);
+    const char *stone = material("stone", (Color){ 150, 146, 138, 255 }, 0, 0.8f), *red = material("brick", (Color){ 170, 90, 70, 255 }, 0, 0.8f);
+    thing("gen:box", stone, (Vector3){ 0, -0.1f, 0 }, (Vector3){ 40, 0.2f, 40 });
+    thing("gen:box", red, (Vector3){ -3.2f, 1.25f, -1.6f }, (Vector3){ 3.6f, 2.5f, 0.3f });
+    for (int i = 0; i < 5; i++) thing("gen:box", red, (Vector3){ 0.6f + (float)i * 0.75f, 1.0f, -3 }, (Vector3){ 0.3f, 2, 0.3f });
+    const Color paint[] = { { 230, 60, 60, 255 }, { 60, 130, 230, 255 }, { 250, 200, 50, 255 } };
+    for (int i = 0; i < 3; i++) {
+        Decal_Place(w, "splash.mat", (Vector3){ -4.4f + (float)i * 1.1f, 1.4f, -1.45f }, (Vector3){ 0, 0, 1 }, 1.1f, (float)i * 80, 0);
+        Entity e = Decal_Place(w, "splash.mat", (Vector3){ -1.6f + (float)i * 1.3f, 0, 1.6f + 0.2f * (float)(i & 1) }, (Vector3){ 0, 1, 0 }, 1.5f, (float)i * 50, 0);
+        ((CDecal *)World_GetRaw(w, e, World_FindComponent(w, "Decal")))->color = paint[i];
+    }
+    ComponentId id = World_FindComponent(w, "Decal");
+    int k = 0;
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q); k++) ((CDecal *)q.data[0])->color = paint[k / 2 % 3];
+    thing("gen:ball", surface("lens", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 0.02f, 0.8f, 1.2f), (Vector3){ 1.2f, 0.9f, -0.6f }, (Vector3){ 1.5f, 1.5f, 1.5f });
+    thing("gen:box", surface("frost", (Color){ 215, 240, 245, 255 }, BLACK, MATERIAL_TRANSPARENT, 0.1f, 0.5f, 0.2f, 0.1f), (Vector3){ 3.1f, 0.9f, -1 }, (Vector3){ 1.3f, 1.8f, 0.1f });
+    pass_on(thing("gen:ball", stone, (Vector3){ -2.3f, 1.9f, -3.2f }, (Vector3){ 1.8f, 1.8f, 1.8f }), EXTRA_PASS_HIDDEN, (Color){ 80, 220, 255, 170 });
+    pass_on(thing("gen:ball", material("teal", (Color){ 60, 140, 130, 255 }, 0, 0.4f), (Vector3){ -0.6f, 0.5f, 0 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_OUTLINE, (Color){ 255, 200, 60, 255 })->width = 0.04f;
+    look((Vector3){ -0.4f, 1.9f, 6 }, (Vector3){ -0.4f, 0.9f, 0 }, 50);
+}
+
+static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
+    { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
+    { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
+    { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
+    { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
+    { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
+    { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
+    { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
+    { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
+    { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
+    { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
+    { "town", town_build, show_check }, { "show", show_build, show_check },
+};
+#define SCENES (int)(sizeof scenes / sizeof *scenes)
+#define FRAMES 4
+
+// ---------- Running ----------
+
+static Mesh card_mesh(void) {                     // 1 x 1 m facing +z, v down
+    Mesh m = { .vertexCount = 4, .triangleCount = 2 };
+    static const float p[] = { -0.5f, 0.5f, 0, -0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0 }, n[] = { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 }, t[] = { 0, 0, 0, 1, 1, 1, 1, 0 };
+    static const unsigned short i[] = { 0, 1, 2, 0, 2, 3 };
+    m.vertices = memcpy(MemAlloc(sizeof p), p, sizeof p);
+    m.normals = memcpy(MemAlloc(sizeof n), n, sizeof n);
+    m.texcoords = memcpy(MemAlloc(sizeof t), t, sizeof t);
+    m.indices = memcpy(MemAlloc(sizeof i), i, sizeof i);
+    UploadMesh(&m, false);
+    return m;
+}
+// A life-size head, more or less: a ball pushed out and in
+static float bump_of(Vector3 d, float x, float y, float z, float wide, float high, float out) {
+    float a = (d.x - x) / wide, b = (d.y - y) / high;
+    return d.z * z > 0 ? out * expf(-a * a - b * b) : 0;
+}
+static Mesh head_mesh(void) {
+    Mesh m = GenMeshSphere(1, 160, 160);
+    for (int i = 0; i < m.vertexCount; i++) {
+        float *p = m.vertices + i * 3;
+        Vector3 d = Vector3Normalize((Vector3){ p[0], p[1], p[2] });
+        float r = 0.092f + 0.028f * d.y * d.y + (d.z < 0 ? 0.012f * d.z * d.z : 0) - 0.018f * fmaxf(-d.y, 0) * fabsf(d.x);
+        r += bump_of(d, 0, -0.06f, 1, 0.12f, 0.17f, 0.016f) + bump_of(d, 0, -0.17f, 1, 0.13f, 0.08f, 0.012f);                    // nose
+        r += bump_of(d, 0.33f, 0.17f, 1, 0.17f, 0.10f, -0.011f) + bump_of(d, -0.33f, 0.17f, 1, 0.17f, 0.10f, -0.011f);           // eyes
+        r += bump_of(d, 0.33f, 0.16f, 1, 0.11f, 0.055f, 0.007f) + bump_of(d, -0.33f, 0.16f, 1, 0.11f, 0.055f, 0.007f);
+        r += bump_of(d, 0, 0.36f, 1, 0.5f, 0.08f, 0.004f) + bump_of(d, 0.42f, -0.15f, 1, 0.2f, 0.16f, 0.005f) + bump_of(d, -0.42f, -0.15f, 1, 0.2f, 0.16f, 0.005f);
+        r += bump_of(d, 0, -0.42f, 1, 0.2f, 0.045f, 0.006f) + bump_of(d, 0, -0.52f, 1, 0.17f, 0.045f, 0.007f) - bump_of(d, 0, -0.47f, 1, 0.22f, 0.018f, 0.005f);   // lips
+        r += bump_of(d, 0, -0.76f, 1, 0.2f, 0.1f, 0.010f);                                                                       // chin
+        p[0] = d.x * r * 0.86f; p[1] = d.y * r; p[2] = d.z * r;
+    }
+    if (m.vertexCount < 1) return m;
+    Vector3 *sum = calloc((size_t)m.vertexCount, sizeof *sum);
+    for (int t = 0; t < m.triangleCount; t++) {
+        int v[3];
+        for (int k = 0; k < 3; k++) v[k] = m.indices ? m.indices[t * 3 + k] : t * 3 + k;
+        Vector3 q[3];
+        for (int k = 0; k < 3; k++) q[k] = (Vector3){ m.vertices[v[k] * 3], m.vertices[v[k] * 3 + 1], m.vertices[v[k] * 3 + 2] };
+        Vector3 n = Vector3CrossProduct(Vector3Subtract(q[1], q[0]), Vector3Subtract(q[2], q[0]));
+        for (int k = 0; k < 3; k++) sum[v[k]] = Vector3Add(sum[v[k]], n);
+    }
+    // (corners that lie in the same place share their direction)
+    for (int i = 0; i < m.vertexCount; i++) {
+        Vector3 n = { 0 };
+        const float *a = m.vertices + i * 3;
+        for (int k = 0; k < m.vertexCount; k++) {
+            const float *b = m.vertices + k * 3;
+            if (fabsf(a[0] - b[0]) < 1e-6f && fabsf(a[1] - b[1]) < 1e-6f && fabsf(a[2] - b[2]) < 1e-6f) n = Vector3Add(n, sum[k]);
+        }
+        n = Vector3Normalize(n);
+        memcpy(m.normals + i * 3, &n, 12);
+    }
+    free(sum);
+    UpdateMeshBuffer(m, 0, m.vertices, m.vertexCount * 12, 0);
+    UpdateMeshBuffer(m, 2, m.normals, m.vertexCount * 12, 0);
+    return m;
+}
+static Model model_of(Mesh mesh) { return LoadModelFromMesh(mesh); }
+
+static void on_init(World *world) {
+    (void)world;
+    MakeDirectory(dir);
+    if (shots) MakeDirectory(shots);
+    models = ModelCache_Create(dir, true);
+    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1)), flat = model_of(card_mesh()), head = model_of(head_mesh());
+    ModelCache_SetGenerated(models, "gen:ball", &ball);
+    ModelCache_SetGenerated(models, "gen:box", &box);
+    ModelCache_SetGenerated(models, "gen:card", &flat);
+    ModelCache_SetGenerated(models, "gen:head", &head);
+}
+static void on_update(World *world, float dt) { (void)world; (void)dt; }
+
+static void on_draw(World *world) {
+    (void)world;
+    static double began;
+    if (frame == 0) {
+        w = World_Create();
+        Scene_Register(w);
+        scenes[scene_at].build();
+        Scene_UpdateTransforms(w);
+        began = GetTime();
+    }
+    if (scenes[scene_at].build == preview_build) CHECK(Material_DrawPreview(models, "mirror.mat", PREVIEW_BALL, 0, preview), "no preview drawn");
+    if (scenes[scene_at].build == moving_build) move_step(frame);
+    if (scenes[scene_at].build == turning_build) turn_step(frame);
+    PostFx_SetRoot(dir);
+    bool passes = PostFx_Begin(w);
+    ClearBackground((Color){ 20, 20, 30, 255 });
+    BeginMode3D(cam);
+    Scene_Lighting(w, models, NULL, cam.position);
+    Scene_Draw(w, models);
+    Scene_DrawViewModels(w, models);
+    EndMode3D();
+    if (passes) PostFx_End();
+    Render_Flush();
+    int frames = timing ? 60 : FRAMES;
+    if (++frame < frames) return;
+    W = GetScreenWidth(); H = GetScreenHeight();
+    px = Render_ReadScreen(W, H);
+    if (timing) printf("%-10s %.2f ms a frame\n", scenes[scene_at].name, (GetTime() - began) * 1000 / frames);
+    int before = failed;
+    if (px) scenes[scene_at].check();
+    else CHECK(false, "no pixels");
+    printf("%-10s %s\n", scenes[scene_at].name, failed == before ? "ok" : "FAILED");
+    if (shots) TakeScreenshot(TextFormat("%s/%s.png", shots, scenes[scene_at].name));
+    free(px);
+    World_Destroy(w);
+    frame = 0;
+    if (++scene_at == SCENES) App_RequestQuit(), scene_at = 0;
+}
+
+static void on_shutdown(World *world) {
+    (void)world;
+    ModelCache_Destroy(models);
+    Shadows_Unload();
+    PostFx_Unload();
+}
+
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) snprintf(dir, sizeof dir, "%s", argv[++i]);
+        else if (strcmp(argv[i], "--shots") == 0 && i + 1 < argc) shots = argv[++i];
+        else if (strcmp(argv[i], "--time") == 0) timing = true;
+        else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) { i++; while (scene_at < SCENES - 1 && strcmp(scenes[scene_at].name, argv[i]) != 0) scene_at++; }
+        else { printf("Unknown option %s (see the top of bench_environment.c)\n", argv[i]); return 1; }
+    }
+    AppConfig cfg = { .title = "EndBullet environment checks", .width = 1280, .height = 720,
+                      .on_init = on_init, .on_update = on_update, .on_draw = on_draw, .on_shutdown = on_shutdown };
+    App_Run(&cfg);
+    printf(failed ? "bench_environment: %d checks FAILED\n" : "bench_environment: all checks passed\n", failed);
+    return failed ? 1 : 0;
+}

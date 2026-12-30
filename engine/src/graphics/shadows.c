@@ -3,6 +3,7 @@
 #include "graphics/local_shadows.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
+#include "engine/quality.h"
 #include "engine/hooks.h"
 #include "engine/scene.h"
 #include "engine/log.h"
@@ -10,17 +11,15 @@
 #include <math.h>
 #include <string.h>
 
-#define REALTIME_SIZE 2048          // one map
-#define CASCADE_SIZE  2048          // each of two or three
 #define MAX_CASCADES  3
-#define BAKED_SIZE    4096
+#define BAKED_SIZE    4096          // at most; twice a realtime map (quality.h says how big those are)
 
 #if defined(RLC_HLSL)
 static const char *VS =
     "cbuffer vs_params : register(b0) { float4x4 mvp; };\n"
     "struct vs_in { float3 vertexPosition : POSITION; };\n"
     "struct vs_out { float depth : TEXCOORD0; float4 pos : SV_Position; };\n"
-    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); o.depth = o.pos.z / o.pos.w * 0.5 + 0.5; return o; }\n";
+    "vs_out main(vs_in i) { vs_out o; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); o.depth = o.pos.z / o.pos.w; return o; }\n";
 static const char *FS =
     "struct ps_in { float depth : TEXCOORD0; };\n"
     "float4 main(ps_in i) : SV_Target0 { return float4(i.depth, 0.0, 0.0, 1.0); }\n";
@@ -38,7 +37,7 @@ static const char *FS =
 static RenderShader depth_shader, inst_shader;
 static bool         shader_failed;
 static RenderImage  realtime_map[MAX_CASCADES], baked_map;
-static int          realtime_size[MAX_CASCADES];
+static int          realtime_size[MAX_CASCADES], baked_size;
 static Matrix       realtime_vp[MAX_CASCADES], baked_vp;
 static int          cascades = 1;             // maps in use this frame
 static float        splits[MAX_CASCADES];     // metres from the camera where each one ends
@@ -126,29 +125,33 @@ void Shadows_Render(const World *world, ModelCache *c, Terrain *terrain, Vector3
     Vector3 dir;
     const CLight *sun;
     active = false;
-    if (!Lighting_Sun(&dir, &sun, NULL) || sun->shadows == SHADOWS_OFF || sun->shadow_strength <= 0 || !ready()) return;
+    const GraphicsQuality *q = Quality_Now();
+    if (q->shadow_cascades < 1 || !Lighting_Sun(&dir, &sun, NULL) || sun->shadows == SHADOWS_OFF || sun->shadow_strength <= 0 || !ready()) return;
     dir = Vector3Normalize(dir);
     bool baked = sun->shadow_mode == SHADOWS_BAKED;
     if (baked) {
+        int size = q->shadow_size * 2 < BAKED_SIZE ? q->shadow_size * 2 : BAKED_SIZE;
+        if (baked_size != size) { Render_FreeImage(baked_map); baked_map = (RenderImage){ 0 }; baked_size = size; baked_valid = false; }
         if (!baked_valid || bake_asked) {
             BoundingBox b = scene_box(world, c, terrain);
             Vector3 centre = Vector3Scale(Vector3Add(b.min, b.max), 0.5f);
             float r = Vector3Distance(b.min, b.max) * 0.5f;
-            baked_vp = draw_map(target(&baked_map, BAKED_SIZE), BAKED_SIZE, dir, centre, r, r * 1.5f, world, c, terrain, eye, true);
+            baked_vp = draw_map(target(&baked_map, size), size, dir, centre, r, r * 1.5f, world, c, terrain, eye, true);
             baked_valid = true;
             bake_asked = false;
             bakes++;
         }
-        params[2] = 1.0f / BAKED_SIZE;
+        params[2] = 1.0f / (float)size;
         params[3] = 0.04f;
         cascades = 1;
         offset_scale[0] = 1;
     } else {
-        float r = fmaxf(sun->shadow_distance, 10.0f) * 0.5f;
+        float r = fmaxf(sun->shadow_distance * q->shadow_distance, 10.0f) * 0.5f;
         cascades = sun->shadow_cascades < 1 ? 1 : sun->shadow_cascades > MAX_CASCADES ? MAX_CASCADES : sun->shadow_cascades;
+        if (cascades > q->shadow_cascades) cascades = q->shadow_cascades;
         // Each map covers more ground than the one before: 1 map = all of r; 2 = r * 0.3, r; 3 = r * 0.12, r * 0.38, r
         static const float share[MAX_CASCADES][MAX_CASCADES] = { { 1, 0, 0 }, { 0.3f, 1, 0 }, { 0.12f, 0.38f, 1 } };
-        int size = cascades == 1 ? REALTIME_SIZE : CASCADE_SIZE;
+        int size = q->shadow_size;
         for (int i = 0; i < cascades; i++) {
             float ri = r * share[cascades - 1][i];
             if (realtime_size[i] != size) { Render_FreeImage(realtime_map[i]); realtime_map[i] = (RenderImage){ 0 }; realtime_size[i] = size; }
@@ -158,7 +161,7 @@ void Shadows_Render(const World *world, ModelCache *c, Terrain *terrain, Vector3
         }
         for (int i = cascades; i < MAX_CASCADES; i++) { Render_FreeImage(realtime_map[i]); realtime_map[i] = (RenderImage){ 0 }; realtime_size[i] = 0; }
         params[2] = 1.0f / (float)size;
-        params[3] = 0.02f + r * share[cascades - 1][0] * 0.0004f;
+        params[3] = 0.02f + r * share[cascades - 1][0] * 0.0004f * fmaxf(1, 2048.0f / (float)size);
     }
     params[0] = sun->shadow_strength;
     params[1] = (float)sun->shadows;
@@ -186,6 +189,7 @@ void Shadows_Apply(RenderShader s, const LightingLocs *l) {
 
 void Shadows_Unload(void) {
     LocalShadows_Unload();
+    Environment_Unload();
     for (int i = 0; i < MAX_CASCADES; i++) { Render_FreeImage(realtime_map[i]); realtime_map[i] = (RenderImage){ 0 }; realtime_size[i] = 0; }
     Render_FreeImage(baked_map);
     baked_map = (RenderImage){ 0 };

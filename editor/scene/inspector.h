@@ -45,6 +45,9 @@ bool NkInspector_Fields(struct nk_context *ctx, const TypeInfo *t, void *obj);
 bool AssetInspector_Wanted(void);
 void AssetInspector_Draw(struct nk_context *ctx);
 bool AssetInspector_NewMaterial(char *rel, size_t size);   // assets/materials/MaterialN.mat
+struct Graph; struct SurfaceMaterial;
+void AssetInspector_GraphMaterial(const struct Graph *g, const char *graph_rel, struct SurfaceMaterial *m);   // a material for a shader graph, with the values its nodes give
+bool AssetInspector_MaterialFromGraph(const char *graph_rel, char *rel, size_t size);                 // ...as a new file, assets/materials/<graph>.mat
 bool AssetInspector_NewTheme(char *rel, size_t size);      // assets/ui/ThemeN.theme
 bool AssetInspector_NewStrings(char *rel, size_t size);    // assets/ui/stringsN.csv (a string table)
 

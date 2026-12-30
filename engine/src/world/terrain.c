@@ -186,7 +186,7 @@ static const char *SURFACE_DECLS =
     "Texture2D userMap0 : register(t11); SamplerState userMap0_smp : register(s11);\n"
     "Texture2D userMap1 : register(t12); SamplerState userMap1_smp : register(s12);\n"
     "Texture2D userMap2 : register(t13); SamplerState userMap2_smp : register(s13);\n"
-    "Texture2D userMap3 : register(t14); SamplerState userMap3_smp : register(s14);\n";
+    "Texture2D userMap3 : register(t14); SamplerState userMap3_smp : register(s9);\n";
 #else
 static const char *SURFACE_STOCK =
     "void terrain_surface(inout vec3 albedo, inout vec3 N, inout float rough, vec3 P, vec4 splat, vec2 uv) {}\n";

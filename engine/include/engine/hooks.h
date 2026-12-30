@@ -46,6 +46,8 @@ typedef enum {
     DRAW_AFTER_MODELS,      // Scene_Draw has drawn the models, water, voxel worlds and sprites
     DRAW_BEFORE_POST,       // PostFx_End is called: what is drawn now goes through the post-processing
     DRAW_SHADOW_PASS,       // inside each real-time shadow map (info->shadow is set): draw casters with info->depth_shader
+    DRAW_AFTER_SOLIDS,      // the solid models are drawn, water and see-through things are not: PostFx_Behind is the picture so far
+    DRAW_AFTER_POST,        // the finished picture is on the target, whose depth is clear: PostFx_End, also when there is no post-processing
     DRAW_STAGE_COUNT
 } DrawHookStage;
 

@@ -19,7 +19,7 @@ submodule.
   and tooltips are included. **Themes** (`.theme` files with nine-patch pictures, per-widget
   overrides), ScrollBox, ListBox, Dropdown and Tabs, keyboard and gamepad navigation, tweens,
   rich text and translations (`.csv` string tables) come with it.
-- **Lighting**: sun, up to 64 point, spot and area lights (the nearest are used), baked sun
+- **Lighting**: sun, hundreds of point, spot and area lights (up to 1024 at once), baked sun
   shadows, and opt-in shadows for point and spot lights (`cast_shadows`).
 - **Code**: scripts in Lua 5.4, JavaScript, Python, C++ or Rust ([engine/languages](engine/languages/README.md)), which can be mixed in
   one game, with bindings generated from `EB_SCRIPT` headers

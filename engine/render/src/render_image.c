@@ -264,9 +264,28 @@ RenderImage Render_MakeTarget(int width, int height, RenderFormat format) {
     return (RenderImage){ id };
 }
 
+RenderImage Render_TargetDepth(RenderImage target) {
+    RImage *t = r_image(target.id);
+    if (!t || !t->target || !t->depth.id) return (RenderImage){ 0 };
+    if (t->depth_image) return (RenderImage){ t->depth_image };
+    uint32_t id = new_slot();                   // (may move the table)
+    if (!id) return (RenderImage){ 0 };
+    t = r_image(target.id);
+    RImage *d = r_image(id);
+    d->width = t->width;
+    d->height = t->height;
+    d->mipmaps = 1;
+    d->data = true;
+    d->sampling = (RenderSampling){ .wrap_u = RENDER_WRAP_CLAMP, .wrap_v = RENDER_WRAP_CLAMP, .anisotropy = 1 };
+    d->view = sg_make_view(&(sg_view_desc){ .texture.image = t->depth });   // only the view is its own
+    t->depth_image = id;
+    return (RenderImage){ id };
+}
+
 void Render_FreeImage(RenderImage image) {
     RImage *t = r_image(image.id);
     if (!t || image.id == T.white) return;
+    if (t->depth_image) Render_FreeImage((RenderImage){ t->depth_image });
     if (Render_Target().id == image.id) Render_SetTarget((RenderImage){ 0 });
     r_batch_flush();                            // it may be waiting to be drawn
     release_gpu(t);

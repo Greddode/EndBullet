@@ -87,7 +87,7 @@ static void *grow(void *p, int *cap, int need, size_t item) {
 }
 
 static bool same_state(const RenderState *a, const RenderState *b) {
-    return a->depth_test == b->depth_test && a->depth_write == b->depth_write && a->cull == b->cull && a->blend == b->blend &&
+    return a->depth_test == b->depth_test && a->depth_write == b->depth_write && a->depth_beyond == b->depth_beyond && a->cull == b->cull && a->blend == b->blend &&
            a->scissor == b->scissor && (!a->scissor || (a->sx == b->sx && a->sy == b->sy && a->sw == b->sw && a->sh == b->sh));
 }
 
@@ -158,7 +158,7 @@ static void bind_and_set(RShader *s, const Cmd *c, sg_bindings *bind) {
         uint32_t id = k == main ? c->image : s->image_val[k] ? s->image_val[k] : r_white();
         RImage *x = r_image(r_shader_image(s, k, id));
         bind->views[k] = x->view;
-        bind->samplers[k] = x->sampler;
+        bind->samplers[s->image_smp[k]] = x->sampler;
     }
     for (int i = 0; i < s->na; i++) {
         int a = s->attr[i];

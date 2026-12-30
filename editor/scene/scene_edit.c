@@ -5,6 +5,10 @@
 #include "engine/scatter.h"
 #include "engine/lighting.h"
 #include "engine/sky.h"
+#include "engine/reflection_probe.h"
+#include "engine/decal.h"
+#include "engine/light_volume.h"
+#include "engine/mist.h"
 #include "engine/postfx.h"
 #include "engine/particles.h"
 #include "undo/scene_cmd.h"
@@ -56,6 +60,7 @@ bool SceneEdit_Load(const char *path) {
 }
 
 void SceneEdit_Close(void) {
+    LightBakeEdit_Cancel();
     Selection_Clear();
     if (ed.world) World_Destroy(ed.world);
     ed.world = NULL;
@@ -163,9 +168,104 @@ Entity SceneEdit_CreateSky(void) {
     Entity entity = Scene_Create(ed.world, "Sky", ENTITY_NULL);
     if (!entity) return ENTITY_NULL;
     CSky *s = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CSkyType));
-    if (s) Reflect_SetDefaults(&CSkyType, s);
+    if (s) {
+        Reflect_SetDefaults(&CSkyType, s);
+        s->mode = SKY_GRADIENT;
+        s->light = 0.6f;                     // (off by default, so scenes made before it look as they did)
+    }
     Scene_UpdateTransforms(ed.world);
     begin("Create sky");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Reflection probe", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CReflectionProbe *p = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CReflectionProbeType));
+    if (p) {
+        Reflect_SetDefaults(&CReflectionProbeType, p);
+        world_pos.y += p->size.y * 0.5f - 0.1f;                            // the box stands on what was clicked, and holds its surface
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create reflection probe");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateDecal(Vector3 at, Vector3 normal) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Decal_Place(ed.world, "", at, normal, 1, 0, 0);
+    if (!entity) return ENTITY_NULL;
+    begin("Create decal");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+// What shows a MistVolume: the scene's PostFx with Mist on. Its density stays 0 then, so that only the box has any
+static void want_mist(void) {
+    ComponentId id = World_RegisterComponent(ed.world, &CPostFxType);
+    const CPostFx *now = PostFx_Find(ed.world);
+    if (now && now->mist) return;
+    for (Query q = World_Query(ed.world, &id, 1); now && Query_Next(&q);) {
+        CPostFx *p = q.data[0];
+        if (p != now) continue;
+        CPostFx before = *p;
+        p->mist = true;
+        p->mist_density = 0;
+        History_Values(q.entity, id, &before, p, sizeof *p);
+        return;
+    }
+    Entity entity = Scene_Create(ed.world, "Post-processing", ENTITY_NULL);
+    CPostFx *p = entity ? World_AddRaw(ed.world, entity, id) : NULL;
+    if (!p) return;
+    Reflect_SetDefaults(&CPostFxType, p);
+    p->bloom = false;
+    p->tonemap = TONEMAP_NONE;                                             // (the rest of the picture stays as it was)
+    p->mist = true;
+    p->mist_density = 0;
+    SceneCmd_Created(&ed.world, entity);
+}
+
+Entity SceneEdit_CreateMistVolume(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Mist volume", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CMistVolume *v = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CMistVolumeType));
+    if (v) {
+        Reflect_SetDefaults(&CMistVolumeType, v);
+        world_pos.y += v->size.y * 0.5f - v->blend;                        // thick at the ground
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    begin("Create mist volume");
+    want_mist();
+    Scene_UpdateTransforms(ed.world);
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateLightVolume(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Light volume", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CLightVolume *v = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CLightVolumeType));
+    if (v) {
+        Reflect_SetDefaults(&CLightVolumeType, v);
+        world_pos.y += v->size.y * 0.5f - 0.5f;                            // what was clicked lies in the box
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create light volume");
     SceneCmd_Created(&ed.world, entity);
     Selection_Set(entity);
     end();

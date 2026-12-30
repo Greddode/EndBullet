@@ -5,7 +5,7 @@
 //   --play                   start Play mode once the project is open
 //   --players <n>            Play with n players: the others get windows of their own
 //   --select <name>          select and frame the top-level entity with that name once open (for screenshots)
-//   --graph <file>           open that .vcode or .animgraph in the Graph panel (for screenshots)
+//   --graph <file>           open that .vcode, .animgraph or .shadergraph in the Graph panel (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 //   --version                print the version and quit
@@ -48,6 +48,7 @@
 #include "ui/nk_shell.h"
 #include "ui/nk_panels.h"
 #include "assets/thumbs.h"
+#include "assets/material_preview.h"
 #include "script/script_docs.h"
 #include "engine/app.h"
 #include "engine/config.h"
@@ -331,6 +332,7 @@ bool Editor_CreateProject(const char *folder, const char *name, const char *temp
 void Editor_CloseProject(void) {
     Editor_PruneRecent();                               // the start page shows the list next
     Thumbs_Clear();
+    MaterialPreview_Clear();
     NkScript_CloseAll();
     GraphEdit_CloseAll();
     TimelineEdit_CloseAll();
@@ -500,6 +502,7 @@ static void project_frame(float dt) {
     if (select_name && ++frames == 5) Viewport_FrameSelection();     // once the view has a size
     Viewport_Frame(ed.terrain);
     SceneEdit_Frame();
+    LightBakeEdit_Frame();
     TimelineEdit_Frame(dt);                              // the timeline preview follows its playhead
     Editor_SyncTerrain();                                // the Terrain entity may have changed
     if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);
@@ -537,6 +540,8 @@ static void on_update(World *world, float dt) {
 static void on_draw(World *world) {
     (void)world;
     if (ed.has_project) {
+        GraphEdit_ShowShaders();
+        MaterialPreview_Render();
         Viewport_Render(ed.terrain);
         NkViewport_Render();
         PROFILE_ZONE(z_thumb, "Thumbnails");

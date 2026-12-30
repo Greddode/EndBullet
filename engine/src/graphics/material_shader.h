@@ -12,6 +12,7 @@ typedef struct MaterialShader {
     int time;                     // userTime (float: seconds since the program began)
     int tex_albedo, tex_rough;    // image indices of texture0, texture1 (-1: not declared)
     int tex_map[4];               // userMap0..3
+    int tex_scene;                // sceneMap: the picture of what is behind (PostFx_Behind)
 } MaterialShader;
 
 // The shader for a material's "shader" field (a path without the extension), or NULL when it is empty, missing or

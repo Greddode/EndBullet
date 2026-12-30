@@ -21,5 +21,8 @@ void Shadows_Off(void);                          // this frame has no shadow map
 // inst, as far as their cull_distance from eye; an eye of NaN draws every copy (a baked map).
 void Scene_DrawWith(const World *world, ModelCache *c, RenderShader s, RenderShader inst, Vector3 eye);
 RenderShader Scene_LoadDepthInstanced(bool local);   // the depth shader for scatter copies (sun, or point/spot)
+// The sky, terrain and models as eye sees them, for a reflection probe (the lights and shadows are ready). still_only:
+// without animated models, which would stay in a picture taken once.
+void scene_draw_surroundings(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye, bool still_only);
 void Terrain_DrawWith(Terrain *terrain, Vector3 eye, RenderShader s);
 #endif

@@ -1,7 +1,10 @@
 #include "ui/nk_shell.h"
+#include "engine/quality.h"
+#include "scene/inspector.h"
 #include "ui/nk_dock.h"
 #include "ui/nk_panels.h"
 #include "assets/thumbs.h"
+#include "assets/material_preview.h"
 #include "engine/config.h"
 #include "app/editor.h"
 #include "app/prefs.h"
@@ -255,6 +258,59 @@ static void field(const char *label, char *text, int size) {
     nk_layout_row_end(ctx);
 }
 
+// The project's graphics quality levels (quality.h): saved as they are edited
+static void quality_section(void) {
+    static QualityLevels levels;
+    static char of[PROJECT_PATH_MAX];
+    static long mtime;
+    static int shown = QUALITY_HIGH;
+    static bool in_view, dirty;
+    static const char *names[] = { "Low", "Medium", "High", "Ultra" };
+    const char *path = Project_Path(&ed.project, QUALITY_FILE);
+    long now = FileExists(path) ? GetFileModTime(path) : 0;
+    if (strcmp(of, ed.project.root) != 0 || (now != mtime && !dirty)) {
+        if (strcmp(of, ed.project.root) != 0) in_view = false;
+        snprintf(of, sizeof of, "%s", ed.project.root);
+        mtime = now;
+        Quality_Load(&levels, path);
+    }
+    if (!nk_tree_push(ctx, NK_TREE_TAB, "Graphics quality", NK_MINIMIZED)) {
+        if (in_view && !Play_IsPlaying()) Quality_Use(NULL);
+        in_view = false;
+        return;
+    }
+    nk_layout_row_dynamic(ctx, 26, 2);
+    nk_label(ctx, "Windows starts at", NK_TEXT_LEFT);
+    int32_t w = nk_combo(ctx, names, QUALITY_LEVELS, levels.windows, 24, NkDropSize(ctx, 160, 140));
+    nk_label(ctx, "Linux starts at", NK_TEXT_LEFT);
+    int32_t l = nk_combo(ctx, names, QUALITY_LEVELS, levels.linux_, 24, NkDropSize(ctx, 160, 140));
+    dirty |= w != levels.windows || l != levels.linux_;
+    levels.windows = w; levels.linux_ = l;
+    nk_layout_row_dynamic(ctx, 26, QUALITY_LEVELS);
+    for (int i = 0; i < QUALITY_LEVELS; i++) if (nk_option_label(ctx, names[i], shown == i)) shown = i;
+    nk_layout_row_dynamic(ctx, 26, 1);
+    bool was = in_view;
+    NkCheckbox(ctx, "Show this level in the view", &in_view);
+    if (!Play_IsPlaying()) {                               // (a game that plays has the player's choice)
+        if (in_view) Quality_Use(&levels.level[shown]);
+        else if (was) Quality_Use(NULL);
+    }
+    if (NkInspector_Fields(ctx, &GraphicsQualityType, &levels.level[shown])) dirty = true;
+    nk_layout_row_dynamic(ctx, 26, 1);
+    if (nk_button_label(ctx, "Back to the engine's levels")) {
+        QualityLevels d;
+        Quality_Defaults(&d);
+        for (int i = 0; i < QUALITY_LEVELS; i++) levels.level[i] = d.level[i];
+        dirty = true;
+    }
+    if (dirty && !ctx->input.mouse.buttons[NK_BUTTON_LEFT].down) {          // a drag ends: write it once
+        MakeDirectory(Project_Path(&ed.project, "assets"));
+        if (Quality_Save(&levels, path)) mtime = GetFileModTime(path);
+        dirty = false;
+    }
+    nk_tree_pop(ctx);
+}
+
 static void project_panel(struct nk_context *c, void *user) {
     (void)c; (void)user;
     if (!ed.has_project) { nk_layout_row_dynamic(ctx, 22, 1); nk_label(ctx, "No project open.", NK_TEXT_LEFT); return; }
@@ -272,6 +328,7 @@ static void project_panel(struct nk_context *c, void *user) {
     nk_label_colored(ctx, terrain[0] ? terrain : "(none)", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
     nk_layout_row_dynamic(ctx, 28, 1);
     if (nk_button_label(ctx, ed.dirty ? "Save project (Ctrl+S)" : "Saved") && ed.dirty) Editor_Save();
+    quality_section();
 }
 
 static void about(float width) {
@@ -540,6 +597,7 @@ void NkShell_Shutdown(Config *settings) {
     Config_SetInt(settings, LAYOUT_VER_KEY, LAYOUT_VERSION);
     NkViewport_Shutdown();
     Thumbs_Clear();
+    MaterialPreview_Clear();
     free_font();
     font_px = 0;
     snk_shutdown();

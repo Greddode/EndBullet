@@ -97,6 +97,11 @@ void NavEdit_Draw(void);                        // the NavSurface box and baked 
 void NavEdit_Shutdown(void);
 void CellView_Draw(void);                       // the world-cell grid (inside BeginMode3D)
 bool CellView_Stats(Entity owner, int *cells_used, int *densest, int *x, int *z);   // what cutting the scene would give
+// ---------- light_bake_edit.c ----------
+void LightBakeEdit_Register(void);              // the Bake buttons in the Inspector
+void LightBakeEdit_Frame(void);                 // works on what was asked for
+void LightBakeEdit_Cancel(void);
+void ProbeView_Draw(void);                      // reflection probes: a small ball, and the box of a selected one
 void JointView_Draw(void);                      // joints as orange drawings (inside BeginMode3D)
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
 // spline_view.c: splines (engine/spline.h) in the viewport
@@ -125,6 +130,7 @@ void Viewport_Status(char *out, size_t size);     // FPS, tiles, fly speed
 const char *Viewport_Hint(void);                  // the mouse and key help line (NULL while flying)
 void Viewport_SetTool(EditorTool tool);
 bool Viewport_TakeMenuClick(Vector3 *at);        // a right click (no drag) on the view: once, with where it hit
+void Viewport_MenuSurface(Vector3 *at, Vector3 *normal);          // the surface that click was on, for laying things on it
 bool Viewport_DropFile(const char *path);         // a file dropped at the mouse: placed if over the view
 bool Viewport_Is2D(void);                         // the straight-on 2D view (viewport.c)
 void Viewport_Set2D(bool on);
@@ -267,6 +273,10 @@ Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos);
 Entity SceneEdit_CreatePostEffect(void);                         // a PostEffect: one pass of the post-processing chain
 Entity SceneEdit_CreatePostFx(void);                             // a PostFx: exposure, tone mapping, bloom, vignette, fog
 Entity SceneEdit_CreateSpline(int preset, Vector3 world_pos);   // 0 a curve, 1 wall, 2 road, 3 pipe: a Spline (and a SplineMesh), laid over the ground there
+Entity SceneEdit_CreateDecal(Vector3 at, Vector3 normal);        // lying on a surface that faces normal
+Entity SceneEdit_CreateMistVolume(Vector3 world_pos);            // switches the PostFx's Mist on, or makes a PostFx for it
+Entity SceneEdit_CreateLightVolume(Vector3 world_pos);           // a LightVolume standing there
+Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos);       // a ReflectionProbe standing there
 Entity SceneEdit_CreateSky(void);                                 // a Sky: the background   // a particle emitter, or the fog preset
 Entity SceneEdit_CreateLight(int type, Vector3 world_pos);   // LightType (lighting.h), aimed sensibly   // main if it is the scene's first camera
 Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the scene has one

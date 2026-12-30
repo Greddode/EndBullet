@@ -55,21 +55,28 @@ Texture2D MatCache_Texture(const char *root, const char *path) {
     return e->tex;
 }
 
+static void find_maps(MatEntry *e) {
+    const SurfaceMaterial *m = &e->lm.m;
+    const char *path[] = { m->albedo_map, m->packed_map[0] ? m->packed_map : m->roughness_map, m->normal_map, m->packed_map[0] ? m->packed_map : m->metallic_map,
+                           m->packed_map[0] ? m->packed_map : m->occlusion_map, m->emission_map, m->height_map, m->detail_map, m->detail_normal_map,
+                           m->map0, m->map1, m->map2, m->map3 };
+    Texture2D *to[] = { &e->lm.albedo, &e->lm.rough, &e->lm.normal, &e->lm.metallic, &e->lm.occlusion, &e->lm.emission, &e->lm.height, &e->lm.detail, &e->lm.detail_normal,
+                        &e->lm.map[0], &e->lm.map[1], &e->lm.map[2], &e->lm.map[3] };
+    for (size_t i = 0; i < sizeof to / sizeof *to; i++) *to[i] = MatCache_Texture(e->root, path[i]);
+}
+
 static void load_mat(MatEntry *e) {
     e->mtime = VirtualFiles_ModTime(e->full);
     e->ok = VirtualFiles_Exists(e->full) && Material_Load(&e->lm.m, e->full);
     if (!e->ok) Material_Defaults(&e->lm.m);
-    e->lm.albedo = MatCache_Texture(e->root, e->lm.m.albedo_map);
-    e->lm.rough = MatCache_Texture(e->root, e->lm.m.roughness_map);
-    e->lm.normal = MatCache_Texture(e->root, e->lm.m.normal_map);
-    e->lm.map[0] = MatCache_Texture(e->root, e->lm.m.map0); e->lm.map[1] = MatCache_Texture(e->root, e->lm.m.map1);
-    e->lm.map[2] = MatCache_Texture(e->root, e->lm.m.map2); e->lm.map[3] = MatCache_Texture(e->root, e->lm.m.map3);
+    find_maps(e);
 }
 
-const LoadedMaterial *MatCache_Material(const char *root, const char *path) {
+static MatEntry *mat_entry(const char *root, const char *path, bool *fresh) {
     char full[1024];
+    *fresh = false;
     if (!full_of(root, path, full, sizeof full)) return NULL;
-    for (int i = 0; i < mat_n; i++) if (strcmp(mats[i].full, full) == 0) return mats[i].ok ? &mats[i].lm : NULL;
+    for (int i = 0; i < mat_n; i++) if (strcmp(mats[i].full, full) == 0) return &mats[i];
     if (mat_n == mat_cap) {
         int cap = mat_cap ? mat_cap * 2 : 16;
         MatEntry *grown = realloc(mats, sizeof *mats * (size_t)cap);
@@ -81,8 +88,24 @@ const LoadedMaterial *MatCache_Material(const char *root, const char *path) {
     snprintf(e->full, sizeof e->full, "%s", full);
     snprintf(e->root, sizeof e->root, "%s", root ? root : "");
     load_mat(e);
-    if (!e->ok) Log_Warning("Material: cannot read %s", full);
-    return e->ok ? &e->lm : NULL;
+    *fresh = true;
+    return e;
+}
+
+const LoadedMaterial *MatCache_Material(const char *root, const char *path) {
+    bool fresh;
+    MatEntry *e = mat_entry(root, path, &fresh);
+    if (e && !e->ok && fresh) Log_Warning("Material: cannot read %s", e->full);
+    return e && e->ok ? &e->lm : NULL;
+}
+
+void Material_Show(const char *root, const char *path, const SurfaceMaterial *m) {
+    bool fresh;
+    MatEntry *e = mat_entry(root, path, &fresh);
+    if (!e) return;
+    e->lm.m = *m;
+    e->ok = true;
+    find_maps(e);
 }
 
 void MatCache_ReloadChanged(void) {
@@ -90,13 +113,7 @@ void MatCache_ReloadChanged(void) {
         if (VirtualFiles_ModTime(texs[i].full) != texs[i].mtime) load_tex(&texs[i]);
     for (int i = 0; i < mat_n; i++)
         if (VirtualFiles_ModTime(mats[i].full) != mats[i].mtime) load_mat(&mats[i]);
-    for (int i = 0; i < mat_n; i++) {                 // a texture reloaded: its new id
-        mats[i].lm.albedo = MatCache_Texture(mats[i].root, mats[i].lm.m.albedo_map);
-        mats[i].lm.rough = MatCache_Texture(mats[i].root, mats[i].lm.m.roughness_map);
-        mats[i].lm.normal = MatCache_Texture(mats[i].root, mats[i].lm.m.normal_map);
-        mats[i].lm.map[0] = MatCache_Texture(mats[i].root, mats[i].lm.m.map0); mats[i].lm.map[1] = MatCache_Texture(mats[i].root, mats[i].lm.m.map1);
-        mats[i].lm.map[2] = MatCache_Texture(mats[i].root, mats[i].lm.m.map2); mats[i].lm.map[3] = MatCache_Texture(mats[i].root, mats[i].lm.m.map3);
-    }
+    for (int i = 0; i < mat_n; i++) find_maps(&mats[i]);        // a texture reloaded: its new id
 }
 
 void MatCache_Clear(void) {

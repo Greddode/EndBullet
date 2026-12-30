@@ -16,12 +16,17 @@
 #include "engine/lighting.h"
 #include "engine/particles.h"
 #include "engine/sky.h"
+#include "engine/reflection_probe.h"
+#include "engine/light_volume.h"
+#include "engine/mist.h"
 #include "engine/postfx.h"
 #include "engine/scatter.h"
 #include "engine/audio.h"
 #include "engine/navmesh.h"
 #include "engine/network.h"
 #include "engine/water.h"
+#include "engine/decal.h"
+#include "engine/extra_pass.h"
 #include "engine/gui.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
@@ -66,6 +71,7 @@ static const FieldInfo model_fields[] = {
     REFLECT_FIELD(CModel, draw_distance, FIELD_F32, .min = -1, .max = 100000, .step = 1,
                   .tooltip = "Not drawn further away than this, in metres (0: the project's default, -1: always drawn)"),
     REFLECT_FIELD(CModel, hidden, FIELD_BOOL, .tooltip = "Not drawn at all (fog of war sets it for units out of sight)"),
+    REFLECT_FIELD(CModel, no_decals, FIELD_BOOL, .tooltip = "Decals (blood, tracks, posters) are not laid on it. Animated models never take them"),
 };
 static const FieldInfo lod_fields[] = {
     REFLECT_FIELD(CModelLod, mesh1, FIELD_ASSET, .tooltip = "A simpler model, drawn from Distance 1 on"),
@@ -153,6 +159,11 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CContentRefType);
     World_RegisterComponent(world, &CGridCellType);
     World_RegisterComponent(world, &CSkyType);
+    World_RegisterComponent(world, &CReflectionProbeType);
+    World_RegisterComponent(world, &CDecalType);
+    World_RegisterComponent(world, &CExtraPassType);
+    World_RegisterComponent(world, &CLightVolumeType);
+    World_RegisterComponent(world, &CMistVolumeType);
     World_RegisterComponent(world, &CPostFxType);
     World_RegisterComponent(world, &CSpriteType);
     World_RegisterComponent(world, &CCamera2DType);

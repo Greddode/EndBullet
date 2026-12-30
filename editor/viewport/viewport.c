@@ -41,6 +41,7 @@ static bool area_mouse_free;        // the Viewport panel reports the view's are
 static double fly_start;           // a short right click without moving: the view's menu
 static float  fly_moved;
 static bool   menu_click;
+static Ray    menu_ray;
 static Vector3 menu_point;
 static Vector2 grab_pos;           // where the cursor was when flying began: put back after
 static bool gliding;               // easing toward glide_to after F
@@ -252,7 +253,7 @@ Ray Viewport_MouseRay(void) {
 // A right click (no drag): what is under the mouse is selected, and where it points is kept
 // for "Create here"
 static void open_menu(void) {
-    Ray ray = Viewport_MouseRay();
+    Ray ray = menu_ray = Viewport_MouseRay();
     menu_point = Viewport_PlacePoint();
     if (flat) menu_point = flat_mouse();
     else if (ed.terrain && Terrain_Raycast(ed.terrain, ray, 8000.0f, &menu_point)) { /* on the ground */ }
@@ -270,6 +271,31 @@ bool Viewport_TakeMenuClick(Vector3 *at) {
     menu_click = false;
     if (at) *at = menu_point;
     return true;
+}
+
+// The surface the menu was opened on: a model's or the ground's, whichever is nearer
+void Viewport_MenuSurface(Vector3 *at, Vector3 *normal) {
+    *at = menu_point;
+    *normal = (Vector3){ 0, 1, 0 };
+    if (flat || !ed.world) return;
+    Vector3 dir = Vector3Normalize(menu_ray.direction), side = Vector3Normalize(Vector3Perpendicular(dir)), up = Vector3CrossProduct(side, dir), ground = { 0 }, p[3];
+    float ground_far = ed.terrain && Terrain_Raycast(ed.terrain, menu_ray, 8000.0f, &ground) ? Vector3Distance(ground, menu_ray.position) : 1e30f;
+    Entity first = ENTITY_NULL;
+    for (int i = 0; i < 3; i++) {                                // three rays side by side: the plane through where they land
+        Ray r = { menu_ray.position, Vector3Add(dir, Vector3Scale(i == 1 ? side : up, i ? 0.001f : 0)) };
+        float far;
+        Entity e = Scene_PickModel(ed.world, ed.models, r, &far);
+        if (i == 0) first = e;
+        if (e == ENTITY_NULL || e != first || (i == 0 && far > ground_far)) {
+            if (i == 0 && ground_far < 1e30f) { *at = ground; *normal = Terrain_NormalAt(ed.terrain, ground.x, ground.z); }
+            return;
+        }
+        p[i] = Vector3Add(r.position, Vector3Scale(Vector3Normalize(r.direction), far));
+        if (i == 0) *at = p[0];
+    }
+    Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0])));
+    if (Vector3Length(n) < 0.5f) return;
+    *normal = Vector3DotProduct(n, dir) > 0 ? Vector3Negate(n) : n;
 }
 
 static void begin_drag(void) {
@@ -603,6 +629,7 @@ static void viewport_render(Terrain *terrain) {
     rlSetClipPlanes(0.1, 6000.0);      // a game's camera too: big terrains reach well past the default 1 km
     Render_SetTarget(rt);
     if (Play_IsPlaying()) {
+        PostFx_AllowLens(true);
         Play_Draw(w, h);
         Render_SetTarget((RenderImage){ 0 });
         return;
@@ -613,7 +640,10 @@ static void viewport_render(Terrain *terrain) {
         return;
     }
     PostFx_SetRoot(ed.project.root);
-    bool post = ed.world && PostFx_Begin(ed.world);     // the scene goes through a PostFx's passes (until PostFx_End)
+    // Depth of field and motion blur are for the game's camera: here they show only while the component is selected
+    ComponentId fx_id = ed.world ? World_FindComponent(ed.world, "PostFx") : COMPONENT_NONE;
+    PostFx_AllowLens(fx_id != COMPONENT_NONE && Selection_Primary() != ENTITY_NULL && World_Has(ed.world, Selection_Primary(), fx_id));
+    if (ed.world) PostFx_Begin(ed.world);     // the scene goes through a PostFx's passes (until PostFx_End)
     Render_Clear(flat ? FLAT_BACK : SKY);
     Render_SetView(MatrixLookAt(cam.position, cam.target, cam.up));
     Render_SetProjection(flat
@@ -633,10 +663,15 @@ static void viewport_render(Terrain *terrain) {
         Particles_Draw(ed.world, cam, ed.project.root);
     }
     if (ed.world) Scene_DrawViewModels(ed.world, ed.models);
-    if (post) { Render_SetState(deep); PostFx_End(); Render_SetState(deep); }   // the tools below draw over the processed picture
+    Matrix seen = Render_View(), lens = Render_Projection();
+    Render_SetState(deep);
+    PostFx_End();                                  // (puts back the camera from before PostFx_Begin)
+    Render_SetView(seen);
+    Render_SetProjection(lens);
+    Render_SetState(deep);   // the tools below draw over the processed picture
     if (flat) draw_flat_grid((float)w / (float)(h > 0 ? h : 1));   // over the pictures, so it shows on full backgrounds
     if (ed.world) { draw_scene_outlines(); ColliderView_Draw(); JointView_Draw(); CellView_Draw(); NavEdit_Draw(); }
-    if (ed.world) SplineView_Draw();
+    if (ed.world) { SplineView_Draw(); ProbeView_Draw(); }
     if (terrain && ed.tool == TOOL_TERRAIN) TerrainTool_Draw3D(terrain);
     if (ed.tool == TOOL_TILES) TileTool_Draw3D();
     if (ed.tool == TOOL_VOXELS) VoxelTool_Draw3D();

@@ -26,7 +26,8 @@ void Graph_Free(Graph *g) {
 }
 
 GraphKind Graph_KindOfPath(const char *path) {
-    size_t n = path ? strlen(path) : 0, e = strlen(ANIMGRAPH_EXT);
+    size_t n = path ? strlen(path) : 0, e = strlen(ANIMGRAPH_EXT), s = strlen(SHADERGRAPH_EXT);
+    if (n >= s && strcmp(path + n - s, SHADERGRAPH_EXT) == 0) return GRAPH_SHADER;
     return n >= e && strcmp(path + n - e, ANIMGRAPH_EXT) == 0 ? GRAPH_ANIM : GRAPH_SCRIPT;
 }
 
@@ -172,7 +173,7 @@ static void props_to_json(cJSON *obj, const GraphProp *p, int n) {
 char *Graph_ToJson(const Graph *g) {
     cJSON *doc = cJSON_CreateObject();
     cJSON_AddNumberToObject(doc, "format", GRAPH_FORMAT);
-    cJSON_AddStringToObject(doc, "kind", g->kind == GRAPH_ANIM ? "animation" : "script");
+    cJSON_AddStringToObject(doc, "kind", g->kind == GRAPH_ANIM ? "animation" : g->kind == GRAPH_SHADER ? "shader" : "script");
     cJSON *vars = cJSON_AddArrayToObject(doc, "variables");
     for (int i = 0; i < g->var_count; i++) {
         cJSON *v = cJSON_CreateObject();

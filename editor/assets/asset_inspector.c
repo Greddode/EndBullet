@@ -7,7 +7,9 @@
 #include "scene/inspector.h"
 #include "app/editor.h"
 #include "assets/files.h"
+#include "assets/material_preview.h"
 #include "engine/material.h"
+#include "engine/graph.h"
 #include "engine/gui_theme.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
@@ -48,6 +50,48 @@ static SurfaceMaterial mat;
 static long mat_mtime;
 static bool mat_dirty;
 
+// A material with a shader graph shows what the graph uses, under the names its nodes have
+static GraphShaderSlots slots_now;
+static char    slots_of[MATERIAL_PATH_MAX];
+static double  slots_at;
+static FieldInfo graph_fields[24];
+static TypeInfo  graph_type;
+
+static Graph *read_graph(const char *rel) {
+    char *text = VirtualFiles_ReadText(Project_Path(&ed.project, rel));
+    Graph *g = text ? Graph_FromJson(text, GRAPH_SHADER, NULL, 0) : NULL;
+    VirtualFiles_Free(text);
+    return g;
+}
+
+static const TypeInfo *material_fields(const SurfaceMaterial *m) {
+    if (!IsFileExtension(m->shader, SHADERGRAPH_EXT)) return &SurfaceMaterialType;
+    if (strcmp(slots_of, m->shader) != 0 || GetTime() - slots_at > 1.0) {
+        Graph *g = read_graph(m->shader);
+        if (!g) return &SurfaceMaterialType;
+        Graph_ShaderSlots(g, &slots_now);
+        Graph_Free(g);
+        snprintf(slots_of, sizeof slots_of, "%s", m->shader);
+        slots_at = GetTime();
+    }
+    static const char *const keep[] = { "albedo", "opacity", "albedo_map", "roughness_map", "blend", "double_sided", "shader" };
+    int n = 0;
+    for (int i = 0; i < SurfaceMaterialType.field_count && n < (int)(sizeof graph_fields / sizeof *graph_fields); i++) {
+        FieldInfo f = SurfaceMaterialType.fields[i];
+        bool use = false;
+        for (size_t k = 0; k < sizeof keep / sizeof *keep; k++) use |= strcmp(f.name, keep[k]) == 0;
+        for (int k = 0; k < 4; k++) {
+            if (strcmp(f.name, TextFormat("param%d", k)) == 0 && slots_now.param[k].used) { use = true; if (slots_now.param[k].name[0]) f.name = slots_now.param[k].name; }
+            if (strcmp(f.name, TextFormat("map%d", k)) == 0 && slots_now.map[k].used) { use = true; if (slots_now.map[k].name[0]) f.name = slots_now.map[k].name; }
+        }
+        if (use) graph_fields[n++] = f;
+    }
+    graph_type = SurfaceMaterialType;
+    graph_type.fields = graph_fields;
+    graph_type.field_count = n;
+    return &graph_type;
+}
+
 static void material(struct nk_context *ctx, const char *rel) {
     const char *full = Project_Path(&ed.project, rel);
     long mtime = GetFileModTime(full);
@@ -59,7 +103,12 @@ static void material(struct nk_context *ctx, const char *rel) {
     }
     nk_layout_row_dynamic(ctx, 24, 1);
     nk_label(ctx, GetFileName(rel), NK_TEXT_LEFT);
-    if (NkInspector_Fields(ctx, &SurfaceMaterialType, &mat)) mat_dirty = true;
+    MaterialPreview_Draw(ctx, PREVIEW_INSPECTOR, rel, mat.shader[0] != 0);
+    if (NkInspector_Fields(ctx, material_fields(&mat), &mat)) {
+        mat_dirty = true;
+        Material_Show(ed.project.root, rel, &mat);       // the preview and the scene follow a drag
+        MaterialPreview_Changed();
+    }
     bool held = ctx->input.mouse.buttons[NK_BUTTON_LEFT].down;
     if (mat_dirty && !held) {                       // a drag ends: write it once
         if (Material_Save(&mat, full)) mat_mtime = GetFileModTime(full);
@@ -68,6 +117,37 @@ static void material(struct nk_context *ctx, const char *rel) {
     nk_layout_row_dynamic(ctx, 20, 1);
     nk_label_colored(ctx, "Saved as you edit. Drop it on a Model's Material, or on a model's slot.",
                      NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+}
+
+void AssetInspector_GraphMaterial(const struct Graph *g, const char *graph_rel, SurfaceMaterial *m) {
+    GraphShaderSlots s;
+    Graph_ShaderSlots(g, &s);
+    Material_Defaults(m);
+    snprintf(m->shader, sizeof m->shader, "%.*s", (int)sizeof m->shader - 1, graph_rel);
+    Vector4 *param[] = { &m->param0, &m->param1, &m->param2, &m->param3 };
+    char *map[] = { m->map0, m->map1, m->map2, m->map3 };
+    for (int k = 0; k < 4; k++) {
+        *param[k] = (Vector4){ s.param[k].value[0], s.param[k].value[1], s.param[k].value[2], s.param[k].value[3] };
+        snprintf(map[k], MATERIAL_PATH_MAX, "%s", s.map[k].file);
+    }
+}
+
+bool AssetInspector_MaterialFromGraph(const char *graph_rel, char *rel, size_t size) {
+    Graph *g = ed.has_project ? read_graph(graph_rel) : NULL;
+    if (!g) return false;
+    const char *folder = "assets/materials";
+    MakeDirectory(Project_Path(&ed.project, folder));
+    char name[128];
+    snprintf(name, sizeof name, "%s", GetFileNameWithoutExt(graph_rel));
+    for (int i = 1; i < 1000; i++) {
+        if (i == 1) snprintf(rel, size, "%s/%s.mat", folder, name);
+        else snprintf(rel, size, "%s/%s%d.mat", folder, name, i);
+        if (!FileExists(Project_Path(&ed.project, rel))) break;
+    }
+    SurfaceMaterial m;
+    AssetInspector_GraphMaterial(g, graph_rel, &m);
+    Graph_Free(g);
+    return Material_Save(&m, Project_Path(&ed.project, rel));
 }
 
 bool AssetInspector_NewMaterial(char *rel, size_t size) {

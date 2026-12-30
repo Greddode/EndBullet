@@ -4,7 +4,7 @@
 //
 // A Graph is plain data: nodes (a type, a position, a few text properties), links between
 // nodes' pins, and variables. It is saved as JSON (.vcode for a visual script, .animgraph
-// for an animation graph, see animgraph.h) and edited by the editor's node canvas, which
+// for an animation graph, see animgraph.h, .shadergraph for a material's shader) and edited by the editor's node canvas, which
 // knows nothing about what a graph means: it draws what Graph_NodeDef describes.
 //
 // VISUAL SCRIPTS (GRAPH_SCRIPT) compile to Lua (Graph_CompileLua). A .vcode file can be
@@ -22,16 +22,21 @@
 //     functions the game defines
 //   - Wait suspends the event's flow for some seconds (a Lua coroutine)
 //
-// A pin's kind is one letter: > flow, n number, b bool, s string, e entity, 3 vector,
-// a any value. Flow pins link to flow pins and data pins to data pins. A flow output has
+// SHADER GRAPHS (GRAPH_SHADER, .shadergraph) compile to a material's own shader, for OpenGL and
+// Direct3D alike (Graph_CompileShader). A material names the file in its `shader` field. All pins
+// are data; the "Surface" node takes the results.
+//
+// A pin's kind is one letter: > flow, n number, b bool, s string, e entity, 3 vector (or colour),
+// 2 two numbers (shader graphs), a any value (shader graphs: a number, 2 or 3; what goes in decides). Flow pins link to flow pins and data pins to data pins. A flow output has
 // one link; a data output may feed many inputs, a data input takes one link.
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { GRAPH_SCRIPT, GRAPH_ANIM } GraphKind;
+typedef enum { GRAPH_SCRIPT, GRAPH_ANIM, GRAPH_SHADER } GraphKind;
 
 #define GRAPH_EXT      ".vcode"
 #define ANIMGRAPH_EXT  ".animgraph"
+#define SHADERGRAPH_EXT ".shadergraph"
 
 #define GRAPH_MAX_PROPS 16
 #define GRAPH_MAX_PINS  16
@@ -139,6 +144,16 @@ char  *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err
 // ran. Off by default: exported games carry no counting code. The line map has the same
 // lines either way.
 void   Graph_SetTrace(bool on);
+// The shader file (docs/extension-points.md: a //@vertex and a //@fragment section) for a shader
+// graph (malloc'd, free it), in GLSL or HLSL. NULL with a reason in err ("node 12: ...") if it cannot be made.
+char  *Graph_CompileShader(const Graph *g, bool hlsl, char *err, size_t err_size);
+// What the graph's "Material values" and "Texture" nodes say about the material's param0..3 and map0..3:
+// the name to show, and what a new material starts with. used: a node reads it.
+typedef struct {
+    struct { bool used; char name[32]; float value[4]; } param[4];
+    struct { bool used; char name[32]; char file[64]; } map[4];
+} GraphShaderSlots;
+void   Graph_ShaderSlots(const Graph *g, GraphShaderSlots *out);
 // A .vcode file's compiled Lua (through vfs.h); what the script runtime loads.
 char  *Graph_CompileFile(const char *path, char *err, size_t err_size);
 
