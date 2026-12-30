@@ -1,7 +1,8 @@
 // Checks the sky's light, reflection probes, materials and their preview, and the effects that read depth, by their pixels (needs a display; under Xvfb it runs on software
 // GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
 //
-//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time] [--from scene]      --shots: a PNG of each scene; --time: frame times
+//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time [--repeat n]] [--from scene]      --shots: a PNG of each scene; --time: frame times;
+//   --repeat: draws each frame n times and divides, to see past a screen's 60 a second
 #include "engine/app.h"
 #include "engine/graph.h"
 #include "engine/jobs.h"
@@ -36,6 +37,7 @@
 static char dir[512] = "bench_environment_tmp";
 static const char *shots;
 static bool timing;
+static int repeat = 1;
 static ModelCache *models;
 static int frame, scene_at, failed;
 static Camera3D cam;
@@ -1426,6 +1428,7 @@ static void on_draw(World *world) {
     if (scenes[scene_at].build == moving_build || scenes[scene_at].build == trail_build) move_step(frame);
     if (scenes[scene_at].build == turning_build || scenes[scene_at].build == spin_build) turn_step(frame);
     PostFx_SetRoot(dir);
+    for (int again = 0; again < (timing ? repeat : 1); again++) {
     bool passes = PostFx_Begin(w);
     ClearBackground((Color){ 20, 20, 30, 255 });
     BeginMode3D(cam);
@@ -1435,11 +1438,12 @@ static void on_draw(World *world) {
     EndMode3D();
     if (passes) PostFx_End();
     Render_Flush();
+    }
     int frames = timing ? 60 : FRAMES;
     if (++frame < frames) return;
     W = GetScreenWidth(); H = GetScreenHeight();
     px = Render_ReadScreen(W, H);
-    if (timing) printf("%-10s %.2f ms a frame\n", scenes[scene_at].name, (GetTime() - began) * 1000 / frames);
+    if (timing) printf("%-10s %.2f ms a frame\n", scenes[scene_at].name, (GetTime() - began) * 1000 / frames / repeat);
     int before = failed;
     if (px) scenes[scene_at].check();
     else CHECK(false, "no pixels");
@@ -1463,6 +1467,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) snprintf(dir, sizeof dir, "%s", argv[++i]);
         else if (strcmp(argv[i], "--shots") == 0 && i + 1 < argc) shots = argv[++i];
         else if (strcmp(argv[i], "--time") == 0) timing = true;
+        else if (strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) { repeat = atoi(argv[++i]); if (repeat < 1) repeat = 1; }
         else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) { i++; while (scene_at < SCENES - 1 && strcmp(scenes[scene_at].name, argv[i]) != 0) scene_at++; }
         else { printf("Unknown option %s (see the top of bench_environment.c)\n", argv[i]); return 1; }
     }
