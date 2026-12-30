@@ -1,7 +1,9 @@
 #include "script/graph_edit.h"
 #include "undo/command.h"
 #include "app/editor.h"
+#include "assets/material_preview.h"
 #include "engine/log.h"
+#include "engine/material.h"
 #include "engine/script.h"
 #include "lua.h"
 #include "lauxlib.h"
@@ -12,6 +14,12 @@
 
 // The open graphs (graph_edit.h): loading and saving, undo as snapshots of the graph's
 // text, and the compile check of visual scripts.
+
+#if defined(RLC_HLSL)
+    #define SHADER_HLSL true
+#else
+    #define SHADER_HLSL false
+#endif
 
 static GraphDoc docs[GRAPH_DOCS_MAX];
 static int count;
@@ -37,9 +45,15 @@ static const char *full_path(const GraphDoc *d) { return Project_Path(&ed.projec
 void GraphEdit_Recheck(GraphDoc *d) {
     d->error[0] = 0;
     d->error_node = 0;
-    if (d->graph->kind != GRAPH_SCRIPT) return;
-    char *code = Graph_CompileLua(d->graph, NULL, d->error, sizeof d->error);
-    free(code);
+    if (d->graph->kind == GRAPH_ANIM) return;
+    if (d->graph->kind == GRAPH_SHADER) {
+        char *text = Graph_CompileShader(d->graph, SHADER_HLSL, d->error, sizeof d->error);
+        if (text && (!d->shader || strcmp(text, d->shader) != 0)) {
+            free(d->shader);
+            d->shader = text;
+            d->shader_at = GetTime();
+        } else free(text);
+    } else free(Graph_CompileLua(d->graph, NULL, d->error, sizeof d->error));
     if (!d->error[0]) return;
     if (sscanf(d->error, "node %d", &d->error_node) != 1) d->error_node = 0;
 }
@@ -79,7 +93,7 @@ int GraphEdit_Open(const char *rel) {
     if (count == GRAPH_DOCS_MAX) {                         // make room: a closed tab with nothing unsaved
         for (int k = 0; k < count; k++)
             if (!docs[k].shown && !GraphEdit_Modified(&docs[k])) {
-                Graph_Free(docs[k].graph); free(docs[k].committed); free(docs[k].saved);
+                Graph_Free(docs[k].graph); free(docs[k].committed); free(docs[k].saved); free(docs[k].shader);
                 docs[k] = docs[--count];
                 break;
             }
@@ -105,7 +119,7 @@ int GraphEdit_Open(const char *rel) {
 void GraphEdit_Close(int i) { if (i >= 0 && i < count) docs[i].shown = false; }
 
 void GraphEdit_CloseAll(void) {
-    for (int i = 0; i < count; i++) { Graph_Free(docs[i].graph); free(docs[i].committed); free(docs[i].saved); }
+    for (int i = 0; i < count; i++) { Graph_Free(docs[i].graph); free(docs[i].committed); free(docs[i].saved); free(docs[i].shader); }
     count = 0;
 }
 
@@ -134,6 +148,17 @@ bool GraphEdit_SaveAll(void) {
     bool ok = true;
     for (int i = 0; i < count; i++) if (GraphEdit_Modified(&docs[i])) ok &= GraphEdit_Save(&docs[i]);
     return ok;
+}
+
+void GraphEdit_ShowShaders(void) {
+    for (int i = 0; i < count; i++) {
+        GraphDoc *d = &docs[i];
+        if (!d->shader || d->shader_at == 0 || GetTime() - d->shader_at < 0.25) continue;     // building takes a moment: not at every key
+        d->shader_at = 0;
+        if (!Material_ShowShader(ed.project.root, d->rel, d->shader) && !d->error[0])
+            snprintf(d->error, sizeof d->error, "The graphics driver does not take this shader (an expression of yours?): see the Log.");
+        MaterialPreview_Changed();
+    }
 }
 
 // ---------- Undo ----------
@@ -212,7 +237,8 @@ void GraphEdit_DeleteSelected(GraphDoc *d) {
 
 bool GraphEdit_New(GraphKind kind, char *rel, size_t size) {
     if (!ed.has_project) return false;
-    const char *folder = "assets/graphs", *name = kind == GRAPH_ANIM ? "Animation" : "Graph", *ext = kind == GRAPH_ANIM ? ANIMGRAPH_EXT : GRAPH_EXT;
+    const char *folder = "assets/graphs", *name = kind == GRAPH_ANIM ? "Animation" : kind == GRAPH_SHADER ? "Shader" : "Graph";
+    const char *ext = kind == GRAPH_ANIM ? ANIMGRAPH_EXT : kind == GRAPH_SHADER ? SHADERGRAPH_EXT : GRAPH_EXT;
     MakeDirectory(Project_Path(&ed.project, "assets"));
     MakeDirectory(Project_Path(&ed.project, folder));
     for (int i = 1; i < 1000; i++) {
@@ -227,6 +253,18 @@ bool GraphEdit_New(GraphKind kind, char *rel, size_t size) {
         int pr = Graph_AddNode(g, "log.print", 300, 40);
         Graph_SetProp(Graph_FindNode(g, pr), "text", "Hello from a graph");
         Graph_Connect(g, upd, "then", pr, "in");
+    } else if (kind == GRAPH_SHADER) {
+        int colour = Graph_AddNode(g, "mat.values", 40, 40);
+        int noise = Graph_AddNode(g, "pat.noise", 40, 240);
+        int mix = Graph_AddNode(g, "math.lerp", 320, 40);
+        int out = Graph_AddNode(g, "out.surface", 600, 40);
+        Graph_SetProp(Graph_FindNode(g, colour), "name", "Colour");
+        Graph_SetProp(Graph_FindNode(g, colour), "value", "0.85,0.45,0.2,1");
+        Graph_SetProp(Graph_FindNode(g, noise), "position", "world");
+        Graph_SetProp(Graph_FindNode(g, mix), "b", "0.1,0.1,0.12");
+        Graph_Connect(g, colour, "rgb", mix, "a");
+        Graph_Connect(g, noise, "value", mix, "t");
+        Graph_Connect(g, mix, "r", out, "albedo");
     } else {
         int entry = Graph_AddNode(g, "anim.entry", 40, 60);
         int idle = Graph_AddNode(g, "anim.state", 300, 40);

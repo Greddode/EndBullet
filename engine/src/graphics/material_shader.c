@@ -1,5 +1,7 @@
 // Materials with a shader of their own (material_shader.h)
 #include "graphics/material_shader.h"
+#include "engine/graph.h"
+#include "engine/material.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include <raylib.h>
@@ -10,8 +12,10 @@
 
 #if defined(RLC_HLSL)
     #define SHADER_EXT ".hlsl"
+    #define IS_HLSL true
 #else
     #define SHADER_EXT ".glsl"
+    #define IS_HLSL false
 #endif
 
 #define MAX_SHADERS 32
@@ -104,52 +108,92 @@ static void locate(MaterialShader *s) {
     Lighting_Locate(sh, &s->locs);
 }
 
-static void build(Entry *e) {
+static void drop(Entry *e) {
     if (e->s.sh.id) Render_FreeShader(e->s.sh);
     if (e->inst.sh.id) Render_FreeShader(e->inst.sh);
     memset(&e->s, 0, sizeof e->s);
     memset(&e->inst, 0, sizeof e->inst);
-    e->failed = true;
-    e->mtime = VirtualFiles_ModTime(e->full);
-    char *text = VirtualFiles_ReadText(e->full);
-    if (!text) { Log_Warning("Material shader: cannot read %s", e->full); return; }
+}
+
+// The two sections of a shader file as shaders; what was there stays if the text does not build
+static bool build_text(Entry *e, const char *text) {
+    RenderShader one_sh = { 0 }, many_sh = { 0 };
     char *vs = section(text, "//@vertex"), *fs = section(text, "//@fragment");
     if (!vs || !fs) Log_Warning("Material shader: %s needs a //@vertex and a //@fragment section", e->full);
     else {
         char *full_fs = replace_first(fs, "//@lighting", LIGHTING_FS);       // the engine's lights, if asked for
-        if (full_fs) {
-            // //@instance: the vertex section asks for eb_instance() (the copy's matrix) and eb_viewproj. One text, two builds:
-            // one for a single draw, one for many copies (instModel[gl_InstanceID]; the unused-looking tangent keeps the
-            // draw instanced, see render_draw.c)
-            if (strstr(vs, "//@instance")) {
-                char *one = replace_first(vs, "//@instance", INSTANCE_ONE);
-                char *many = replace_first(vs, "//@instance", INSTANCE_MANY);
-                if (one && many) {
-                    e->s.sh = Render_LoadShader(one, full_fs);
-                    e->inst.sh = Render_LoadShader(many, full_fs);
-                    if (!e->inst.sh.id) Log_Warning("Material shader: %s did not build for many copies", e->full);
-                }
-                free(one); free(many);
-            } else
-            e->s.sh = Render_LoadShader(vs, full_fs);
-            free(full_fs);
-        }
-        if (e->s.sh.id) { locate(&e->s); if (e->inst.sh.id) locate(&e->inst); e->failed = false; }
-        else Log_Warning("Material shader: %s did not build", e->full);
+        // //@instance: the vertex section asks for eb_instance() (the copy's matrix) and eb_viewproj. One text, two builds:
+        // one for a single draw, one for many copies (instModel[gl_InstanceID]; the unused-looking tangent keeps the
+        // draw instanced, see render_draw.c)
+        if (full_fs && strstr(vs, "//@instance")) {
+            char *one = replace_first(vs, "//@instance", INSTANCE_ONE);
+            char *many = replace_first(vs, "//@instance", INSTANCE_MANY);
+            if (one && many) {
+                one_sh = Render_LoadShader(one, full_fs);
+                if (one_sh.id) many_sh = Render_LoadShader(many, full_fs);
+                if (one_sh.id && !many_sh.id) Log_Warning("Material shader: %s did not build for many copies", e->full);
+            }
+            free(one); free(many);
+        } else if (full_fs) one_sh = Render_LoadShader(vs, full_fs);
+        free(full_fs);
+        if (!one_sh.id) Log_Warning("Material shader: %s did not build", e->full);
     }
     free(vs); free(fs);
+    if (!one_sh.id) return false;
+    drop(e);
+    e->s.sh = one_sh;
+    e->inst.sh = many_sh;
+    locate(&e->s);
+    if (many_sh.id) locate(&e->inst);
+    e->failed = false;
+    return true;
+}
+
+static void build(Entry *e) {
+    drop(e);
+    e->failed = true;
+    e->mtime = VirtualFiles_ModTime(e->full);
+    char *text = VirtualFiles_ReadText(e->full);
+    if (!text) { Log_Warning("Material shader: cannot read %s", e->full); return; }
+    if (Graph_KindOfPath(e->full) == GRAPH_SHADER) {              // a shader graph: its text is made here
+        char err[200] = "";
+        Graph *g = Graph_FromJson(text, GRAPH_SHADER, err, sizeof err);
+        char *made = g ? Graph_CompileShader(g, IS_HLSL, err, sizeof err) : NULL;
+        if (made) build_text(e, made);
+        else Log_Warning("Material shader: %s: %s", e->full, err);
+        free(made);
+        Graph_Free(g);
+    } else build_text(e, text);
     VirtualFiles_Free(text);
+}
+
+static void full_path(const char *root, const char *base, char *full, size_t size) {
+    bool absolute = base[0] == '/' || base[0] == '\\' || (base[0] && base[1] == ':');
+    // a path with an extension is taken as it is
+    const char *dot = strrchr(base, '.'), *slash = strrchr(base, '/');
+    bool has_ext = dot && (!slash || dot > slash) && (strlen(dot) <= 6 || strcmp(dot, SHADERGRAPH_EXT) == 0);
+    bool bare = absolute || !root || !root[0];
+    snprintf(full, size, "%s%s%s%s", bare ? "" : root, bare ? "" : "/", base, has_ext ? "" : SHADER_EXT);
+}
+
+bool Material_ShowShader(const char *root, const char *path, const char *text) {
+    if (!path || !path[0]) return false;
+    MaterialShader_Get(root, path);                               // makes its entry
+    char full[1024];
+    full_path(root, path, full, sizeof full);
+    for (int i = 0; i < n_entries; i++) {
+        if (strcmp(entries[i].full, full) != 0) continue;
+        if (text) return build_text(&entries[i], text);
+        build(&entries[i]);
+        return !entries[i].failed;
+    }
+    return false;
 }
 
 const MaterialShader *MaterialShader_Get(const char *root, const char *base) {
     if (!base || !base[0]) return NULL;
     char full[1024];
-    bool absolute = base[0] == '/' || base[0] == '\\' || (base[0] && base[1] == ':');
-    // a path with an extension is taken as it is
-    const char *dot = strrchr(base, '.');
-    bool has_ext = dot && dot > strrchr(base, '/') && strlen(dot) <= 6;
-    snprintf(full, sizeof full, "%s%s%s%s", absolute || !root || !root[0] ? "" : root, absolute || !root || !root[0] ? "" : "/", base,
-             has_ext ? "" : SHADER_EXT);
+    full_path(root, base, full, sizeof full);
     double now = GetTime();
     for (int i = 0; i < n_entries; i++) {
         if (strcmp(entries[i].full, full) != 0) continue;

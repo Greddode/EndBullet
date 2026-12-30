@@ -29,7 +29,7 @@
 
 typedef enum { MATERIAL_OPAQUE, MATERIAL_CUTOUT, MATERIAL_TRANSPARENT } MaterialBlend;
 
-typedef struct {
+typedef struct SurfaceMaterial {
     Color   albedo;
     float   opacity;                          // 0..1
     float   metallic;                         // 0..1
@@ -59,7 +59,7 @@ typedef struct {
     Vector2 detail_tiling;                    // its repeats per UV unit (not multiplied by tiling)
     float   detail_strength;                  // 0..2
     // A shader of the material's own (see docs/extension-points.md). Empty: the engine's lit shader.
-    char    shader[MATERIAL_PATH_MAX];        // project path without the extension: .glsl on OpenGL, .hlsl on Direct3D 11
+    char    shader[MATERIAL_PATH_MAX];        // a .shadergraph file, or a project path without the extension: .glsl on OpenGL, .hlsl on Direct3D 11
     Vector4 param0, param1, param2, param3;   // the shader's userParam0..3
     char    map0[MATERIAL_PATH_MAX], map1[MATERIAL_PATH_MAX], map2[MATERIAL_PATH_MAX], map3[MATERIAL_PATH_MAX];   // userMap0..3
 } SurfaceMaterial;
@@ -80,5 +80,9 @@ struct ModelCache;
 bool Material_DrawPreview(struct ModelCache *c, const char *path, MaterialPreviewShape shape, float turn, RenderImage target);
 // Everything drawn with the .mat file (path under root, as in a Model) looks like m from now on, until the file changes or is
 // read again: for showing a change that is not saved yet.
+// A path with no file makes a material that is only in memory.
 void Material_Show(const char *root, const char *path, const SurfaceMaterial *m);
+// The same for a material's own shader or shader graph (path: what `shader` says): text is what the file would hold, for a
+// graph what Graph_CompileShader gives (NULL: back to the file). False, and the old one stays, if it does not build.
+bool Material_ShowShader(const char *root, const char *path, const char *text);
 #endif

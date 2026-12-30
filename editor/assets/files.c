@@ -53,6 +53,7 @@ static Kind kind_of(const char *rel, bool folder) {
     if (IsFileExtension(rel, ".rs")) return (Kind){ "RS", (Color){ 225, 130, 90, 255 } };
     if (IsFileExtension(rel, ".timeline")) return (Kind){ "TL", (Color){ 240, 190, 70, 255 } };
     if (IsFileExtension(rel, ".vcode")) return (Kind){ "VS", (Color){ 230, 120, 170, 255 } };
+    if (IsFileExtension(rel, ".shadergraph")) return (Kind){ "SHD", (Color){ 150, 220, 90, 255 } };
     if (IsFileExtension(rel, ".animgraph")) return (Kind){ "ANM", (Color){ 240, 170, 90, 255 } };
     if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };
     if (IsFileExtension(rel, ".scene")) return (Kind){ "SCN", (Color){ 240, 130, 130, 255 } };
@@ -213,7 +214,7 @@ static void update_references(AssetDependencies *before, const char *from, const
     int n = AssetDependencies_UsedBy(before, from, list, 64);
     for (int i = 0; i < n && i < 64; i++) {
         char tmp[PATH_MAX_];
-        if (!IsFileExtension(list[i], ".scene;.prefab;.json;.lua;.js;.mjs;.py;.vcode;.animgraph") && !AssetDependencies_MovedPath(list[i], from, to, tmp, sizeof tmp))
+        if (!IsFileExtension(list[i], ".scene;.prefab;.json;.lua;.js;.mjs;.py;.vcode;.animgraph;.shadergraph;.mat") && !AssetDependencies_MovedPath(list[i], from, to, tmp, sizeof tmp))
             Log_Warning("Files: %s reads %s by a relative path: move them together, or it will miss it", list[i], from);
     }
     char pf[PATH_MAX_], pt[PATH_MAX_];
@@ -463,7 +464,7 @@ bool Files_HasError(const char *rel) {
 void Files_Activate(const char *rel) {
     if (DirectoryExists(full_of(rel))) Files_SetOpen(rel, !is_open(rel));
     else if (placeable(rel)) Files_Place(rel, Viewport_PlacePoint());
-    else if (IsFileExtension(rel, ".vcode;.animgraph")) NkGraph_Open(rel);
+    else if (IsFileExtension(rel, ".vcode;.animgraph;.shadergraph")) NkGraph_Open(rel);
     else if (IsFileExtension(rel, ".sheet")) NkSheet_Open(rel);
     else if (IsFileExtension(rel, ".timeline")) NkTimeline_Open(rel);
     else open_external(rel);

@@ -44,7 +44,7 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, detail_tiling, FIELD_VEC2, .step = 0.5f, .tooltip = "The detail maps' repeats"),
     REFLECT_FIELD(SurfaceMaterial, detail_strength, FIELD_F32, .min = 0, .max = 2, .step = 0.01f, .drawer = "slider"),
     REFLECT_FIELD(SurfaceMaterial, double_sided, FIELD_BOOL, .tooltip = "Draw back faces too (leaves, cloth)"),
-    REFLECT_FIELD(SurfaceMaterial, shader, FIELD_STRING, .tooltip = "A shader of your own: the project path without the extension (.glsl on OpenGL, .hlsl on Direct3D 11); empty = the standard lit shader"),
+    REFLECT_FIELD(SurfaceMaterial, shader, FIELD_STRING, .tooltip = "A .shadergraph file (Graph panel), or a shader you wrote: its project path without the extension (.glsl on OpenGL, .hlsl on Direct3D 11); empty = the standard lit shader"),
     REFLECT_FIELD(SurfaceMaterial, param0, FIELD_VEC4, .tooltip = "userParam0 in the shader"),
     REFLECT_FIELD(SurfaceMaterial, param1, FIELD_VEC4, .tooltip = "userParam1 in the shader"),
     REFLECT_FIELD(SurfaceMaterial, param2, FIELD_VEC4, .tooltip = "userParam2 in the shader"),

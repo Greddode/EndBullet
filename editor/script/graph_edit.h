@@ -1,6 +1,6 @@
 #ifndef EDITOR_GRAPH_EDIT_H
 #define EDITOR_GRAPH_EDIT_H
-// The graphs open in the editor (.vcode visual scripts and .animgraph animation graphs):
+// The graphs open in the editor (.vcode visual scripts, .animgraph animation graphs and .shadergraph shaders):
 // their data (engine/graph.h), the view each has, saving, and undo. nk_graph.c draws them.
 //
 // Edits change doc->graph directly; GraphEdit_Commit then records what changed since the
@@ -21,11 +21,13 @@ typedef struct {
     float   pan_x, pan_y;             // the view
     int     selected[GRAPH_SELECT_MAX]; int selected_count;
     int     selected_link;            // index of the selected link, -1 for none
-    char    error[256];               // why a visual script does not compile ("" if it does)
+    char    error[256];               // why a visual script or a shader does not compile ("" if it does)
     int     error_node;               // the node it points at (0: none)
     bool    shown;                    // has a tab
     float   zoom;                     // the view's scale (1: normal)
     int     breakpoints[GRAPH_BREAK_MAX]; int breakpoint_count;   // nodes Play pauses on (kept while the editor runs)
+    char   *shader;                   // a shader graph's text as it is now...
+    double  shader_at;                // ...when it last changed (0: the scene and the preview show it already)
 } GraphDoc;
 
 int       GraphEdit_Count(void);
@@ -42,9 +44,11 @@ bool      GraphEdit_SaveAll(void);
 // of this graph, for a drag or typing). Checks that a visual script still compiles.
 void      GraphEdit_Commit(GraphDoc *d, bool join);
 void      GraphEdit_Recheck(GraphDoc *d);           // the compile check alone
-// A new graph file (assets/graphs/GraphN.vcode or AnimN.animgraph), saved, with a starting
+// A new graph file (assets/graphs/GraphN.vcode AnimationN.animgraph or ShaderN.shadergraph), saved, with a starting
 // node or two. rel gets its path.
 bool      GraphEdit_New(GraphKind kind, char *rel, size_t size);
+// Once a frame, before anything is drawn: changed shader graphs show in the preview and the scene before they are saved
+void      GraphEdit_ShowShaders(void);
 // Writes the visual script's Lua next to it (Name.vcode -> Name.lua) for reading or for
 // leaving the graph behind. rel gets the .lua's path.
 bool      GraphEdit_ExportLua(GraphDoc *d, char *rel, size_t size);

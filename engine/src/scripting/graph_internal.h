@@ -14,6 +14,10 @@
 // @pin the variable that holds the flow node's data output.
 const char *GraphNode_Template(const char *type);
 
+// The same for a shader node type: "setup~output|output", in HLSL's words. %pin is an input's value, %# the
+// node's id, $prop a property as a name. '#' first: the compiler (graph_shader.c) writes it itself.
+const char *GraphNode_ShaderTemplate(const char *type);
+
 // "Module.Name" of an fn: node type, or NULL
 const char *GraphNode_FunctionName(const char *type);
 // Its description in the engine's function list (script.h), NULL if there is none

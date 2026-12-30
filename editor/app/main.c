@@ -5,7 +5,7 @@
 //   --play                   start Play mode once the project is open
 //   --players <n>            Play with n players: the others get windows of their own
 //   --select <name>          select and frame the top-level entity with that name once open (for screenshots)
-//   --graph <file>           open that .vcode or .animgraph in the Graph panel (for screenshots)
+//   --graph <file>           open that .vcode, .animgraph or .shadergraph in the Graph panel (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
 //   --version                print the version and quit
@@ -540,6 +540,7 @@ static void on_update(World *world, float dt) {
 static void on_draw(World *world) {
     (void)world;
     if (ed.has_project) {
+        GraphEdit_ShowShaders();
         MaterialPreview_Render();
         Viewport_Render(ed.terrain);
         NkViewport_Render();

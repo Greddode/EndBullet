@@ -4,6 +4,8 @@
 #include "test.h"
 #if defined(RLC_HLSL) && defined(_WIN32)
 #include <windows.h>
+#include "engine/graph.h"
+extern const char *const LIGHTING_FS;      // (lighting_internal.h's raylib does not go with windows.h)
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,12 +73,42 @@ TEST(instanced_material_shader) {
     }
 }
 
+// Every shader node by itself, then the text it becomes
+TEST(shader_graphs) {
+    for (int i = 0; i < Graph_DefCount(GRAPH_SHADER); i++) {
+        GraphNodeDef d;
+        Graph_DefAt(GRAPH_SHADER, i, &d);
+        Graph *g = Graph_New(GRAPH_SHADER);
+        int out = Graph_AddNode(g, "out.surface", 0, 0), n = strcmp(d.type, "out.surface") ? Graph_AddNode(g, d.type, 0, 0) : out;
+        static const char *const into[] = { "albedo", "emission", "metallic", "roughness", "bump", "normal" };
+        for (int p = 0, k = 0; p < d.pin_count; p++) if (d.pins[p].output) Graph_Connect(g, n, d.pins[p].name, out, into[k++ % 6]);
+        char err[200], *text = Graph_CompileShader(g, true, err, sizeof err);
+        CHECK(text != NULL);
+        if (text) {
+            char *fs = strstr(text, "//@fragment"), *mark = strstr(text, "//@lighting");
+            const char *lit = LIGHTING_FS;
+            size_t size = strlen(text) + strlen(lit) + 1;
+            char *whole = malloc(size), *vert = malloc(size);
+            *mark = 0;
+            snprintf(whole, size, "%s%s%s", fs, lit, mark + strlen("//@lighting"));
+            *fs = 0;
+            char *inst = strstr(text, "//@instance");
+            *inst = 0;
+            snprintf(vert, size, "%s%s", MaterialShader_InstanceText(true), inst + strlen("//@instance"));
+            CHECK(compiles(whole, "ps_5_0", d.type));
+            if (i == 0) CHECK(compiles(vert, "vs_5_0", d.type));
+            free(whole); free(vert); free(text);
+        }
+        Graph_Free(g);
+    }
+}
+
 int main(void) {
     HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
     if (!dll) { printf("d3dcompiler_47.dll not found: skipped\n"); return 0; }
     compile_fn = (CompileFn)(void *)GetProcAddress(dll, "D3DCompile");
     CHECK(compile_fn != NULL);
-    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(terrain_shader); RUN(instanced_material_shader); }
+    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
     return TEST_RESULT();
 }
 #else

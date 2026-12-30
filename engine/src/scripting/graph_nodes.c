@@ -101,19 +101,119 @@ static const NodeSrc anim_nodes[] = {
     { "anim.blend", "Blend (two clips by a parameter)", "States", "in:t", "out:t",
       "name= clip_a= clip_b= param= min=0 max=1 speed=1 loop=true", "" },
 };
+// Shader graphs. A pin's fallback is a value ("0.5", "1,1,1") or one of the names uv, world, normal, time.
+static const NodeSrc shader_nodes[] = {
+    { "out.surface", "Surface", "Result",
+      "albedo:3=1,1,1 metallic:n=0 roughness:n=0.6 normal:3=0,0,1 bump:n=0 emission:3=0,0,0 occlusion:n=1 opacity:n=1 cutoff:n=0 coat:n=0 coat_roughness:n=0.1 translucency:n=0 offset:3=0,0,0", "", "lit=yes", "#surface" },
+    // What the material says
+    { "mat.values",  "Material values", "Material", "", "rgb:3 x:n y:n z:n w:n", "name=Values slot=1 value=1,1,1,1",
+      "SG_PARAM_$slot.rgb|SG_PARAM_$slot.x|SG_PARAM_$slot.y|SG_PARAM_$slot.z|SG_PARAM_$slot.w" },
+    { "mat.texture", "Texture", "Material", "uv:2=uv", "rgb:3 r:n g:n b:n a:n", "name=Texture map=1 file=",
+      "float4 t_%# = SG_TEX_$map(%uv);~t_%#.rgb|t_%#.r|t_%#.g|t_%#.b|t_%#.a" },
+    { "mat.normal_map", "Normal map", "Material", "uv:2=uv strength:n=1", "normal:3", "name=Normals map=2 file=",
+      "float3 t_%# = SG_TEX_$map(%uv).xyz * 2.0 - 1.0;~float3(t_%#.xy * %strength, t_%#.z)" },
+    { "mat.triplanar", "Texture from three sides", "Material", "position:3=world scale:n=1 sharpness:n=4", "rgb:3 r:n", "name=Texture map=1 file=",
+      "float3 w_%# = pow(abs(normalize(sg_N)), float3(%sharpness, %sharpness, %sharpness)); w_%# = w_%# / (w_%#.x + w_%#.y + w_%#.z); float3 p_%# = %position * %scale; "
+      "float3 t_%# = SG_TEX_$map(p_%#.zy).rgb * w_%#.x + SG_TEX_$map(p_%#.xz).rgb * w_%#.y + SG_TEX_$map(p_%#.xy).rgb * w_%#.z;~t_%#|t_%#.r" },
+    // Where and when
+    { "in.uv",       "Texture coordinates", "Input", "", "uv:2 u:n v:n", "", "sg_uv|sg_uv.x|sg_uv.y" },
+    { "in.world",    "Position in the world", "Input", "", "position:3 x:n y:n z:n", "", "sg_P|sg_P.x|sg_P.y|sg_P.z" },
+    { "in.local",    "Position in the model", "Input", "", "position:3 x:n y:n z:n", "", "sg_local|sg_local.x|sg_local.y|sg_local.z" },
+    { "in.origin",   "The model's place", "Input", "", "position:3", "", "sg_origin" },
+    { "in.normal",   "Surface direction", "Input", "", "normal:3 up:n", "", "normalize(sg_N)|normalize(sg_N).y" },
+    { "in.view",     "Direction to the camera", "Input", "", "direction:3 distance:n", "", "normalize(sg_eye - sg_P)|length(sg_eye - sg_P)" },
+    { "in.color",    "Vertex colour", "Input", "", "rgb:3 a:n", "", "sg_color.rgb|sg_color.a" },
+    { "in.time",     "Time (seconds)", "Input", "", "time:n sine:n", "", "userTime|sin(userTime)" },
+    { "in.fresnel",  "Edge glow (fresnel)", "Input", "power:n=3", "amount:n", "", "pow(1.0 - saturate(dot(normalize(sg_N), normalize(sg_eye - sg_P))), max(%power, 0.01))" },
+    // Values
+    { "const.number", "Number", "Values", "", "value:n", "value=0.5", "#value" },
+    { "const.color",  "Colour", "Values", "", "rgb:3", "value=1,1,1", "#value" },
+    { "const.vector", "Vector", "Values", "", "xyz:3", "value=0,0,0", "#value" },
+    { "const.vector2", "Two numbers", "Values", "", "xy:2", "value=0,0", "#value" },
+    // Maths, on numbers, pairs and colours alike
+    { "math.add", "Add",      "Math", "a:a=0 b:a=0", "r:a", "", "%a + %b" },
+    { "math.sub", "Subtract", "Math", "a:a=0 b:a=0", "r:a", "", "%a - %b" },
+    { "math.mul", "Multiply", "Math", "a:a=1 b:a=1", "r:a", "", "%a * %b" },
+    { "math.div", "Divide",   "Math", "a:a=1 b:a=1", "r:a", "", "%a / %b" },
+    { "math.lerp", "Mix (lerp)", "Math", "a:a=0 b:a=1 t:n=0.5", "r:a", "", "lerp(%a, %b, %t)" },
+    { "math.pow", "Power",    "Math", "a:a=1 b:a=2", "r:a", "", "pow(max(%a, 0.0), %b)" },
+    { "math.min", "Min",      "Math", "a:a=0 b:a=0", "r:a", "", "min(%a, %b)" },
+    { "math.max", "Max",      "Math", "a:a=0 b:a=0", "r:a", "", "max(%a, %b)" },
+    { "math.clamp", "Clamp",  "Math", "v:a=0 lo:n=0 hi:n=1", "r:a", "", "clamp(%v, %lo, %hi)" },
+    { "math.invert", "One minus", "Math", "a:a=0", "r:a", "", "1.0 - %a" },
+    { "math.negate", "Negate", "Math", "a:a=0", "r:a", "", "-%a" },
+    { "math.abs", "Abs",      "Math", "a:a=0", "r:a", "", "abs(%a)" },
+    { "math.floor", "Floor",  "Math", "a:a=0", "r:a", "", "floor(%a)" },
+    { "math.frac", "Fraction", "Math", "a:a=0", "r:a", "", "frac(%a)" },
+    { "math.mod", "Remainder", "Math", "a:a=0 b:a=1", "r:a", "", "%a - %b * floor(%a / %b)" },
+    { "math.sqrt", "Square root", "Math", "a:a=0", "r:a", "", "sqrt(max(%a, 0.0))" },
+    { "math.sin", "Sin",      "Math", "a:a=0", "r:a", "", "sin(%a)" },
+    { "math.cos", "Cos",      "Math", "a:a=0", "r:a", "", "cos(%a)" },
+    { "math.step", "Step (0 below the edge, 1 above)", "Math", "edge:n=0.5 v:n=0", "r:n", "", "step(%edge, %v)" },
+    { "math.smoothstep", "Smooth step", "Math", "from:n=0 to:n=1 v:n=0", "r:n", "", "smoothstep(%from, %to, %v)" },
+    { "math.remap", "Remap a range", "Math", "v:a=0 from_lo:n=0 from_hi:n=1 to_lo:n=0 to_hi:n=1", "r:a", "",
+      "(%v - %from_lo) / (%from_hi - %from_lo) * (%to_hi - %to_lo) + %to_lo" },
+    { "math.code", "Your own expression of a, b, c", "Math", "a:a=0 b:a=0 c:a=0", "r:3 x:n", "code=a*b+c", "#code" },
+    // Vectors
+    { "vec.make",  "Combine", "Vector", "x:n=0 y:n=0 z:n=0", "xyz:3 xy:2", "", "float3(%x, %y, %z)|float2(%x, %y)" },
+    { "vec.split", "Split",   "Vector", "v:3=0,0,0", "x:n y:n z:n xy:2 xz:2", "", "%v.x|%v.y|%v.z|%v.xy|%v.xz" },
+    { "vec.dot",   "Dot",     "Vector", "a:3=0,0,1 b:3=0,0,1", "r:n", "", "dot(%a, %b)" },
+    { "vec.cross", "Cross",   "Vector", "a:3=1,0,0 b:3=0,1,0", "r:3", "", "cross(%a, %b)" },
+    { "vec.length", "Length", "Vector", "v:a=0", "r:n", "", "length(%v)" },
+    { "vec.distance", "Distance", "Vector", "a:3=0,0,0 b:3=0,0,0", "r:n", "", "length(%a - %b)" },
+    { "vec.normalize", "Normalize", "Vector", "v:3=0,1,0", "r:3", "", "%v / max(length(%v), 0.00001)" },
+    // Texture coordinates
+    { "uv.tile",   "Tile and shift", "Coordinates", "uv:2=uv tiling:2=1,1 offset:2=0,0", "r:2", "", "%uv * %tiling + %offset" },
+    { "uv.scroll", "Scroll", "Coordinates", "uv:2=uv speed:2=0.1,0", "r:2", "", "%uv + frac(%speed * userTime)" },
+    { "uv.rotate", "Turn",   "Coordinates", "uv:2=uv centre:2=0.5,0.5 degrees:n=0", "r:2", "",
+      "float2 d_%# = %uv - %centre; float s_%# = sin(%degrees * 0.01745329), c_%# = cos(%degrees * 0.01745329);~float2(d_%#.x * c_%# - d_%#.y * s_%#, d_%#.x * s_%# + d_%#.y * c_%#) + %centre" },
+    { "uv.polar",  "Polar (angle, distance)", "Coordinates", "uv:2=uv centre:2=0.5,0.5", "r:2 angle:n distance:n", "",
+      "float2 d_%# = %uv - %centre; float a_%# = sg_angle(d_%#.y, d_%#.x) / 6.2831853 + 0.5;~float2(a_%#, length(d_%#))|a_%#|length(d_%#)" },
+    // Patterns
+    { "pat.noise",  "Noise", "Pattern", "position:3=uv scale:n=5 detail:n=3", "value:n", "", "sg_fbm(%position * %scale, %detail)" },
+    { "pat.cells",  "Cells", "Pattern", "position:3=uv scale:n=5", "distance:n edge:n cell:n", "", "float3 t_%# = sg_cells(%position * %scale);~t_%#.x|t_%#.y|t_%#.z" },
+    { "pat.checker", "Checkerboard", "Pattern", "uv:2=uv scale:n=8", "value:n", "", "float2 t_%# = floor(%uv * %scale);~frac((t_%#.x + t_%#.y) * 0.5) * 2.0" },
+    { "pat.stripes", "Stripes", "Pattern", "v:n=0 scale:n=8 width:n=0.5", "value:n", "", "step(frac(%v * %scale), %width)" },
+    { "pat.bricks", "Bricks", "Pattern", "uv:2=uv scale:2=4,8 gap:n=0.05", "brick:n random:n", "",
+      "float2 b_%# = %uv * %scale; b_%#.x += frac(floor(b_%#.y) * 0.5); float2 c_%# = floor(b_%#), f_%# = min(b_%# - c_%#, 1.0 - (b_%# - c_%#)) * float2(1.0, %scale.x / max(%scale.y, 0.001)) * 2.0;"
+      "~step(%gap, min(f_%#.x, f_%#.y))|sg_hash(float3(c_%#, 7.0))" },
+    { "pat.random", "Random by place", "Pattern", "position:3=uv", "value:n", "", "sg_hash(floor(%position))" },
+    // Colour
+    { "col.saturation", "Saturation", "Colour", "rgb:3=1,1,1 amount:n=1", "r:3", "", "float g_%# = dot(%rgb, float3(0.2126, 0.7152, 0.0722));~lerp(float3(g_%#, g_%#, g_%#), %rgb, %amount)" },
+    { "col.contrast", "Contrast", "Colour", "rgb:3=1,1,1 amount:n=1", "r:3", "", "(%rgb - 0.5) * %amount + 0.5" },
+    { "col.gradient", "Gradient of three colours", "Colour", "t:n=0 low:3=0,0,0 middle:3=0.5,0.5,0.5 high:3=1,1,1", "rgb:3", "",
+      "lerp(lerp(%low, %middle, saturate(%t * 2.0)), %high, saturate(%t * 2.0 - 1.0))" },
+    { "col.hue", "Turn the hue", "Colour", "rgb:3=1,1,1 degrees:n=0", "r:3", "",
+      "float s_%# = sin(%degrees * 0.01745329), c_%# = cos(%degrees * 0.01745329); float3 k_%# = float3(0.57735, 0.57735, 0.57735);~%rgb * c_%# + cross(k_%#, %rgb) * s_%# + k_%# * (dot(k_%#, %rgb) * (1.0 - c_%#))" },
+    { "col.overlay", "Overlay", "Colour", "a:3=0.5,0.5,0.5 b:3=0.5,0.5,0.5", "rgb:3", "",
+      "lerp(%a * %b * 2.0, 1.0 - (1.0 - %a) * (1.0 - %b) * 2.0, step(float3(0.5, 0.5, 0.5), %a))" },
+};
 // clang-format on
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
+static const NodeSrc *table(GraphKind kind, int *n) {
+    switch (kind) {
+    case GRAPH_ANIM:   *n = COUNT(anim_nodes);   return anim_nodes;
+    case GRAPH_SHADER: *n = COUNT(shader_nodes); return shader_nodes;
+    default:           *n = COUNT(script_nodes); return script_nodes;
+    }
+}
+
 static const NodeSrc *find_src(GraphKind kind, const char *type) {
-    const NodeSrc *list = kind == GRAPH_ANIM ? anim_nodes : script_nodes;
-    int n = kind == GRAPH_ANIM ? COUNT(anim_nodes) : COUNT(script_nodes);
+    int n;
+    const NodeSrc *list = table(kind, &n);
     for (int i = 0; i < n; i++) if (strcmp(list[i].type, type) == 0) return &list[i];
     return NULL;
 }
 
 const char *GraphNode_Template(const char *type) {
     const NodeSrc *s = find_src(GRAPH_SCRIPT, type);
+    return s ? s->emit : NULL;
+}
+
+const char *GraphNode_ShaderTemplate(const char *type) {
+    const NodeSrc *s = find_src(GRAPH_SHADER, type);
     return s ? s->emit : NULL;
 }
 
@@ -152,7 +252,7 @@ static void add_pin(GraphNodeDef *d, const char *name, char kind, bool output, c
 
 // Pins from "a:n=1 b:n" (inputs) or ">then r:n" (outputs)
 static void read_pins(GraphNodeDef *d, const char *spec, bool output) {
-    char buf[256];
+    char buf[400];
     snprintf(buf, sizeof buf, "%s", spec);
     for (char *tok = strtok(buf, " "); tok; tok = strtok(NULL, " ")) {
         if (tok[0] == '>') { add_pin(d, tok[1] ? tok + 1 : (output ? "then" : "in"), '>', output, ""); continue; }
@@ -245,12 +345,20 @@ bool Graph_FindDef(GraphKind kind, const char *type, GraphNodeDef *out) {
 }
 
 int Graph_DefCount(GraphKind kind) {
-    return kind == GRAPH_ANIM ? COUNT(anim_nodes) : COUNT(script_nodes) + Script_FunctionCount();
+    int n;
+    table(kind, &n);
+    return kind == GRAPH_SCRIPT ? n + Script_FunctionCount() : n;
 }
 
 bool Graph_DefAt(GraphKind kind, int i, GraphNodeDef *out) {
     if (i < 0) return false;
-    if (kind == GRAPH_ANIM) { if (i >= COUNT(anim_nodes)) return false; from_src(&anim_nodes[i], out); return true; }
+    if (kind != GRAPH_SCRIPT) {
+        int n;
+        const NodeSrc *list = table(kind, &n);
+        if (i >= n) return false;
+        from_src(&list[i], out);
+        return true;
+    }
     if (i < COUNT(script_nodes)) { from_src(&script_nodes[i], out); return true; }
     const ScriptFunction *f = Script_FunctionAt(i - COUNT(script_nodes));
     return f && from_function(f, out);

@@ -3,6 +3,7 @@
 //
 //   ./bench_environment [--dir tmp_folder] [--shots folder] [--time]      --shots: a PNG of each scene; --time: frame times
 #include "engine/app.h"
+#include "engine/graph.h"
 #include "engine/jobs.h"
 #include "engine/lighting.h"
 #include "engine/light_volume.h"
@@ -20,6 +21,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(RLC_HLSL)
+#define HLSL true
+#else
+#define HLSL false
+#endif
 
 static char dir[512] = "bench_environment_tmp";
 static const char *shots;
@@ -681,6 +688,88 @@ static void turning_check(void) {
     CHECK(bars < 200, "bars while the camera turns: contrast %.0f, wanted a smear", bars);
 }
 
+// Shader graphs: a material whose colour, glow and shape come from nodes
+static Graph *graph(int *out) {
+    Graph *g = Graph_New(GRAPH_SHADER);
+    *out = Graph_AddNode(g, "out.surface", 600, 0);
+    return g;
+}
+static void prop(Graph *g, int node, const char *key, const char *value) { Graph_SetProp(Graph_FindNode(g, node), key, value); }
+static const char *graph_material(const char *name, Graph *g, Vector4 param0) {
+    static char file[8][64];
+    static int k;
+    char path[640], *f = file[k++ & 7];
+    snprintf(path, sizeof path, "%s/%s.shadergraph", dir, name);
+    Graph_Save(g, path);
+    Graph_Free(g);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    snprintf(m.shader, sizeof m.shader, "%s.shadergraph", name);
+    m.param0 = param0;
+    snprintf(m.map0, sizeof m.map0, "bars.png");
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+static void nodes_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    int o, a, b;
+    Graph *g = graph(&o);                                       // the material's own colour, lit
+    a = Graph_AddNode(g, "mat.values", 0, 0);
+    Graph_Connect(g, a, "rgb", o, "albedo");
+    prop(g, o, "roughness", "1");
+    thing("gen:card", graph_material("own", g, (Vector4){ 1, 0.5f, 0, 1 }), (Vector3){ -2, 0, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // a picture tiled, unlit
+    a = Graph_AddNode(g, "uv.tile", 0, 0); b = Graph_AddNode(g, "mat.texture", 0, 0);
+    prop(g, a, "tiling", "0.0625,1");                           // one bar of bars.png
+    prop(g, a, "offset", "0.0625,0");
+    Graph_Connect(g, a, "r", b, "uv"); Graph_Connect(g, b, "rgb", o, "albedo");
+    prop(g, o, "lit", "no");
+    thing("gen:card", graph_material("picture", g, (Vector4){ 0 }), (Vector3){ 0, 0, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // moved up 1.5 m by its nodes, glowing green
+    a = Graph_AddNode(g, "mat.values", 0, 0); b = Graph_AddNode(g, "vec.make", 0, 0);
+    Graph_Connect(g, a, "x", b, "y"); Graph_Connect(g, b, "xyz", o, "offset");
+    prop(g, o, "albedo", "0"); prop(g, o, "emission", "0,1,0"); prop(g, o, "roughness", "1");
+    thing("gen:card", graph_material("moved", g, (Vector4){ 1.5f, 0, 0, 0 }), (Vector3){ 2, 0, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // holes on the left half
+    a = Graph_AddNode(g, "in.uv", 0, 0);
+    Graph_Connect(g, a, "u", o, "opacity");
+    prop(g, o, "cutoff", "0.5"); prop(g, o, "lit", "no"); prop(g, o, "albedo", "#ff0000");
+    thing("gen:card", graph_material("holes", g, (Vector4){ 0 }), (Vector3){ 0, 1.5f, -5 }, (Vector3){ 1, 1, 1 });
+    g = graph(&o);                                              // a picture on three sides of a box, by where it is
+    a = Graph_AddNode(g, "mat.triplanar", 0, 0);
+    Graph_Connect(g, a, "rgb", o, "albedo");
+    prop(g, a, "scale", "0.125"); prop(g, o, "lit", "no");
+    thing("gen:box", graph_material("sides", g, (Vector4){ 0 }), (Vector3){ -2, 1.5f, -5 }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+    for (int i = 0; i < Graph_DefCount(GRAPH_SHADER); i++) {    // every node by itself builds on this machine's graphics
+        GraphNodeDef d;
+        Graph_DefAt(GRAPH_SHADER, i, &d);
+        g = graph(&o);
+        if (strcmp(d.type, "out.surface") == 0) { Graph_Free(g); continue; }
+        a = Graph_AddNode(g, d.type, 0, 0);
+        static const char *const into[] = { "albedo", "emission", "metallic", "roughness", "bump", "normal" };
+        for (int p = 0, k = 0; p < d.pin_count; p++)
+            if (d.pins[p].output) CHECK(Graph_Connect(g, a, d.pins[p].name, o, into[k++ % 6]), "%s: no link from %s", d.type, d.pins[p].name);
+        char err[200], *text = Graph_CompileShader(g, HLSL, err, sizeof err);
+        CHECK(text && Material_ShowShader(dir, "holes.shadergraph", text), "the node %s does not build: %s", d.type, err);
+        free(text);
+        Graph_Free(g);
+    }
+    Material_ShowShader(dir, "holes.shadergraph", NULL);
+}
+static void nodes_check(void) {
+    Vector3 own = at((Vector3){ -2, 0, -5 }), pic = at((Vector3){ 0, 0, -5 }), was = at((Vector3){ 2, 0, -5 }), now = at((Vector3){ 2, 1.5f, -5 });
+    Vector3 hole = at((Vector3){ -0.25f, 1.5f, -5 }), solid = at((Vector3){ 0.25f, 1.5f, -5 });
+    CHECK(fabsf(own.x - 200) < 8 && fabsf(own.y - 100) < 8 && own.z < 8, "a colour from the material: %.0f %.0f %.0f, wanted 200 100 0", RGB(own));
+    CHECK(pic.x > 248, "one white bar of a picture: %.0f, wanted 255", pic.x);
+    CHECK(was.y < 60 && now.y > 240 && now.x < 8, "moved by its nodes: %.0f %.0f %.0f there, %.0f where it was", RGB(now), was.y);
+    CHECK(hole.x < 40 && solid.x > 248, "holes: %.0f, solid %.0f", hole.x, solid.x);
+    Vector3 white = at((Vector3){ -2.25f, 1.5f, -4.5f }), black = at((Vector3){ -1.75f, 1.5f, -4.5f });
+    CHECK(fabsf(white.x - black.x) > 200, "bars laid on by place: %.0f and %.0f", white.x, black.x);
+}
+
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
@@ -688,7 +777,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
-    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "show", show_build, show_check },
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4

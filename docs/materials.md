@@ -24,6 +24,6 @@ Greyscale maps are read from their red channel.
 
 **Cost.** Relief is the expensive one: up to 32 reads of the height map per pixel, fewer when looked at straight on, and none where the relief would be under half a pixel. Clear coat adds a second highlight per light and a second reflection.
 
-**Limits.** Relief does not reach into shadows, and a material with a shader of its own (`docs/extension-points.md`) gets only the albedo and roughness maps and its `userMap`s.
+**Limits.** Relief does not reach into shadows, and a material with a shader of its own (`docs/shader-graph.md`, `docs/extension-points.md`) gets only the albedo and roughness maps and its `userMap`s.
 
 For C: `Material_DrawPreview` draws the preview into any picture, and `Material_Show` shows a change that is not saved yet (`material.h`).

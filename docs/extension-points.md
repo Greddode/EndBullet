@@ -35,7 +35,7 @@ Hooks hold function pointers into your game library. Add them in `start()` AND i
 
 ## Your own shader in a material
 
-A material (`.mat`) can name a shader:
+A material (`.mat`) can name a shader (to make one without writing code, see `docs/shader-graph.md`):
 
 ```json
 { "shader": "assets/shaders/ripple", "param0": [0.2, 1, 0, 0], "map0": "assets/textures/noise.png" }

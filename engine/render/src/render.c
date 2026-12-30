@@ -34,6 +34,8 @@ void Render_Log(int level, const char *fmt, ...) {
 static void sokol_log(const char *tag, uint32_t level, uint32_t item, const char *message,
                       uint32_t line, const char *file, void *user) {
     (void)user;
+    // a shader that does not use one of the values it declares: nothing is wrong, and there are dozens per shader
+    if (item == SG_LOGITEM_GL_UNIFORMBLOCK_NAME_NOT_FOUND_IN_SHADER || item == SG_LOGITEM_GL_IMAGE_SAMPLER_NAME_NOT_FOUND_IN_SHADER) return;
     int type = level <= 1 ? RENDER_LOG_ERROR : level == 2 ? RENDER_LOG_WARNING : RENDER_LOG_INFO;
     if (message) Render_Log(type, "%s: %s", tag ? tag : "sokol", message);
     else Render_Log(type, "%s: error %u (%s:%u)", tag ? tag : "sokol", item, file ? file : "?", line);

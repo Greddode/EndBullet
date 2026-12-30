@@ -72,10 +72,11 @@ static void load_mat(MatEntry *e) {
     find_maps(e);
 }
 
-const LoadedMaterial *MatCache_Material(const char *root, const char *path) {
+static MatEntry *mat_entry(const char *root, const char *path, bool *fresh) {
     char full[1024];
+    *fresh = false;
     if (!full_of(root, path, full, sizeof full)) return NULL;
-    for (int i = 0; i < mat_n; i++) if (strcmp(mats[i].full, full) == 0) return mats[i].ok ? &mats[i].lm : NULL;
+    for (int i = 0; i < mat_n; i++) if (strcmp(mats[i].full, full) == 0) return &mats[i];
     if (mat_n == mat_cap) {
         int cap = mat_cap ? mat_cap * 2 : 16;
         MatEntry *grown = realloc(mats, sizeof *mats * (size_t)cap);
@@ -87,14 +88,24 @@ const LoadedMaterial *MatCache_Material(const char *root, const char *path) {
     snprintf(e->full, sizeof e->full, "%s", full);
     snprintf(e->root, sizeof e->root, "%s", root ? root : "");
     load_mat(e);
-    if (!e->ok) Log_Warning("Material: cannot read %s", full);
-    return e->ok ? &e->lm : NULL;
+    *fresh = true;
+    return e;
+}
+
+const LoadedMaterial *MatCache_Material(const char *root, const char *path) {
+    bool fresh;
+    MatEntry *e = mat_entry(root, path, &fresh);
+    if (e && !e->ok && fresh) Log_Warning("Material: cannot read %s", e->full);
+    return e && e->ok ? &e->lm : NULL;
 }
 
 void Material_Show(const char *root, const char *path, const SurfaceMaterial *m) {
-    char full[1024];
-    if (!MatCache_Material(root, path) || !full_of(root, path, full, sizeof full)) return;
-    for (int i = 0; i < mat_n; i++) if (strcmp(mats[i].full, full) == 0) { mats[i].lm.m = *m; find_maps(&mats[i]); }
+    bool fresh;
+    MatEntry *e = mat_entry(root, path, &fresh);
+    if (!e) return;
+    e->lm.m = *m;
+    e->ok = true;
+    find_maps(e);
 }
 
 void MatCache_ReloadChanged(void) {
