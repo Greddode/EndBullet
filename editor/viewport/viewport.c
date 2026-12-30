@@ -278,7 +278,7 @@ void Viewport_MenuSurface(Vector3 *at, Vector3 *normal) {
     *at = menu_point;
     *normal = (Vector3){ 0, 1, 0 };
     if (flat || !ed.world) return;
-    Vector3 dir = Vector3Normalize(menu_ray.direction), side = Vector3Normalize(Vector3Perpendicular(dir)), up = Vector3CrossProduct(side, dir), ground, p[3];
+    Vector3 dir = Vector3Normalize(menu_ray.direction), side = Vector3Normalize(Vector3Perpendicular(dir)), up = Vector3CrossProduct(side, dir), ground = { 0 }, p[3];
     float ground_far = ed.terrain && Terrain_Raycast(ed.terrain, menu_ray, 8000.0f, &ground) ? Vector3Distance(ground, menu_ray.position) : 1e30f;
     Entity first = ENTITY_NULL;
     for (int i = 0; i < 3; i++) {                                // three rays side by side: the plane through where they land
