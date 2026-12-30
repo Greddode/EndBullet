@@ -1,0 +1,73 @@
+"""Checks import_unreal.py with a made-up export (no Unreal files). Run: python3 -I test_import.py"""
+import json, math, os, struct, subprocess, sys, tempfile, zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def png(path):
+    def chunk(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    raw = b"\x00" + bytes([200, 100, 50, 255]) * 2
+    raw = raw * 2
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def ident():
+    return {"pos": [0, 0, 0], "axes": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        ex, pr = os.path.join(tmp, "export"), os.path.join(tmp, "project")
+        os.makedirs(ex + "/meshes"); os.makedirs(ex + "/textures"); os.makedirs(pr)
+        for n in ("T_Wall_BaseColor", "T_Wall_Normal", "T_Wall_ORM"):
+            png(ex + "/textures/%s.png" % n)
+        open(ex + "/meshes/SM_Wall.fbx", "wb").write(b"fake")
+        open(ex + "/meshes/SM_Tree.fbx", "wb").write(b"fake")
+        tex = lambda n, c="TC_Default": {"asset": "/Game/T/" + n, "file": "textures/%s.png" % n, "srgb": True, "compression": c}
+        yaw90 = {"pos": [100, 200, 300], "axes": [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]}
+        man = {"version": 1, "pack": "Test", "root": "/Game/T", "warnings": [],
+               "textures": [tex("T_Wall_BaseColor"), tex("T_Wall_Normal", "TC_Normalmap"), tex("T_Wall_ORM", "TC_Masks")],
+               "materials": [
+                   {"asset": "/Game/T/M_Base", "name": "M_Base", "parent": None, "two_sided": False, "blend": "Opaque",
+                    "textures": {"BaseColor": "/Game/T/T_Wall_BaseColor", "Normal": "/Game/T/T_Wall_Normal", "ORM": "/Game/T/T_Wall_ORM"},
+                    "scalars": {}, "vectors": {}, "used_textures": []},
+                   {"asset": "/Game/T/MI_Wall", "name": "MI_Wall", "parent": "/Game/T/M_Base", "two_sided": True, "blend": "Opaque",
+                    "textures": {}, "scalars": {}, "vectors": {}, "used_textures": []}],
+               "meshes": [{"asset": "/Game/T/SM_Wall", "file": "meshes/SM_Wall.fbx", "materials": ["/Game/T/MI_Wall"]},
+                          {"asset": "/Game/T/SM_Tree", "file": "meshes/SM_Tree.fbx", "materials": []}],
+               "levels": [{"asset": "/Game/T/L_Town", "name": "L_Town", "sublevels": [dict(ident(), asset="/Game/T/L_Sub", pos=[1000, 0, 0])],
+                           "lights": [dict(ident(), label="Sun", type="Directional", color=[255, 240, 220], intensity=3, radius=0)],
+                           "actors": [dict(yaw90, label="Wall A", mesh="/Game/T/SM_Wall", materials=[]),
+                                      dict(ident(), label="Trees", mesh="/Game/T/SM_Tree", materials=[],
+                                           instances=[{"pos": [i * 100, 0, 0], "axes": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]} for i in range(30)])]},
+                          {"asset": "/Game/T/L_Sub", "name": "L_Sub", "sublevels": [], "lights": [],
+                           "actors": [dict(ident(), label="Wall B", mesh="/Game/T/SM_Wall", materials=[])]}]}
+        json.dump(man, open(ex + "/manifest.json", "w"))
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr], capture_output=True, text=True)
+        print(r.stdout, r.stderr)
+        assert r.returncode == 0
+        mat = json.load(open(pr + "/assets/Test/materials/MI_Wall.mat"))
+        assert mat["albedo_map"].endswith("T_Wall_BaseColor.png") and mat["normal_map"].endswith("T_Wall_Normal.png")
+        assert mat["packed_map"].endswith("T_Wall_ORM.png") and mat["double_sided"] and "roughness_map" not in mat
+        meta = json.load(open(pr + "/assets/Test/models/SM_Wall.fbx.meta"))
+        assert meta["type"] == "model" and meta["settings"]["slots"][0]["material"].endswith("MI_Wall.mat")
+        sc = json.load(open(pr + "/scenes/Test_L_Town.scene"))
+        by = {e["components"]["Name"]["text"]: e["components"] for e in sc["entities"]}
+        wall = by["Wall A"]
+        # Unreal (100, 200, 300) cm -> (1, 3, 2) m, turned a quarter turn about up
+        assert [round(x, 3) for x in wall["Transform"]["position"]] == [1, 3, 2], wall
+        q = wall["Transform"]["rotation"]
+        assert abs(abs(q[1]) - math.sqrt(0.5)) < 1e-3 and abs(q[0]) < 1e-3 and abs(q[2]) < 1e-3, q
+        assert "Wall B" not in by and "L_Sub/Wall B" in by and by["L_Sub/Wall B"]["Transform"]["position"][0] == 10.0
+        assert "Scatter" in by["Trees"] and not any(k.startswith("Trees ") for k in by)
+        data = open(pr + "/" + by["Trees"]["Scatter"]["data"], "rb").read()
+        assert data[:4] == b"ESCT" and struct.unpack("<II", data[4:12]) == (1, 30) and len(data) == 12 + 30 * 20
+        assert by["Sun"]["Light"]["type"] == "Directional"
+        print("ok")
+
+
+main()

@@ -1,0 +1,40 @@
+# Importing Unreal Engine content
+
+Content made for Unreal (Fab packs, marketplace packs, your own) can be brought into a project in two steps. EndBullet does not read Unreal's `.uasset` files: they keep meshes and textures in a compression that belongs to Unreal. So the **Unreal Editor** exports the content once, and `tools/unreal_import/import_unreal.py` turns that export into models, textures, materials and scenes. Only use content you have the rights to use outside Unreal; check each pack's licence on its page.
+
+## 1. Export (inside the Unreal Editor)
+
+Put the pack in an Unreal project (copy its `Content` folder) and run `tools/unreal_import/export_from_unreal.py` with the editor's Python (turn on the *Python Editor Script Plugin*):
+
+```
+UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py --out /data/export/Pack --root /Game/Pack --levels"
+```
+
+`--root` is the pack's content folder, `--levels` also exports the placed layout of every level in it, `--no-textures` skips the pictures for a second run. The export folder gets `manifest.json`, `meshes/*.fbx` and `textures/*.png`. Use a new folder, not the pack's own.
+
+## 2. Import (no Unreal needed)
+
+```
+python3 -I tools/unreal_import/import_unreal.py /data/export/Pack /path/to/project --pack Pack
+```
+
+Python 3 with nothing else installed is enough; with Pillow (`pip install pillow`) the green channel of normal maps is flipped, because Unreal's point down and EndBullet's up. It writes, in the project:
+
+| What | Where |
+| --- | --- |
+| Models | `assets/<pack>/models/*.fbx`, each with its material slots set in its `.meta` |
+| Textures | `assets/<pack>/textures/*.png` |
+| Materials | `assets/<pack>/materials/*.mat`: colour, normal, roughness / metallic / occlusion (or the packed map), height and emission maps found from the texture and parameter names; two-sided, masked and translucent settings |
+| Scenes | `scenes/<pack>_<level>.scene`: every placed model with its place, turn and size, the level's lights, and a camera, sun and sky to start from |
+| Forests | An instanced mesh list of 24 or more becomes a `Scatter` and its `.scatter` file (`--min-scatter` changes the number). Shorter lists become one entity each |
+
+Levels that include other levels (level instances, World Partition pieces) are put together into one scene. Positions are turned from Unreal's left-handed, centimetre, Z-up space into metres with Y up.
+
+## Limits
+
+- Materials are matched by what the textures and parameters are called (`BaseColor`, `Normal`, `ORM`, `_R`, `_AO`...), not by following Unreal's node graph. Procedural tricks (vertex colour blends, world-aligned tiling, wind) are not carried over; the importer lists materials it found nothing for.
+- Unreal's glTF/FBX exporters write one level of detail and no collision.
+- A `Scatter` instance only turns around the up axis, so tilted instances stand upright (the importer counts them).
+- Nanite meshes export at their full detail and can be very heavy. Landscape terrain, foliage painted with Unreal's foliage tool on a landscape, spline meshes and Blueprint logic are not exported.
+- Light strengths are not converted: Unreal's lights use other units.
+- The export script was written without an editor at hand and has not yet run on a real pack; it records what fails in the manifest's `warnings`.

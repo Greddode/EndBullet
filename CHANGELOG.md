@@ -5,6 +5,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## 0.5 (unreleased)
 
+- **Import content made for Unreal.** `tools/unreal_import/` has an export script for the Unreal Editor and an importer (`docs/unreal-import.md`): models, textures, materials and the placed levels of a pack, with forests as Scatter. Nothing of Unreal's is included.
 - **The sky lights the scene.** A `Sky` has a **Light** setting: above 0, every surface gets the light of the part of the sky or ground it faces instead of one flat colour, and metal, water and other shiny things reflect the sky, sharp or blurred by their roughness. It is 0 in scenes you already have, so they look the same until you raise it; new skies and new projects have it on. See `docs/sky-lighting.md`.
 - **A gradient sky.** The new `Gradient` mode goes from the horizon's colour to another straight up, with a ground colour below and the sun where the Directional light comes from.
 - **Reflection probes.** A `ReflectionProbe` in a room, cave or street takes a picture of its surroundings, lights what is inside its box with it and shows it in reflections, lined up with the walls. Taken once, or all the time for moving things. Scripts can ask for a new picture with `ReflectionProbe.Capture`.
