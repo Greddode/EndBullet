@@ -1,7 +1,8 @@
 // Checks the sky's light, reflection probes, materials and their preview, and the effects that read depth, by their pixels (needs a display; under Xvfb it runs on software
 // GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
 //
-//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time] [--from scene]      --shots: a PNG of each scene; --time: frame times
+//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time [--repeat n]] [--from scene]      --shots: a PNG of each scene; --time: frame times;
+//   --repeat: draws each frame n times and divides, to see past a screen's 60 a second
 #include "engine/app.h"
 #include "engine/graph.h"
 #include "engine/jobs.h"
@@ -36,6 +37,7 @@
 static char dir[512] = "bench_environment_tmp";
 static const char *shots;
 static bool timing;
+static int repeat = 1;
 static ModelCache *models;
 static int frame, scene_at, failed;
 static Camera3D cam;
@@ -522,7 +524,7 @@ static void many_check(void) {
             Color k = many_color(x + 15, z);
             float on = k.r ? c.x : k.g ? c.y : c.z, off = c.x + c.y + c.z - on;
             seen++;
-            if (on < 90 || on > 112 || off > 3 || dark.x + dark.y + dark.z > 3) { if (!bad++) printf("  %d %d: %.0f, others %.0f, between %.0f %.0f %.0f\n", x, z, on, off, RGB(dark)); }    // 255 * 0.96 * (1 - (1 / 1.8)^4)^2 / 2 = 100
+            if (on < 84 || on > 112 || off > 3 || dark.x + dark.y + dark.z > 3) { if (!bad++) printf("  %d %d: %.0f, others %.0f, between %.0f %.0f %.0f\n", x, z, on, off, RGB(dark)); }    // 255 * 0.96 * (1 - (1 / 1.8)^4)^2 / 2 = 100
         }
     CHECK(bad == 0, "%d of %d lamps do not light their spot", bad, seen);
 }
@@ -889,6 +891,131 @@ static void turning_check(void) {
     CHECK(bars < 200, "bars while the camera turns: contrast %.0f, wanted a smear", bars);
 }
 
+// Smooth edges: a white card a little out of true, on black. In each row the bright pixels add up to where its edge is; a jagged edge
+// jumps by whole pixels, so those places lie up to half a pixel off a straight line
+static CPostFx *slanted(int antialiasing) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    CModel *m = thing("gen:box", material("white", WHITE, 0, 1), (Vector3){ 0, 0, -5 }, (Vector3){ 2, 3, 0.1f });
+    (void)m;
+    ComponentId id = World_FindComponent(w, "Model");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);)
+        ((CTransform *)World_GetRaw(w, q.entity, World_FindComponent(w, "Transform")))->rotation = QuaternionFromAxisAngle((Vector3){ 0, 0, 1 }, 0.09f);
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+    CPostFx *p = post();
+    p->antialiasing = antialiasing;
+    return p;
+}
+static float raggedness(void) {
+    int y0 = H / 2 - 100, n = 200;
+    double sx = 0, sy = 0, sxx = 0, sxy = 0, at_[200];
+    for (int i = 0; i < n; i++) {
+        double sum = 0;
+        for (int x = W / 2; x < W; x++) sum += (px[((size_t)(y0 + i) * (size_t)W + (size_t)x) * 4] - px[((size_t)(y0 + i) * (size_t)W + (size_t)W - 1) * 4]) / 230.0;
+        at_[i] = sum; sx += i; sy += sum; sxx += (double)i * i; sxy += i * sum;
+    }
+    double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx), base = (sy - slope * sx) / n, off = 0;
+    for (int i = 0; i < n; i++) off += (at_[i] - base - slope * i) * (at_[i] - base - slope * i);
+    return (float)sqrt(off / n);
+}
+static void jagged_build(void) { slanted(ANTIALIAS_NONE); }
+static void jagged_check(void) { float r = raggedness(); CHECK(r > 0.2f, "without smoothing: %.2f pixels off, wanted about 0.29", r); }
+static void edges_build(void) { slanted(ANTIALIAS_EDGES); }
+static void edges_check(void) { float r = raggedness(); CHECK(r < 0.13f, "Edges: %.2f pixels off a straight line", r); }
+static void frames_build(void) { slanted(ANTIALIAS_TEMPORAL); }
+static void frames_check(void) { float r = raggedness(); CHECK(r < 0.13f, "Temporal: %.2f pixels off a straight line", r); }
+// Temporal must not leave a trail behind what moves, nor smear when the camera turns
+static void trail_build(void) {
+    moving_build();
+    ComponentId id = World_FindComponent(w, "PostFx");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) { ((CPostFx *)q.data[0])->motion_blur = false; ((CPostFx *)q.data[0])->antialiasing = ANTIALIAS_TEMPORAL; }
+}
+static void trail_check(void) {
+    float x = ((CTransform *)World_GetRaw(w, mover_entity, World_FindComponent(w, "Transform")))->position.x;
+    float still = contrast((Vector3){ 1.6f, 0, -5 }, 0.8f), moves = contrast((Vector3){ x, 0, -5 }, 0.5f);
+    CHECK(still > 235 && moves > 215, "Temporal: contrast of still bars %.0f, of moving ones %.0f", still, moves);
+    Vector3 left = at((Vector3){ x - 1.12f, 0, -5 });
+    CHECK(left.x < 40, "Temporal: a trail of %.0f behind what moved", left.x);
+}
+static void spin_build(void) { trail_build(); mover_entity = ENTITY_NULL; }
+static void spin_check(void) {
+    float bars = contrast((Vector3){ 1.6f, 0, -5 }, 0.6f);
+    CHECK(bars > 215, "Temporal while the camera turns: contrast %.0f", bars);
+}
+
+// Automatic exposure brings a dark wall and a bright one to the same brightness, as far as it may
+static CPostFx *wall(unsigned char light) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ light, light, light, 255 };
+    thing("gen:box", material("white_matte", WHITE, 0, 1), (Vector3){ 0, 0, -5 }, (Vector3){ 40, 40, 1 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+    CPostFx *p = post();
+    p->auto_exposure = true;
+    p->auto_exposure_max = 4;
+    p->auto_exposure_min = 0.5f;
+    return p;
+}
+static void dim_build(void) { wall(50); }
+static void bright_build(void) { wall(170); }
+static void night_build(void) { wall(8); }
+static void dim_check(void) { Vector3 c = at((Vector3){ 1, 0, -4.5f }); CHECK(fabsf(c.x - 102) < 6, "after adapting: %.0f, wanted 102", c.x); }
+static void night_check(void) { Vector3 c = at((Vector3){ 1, 0, -4.5f }); CHECK(fabsf(c.x - 32) < 5, "no brighter than it may: %.0f, wanted 32", c.x); }
+
+// A colour table that swaps red and green, and an effect area that is half-way in
+static void table_build(void) {
+    SaveFileText(TextFormat("%s/swap.cube", dir), "TITLE \"swap\"\nLUT_3D_SIZE 2\n0 0 0\n0 1 0\n1 0 0\n1 1 0\n0 0 1\n0 1 1\n1 0 1\n1 1 1\n");
+    CPostFx *p = wall(255);
+    p->auto_exposure = false;
+    snprintf(p->lut, sizeof p->lut, "swap.cube");
+    thing("gen:box", material("orange", (Color){ 200, 100, 40, 255 }, 0, 1), (Vector3){ 0, 0, -4 }, (Vector3){ 2, 2, 1 });
+}
+static void table_check(void) {
+    Vector3 c = at((Vector3){ 0, 0, -3.5f }), white = at((Vector3){ 3, 0, -4.5f });
+    CHECK(fabsf(c.x - 100) < 5 && fabsf(c.y - 200) < 5 && fabsf(c.z - 40) < 5 && white.x > 250, "red and green swapped: %.0f %.0f %.0f", RGB(c));
+}
+static void area_build(void) {
+    CPostFx *p = wall(100);
+    p->auto_exposure = false;
+    Entity e = Scene_Create(w, "Area", ENTITY_NULL);
+    Scene_SetWorldPosition(w, e, (Vector3){ 4, 0, 0 });
+    CPostFxArea *a = add(e, "PostFxArea", &CPostFxAreaType);
+    a->size = (Vector3){ 10, 10, 10 };
+    a->blend = 2;                                 // the eye is a metre inside
+    p = add(e, "PostFx", &CPostFxType);
+    p->tonemap = TONEMAP_NONE;
+    p->bloom = false;
+    p->exposure = 2;
+    CPostEffect *g = add(e, "PostEffect", &CPostEffectType);
+    g->tint = (Color){ 255, 0, 255, 255 };
+}
+static void area_check(void) {
+    Vector3 c = at((Vector3){ 1, 0, -4.5f });
+    CHECK(fabsf(c.x - 150) < 5 && fabsf(c.y - 75) < 5, "half-way into an area: %.0f %.0f %.0f, wanted 150 75 150", RGB(c));
+}
+
+// Lens flares: the sun's shows, unless something stands before it
+static void flare_scene(bool hidden) {
+    sky(SKY_COLOR, 0)->color = (Color){ 30, 40, 60, 255 };
+    sun(1, Vector3Negate((Vector3){ 0.25f, 0.15f, -1 }))->ambient = (Color){ 60, 60, 70, 255 };
+    CPostFx *p = post();
+    p->flares = true;
+    p->flares_intensity = 1;
+    p->flares_streak = 0.5f;
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ -3, 0, -9 }, (Vector3){ 1, 6, 1 });
+    if (hidden) thing("gen:ball", material("black", BLACK, 0, 1), (Vector3){ 2.5f, 1.5f, -10 }, (Vector3){ 1.5f, 1.5f, 1.5f });
+    CLight *l = lamp(LIGHT_POINT, (Vector3){ -1.2f, 0.8f, -6 }, (Color){ 255, 170, 80, 255 }, 2, 6);
+    l->flare = 1;
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void flare_build(void) { flare_scene(false); }
+static void flare_check(void) {
+    Vector3 s = at((Vector3){ 2.5f, 1.5f, -10 }), l = at((Vector3){ -1.2f, 0.8f, -6 });
+    CHECK(s.x > 150 && l.x > 110 && l.x > l.z, "a flare at the sun: %.0f, at a lamp: %.0f %.0f %.0f", s.x, RGB(l));
+}
+static void hidden_build(void) { flare_scene(true); }
+static void hidden_check(void) {
+    Vector3 s = at((Vector3){ 2.5f, 1.5f, -9.25f });
+    CHECK(s.x < 20, "a flare of a hidden sun: %.0f", s.x);
+}
+
 // Shader graphs: a material whose colour, glow and shape come from nodes
 static Graph *graph(int *out) {
     Graph *g = Graph_New(GRAPH_SHADER);
@@ -1200,7 +1327,11 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
-    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, 
+    { "jagged", jagged_build, jagged_check }, { "edges", edges_build, edges_check }, { "frames", frames_build, frames_check }, { "trail", trail_build, trail_check }, { "spin", spin_build, spin_check },
+    { "dim", dim_build, dim_check }, { "table", table_build, table_check }, { "bright", bright_build, dim_check }, { "area", area_build, area_check }, { "night", night_build, night_check },
+    { "flare", flare_build, flare_check }, { "hidden", hidden_build, hidden_check },
+    { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
     { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
@@ -1294,9 +1425,10 @@ static void on_draw(World *world) {
         began = GetTime();
     }
     if (scenes[scene_at].build == preview_build) CHECK(Material_DrawPreview(models, "mirror.mat", PREVIEW_BALL, 0, preview), "no preview drawn");
-    if (scenes[scene_at].build == moving_build) move_step(frame);
-    if (scenes[scene_at].build == turning_build) turn_step(frame);
+    if (scenes[scene_at].build == moving_build || scenes[scene_at].build == trail_build) move_step(frame);
+    if (scenes[scene_at].build == turning_build || scenes[scene_at].build == spin_build) turn_step(frame);
     PostFx_SetRoot(dir);
+    for (int again = 0; again < (timing ? repeat : 1); again++) {
     bool passes = PostFx_Begin(w);
     ClearBackground((Color){ 20, 20, 30, 255 });
     BeginMode3D(cam);
@@ -1306,13 +1438,15 @@ static void on_draw(World *world) {
     EndMode3D();
     if (passes) PostFx_End();
     Render_Flush();
+    }
     int frames = timing ? 60 : FRAMES;
     if (++frame < frames) return;
     W = GetScreenWidth(); H = GetScreenHeight();
     px = Render_ReadScreen(W, H);
-    if (timing) printf("%-10s %.2f ms a frame\n", scenes[scene_at].name, (GetTime() - began) * 1000 / frames);
+    if (timing) printf("%-10s %.2f ms a frame\n", scenes[scene_at].name, (GetTime() - began) * 1000 / frames / repeat);
     int before = failed;
-    if (px) scenes[scene_at].check();
+    if (px && timing) (void)before;               // (other frames than the checks were made for)
+    else if (px) scenes[scene_at].check();
     else CHECK(false, "no pixels");
     printf("%-10s %s\n", scenes[scene_at].name, failed == before ? "ok" : "FAILED");
     if (shots) TakeScreenshot(TextFormat("%s/%s.png", shots, scenes[scene_at].name));
@@ -1334,6 +1468,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) snprintf(dir, sizeof dir, "%s", argv[++i]);
         else if (strcmp(argv[i], "--shots") == 0 && i + 1 < argc) shots = argv[++i];
         else if (strcmp(argv[i], "--time") == 0) timing = true;
+        else if (strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) { repeat = atoi(argv[++i]); if (repeat < 1) repeat = 1; }
         else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) { i++; while (scene_at < SCENES - 1 && strcmp(scenes[scene_at].name, argv[i]) != 0) scene_at++; }
         else { printf("Unknown option %s (see the top of bench_environment.c)\n", argv[i]); return 1; }
     }

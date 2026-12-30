@@ -27,11 +27,17 @@
 #include <raylib.h>
 
 typedef enum { TONEMAP_NONE, TONEMAP_REINHARD, TONEMAP_ACES, TONEMAP_FILMIC } Tonemap;
+// Smooth edges. The scene's own image has no multisampling, so this takes its place.
+//   Auto      Edges, or None with a flat (orthographic) camera, whose sprites should stay crisp
+//   Edges     finds edges in the finished picture and softens them: cheap
+//   Temporal  puts together several frames, each drawn a part of a pixel further: also calms fine detail that flickers
+typedef enum { ANTIALIAS_AUTO, ANTIALIAS_NONE, ANTIALIAS_EDGES, ANTIALIAS_TEMPORAL } Antialiasing;
 
 typedef struct {
     bool    enabled;              // off: as if the component were not there
     float   exposure;             // multiplies the picture before bloom and tone mapping
     int32_t tonemap;              // Tonemap
+    int32_t antialiasing;         // Antialiasing
     bool    bloom;
     float   bloom_threshold;      // how bright (0..) a pixel must be to glow
     float   bloom_softness;       // 0..1: how gently the threshold fades in
@@ -71,9 +77,36 @@ typedef struct {
     float   mist_distance;        // metres from the camera it is drawn for
     float   mist_patches;         // 0..1: how uneven it is
     float   mist_drift;           // metres a second the patches move
+    bool    auto_exposure;        // the picture adapts: dark places get brighter, bright ones darker (exposure still multiplies it)
+    float   auto_exposure_level;  // 0..1: the brightness the middle of the picture is brought to
+    float   auto_exposure_min;    // it multiplies the picture by at least and at most this
+    float   auto_exposure_max;
+    float   auto_exposure_speed;  // how fast: 1 takes about 3 seconds from dark to light, and longer the other way
+    char    lut[256];             // colour lookup table: a .cube file or a picture of one, applied after tone mapping
+    float   lut_amount;           // 0..1
+    bool    flares;               // lens flares: the sun, and lamps whose Light has a Flare
+    float   flares_intensity;
+    float   flares_ghosts;        // the discs across the picture
+    float   flares_streak;        // a line of light to both sides, as wide film lenses give
 } CPostFx;
 
 extern EB_DATA const TypeInfo CPostFxType;
+
+// An effect area: with this beside them, an entity's PostFx and PostEffect only apply while the camera is in the box, coming in
+// over `blend` metres. Numbers and colours are mixed with those of the scene's PostFx (or of the areas under it); what cannot
+// be mixed (which entity is in focus) changes half-way.
+typedef struct {
+    Vector3 size;                 // metres, around the entity, turned and scaled with it
+    float   blend;
+    int32_t order;                // where areas overlap the higher one lies over the lower
+} CPostFxArea;
+
+extern EB_DATA const TypeInfo CPostFxAreaType;
+
+// 0..1: how much of what is on this entity applies now (1 if it has no PostFxArea)
+float PostFx_AreaWeight(const World *world, Entity entity);
+// Where the eye is for areas, if it is not the scene's main camera (the editor's own view). NULL: the main camera
+void PostFx_LookFrom(const Vector3 *eye);
 
 typedef enum {
     POSTEFFECT_GRADE,        // saturation, contrast, brightness, tint
@@ -104,14 +137,14 @@ typedef struct {
 extern EB_DATA const TypeInfo CPostEffectType;
 
 // The PostEffects that apply, in the order they run (at most max; returns how many).
-// Entities with the component switched off are left out.
+// Entities with the component switched off, and areas the eye is not in, are left out.
 int PostFx_Chain(const World *world, Entity *out, int max);
 // Where Custom shader paths are relative to (the project folder). Set it before PostFx_Begin.
 void PostFx_SetRoot(const char *root);
 // What a Custom shader file is written as (for the editor's help and the docs)
 const char *PostEffect_ShaderHelp(void);
 
-// The PostFx in w that applies (NULL if none, or it is switched off)
+// The scene's PostFx (NULL if none, or it is switched off), without the areas'
 const CPostFx *PostFx_Find(const World *world);
 // Whether p changes the picture itself (tone mapping, exposure, bloom, vignette,
 // occlusion, focus, reflections, sun rays, motion blur, mist): the image-space passes. Fog alone needs none.

@@ -643,6 +643,7 @@ static void viewport_render(Terrain *terrain) {
     // Depth of field and motion blur are for the game's camera: here they show only while the component is selected
     ComponentId fx_id = ed.world ? World_FindComponent(ed.world, "PostFx") : COMPONENT_NONE;
     PostFx_AllowLens(fx_id != COMPONENT_NONE && Selection_Primary() != ENTITY_NULL && World_Has(ed.world, Selection_Primary(), fx_id));
+    PostFx_LookFrom(&cam.position);           // (effect areas go by this view, not the scene's camera)
     if (ed.world) PostFx_Begin(ed.world);     // the scene goes through a PostFx's passes (until PostFx_End)
     Render_Clear(flat ? FLAT_BACK : SKY);
     Render_SetView(MatrixLookAt(cam.position, cam.target, cam.up));

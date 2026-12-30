@@ -11,7 +11,7 @@
 #include <math.h>
 #include <string.h>
 
-enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_FOCUS, M_KEEP, M_SUN, M_RAYS, M_ADD, M_VELOCITY, M_TILE, M_MOTION, M_LAY };
+enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_FOCUS, M_KEEP, M_SUN, M_RAYS, M_ADD, M_VELOCITY, M_TILE, M_MOTION, M_LAY, M_RESOLVE };
 #define TILE 16                  // motion blur: pixels a side of the squares whose fastest motion is looked up
 
 //   texel: one pixel of the full-size image in uv, mode, seconds;  halfp: one half-size pixel in uv, the half size
@@ -107,7 +107,7 @@ enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_F
     "    a = a / all;\n" \
     "    return float4(a, a, a, 1.0);\n" \
     "}\n" \
-    /* how far a pixel moved since the frame before, in uv; mat: from this camera's space to the picture then; dA: amount, most */ \
+    /* how far a pixel moved since the frame before, in uv; mat: from this camera's space to the picture then; for the two after it, dA: amount, most */ \
     "float2 limited(float2 v) { float l = length(v); return v * (min(l, dA.y) / max(l, 1e-9)); }\n" \
     "float4 velocity(float2 uv) {\n" \
     "    float d = D(uv);\n" \
@@ -116,12 +116,12 @@ enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_F
     "    float w = dot(mat[3], h);\n" \
     "    if (w < 0.01) return float4(0.0, 0.0, 0.0, 1.0);\n" \
     "    float2 was = float2(dot(mat[0], h), dot(mat[1], h)) / w * 0.5 + 0.5;\n" \
-    "    return float4(limited((uv - was) * dA.x), 0.0, 1.0);\n" \
+    "    return float4(uv - was, 0.0, 1.0);\n" \
     "}\n" \
     "float4 tile(float2 uv) {\n"                     /* the fastest of a tile's pixels, every second one; dA.zw: a tile in uv */ \
     "    float2 corner = uv - dA.zw * 0.5, best = float2(0.0, 0.0); float most = 0.0;\n" \
     "    for (float y = 0.0; y < 8.0; y += 1.0) for (float x = 0.0; x < 8.0; x += 1.0) {\n" \
-    "        float2 v = S0(corner + float2(x * 2.0 + 0.5, y * 2.0 + 0.5) * texel.xy).rg; float l = dot(v, v);\n" \
+    "        float2 v = limited(S0(corner + float2(x * 2.0 + 0.5, y * 2.0 + 0.5) * texel.xy).rg * dA.x); float l = dot(v, v);\n" \
     "        if (l > most) { most = l; best = v; }\n" \
     "    }\n" \
     "    return float4(best, 0.0, 1.0);\n" \
@@ -135,20 +135,52 @@ enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_F
     "    }\n" \
     "    float2 size = 1.0 / texel.xy; float reach = length(best * size) * 0.5, d = D(uv);\n" \
     "    if (reach < 0.5 || d < 0.0) return mid;\n" \
-    "    float own = max(length(S2(uv).rg * size) * 0.5, 0.5);\n" \
+    "    float own = max(length(limited(S2(uv).rg * dA.x) * size) * 0.5, 0.5);\n" \
     "    float2 cell = floor(uv * size); float turn = frac(52.9829189 * frac(dot(cell, float2(0.06711056, 0.00583715)))) - 0.5;\n" \
     "    float all = 1.0 / own; float3 sum = mid.rgb * all;\n" \
     "    for (float i = 0.0; i < 15.0; i += 1.0) {\n" \
     "        float t = (i + 0.5 + turn * 0.9) / 15.0 * 2.0 - 1.0; float2 q = snap(uv + best * 0.5 * t);\n" \
     "        if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) continue;\n" \
     "        float s = D(q), far = abs(t) * reach; if (s < 0.0) continue;\n" \
-    "        float its = max(length(S2(q).rg * size) * 0.5, 0.5), soft = 0.05 * min(s, d) + 0.001;\n" \
+    "        float its = max(length(limited(S2(q).rg * dA.x) * size) * 0.5, 0.5), soft = 0.05 * min(s, d) + 0.001;\n" \
     "        float front = saturate(1.0 - (s - d) / soft), back = saturate(1.0 - (d - s) / soft);\n" \
     "        float w = front * saturate(1.0 - far / its) + back * saturate(1.0 - far / own)\n" \
     "                + (1.0 - smoothstep(0.95 * its, 1.05 * its, far)) * (1.0 - smoothstep(0.95 * own, 1.05 * own, far)) * 2.0;\n" \
     "        sum += S0(q).rgb * w; all += w;\n" \
     "    }\n" \
     "    return float4(sum / all, mid.a);\n" \
+    "}\n" \
+    /* Temporal anti-aliasing. S0: the picture, S1: what the frames before left, S2: velocity; dA: where in the pixel this frame was */ \
+    /* drawn (pixels), 1 if there is anything before, how much of a still picture is new */ \
+    "float3 squeezed(float3 c) { c = clamp(c, 0.0, 200.0); return c / (1.0 + max(c.r, max(c.g, c.b))); }\n" \
+    "float3 opened(float3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.004); }\n" \
+    "float3 apart(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), c.r - c.b, c.g - (c.r + c.b) * 0.5); }\n"    /* brightness, two of colour */ \
+    "float3 joined(float3 c) { float g = c.x + c.z * 0.5, t = c.x - c.z * 0.5; return float3(t + c.y * 0.5, g, t - c.y * 0.5); }\n" \
+    "float3 before(float2 uv) {\n"                 /* sharper than linear: Catmull-Rom from five linear reads */ \
+    "    float2 at = uv / texel.xy, mid = floor(at - 0.5) + 0.5, f = at - mid;\n" \
+    "    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);\n" \
+    "    float2 w = w1 + w2, p0 = (mid - 1.0) * texel.xy, p3 = (mid + 2.0) * texel.xy, p = (mid + w2 / w) * texel.xy;\n" \
+    "    float4 c = float4(squeezed(S1(p).rgb), 1.0) * (w.x * w.y) + float4(squeezed(S1(float2(p.x, p0.y)).rgb), 1.0) * (w.x * w0.y)\n" \
+    "             + float4(squeezed(S1(float2(p0.x, p.y)).rgb), 1.0) * (w0.x * w.y) + float4(squeezed(S1(float2(p3.x, p.y)).rgb), 1.0) * (w3.x * w.y)\n" \
+    "             + float4(squeezed(S1(float2(p.x, p3.y)).rgb), 1.0) * (w.x * w3.y);\n" \
+    "    return max(c.rgb / c.a, float3(0.0, 0.0, 0.0));\n" \
+    "}\n" \
+    "float4 resolve(float2 uv) {\n" \
+    "    float3 sum = float3(0.0, 0.0, 0.0), mean = sum, square = sum, lo = float3(9.0, 9.0, 9.0), hi = -lo; float all = 0.0, near = 1e9; float2 from = uv;\n" \
+    "    for (float y = -1.0; y < 1.5; y += 1.0) for (float x = -1.0; x < 1.5; x += 1.0) {\n" \
+    "        float2 q = saturate(uv + float2(x, y) * texel.xy), o = float2(x, y) - dA.xy; float d = D(q);\n" \
+    "        if (d < near) { near = d; from = q; }\n"                                  /* an edge moves with what is in front */ \
+    "        float3 c = apart(squeezed(S0(q).rgb)); float w = exp(-2.3 * dot(o, o));\n" \
+    "        sum += c * w; all += w; mean += c; square += c * c; lo = min(lo, c); hi = max(hi, c);\n" \
+    "    }\n" \
+    "    float3 now = sum / all; float2 v = near < 0.0 ? float2(0.0, 0.0) : S2(from).rg, was = uv - v;\n" \
+    "    if (dA.z < 0.5 || was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0) return float4(opened(joined(now)), 1.0);\n" \
+    /* what was there but is not around here now (a thing that went away) is brought to what is */ \
+    "    mean = mean / 9.0; float3 wide = sqrt(max(square / 9.0 - mean * mean, 0.0)) * 1.25 + 0.002; lo = max(lo, mean - wide); hi = min(hi, mean + wide);\n" \
+    "    float3 old = apart(before(was)), half_ = max((hi - lo) * 0.5, 1e-4), mid = (hi + lo) * 0.5, off = old - mid, u = abs(off / half_);\n" \
+    "    old = mid + off / max(max(u.x, max(u.y, u.z)), 1.0);\n" \
+    "    float speed = length(v / texel.xy);\n" \
+    "    return float4(opened(max(joined(lerp(old, now, lerp(dA.w, max(dA.w, 0.2), saturate(speed / 24.0)))), 0.0)), 1.0);\n" \
     "}\n" \
     "float4 frag(float2 uv) {\n" \
     "    float mode = texel.z;\n" \
@@ -164,6 +196,7 @@ enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_F
     "    if (mode < 4.5) return darken(uv);\n" \
     "    if (mode < 5.5) return float4(min(S0(uv).rgb, float3(12.0, 12.0, 12.0)), coc(D(snap(uv))));\n" \
     "    if (mode < 6.5) return gather(uv);\n" \
+    "    if (mode > 15.5) return resolve(uv);\n" \
     "    if (mode > 14.5) return lay(uv);\n" \
     "    if (mode > 13.5) return motion(uv);\n" \
     "    if (mode > 12.5) return tile(uv);\n" \
@@ -263,6 +296,9 @@ static struct {
     int texel, halfp, lens, a, b, mat, blur, depth, move, moved_info, moved_depth;
     uint8_t off, multiply, add, veil;
     RenderImage velocity, tiles, behind;
+    RenderImage kept[2];                                  // Temporal: the picture so far, in turn
+    int kept_at;
+    int kept_n;                                           // frames in it
     int w, h, hw, hh;
     RenderImage distance, shade[2], soft[2], out[2];      // full: distance, out; half: shade (occlusion), soft (focus)
 } X;
@@ -378,15 +414,15 @@ void DepthFx_Occlusion(const DepthFrame *f, const CPostFx *fx) {
     run(f, M_DARKEN, f->scene, X.shade[0], X.distance, none, (Vector4){ 0 }, (Vector4){ density, Terrain_FogStart(), 0, 0 }, X.multiply);
 }
 
-RenderImage DepthFx_Focus(const DepthFrame *f, const CPostFx *fx, float focus) {
+RenderImage DepthFx_Focus(const DepthFrame *f, const CPostFx *fx, RenderImage image, float focus) {
     if (!ready(f) || !half_images(X.soft, f->format)) return none;
     if (!X.out[0].id) X.out[0] = smooth_target(X.w, X.h, f->format);
     if (!X.out[0].id) return none;
     // The setting is in pixels of a 1080-line picture, so that it looks the same at any size
     Vector4 a = { focus, fmaxf(fx->focus_range, 0) * 0.5f, fmaxf(fx->focus_falloff, 0.01f), Clamp(fx->focus_blur, 0, 40) * (float)X.hh / 1080.0f };
-    run(f, M_COC, X.soft[0], f->scene, X.distance, none, a, (Vector4){ 0 }, X.off);
+    run(f, M_COC, X.soft[0], image, X.distance, none, a, (Vector4){ 0 }, X.off);
     run(f, M_GATHER, X.soft[1], X.soft[0], X.distance, none, a, (Vector4){ 0 }, X.off);
-    run(f, M_FOCUS, X.out[0], f->scene, X.distance, X.soft[1], a, (Vector4){ 0 }, X.off);
+    run(f, M_FOCUS, X.out[0], image, X.distance, X.soft[1], a, (Vector4){ 0 }, X.off);
     return X.out[0];
 }
 
@@ -425,24 +461,18 @@ void DepthFx_Mist(const DepthFrame *f, const CPostFx *fx, Matrix view, const Wor
     run(f, M_LAY, f->scene, X.soft[0], X.distance, none, (Vector4){ 0 }, (Vector4){ 0 }, X.veil);
 }
 
-RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage image, Matrix view, Matrix before, const World *world, ModelCache *models) {
-    if (!ready(f)) return none;
-    int tw = (X.w + TILE - 1) / TILE, th = (X.h + TILE - 1) / TILE;
+bool DepthFx_Velocity(const DepthFrame *f, Matrix view, Matrix before, const World *world, ModelCache *models) {
+    if (!ready(f)) return false;
     if (!X.velocity.id) X.velocity = Render_MakeTarget(X.w, X.h, RENDER_FORMAT_RGBA16F);
-    if (!X.tiles.id) X.tiles = Render_MakeTarget(tw, th, RENDER_FORMAT_RGBA16F);
-    if (!X.out[1].id) X.out[1] = smooth_target(X.w, X.h, f->format);
-    if (!X.velocity.id || !X.tiles.id || !X.out[1].id) return none;
+    if (!X.velocity.id) return false;
     if (!X.moved.id) {
         X.moved = Render_LoadShader(MOVED_VS, MOVED_FS);
         X.moved_info = Render_ShaderLocation(X.moved, "moveInfo");
         X.moved_depth = Render_ShaderLocation(X.moved, "dataDepth");
     }
-    // In uv: how much of the motion, and the most (a tile and a half each way, which is as far as the tiles look)
-    float amount = Clamp(fx->motion_blur_amount, 0, 1), most = 2.0f * TILE / (float)X.h;
-    Vector4 a = { amount, most, (float)TILE / (float)X.w, (float)TILE / (float)X.h };
     Matrix m = MatrixMultiply(MatrixInvert(view), before);
     memcpy(mat, (float[16]){ m.m0, m.m4, m.m8, m.m12, m.m1, m.m5, m.m9, m.m13, m.m2, m.m6, m.m10, m.m14, m.m3, m.m7, m.m11, m.m15 }, sizeof mat);
-    run(f, M_VELOCITY, X.velocity, none, X.distance, none, a, (Vector4){ 0 }, X.off);
+    run(f, M_VELOCITY, X.velocity, none, X.distance, none, (Vector4){ 0 }, (Vector4){ 0 }, X.off);
     if (X.moved.id) {
         Render_ClearDepth();
         Render_SetView(view);
@@ -452,11 +482,38 @@ RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage i
         solid.cull = RENDER_CULL_NONE;
         solid.blend = X.off;
         Render_SetState(solid);
-        Render_SetUniform(X.moved, X.moved_info, (float[4]){ amount, most, f->projection.m11 != 0 ? 0.98f : 0, 0 }, 16);
+        Render_SetUniform(X.moved, X.moved_info, (float[4]){ 1, 100, f->projection.m11 != 0 ? 0.98f : 0, 0 }, 16);
         Render_SetUniformImage(X.moved, X.moved_depth, X.distance);
         scene_draw_moved(world, models, X.moved, MatrixMultiply(view, f->projection), before, false);
         Render_SetState(st);
     }
+    return true;
+}
+
+RenderImage DepthFx_Resolve(const DepthFrame *f, RenderImage image, Vector2 shift, bool moved) {
+    if (!ready(f)) return none;
+    for (int i = 0; i < 2; i++) {
+        if (!X.kept[i].id) { X.kept[i] = smooth_target(X.w, X.h, f->format); X.kept_n = 0; }
+        if (!X.kept[i].id) return none;
+    }
+    RenderImage last = X.kept[X.kept_at];
+    X.kept_at ^= 1;
+    if (!moved) X.kept_n = 0;
+    velocity_in = X.velocity;
+    run(f, M_RESOLVE, X.kept[X.kept_at], image, X.distance, last,
+        (Vector4){ shift.x * (float)X.w * 0.5f, shift.y * (float)X.h * 0.5f, X.kept_n ? 1.0f : 0.0f, fmaxf(0.07f, 1.0f / (float)(X.kept_n + 1)) }, (Vector4){ 0 }, X.off);
+    velocity_in = none;
+    if (X.kept_n < 100) X.kept_n++;
+    return X.kept[X.kept_at];
+}
+
+RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage image) {
+    if (!ready(f)) return none;
+    if (!X.tiles.id) X.tiles = Render_MakeTarget((X.w + TILE - 1) / TILE, (X.h + TILE - 1) / TILE, RENDER_FORMAT_RGBA16F);
+    if (!X.out[1].id) X.out[1] = smooth_target(X.w, X.h, f->format);
+    if (!X.tiles.id || !X.out[1].id) return none;
+    // In uv: how much of the motion, and the most (a tile and a half each way, which is as far as the tiles look)
+    Vector4 a = { Clamp(fx->motion_blur_amount, 0, 1), 2.0f * TILE / (float)X.h, (float)TILE / (float)X.w, (float)TILE / (float)X.h };
     run(f, M_TILE, X.tiles, X.velocity, X.distance, none, a, (Vector4){ 0 }, X.off);
     velocity_in = X.velocity;
     run(f, M_MOTION, X.out[1], image, X.distance, X.tiles, a, (Vector4){ 0 }, X.off);
@@ -465,9 +522,10 @@ RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage i
 }
 
 void DepthFx_FreeImages(void) {
-    RenderImage *all[] = { &X.distance, &X.shade[0], &X.shade[1], &X.soft[0], &X.soft[1], &X.out[0], &X.out[1], &X.velocity, &X.tiles, &X.behind };
+    RenderImage *all[] = { &X.distance, &X.shade[0], &X.shade[1], &X.soft[0], &X.soft[1], &X.out[0], &X.out[1], &X.velocity, &X.tiles, &X.behind, &X.kept[0], &X.kept[1] };
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) { Render_FreeImage(*all[i]); *all[i] = none; }
     X.w = X.h = 0;
+    X.kept_n = 0;
 }
 
 void DepthFx_Unload(void) {

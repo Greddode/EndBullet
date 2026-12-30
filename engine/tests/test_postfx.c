@@ -2,6 +2,9 @@
 // and the tone curves. (The GPU passes need a window; see docs in postfx.h.)
 #include "test.h"
 #include "engine/postfx.h"
+#include "graphics/postfx_internal.h"
+#include <math.h>
+#include <stdlib.h>
 #include "engine/scene.h"
 #include "engine/sky.h"
 #include "engine/terrain.h"
@@ -44,6 +47,10 @@ TEST(defaults_and_registration) {
     p->sun_rays = false; p->mist = true;
     CHECK(PostFx_NeedsPasses(p));
     p->mist = false; p->motion_blur = true;
+    CHECK(PostFx_NeedsPasses(p));
+    p->motion_blur = false; p->antialiasing = ANTIALIAS_NONE;
+    CHECK(!PostFx_NeedsPasses(p));                  // (the window's own smoothing does)
+    p->antialiasing = ANTIALIAS_TEMPORAL;
     CHECK(PostFx_NeedsPasses(p));
     p->enabled = false;
     CHECK(PostFx_Find(world) == NULL);
@@ -196,6 +203,73 @@ TEST(effects_without_postfx_are_a_chain) {
     World_Destroy(world);
 }
 
+// An area's look comes in with the way inside; what only one side has fades; whole changes wait for the middle
+TEST(areas) {
+    World *world = World_Create();
+    Scene_Register(world);
+    CPostFx *base = add(world, Scene_Create(world, "Post", ENTITY_NULL));
+    base->exposure = 1; base->tonemap = TONEMAP_ACES; base->bloom = true; base->bloom_intensity = 0.4f;
+    Entity e = Scene_Create(world, "Cave", ENTITY_NULL);
+    CPostFxArea *a = World_AddRaw(world, e, World_FindComponent(world, "PostFxArea"));
+    *a = (CPostFxArea){ .size = { 10, 10, 10 }, .blend = 2 };
+    CPostFx *in = add(world, e);
+    in->exposure = 3; in->tonemap = TONEMAP_NONE; in->bloom = false; in->vignette = true; in->vignette_intensity = 0.8f; in->auto_exposure = true;
+    snprintf(in->lut, sizeof in->lut, "cave.cube");
+    CPostEffect *grade = World_AddRaw(world, e, World_FindComponent(world, "PostEffect"));
+    Reflect_SetDefaults(&CPostEffectType, grade);
+    Scene_SetWorldPosition(world, e, (Vector3){ 100, 0, 0 });
+    Scene_UpdateTransforms(world);
+    base = World_GetRaw(world, (Entity)World_Query(world, &(ComponentId){ World_FindComponent(world, "PostFx") }, 1).entity, World_FindComponent(world, "PostFx"));
+    CHECK(PostFx_Find(world) != NULL && PostFx_Find(world)->exposure == 1);           // never the area's
+
+    PostLook look;
+    Entity chain[4];
+    PostFx_LookFrom(&(Vector3){ 0, 0, 0 });
+    CHECK(postfx_look(world, &look) && look.fx.exposure == 1 && look.fx.bloom && !look.fx.vignette && look.tonemap_t == 0);
+    CHECK(PostFx_AreaWeight(world, e) == 0 && PostFx_Chain(world, chain, 4) == 0);
+    PostFx_LookFrom(&(Vector3){ 104, 0, 0 });                                        // a metre inside: half-way
+    CHECK(postfx_look(world, &look));
+    CHECK(fabsf(look.fx.exposure - 2) < 0.01f && look.fx.bloom && fabsf(look.fx.bloom_intensity - 0.2f) < 0.01f);
+    CHECK(look.fx.vignette && fabsf(look.fx.vignette_intensity - 0.4f) < 0.01f);
+    CHECK(look.fx.tonemap == TONEMAP_ACES && look.tonemap2 == TONEMAP_NONE && fabsf(look.tonemap_t - 0.5f) < 0.01f);
+    CHECK(!look.fx.lut[0] && strcmp(look.lut2, "cave.cube") == 0 && fabsf(look.lut2_amount - 0.5f) < 0.01f);
+    CHECK(look.fx.auto_exposure && fabsf(look.auto_strength - 0.5f) < 0.01f);
+    CHECK(PostFx_Chain(world, chain, 4) == 1 && fabsf(PostFx_AreaWeight(world, e) - 0.5f) < 0.01f);
+    PostFx_LookFrom(&(Vector3){ 100, 0, 0 });
+    CHECK(postfx_look(world, &look) && look.fx.exposure == 3 && !look.fx.bloom && look.fx.tonemap == TONEMAP_NONE && look.tonemap_t == 0 && strcmp(look.fx.lut, "cave.cube") == 0);
+    PostFx_LookFrom(NULL);
+    World_Destroy(world);
+}
+
+TEST(colour_tables) {
+    const char *why = "";
+    int n = 0;
+    // 2 a side: red and green change places
+    unsigned char *t = postfx_lut_cube("# made by hand\r\nTITLE \"swap\"\r\nLUT_3D_SIZE 2\r\nDOMAIN_MIN 0 0 0\r\nDOMAIN_MAX 1.0 1.0 1.0\r\n\r\n"
+                                       "0 0 0\r\n0 1 0\r\n1 0 0\r\n1 1 0\r\n0 0 1\r\n0 1 1\r\n1 0 1\r\n1 1 1\r\n", &n, &why);
+    CHECK(t && n == 2);
+    if (t) {                                                 // the strip: blue 0 and 1 side by side, green down
+        CHECK(t[4] == 0 && t[5] == 255 && t[6] == 0);        // red becomes green
+        CHECK(t[2 * 4 + 2] == 255 && t[4 * 4] == 255 && t[4 * 4 + 1] == 0);
+    }
+    free(t);
+    CHECK(!postfx_lut_cube("LUT_3D_SIZE 2\n0 0 0\n", &n, &why));
+    CHECK(!postfx_lut_cube("LUT_1D_SIZE 4\n0 0 0\n", &n, &why) && strstr(why, "one-dimensional"));
+    CHECK(!postfx_lut_cube("LUT_3D_SIZE 900\n", &n, &why) && !postfx_lut_cube("", &n, &why));
+    CHECK(!postfx_lut_cube("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n", &n, &why) && strstr(why, "0 to 1"));
+    // a strip and a square of the same 4 x 4 x 4 table give the same
+    static unsigned char strip[16 * 4 * 4], square[8 * 8 * 4];
+    for (int b = 0; b < 4; b++) for (int g = 0; g < 4; g++) for (int r = 0; r < 4; r++) {
+        unsigned char c[4] = { (unsigned char)(r * 85), (unsigned char)(g * 85), (unsigned char)(b * 85), 255 };
+        memcpy(strip + (g * 16 + b * 4 + r) * 4, c, 4);
+        memcpy(square + ((b / 2 * 4 + g) * 8 + b % 2 * 4 + r) * 4, c, 4);
+    }
+    unsigned char *x = postfx_lut_picture(strip, 16, 4, &n), *y = postfx_lut_picture(square, 8, 8, &n);
+    CHECK(x && y && n == 4 && memcmp(x, y, sizeof strip) == 0 && memcmp(x, strip, sizeof strip) == 0);
+    free(x); free(y);
+    CHECK(!postfx_lut_picture(strip, 15, 4, &n));
+}
+
 int main(void) {
     RUN(defaults_and_registration);
     RUN(main_camera_wins);
@@ -203,6 +277,6 @@ int main(void) {
     RUN(tone_curves);
     RUN(saved_and_loaded);
     RUN(effect_chain_is_ordered);
-    RUN(effects_without_postfx_are_a_chain);
+    RUN(effects_without_postfx_are_a_chain); RUN(areas); RUN(colour_tables);
     return TEST_RESULT();
 }

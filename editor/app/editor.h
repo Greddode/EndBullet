@@ -274,6 +274,7 @@ Entity SceneEdit_CreatePostEffect(void);                         // a PostEffect
 Entity SceneEdit_CreatePostFx(void);                             // a PostFx: exposure, tone mapping, bloom, vignette, fog
 Entity SceneEdit_CreateSpline(int preset, Vector3 world_pos);   // 0 a curve, 1 wall, 2 road, 3 pipe: a Spline (and a SplineMesh), laid over the ground there
 Entity SceneEdit_CreateDecal(Vector3 at, Vector3 normal);        // lying on a surface that faces normal
+Entity SceneEdit_CreatePostFxArea(Vector3 world_pos);            // with a PostFx like the scene's, to change
 Entity SceneEdit_CreateMistVolume(Vector3 world_pos);            // switches the PostFx's Mist on, or makes a PostFx for it
 Entity SceneEdit_CreateLightVolume(Vector3 world_pos);           // a LightVolume standing there
 Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos);       // a ReflectionProbe standing there

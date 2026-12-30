@@ -231,7 +231,7 @@ Vector3 Environment_Decode(Vector2 at);
     "void eb_set_skin(float amount, " V3 " color, float radius, " V3 " Ng, " V3 " P) {\n" \
     "    ebSkin = " V4 "(0.0, 0.0, 0.0, 0.0); if (amount <= 0.0) return;\n" \
     "    float bend = max(length(EB_DDX(Ng)) / max(length(EB_DDX(P)), 1e-6), length(EB_DDY(Ng)) / max(length(EB_DDY(P)), 1e-6));\n" \
-    "    ebSkin = " V4 "(color * amount, clamp(bend * radius * 4.0, 0.3, 1.0));\n" \
+    "    ebSkin = " V4 "(color * amount, 0.4 + 0.6 * bend * radius * 4.0 / (1.0 + bend * radius * 4.0));\n" \
     "}\n" \
     /* a shadow's edge, or a crease, on such a surface: the colour that spreads furthest gets into it. dark: how light the darkest is */ \
     V3 " eb_bleed(float lit, float dark) {\n" \
