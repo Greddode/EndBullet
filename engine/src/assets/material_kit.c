@@ -303,7 +303,7 @@ static bool like_a_leaf(const char *key) {
 
 // The opacity picture into the colour's alpha, as a picture of its own. holes: it cuts, rather than fades
 static bool merge_opacity(const Kit *k, const char *color, const char *opacity, const char *out, bool *holes) {
-    int w, h, ow, oh;
+    int w = 0, h = 0, ow = 0, oh = 0;
     unsigned char *c = decode(k->root, color, &w, &h), *o = c ? decode(k->root, opacity, &ow, &oh) : NULL;
     bool ok = c && o;
     if (ok) {
