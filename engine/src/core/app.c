@@ -9,6 +9,8 @@
 #include "rlcompat.h"
 #include <signal.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 
 static bool quit_requested;
 static bool headless;
@@ -24,6 +26,77 @@ void App_SetHeadless(bool on) { headless = on; }
 bool App_IsHeadless(void) { return headless; }
 void App_SetOverlay(void (*fn)(void *user), void *user) { overlay = fn; overlay_user = user; }
 
+// ---------- Capture (app.h) ----------
+
+static struct {
+    bool   on, hide_ui, quit_at_end;
+    char   dir[400];
+    double step;
+    int    frames, max_frames;
+    int    w, h;                      // size of the pictures: wanted (EB_CAPTURE_SIZE) or that of the first one; 0: not known yet
+} cap;
+
+bool App_Capturing(void) { return cap.on; }
+int  App_CaptureFrames(void) { return cap.frames; }
+
+bool App_CaptureStart(const char *folder, float fps, float seconds, bool hide_ui) {
+    if (headless || !folder || !folder[0] || strlen(folder) >= sizeof cap.dir) return false;
+    if (!DirectoryExists(folder) && MakeDirectory(folder) != 0) { Log_Error("Capture: could not create folder '%s'", folder); return false; }
+    if (fps < 1) fps = 1;
+    if (fps > 240) fps = 240;
+    cap.on = true;
+    cap.hide_ui = hide_ui;
+    cap.quit_at_end = false;
+    cap.step = 1.0 / (double)fps;
+    cap.frames = 0;
+    cap.w = cap.h = 0;
+    cap.max_frames = seconds > 0 ? (int)((double)seconds * (double)fps + 0.5) : 0;
+    snprintf(cap.dir, sizeof cap.dir, "%s", folder);
+    Log_Info("Capture: %s at %.0f pictures a second%s", folder, (double)fps, hide_ui ? ", UI hidden" : "");
+    return true;
+}
+
+void App_CaptureStop(void) {
+    if (!cap.on) return;
+    cap.on = false;
+    Log_Info("Capture: %d pictures written to %s", cap.frames, cap.dir);
+}
+
+// False while the window is not the size of the pictures yet (it takes a few frames to follow SetWindowSize, and a player
+// may drag it): such frames neither advance the game nor are written, so the sequence has one size and no jumps
+static bool capture_size_ok(void) { return !cap.on || cap.w <= 0 || (GetScreenWidth() == cap.w && GetScreenHeight() == cap.h); }
+
+// Called while the frame is drawn, before it is shown (the back buffer holds exactly this frame)
+static void capture_frame(void) {
+    if (!capture_size_ok()) return;
+    if (cap.w <= 0) { cap.w = GetScreenWidth(); cap.h = GetScreenHeight(); }
+    char path[512];
+    snprintf(path, sizeof path, "%s/frame_%06d.png", cap.dir, cap.frames + 1);
+    Image img = LoadImageFromScreen();
+    bool ok = img.data && ExportImage(img, path);
+    UnloadImage(img);
+    if (!ok) { Log_Error("Capture: could not write '%s'", path); App_CaptureStop(); if (cap.quit_at_end) quit_requested = true; return; }
+    cap.frames++;
+    if (cap.max_frames > 0 && cap.frames >= cap.max_frames) {
+        App_CaptureStop();
+        if (cap.quit_at_end) quit_requested = true;
+    }
+}
+
+// EB_CAPTURE and friends: capture from the first frame, so any game can be filmed without code
+static void capture_from_environment(void) {
+    const char *dir = getenv("EB_CAPTURE");
+    if (!dir || !dir[0]) return;
+    const char *f = getenv("EB_CAPTURE_FPS"), *s = getenv("EB_CAPTURE_SECONDS"), *ui = getenv("EB_CAPTURE_UI"), *size = getenv("EB_CAPTURE_SIZE");
+    int w = 0, h = 0;
+    if (size && sscanf(size, "%dx%d", &w, &h) == 2 && w >= 64 && h >= 64) SetWindowSize(w, h);
+    bool keep_ui = ui && ui[0] && ui[0] != '0';
+    if (App_CaptureStart(dir, f ? (float)atof(f) : 30.0f, s ? (float)atof(s) : 0.0f, !keep_ui)) {
+        cap.quit_at_end = true;
+        if (w >= 64 && h >= 64) { cap.w = w; cap.h = h; }
+    }
+}
+
 // The window is open: start the job threads and the world
 static bool start(void) {
     if (!headless && app->resizable && app->min_width > 0) SetWindowMinSize(app->min_width, app->min_height);
@@ -37,11 +110,12 @@ static bool start(void) {
         return false;
     }
     if (app->on_init) app->on_init(world);
+    if (!headless) capture_from_environment();
     return true;
 }
 
 static void frame(void) {
-    float dt = GetFrameTime();
+    float dt = cap.on ? (capture_size_ok() ? (float)cap.step : 0.0f) : GetFrameTime();    // capture: the same step every picture
     PROFILE_ZONE(z_update, "Update");
     PROFILE_ZONE(z_draw, "Draw");
     Profiler_FrameBegin();
@@ -54,7 +128,8 @@ static void frame(void) {
     ClearBackground(BLACK);
     Profiler_Begin(z_draw);
     if (app->on_draw) app->on_draw(world);
-    if (overlay) overlay(overlay_user);
+    if (overlay && !(cap.on && cap.hide_ui)) overlay(overlay_user);
+    if (cap.on) capture_frame();
     Profiler_End(z_draw);
     Profiler_FrameEnd();                                    // (EndDrawing waits for the display)
     EndDrawing();

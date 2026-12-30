@@ -33,4 +33,19 @@ void App_RequestQuit(void);   // the loop ends after the current frame
 // (gui.h) here, so a game's own program needs no code for it.
 void App_SetOverlay(void (*fn)(void *user), void *user);
 
+
+// CAPTURE: renders the game to a numbered picture sequence (folder/frame_000001.png, ...) at a fixed step, for video.
+// Every update gets dt = 1 / fps whatever the computer manages, so a camera path, a timeline, animation, particles
+// and physics play out exactly the same however heavy the scene is; the pictures then play at fps in a video editor
+// (DaVinci Resolve opens a picture sequence directly; ffmpeg: ffmpeg -framerate 30 -i frame_%06d.png out.mp4). The
+// game's UI (the overlay) is left out when hide_ui is set, so the footage is only the 3D picture. seconds 0: until
+// the game ends or App_CaptureStop. Returns false (and does nothing) without a window, or if the folder cannot be made.
+// The game's own program also starts it from the environment, with no code: EB_CAPTURE=<folder> EB_CAPTURE_FPS=30
+// EB_CAPTURE_SECONDS=20 (the game then closes by itself) EB_CAPTURE_SIZE=1920x1080 EB_CAPTURE_UI=1 (keep the UI).
+// The pictures are the window's size. See docs/capture.md.
+bool App_CaptureStart(const char *folder, float fps, float seconds, bool hide_ui);
+void App_CaptureStop(void);
+bool App_Capturing(void);
+int  App_CaptureFrames(void);     // pictures written so far
+
 #endif
