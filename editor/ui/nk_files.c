@@ -258,7 +258,7 @@ static void picture_settings(struct nk_context *ctx, const char *rel) {
         cJSON_Delete(doc);
     }
     if (!now) return;                                       // outside assets/: it has none
-    nk_layout_row_dynamic(ctx, ROW, 2);
+    nk_layout_row_dynamic(ctx, ROW, ctx->current->layout->bounds.w < 260 ? 1 : 2);
     int size_now = nk_combo(ctx, names, 6, size, ROW, nk_vec2(150, 170));
     nk_bool squeeze = !plain;
     nk_checkbox_label(ctx, "Compressed", &squeeze);

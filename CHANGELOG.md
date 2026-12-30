@@ -5,6 +5,12 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## 0.5 (unreleased)
 
+- **Materials for a whole asset pack.** Right-click a folder > **Make materials from pictures**: `T_Wall_BC`, `T_Wall_N` and `T_Wall_ORM` become the material `Wall`, and models whose slots are called `M_Wall` get it. It works out which way normal maps point and which pictures have holes. See `docs/asset-packs.md`.
+- **Compressed textures.** Pictures of materials are compressed for the graphics card and take a quarter of its memory (greyscale maps an eighth). It happens once for each picture, on other threads; the result is kept, and exported games come with it. Each picture can have a largest size, and the quality levels limit it for weaker cards.
+- **Materials read more kinds of maps.** Normal maps with green down, smoothness instead of roughness, and four more orders for a packed map.
+- **`.dds` pictures** can be used in materials (BC1, 3, 4, 5, 7 and plain).
+- **Large models load.** glTF meshes with more than 65,535 vertices came out broken. FBX and OBJ models take much less memory, because corners that are the same now share a vertex. Models are cooked again once.
+- glTF models that move or scale their textures (`KHR_texture_transform`) look right. The Inspector shows the names of a model's slots.
 - **The sky lights the scene.** A `Sky` has a **Light** setting: above 0, every surface gets the light of the part of the sky or ground it faces instead of one flat colour, and metal, water and other shiny things reflect the sky, sharp or blurred by their roughness. It is 0 in scenes you already have, so they look the same until you raise it; new skies and new projects have it on. See `docs/sky-lighting.md`.
 - **A gradient sky.** The new `Gradient` mode goes from the horizon's colour to another straight up, with a ground colour below and the sun where the Directional light comes from.
 - **Reflection probes.** A `ReflectionProbe` in a room, cave or street takes a picture of its surroundings, lights what is inside its box with it and shows it in reflections, lined up with the walls. Taken once, or all the time for moving things. Scripts can ask for a new picture with `ReflectionProbe.Capture`.
