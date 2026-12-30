@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
+
 static bool quit_requested;
 static bool headless;
 static volatile sig_atomic_t signalled;
@@ -34,6 +35,9 @@ static struct {
     double step;
     int    frames, max_frames;
     int    w, h;                      // size of the pictures: wanted (EB_CAPTURE_SIZE) or that of the first one; 0: not known yet
+    int    ss;                        // supersampling: drawn ss times as wide and high, then averaged down
+    bool   offscreen;                 // drawn into a picture of its own (a size was asked for, or ss above 1), not the window
+    RenderTexture2D rt;
 } cap;
 
 bool App_Capturing(void) { return cap.on; }
@@ -50,21 +54,91 @@ bool App_CaptureStart(const char *folder, float fps, float seconds, bool hide_ui
     cap.step = 1.0 / (double)fps;
     cap.frames = 0;
     cap.w = cap.h = 0;
+    cap.ss = 1;
+    cap.offscreen = false;
     cap.max_frames = seconds > 0 ? (int)((double)seconds * (double)fps + 0.5) : 0;
     snprintf(cap.dir, sizeof cap.dir, "%s", folder);
     Log_Info("Capture: %s at %.0f pictures a second%s", folder, (double)fps, hide_ui ? ", UI hidden" : "");
     return true;
 }
 
+void App_CaptureSize(int width, int height, int supersample) {
+    cap.w = width >= 64 && height >= 64 ? width : 0;
+    cap.h = cap.w ? height : 0;
+    cap.ss = supersample < 1 ? 1 : supersample > 4 ? 4 : supersample;
+    cap.offscreen = cap.w > 0 || cap.ss > 1;
+}
+
 void App_CaptureStop(void) {
     if (!cap.on) return;
+    if (cap.rt.id) UnloadRenderTexture(cap.rt);
+    cap.rt = (RenderTexture2D){ 0 };
     cap.on = false;
     Log_Info("Capture: %d pictures written to %s", cap.frames, cap.dir);
 }
 
 // False while the window is not the size of the pictures yet (it takes a few frames to follow SetWindowSize, and a player
 // may drag it): such frames neither advance the game nor are written, so the sequence has one size and no jumps
-static bool capture_size_ok(void) { return !cap.on || cap.w <= 0 || (GetScreenWidth() == cap.w && GetScreenHeight() == cap.h); }
+static bool capture_size_ok(void) { return !cap.on || cap.offscreen || cap.w <= 0 || (GetScreenWidth() == cap.w && GetScreenHeight() == cap.h); }
+
+// The picture the game is drawn into when it is not the window (size or supersampling asked for). False: draw to the window.
+static bool capture_prepare(void) {
+    if (!cap.on || !cap.offscreen) return false;
+    if (cap.w <= 0) { cap.w = GetScreenWidth(); cap.h = GetScreenHeight(); }     // the window's, as it is at the start
+    int rw = cap.w * cap.ss, rh = cap.h * cap.ss;
+    if (rw > 16384 || rh > 16384) { Log_Error("Capture: %d x %d is larger than the graphics card can draw", rw, rh); cap.offscreen = false; return false; }
+    if (cap.rt.id && (cap.rt.texture.width != rw || cap.rt.texture.height != rh)) { UnloadRenderTexture(cap.rt); cap.rt = (RenderTexture2D){ 0 }; }
+    if (!cap.rt.id) cap.rt = LoadRenderTexture(rw, rh);
+    if (!cap.rt.id) { Log_Error("Capture: no room for a %d x %d picture; drawing to the window", rw, rh); cap.offscreen = false; return false; }
+    return true;
+}
+
+// Writes the picture the game was drawn into (supersampled pictures are averaged down), and shows it in the window, fitted
+static void capture_offscreen(void) {
+    Image img = LoadImageFromTexture(cap.rt.texture);
+    if (!img.data) { Log_Error("Capture: could not read the picture back"); App_CaptureStop(); if (cap.quit_at_end) quit_requested = true; return; }
+    ImageFlipVertical(&img);                    // a render target's rows lie bottom first, as raylib's do
+    unsigned char *px = img.data;
+    int ss = cap.ss, w = cap.w, h = cap.h;
+    if (ss > 1) {
+        unsigned char *out = malloc((size_t)w * (size_t)h * 4);
+        if (!out) { UnloadImage(img); Log_Error("Capture: out of memory"); App_CaptureStop(); return; }
+        int n = ss * ss;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int sum[4] = { 0, 0, 0, 0 };
+                for (int j = 0; j < ss; j++)
+                    for (int i = 0; i < ss; i++) {
+                        const unsigned char *q = px + ((size_t)(y * ss + j) * (size_t)(w * ss) + (size_t)(x * ss + i)) * 4;
+                        for (int c = 0; c < 4; c++) sum[c] += q[c];
+                    }
+                unsigned char *o = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+                for (int c = 0; c < 4; c++) o[c] = (unsigned char)((sum[c] + n / 2) / n);
+            }
+        UnloadImage(img);
+        img = (Image){ out, w, h, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    }
+    for (size_t i = 3; i < (size_t)img.width * (size_t)img.height * 4; i += 4) ((unsigned char *)img.data)[i] = 255;
+    char path[512];
+    snprintf(path, sizeof path, "%s/frame_%06d.png", cap.dir, cap.frames + 1);
+    bool ok = ExportImage(img, path);
+    UnloadImage(img);
+    if (!ok) { Log_Error("Capture: could not write '%s'", path); App_CaptureStop(); if (cap.quit_at_end) quit_requested = true; return; }
+    cap.frames++;
+    if (cap.max_frames > 0 && cap.frames >= cap.max_frames) {
+        App_CaptureStop();
+        if (cap.quit_at_end) quit_requested = true;
+    }
+}
+
+// What is being filmed, in the window (letterboxed), so there is something to watch
+static void capture_preview(void) {
+    if (!cap.rt.id) return;
+    float ww = (float)GetScreenWidth(), wh = (float)GetScreenHeight(), rw = (float)cap.rt.texture.width, rh = (float)cap.rt.texture.height;
+    float k = ww / rw < wh / rh ? ww / rw : wh / rh;
+    Rectangle dst = { (ww - rw * k) / 2, (wh - rh * k) / 2, rw * k, rh * k };
+    DrawTexturePro(cap.rt.texture, (Rectangle){ 0, 0, rw, -rh }, dst, (Vector2){ 0, 0 }, 0, WHITE);
+}
 
 // Called while the frame is drawn, before it is shown (the back buffer holds exactly this frame)
 static void capture_frame(void) {
@@ -88,12 +162,13 @@ static void capture_from_environment(void) {
     const char *dir = getenv("EB_CAPTURE");
     if (!dir || !dir[0]) return;
     const char *f = getenv("EB_CAPTURE_FPS"), *s = getenv("EB_CAPTURE_SECONDS"), *ui = getenv("EB_CAPTURE_UI"), *size = getenv("EB_CAPTURE_SIZE");
-    int w = 0, h = 0;
-    if (size && sscanf(size, "%dx%d", &w, &h) == 2 && w >= 64 && h >= 64) SetWindowSize(w, h);
+    const char *sup = getenv("EB_CAPTURE_SCALE");
+    int w = 0, h = 0, ss = sup ? atoi(sup) : 1;
+    if (size && (sscanf(size, "%dx%d", &w, &h) != 2 || w < 64 || h < 64)) w = h = 0;
     bool keep_ui = ui && ui[0] && ui[0] != '0';
     if (App_CaptureStart(dir, f ? (float)atof(f) : 30.0f, s ? (float)atof(s) : 0.0f, !keep_ui)) {
         cap.quit_at_end = true;
-        if (w >= 64 && h >= 64) { cap.w = w; cap.h = h; }
+        App_CaptureSize(w, h, ss);
     }
 }
 
@@ -115,6 +190,8 @@ static bool start(void) {
 }
 
 static void frame(void) {
+    bool off = capture_prepare();                          // capture into a picture of its own (see App_CaptureSize)
+    if (off) RLC_SetVirtualScreen(cap.rt.texture.width / cap.ss, cap.rt.texture.height / cap.ss);
     float dt = cap.on ? (capture_size_ok() ? (float)cap.step : 0.0f) : GetFrameTime();    // capture: the same step every picture
     PROFILE_ZONE(z_update, "Update");
     PROFILE_ZONE(z_draw, "Draw");
@@ -127,9 +204,15 @@ static void frame(void) {
     BeginDrawing();
     ClearBackground(BLACK);
     Profiler_Begin(z_draw);
+    if (off) BeginTextureMode(cap.rt);
     if (app->on_draw) app->on_draw(world);
     if (overlay && !(cap.on && cap.hide_ui)) overlay(overlay_user);
-    if (cap.on) capture_frame();
+    if (off) {
+        EndTextureMode();
+        capture_offscreen();
+        RLC_SetVirtualScreen(0, 0);
+        capture_preview();
+    } else if (cap.on) capture_frame();
     Profiler_End(z_draw);
     Profiler_FrameEnd();                                    // (EndDrawing waits for the display)
     EndDrawing();

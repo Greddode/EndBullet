@@ -41,9 +41,15 @@ void App_SetOverlay(void (*fn)(void *user), void *user);
 // game's UI (the overlay) is left out when hide_ui is set, so the footage is only the 3D picture. seconds 0: until
 // the game ends or App_CaptureStop. Returns false (and does nothing) without a window, or if the folder cannot be made.
 // The game's own program also starts it from the environment, with no code: EB_CAPTURE=<folder> EB_CAPTURE_FPS=30
-// EB_CAPTURE_SECONDS=20 (the game then closes by itself) EB_CAPTURE_SIZE=1920x1080 EB_CAPTURE_UI=1 (keep the UI).
-// The pictures are the window's size. See docs/capture.md.
+// EB_CAPTURE_SECONDS=20 (the game then closes by itself) EB_CAPTURE_SIZE=1920x1080 EB_CAPTURE_UI=1 (keep the UI),
+// EB_CAPTURE_SCALE=2 (supersampling). Without a size the pictures are the window's. See docs/capture.md.
 bool App_CaptureStart(const char *folder, float fps, float seconds, bool hide_ui);
+// The pictures' size (0 x 0: the window's, as it is at the first picture) and supersampling (1 to 4: each picture is drawn that
+// many times as wide and as high and averaged down, which smooths edges, shimmer and thin leaves far beyond what the
+// window's own smoothing does). With either set, the game is drawn into a picture of its own, not the window, so the size
+// may be larger than the screen (4K on a laptop; at most 16384 pixels each way, times the supersampling) and the window
+// only shows a small copy. Call it right after App_CaptureStart. EB_CAPTURE_SIZE and EB_CAPTURE_SCALE do the same.
+void App_CaptureSize(int width, int height, int supersample);
 void App_CaptureStop(void);
 bool App_Capturing(void);
 int  App_CaptureFrames(void);     // pictures written so far

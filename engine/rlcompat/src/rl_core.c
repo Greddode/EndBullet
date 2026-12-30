@@ -69,8 +69,10 @@ void SetWindowMinSize(int width, int height) {
     if (core.opened) rlc_platform_min_size(width, height);
 }
 
-int GetScreenWidth(void)  { return core.opened ? sapp_width() : core.width; }
-int GetScreenHeight(void) { return core.opened ? sapp_height() : core.height; }
+static int virtual_w, virtual_h;
+void RLC_SetVirtualScreen(int w, int h) { virtual_w = w > 0 && h > 0 ? w : 0; virtual_h = virtual_w ? h : 0; }
+int GetScreenWidth(void)  { return virtual_w ? virtual_w : core.opened ? sapp_width() : core.width; }
+int GetScreenHeight(void) { return virtual_h ? virtual_h : core.opened ? sapp_height() : core.height; }
 int GetRenderWidth(void)  { return GetScreenWidth(); }
 int GetRenderHeight(void) { return GetScreenHeight(); }
 

@@ -22,6 +22,9 @@ int RLC_Run(const RLC_RunDesc *desc);
 // render offload, unless the environment already picks a GPU or EB_GPU=default. Windows: fixed at
 // build time (CMake option EB_DEDICATED_GPU), so this changes nothing there.
 void RLC_UseDedicatedGpu(bool on);
+// GetScreenWidth/Height answer w x h instead of the window's (0: the window's again): a game drawn into a picture of another
+// size (App_CaptureSize) then lays itself out for that picture
+void RLC_SetVirtualScreen(int w, int h);
 
 // The name of the GPU the window renders on, for the log and the editor. "" before the window opens.
 const char *RLC_GpuName(void);
