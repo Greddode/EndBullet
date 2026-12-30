@@ -1,6 +1,7 @@
 // Lights (lighting.h): the Light component, gathering a scene's lights each frame, and the
 // shader code that shades with them (lighting_internal.h).
 #include "engine/lighting.h"
+#include "engine/sky.h"
 #include "engine/scene.h"
 #include "engine/terrain.h"
 #include "graphics/lighting_internal.h"
@@ -145,6 +146,13 @@ void Lighting_Collect(const World *world, Vector3 eye) {
         }
         g->dist = Vector3Distance(g->reach.at, eye) - g->reach.reach;          // reaching the camera counts
     }
+    const CSky *sky = has_sun ? Sky_Find(world) : NULL;
+    if (sky && sky->mode == SKY_REALISTIC && sky->color_sun) {       // red when it is low, none once it has set
+        const Vector3 k = Air_Sun(Vector3Negate(sun_dir_now), sky->haze);
+        sun_light.color.r = (unsigned char)((float)sun_light.color.r * k.x);
+        sun_light.color.g = (unsigned char)((float)sun_light.color.g * k.y);
+        sun_light.color.b = (unsigned char)((float)sun_light.color.b * k.z);
+    }
     if (n > LIGHT_MAX) qsort(all, (size_t)n, sizeof all[0], by_distance);
     light_count = n < LIGHT_MAX ? n : LIGHT_MAX;
     memcpy(lights, all, sizeof all[0] * (size_t)light_count);
@@ -245,7 +253,7 @@ int Lighting_Total(void) { return light_total; }
     "    " V3 " V = normalize(ebView.xyz - P);\n" \
     "    " V3 " c = eb_ambient(albedo, metallic, rough, N, P, V, occlusion, coat.xy, Ng);\n" \
     "    " V3 " toSun = -normalize(ebSunDir.xyz); " V3 " Ns = coat.z > 0.0 && dot(N, toSun) < 0.0 ? -N : N;\n" \
-    "    c += eb_direct(albedo, metallic, rough, N, V, toSun, ebSunColor.rgb, coat, Ng) * eb_bleed(eb_shadow(P, Ns * (1.0 + 2.0 * ebSkin.w)), 1.0 - ebShadow.x);\n" \
+    "    c += eb_direct(albedo, metallic, rough, N, V, toSun, ebSunColor.rgb * eb_cloud_shade(P), coat, Ng) * eb_bleed(eb_shadow(P, Ns * (1.0 + 2.0 * ebSkin.w)), 1.0 - ebShadow.x);\n" \
     "    return c + eb_lamps(albedo, metallic, rough, N, V, P, coat, Ng);\n" \
     "}\n"
 

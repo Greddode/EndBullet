@@ -33,6 +33,8 @@ void Wind_Collect(const World *world) {
     now[4] = w.gusts < 0 ? 0 : w.gusts > 1 ? 1 : w.gusts;
 }
 
+Vector2 Wind_Direction(void) { return now[0] == 0 && now[1] == 0 ? (Vector2){ 0, 1 } : (Vector2){ now[0], now[1] }; }
+
 void Wind_Locate(RenderShader s, WindLocs *l) {
     l->wind = Render_ShaderLocation(s, "ebWind");
     l->mat = Render_ShaderLocation(s, "matWind");

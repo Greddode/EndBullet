@@ -29,6 +29,7 @@
 #include "engine/scatter.h"
 #include "graphics/grass.h"
 #include "graphics/ground_layers.h"
+#include "graphics/water_draw.h"
 #include "graphics/wind.h"
 #include "graphics/cards.h"
 #include "assets/material_cache.h"
@@ -620,7 +621,7 @@ void ModelCache_Destroy(ModelCache *c) {
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
     if (c->has_sheet) UnloadModel(c->sheet);
-    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); GroundLayers_Clear(); }   // loaded again as they are drawn
+    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); GroundLayers_Clear(); WaterDraw_Unload(); }   // loaded again as they are drawn
     free(c->slots);
     free(c->root);
     free(c);
@@ -1201,7 +1202,27 @@ static Vector3 view_eye(void) {
     return (Vector3){ inv.m12, inv.m13, inv.m14 };
 }
 
+static float fog_before = -1;       // the fog before the water's took its place
 static Terrain *ground_now;        // Scene_Lighting's terrain, for the grass of this frame
+
+// With the eye in clear water, the water is the fog
+static void under_water(const World *world, Vector3 eye) {
+    float depth;
+    const CWater *w = Water_Around(world, eye, &depth);
+    if (!w) return;
+    const CSky *sky = Sky_Find(world);
+    const CLight *sun = NULL;
+    float light = 0.15f;
+    if (Lighting_Sun(NULL, &sun, NULL)) light += sun->intensity * (float)(sun->color.r + sun->color.g + sun->color.b) / 765.0f * 0.5f + (sky && sky->light > 0 ? 0 : (float)(sun->ambient.r + sun->ambient.g + sun->ambient.b) / 765.0f);
+    if (sky && sky->light > 0) { const Color h = Sky_Horizon(sky); light += sky->light * (float)(h.r + h.g + h.b) / 765.0f; }
+    light *= expf(-depth / fmaxf(w->clarity, 0.1f) * 0.6f);                  // darker further down
+    const Color c = { (unsigned char)fminf((float)(w->deep_color.r + w->color.r / 4) * light, 255), (unsigned char)fminf((float)(w->deep_color.g + w->color.g / 4) * light, 255), (unsigned char)fminf((float)(w->deep_color.b + w->color.b / 4) * light, 255), 255 };
+    fog_before = -1;
+    Terrain_GetFog(NULL, &fog_before);
+    Terrain_SetFog(c, 1.2f / fmaxf(w->clarity, 0.1f));
+    Terrain_SetFogStart(0);
+    Voxel_SetFogExp(c, 1.2f / fmaxf(w->clarity, 0.1f), 0);
+}
 
 void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye) {
     PROFILE_ZONE(z_light, "Lights");
@@ -1210,6 +1231,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
     if (c && c->gpu) MatCache_Frame();
     Wind_Collect(world);
     ground_now = terrain;
+    if (fog_before >= 0) { Vector3 f; float d; Terrain_GetFog(&f, &d); Terrain_SetFog(ColorFromNormalized((Vector4){ f.x, f.y, f.z, 1 }), fog_before); fog_before = -1; }
     Lighting_Collect(world, eye);
     Profiler_End(z_light);
     if (terrain && c && c->gpu) GroundLayers_SetRoot(c->root);
@@ -1238,6 +1260,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
     if (c && c->gpu) Lighting_Upload();
     Sky_Draw(world, c ? c->root : NULL, eye);                             // the background, first
     PostFx_ApplyFog(world);                                               // (a PostFx's fog, over the sky's colour)
+    under_water(world, eye);
     lighting_ready = true;
 }
 
@@ -1832,7 +1855,7 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
 }
 
 // Something see-through. rank: which sheets of water it lies behind (draw_later)
-typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; Vector3 at; float dist; int rank; } Later;
+typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; Vector3 at; float dist; int rank; const CWater *water; } Later;     // water: a sheet that WaterDraw_Sheet draws
 typedef struct { Later *at; int n, cap; } LaterList;
 
 // Opaque meshes that are the same model, mesh and material are drawn together, up to INSTANCES copies a call
@@ -1911,7 +1934,7 @@ static void add_water(const World *world, ModelCache *c, LaterList *later) {
         s.params[0] = 0.0f; s.params[1] = 0.04f; s.params[2] = 0.0f;        // smooth, see-through
         s.tiling[0] = s.tiling[1] = 1.0f; s.tiling[2] = 1.0f;               // (double sided)
         s.blend = MATERIAL_TRANSPARENT;
-        add_later(later, (Later){ .e = q.entity, .model = &c->sheet, .world = at, .shade = s, .at = { m.m12, m.m13, m.m14 }, .rank = -1 });
+        add_later(later, (Later){ .e = q.entity, .model = &c->sheet, .world = at, .shade = s, .at = { m.m12, m.m13, m.m14 }, .rank = -1, .water = wt->clarity > 0 ? wt : NULL });
     }
 }
 
@@ -1953,6 +1976,7 @@ static void draw_later(LaterList *l, Vector3 eye) {
     for (int i = 0; i < l->n; i++) {
         st.blend = l->at[i].shade.blend == MATERIAL_ADDITIVE ? add : saved.blend;
         Render_SetState(st);
+        if (l->at[i].water && WaterDraw_Sheet(l->at[i].water, l->at[i].at, eye, PostFx_Behind())) { mesh_draw_calls++; continue; }
         draw_mesh(l->at[i].model, l->at[i].mesh, l->at[i].world, &l->at[i].shade);
     }
     Render_SetState(saved);

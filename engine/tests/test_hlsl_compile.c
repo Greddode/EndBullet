@@ -46,6 +46,21 @@ TEST(environment_shader) {
     CHECK(compiles(environment_fs_source(), "ps_5_0", "sky and probes fragment"));
 }
 
+const char *clouds_vs_source(void), *clouds_fs_source(void);
+TEST(cloud_shaders) {
+    CHECK(compiles(clouds_vs_source(), "vs_5_0", "clouds vertex"));
+    CHECK(compiles(clouds_fs_source(), "ps_5_0", "clouds fragment"));
+}
+
+const char *water_vs_source(void);
+char *water_fs_source(void);
+TEST(water_shader) {
+    CHECK(compiles(water_vs_source(), "vs_5_0", "water vertex"));
+    char *fs = water_fs_source();
+    CHECK(compiles(fs, "ps_5_0", "water fragment"));
+    free(fs);
+}
+
 const char *decal_vs_source(void);
 char *decal_fs_source(void);
 TEST(decal_shader) {
@@ -157,7 +172,7 @@ int main(void) {
     if (!dll) { printf("d3dcompiler_47.dll not found: skipped\n"); return 0; }
     compile_fn = (CompileFn)(void *)GetProcAddress(dll, "D3DCompile");
     CHECK(compile_fn != NULL);
-    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(decal_shader); RUN(mist_shader); RUN(foliage_shaders); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
+    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(cloud_shaders); RUN(water_shader); RUN(decal_shader); RUN(mist_shader); RUN(foliage_shaders); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
     return TEST_RESULT();
 }
 #else

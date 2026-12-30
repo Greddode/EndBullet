@@ -43,7 +43,11 @@ bool Environment_PutLamps(const float *table, int rows, int *first);
 struct CSky;
 bool environment_draw_sky(const struct CSky *sky, const char *root);   // the background, where the picture is worked out (Gradient); false: no shader
 
-typedef struct { int strength, atlas_size, pos, row_x, row_y, row_z, half, info, map, grid_x, grid_y, grid_z, grid_half, grid_size, grid_info, screen, screen_row; } EnvironmentLocs;
+// The air of a realistic sky: the colour it gives sunlight on its way down, and its own along d (as the background shows it)
+Vector3 Air_Sun(Vector3 to_sun, float haze);
+Vector3 Air_Color(Vector3 d, Vector3 to_sun, float haze);
+
+typedef struct { int strength, cloud, atlas_size, pos, row_x, row_y, row_z, half, info, map, grid_x, grid_y, grid_z, grid_half, grid_size, grid_info, screen, screen_row; } EnvironmentLocs;
 void Environment_Locate(RenderShader s, EnvironmentLocs *l);
 void Environment_Apply(RenderShader s, const EnvironmentLocs *l);
 
@@ -61,7 +65,7 @@ Vector3 Environment_Decode(Vector2 at);
         "    float4 ebEnv; float4 ebEnvAtlas; float4 ebProbePos[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeX[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeY[" ENV_XSTR(ENV_PROBES) "];\n" \
         "    float4 ebProbeZ[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeHalf[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeInfo[" ENV_XSTR(ENV_PROBES) "];\n" \
         "    float4 ebGridX[4]; float4 ebGridY[4]; float4 ebGridZ[4]; float4 ebGridHalf[4]; float4 ebGridSize[4]; float4 ebGridInfo[4];\n" \
-        "    float4 ebScreen; float4 ebScreenRow[4];\n"
+        "    float4 ebScreen; float4 ebScreenRow[4]; float4 ebCloud[2];\n"
     #define ENV_TAP \
         "Texture2D envMap : register(t15); SamplerState envMap_smp : register(s10);\n" \
         "float4 eb_env_tap4(float2 at) { return envMap.SampleLevel(envMap_smp, at, 0); }\n" \
@@ -77,7 +81,7 @@ Vector3 Environment_Decode(Vector2 at);
         "uniform vec4 ebEnv; uniform vec4 ebEnvAtlas; uniform vec4 ebProbePos[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeX[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeY[" ENV_XSTR(ENV_PROBES) "];\n" \
         "uniform vec4 ebProbeZ[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeHalf[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeInfo[" ENV_XSTR(ENV_PROBES) "];\n" \
         "uniform vec4 ebGridX[4]; uniform vec4 ebGridY[4]; uniform vec4 ebGridZ[4]; uniform vec4 ebGridHalf[4]; uniform vec4 ebGridSize[4]; uniform vec4 ebGridInfo[4];\n" \
-        "uniform vec4 ebScreen; uniform vec4 ebScreenRow[4];\n"
+        "uniform vec4 ebScreen; uniform vec4 ebScreenRow[4]; uniform vec4 ebCloud[2];\n"
     #define ENV_TAP \
         "uniform sampler2D envMap;\n" \
         "vec4 eb_env_tap4(vec2 at) { return textureLod(envMap, at, 0.0); }\n" \
@@ -116,6 +120,13 @@ Vector3 Environment_Decode(Vector2 at);
 // (both 0: the flat ambient colour), z how many probes, w how many boxes of baked light. ebEnvAtlas: 1 / size, slots per row.
 #define ENVIRONMENT_FS \
     ENV_TAP OCT_FS ENV_PLACE_FS \
+    /* How much sun the clouds let through to P. ebCloud: the picture's middle (x, z), 1 / its metres, strength; the sun's slope, its first row */ \
+    "float eb_cloud_shade(" V3 " P) {\n" \
+    "    if (ebCloud[0].w <= 0.0) return 1.0;\n" \
+    "    " V2 " q = (P.xz - ebCloud[1].xy * P.y - ebCloud[0].xy) * ebCloud[0].z, e = abs(q);\n" \
+    "    float s = eb_env_tap((clamp(q + 0.5, 0.0, 1.0) * 254.0 + 1.0 + " V2 "(0.0, ebCloud[1].z)) * ebEnvAtlas.xy).r, k = clamp((0.5 - max(e.x, e.y)) * 10.0, 0.0, 1.0);\n" \
+    "    return 1.0 - ebCloud[0].w * (1.0 - (s * k + 0.6 * (1.0 - k)));\n" \
+    "}\n" \
     V3 " eb_env_read(float slot, " V3 " dir, int level) {\n" \
     "    " V3 " at = eb_env_place(level); float row = floor(slot / ebEnvAtlas.z);\n" \
     "    " V2 " corner = " V2 "((slot - row * ebEnvAtlas.z) * 768.0, row * 512.0) + at.xy;\n" \

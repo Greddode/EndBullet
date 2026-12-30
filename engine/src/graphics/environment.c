@@ -1,5 +1,6 @@
 // The sky's light and the reflection probes (environment.h, reflection_probe.h)
 #include "graphics/environment.h"
+#include "graphics/clouds.h"
 #include "graphics/lamp_grid.h"
 #include "graphics/light_volume.h"
 #include "graphics/lighting_internal.h"
@@ -64,8 +65,39 @@ enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS
 
 // k[0]: pass, the source's size, the map's size, roughness.  k[1..3]: right, up, forward (a face's, or the view's rays)
 // k[4..9]: the sky: colour + mode, top + turn, ground + cos of the sun's radius, tint, to the sun + glow, sun colour + 1 to draw its disc
+// (a realistic sky's mode is 3, and its k[5] haze, stars)
+// k[10]: the light clouds get from the sky, their height (0: none).  k[11]: their colour, how much the newer picture counts.  k[12]: how far
+// they moved since each picture (clouds.h)
+#define SKY_K 14
 #define MAPS_FS \
     OCT_FS \
+    /* How much air is between a height (in units of 'thin' metres, over which it halves by e) and space, at this slant (Schueler's fit) */ \
+    "float eb_air(float X, float h, float slant) {\n" \
+    "    float c = sqrt(X + h); if (slant >= 0.0) return c / (c * slant + 1.0) * exp(-h);\n" \
+    "    float x0 = sqrt(1.0 - slant * slant) * (X + h), c0 = sqrt(x0); return 2.0 * c0 * exp(X - x0) - c / (1.0 - c * slant) * exp(-h);\n" \
+    "}\n" \
+    /* The colour of the air along d: sunlight that small and large bits of it send this way */ \
+    V3 " eb_sky_air(" V3 " d, " V3 " L, float haze, float glow) {\n" \
+    "    " V3 " blue = " V3 "(5.8e-6, 13.5e-6, 33.1e-6), ozone = " V3 "(0.65e-6, 1.88e-6, 0.09e-6) * 2.0; float dust = 4.0e-6 * haze, up = max(d.y, 0.0);\n" \
+    "    float R = 6.371e6, far_ = min((sqrt(up * up + 2.0 * 6.0e4 / R) - up) * R, 6.0e5), c = dot(d, L), g = 0.76;\n" \
+    "    float small = 0.0597 * (1.0 + c * c), large = 0.1194 * (1.0 - g * g) * (1.0 + c * c) / ((2.0 + g * g) * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));\n" \
+    "    " V3 " sum = " V3 "(0.0, 0.0, 0.0), gone = sum; float before = 0.0;\n" \
+    "    for (int i = 0; i < 14; i++) {\n" \
+    "        float u = (float(i) + 1.0) / 14.0, t1 = far_ * u * u, t = (before + t1) * 0.5, dt = t1 - before; before = t1;\n" \
+    "        float h = up * t + t * t / (2.0 * R), slant = clamp((L.y * (R + up * t) + dot(d.xz, L.xz) * t) / (R + h), -1.0, 1.0);\n" \
+    "        float a = exp(-h / 8000.0), b = exp(-h / 1200.0); " V3 " out_ = (blue + ozone) * a + dust * 1.1 * b;\n" \
+    "        " V3 " sun = (blue + ozone) * (8000.0 * eb_air(R / 8000.0, h / 8000.0, slant)) + dust * 1.1 * 1200.0 * eb_air(R / 1200.0, h / 1200.0, slant);\n" \
+    "        " V3 " seen = exp(-(gone + out_ * dt * 0.5)); gone += out_ * dt;\n" \
+    /* and light that was sent on more than once: from everywhere, and it comes further round the earth */ \
+    "        sum += seen * dt * (exp(-min(sun, " V3 "(80.0, 80.0, 80.0))) * (blue * (a * small) + dust * b * large * glow) + exp(-min(sun * 0.25, " V3 "(80.0, 80.0, 80.0))) * (blue * a + dust * b) * 0.022);\n" \
+    "    }\n" \
+    "    " V3 " l = 1.0 - exp(-sum * 22.0 * 1.35); return pow(max(l, " V3 "(1e-6, 1e-6, 1e-6)), " V3 "(0.4545, 0.4545, 0.4545)) + " V3 "(0.014, 0.02, 0.036);\n" \
+    "}\n" \
+    "float eb_star(" V3 " d) {\n" \
+    "    " V3 " a = abs(d); " V2 " p = a.x > a.y && a.x > a.z ? d.yz / d.x + (d.x < 0.0 ? 7.0 : 0.0) : a.y > a.z ? d.xz / d.y + 17.0 : d.xy / d.z + (d.z < 0.0 ? 27.0 : 37.0);\n" \
+    "    p *= 90.0; " V2 " at = floor(p); float n = sin(dot(at, " V2 "(127.1, 311.7))) * 43758.5; n -= floor(n); float m = sin(dot(at, " V2 "(269.5, 183.3))) * 43758.5; m -= floor(m);\n" \
+    "    " V2 " o = p - at - (0.2 + 0.6 * " V2 "(m, n * 13.0 - floor(n * 13.0))); return n > 0.86 ? clamp(1.3 - dot(o, o) * 70.0, 0.0, 1.0) * (0.25 + 1.1 * m * m * m) : 0.0;\n" \
+    "}\n" \
     V3 " eb_dir(" V2 " e) {\n" \
     "    " V2 " p = e * 2.0 - 1.0;\n" \
     "    if (abs(p.x) > 1.0) p = " V2 "((p.x < 0.0 ? -1.0 : 1.0) * (2.0 - abs(p.x)), -p.y);\n" \
@@ -75,17 +107,32 @@ enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS
     "    return normalize(d);\n" \
     "}\n" \
     V3 " around(" V3 " d) { return tap((eb_oct(d) * (k[0].y - 2.0) + 1.0) / k[0].y); }\n" \
+    /* a picture of the clouds (clouds.h), each place moved on since it was made */ \
+    "#define cloud(MAP, d, moved) TAP_OF(MAP, eb_dome(d, moved))\n" \
+    V2 " eb_dome(" V3 " d, " V2 " moved) {\n" \
+    "    float t = (sqrt(d.y * d.y + 2.0 * k[10].w / 1.2e6) - d.y) * 1.2e6; " V3 " e = normalize(" V3 "(d.x * t + moved.x, max(d.y * t, 0.0), d.z * t + moved.y));\n" \
+    "    return e.xz / (1.0 + e.y) * 0.49 + 0.5;\n" \
+    "}\n" \
     V3 " sky(" V3 " d) {\n" \
     "    if (k[4].w > 0.5 && k[4].w < 1.5) {\n" \
     "        float a = atan2_(d.x, -d.z) - k[5].w; " V2 " at = " V2 "(a / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);\n" \
     "        return tap(" V2 "(at.x - floor(at.x), at.y)) * k[7].rgb;\n" \
     "    }\n" \
-    "    " V3 " c = k[4].rgb; float down = clamp(-d.y * 6.0, 0.0, 1.0);\n" \
-    "    if (k[4].w > 1.5) {\n" \
+    "    " V3 " c = k[4].rgb; float down = clamp(-d.y * 6.0, 0.0, 1.0), s = max(dot(d, k[8].xyz), 0.0);\n" \
+    "    if (k[4].w > 2.5) {\n" \
+    "        c = eb_sky_air(d, k[8].xyz, k[5].x, k[8].w);\n" \
+    "        if (k[9].w > 0.5) {\n" \
+    "            if (k[5].y > 0.0 && d.y > 0.0) c += eb_star(d) * k[5].y * clamp(1.0 - dot(c, " V3 "(1.6, 1.6, 1.6)), 0.0, 1.0) * min(d.y * 5.0, 1.0);\n" \
+    "            c += k[9].rgb * (4.0 * smoothstep(k[6].w - (1.0 - k[6].w) * 0.3, k[6].w, s));\n" \
+    "        }\n" \
+    "    } else if (k[4].w > 1.5) {\n" \
     "        c += (k[5].rgb - c) * sqrt(clamp(d.y, 0.0, 1.0));\n" \
-    "        float s = max(dot(d, k[8].xyz), 0.0);\n" \
     "        c += k[9].rgb * (k[8].w * (0.25 * pow(s, 24.0) + 0.5 * pow(s, 400.0)));\n" \
     "        if (k[9].w > 0.5) c += k[9].rgb * (4.0 * smoothstep(k[6].w - (1.0 - k[6].w) * 0.3, k[6].w, s));\n" \
+    "    }\n" \
+    "    if (k[10].w > 0.0 && d.y > 0.0) {\n" \
+    "        " V4 " a = cloud(cloudA, d, k[12].xy), b = cloud(cloudB, d, k[12].zw); a += (b - a) * k[11].w; a.r *= a.r * 4.0;\n" \
+    "        c = c * (1.0 - a.a) + (k[9].rgb * (a.r * (0.72 + 0.9 * pow(s, 6.0) + 1.6 * pow(s, 60.0))) + k[10].rgb * a.g) * k[11].rgb;\n"       /* bright rims before the sun */ \
     "    }\n" \
     "    return c + (k[6].rgb - c) * down;\n" \
     "}\n" \
@@ -132,8 +179,11 @@ static const char *VS =
     "struct vs_out { float2 uv : TEXCOORD0; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) { vs_out o; o.uv = i.vertexTexCoord; o.pos = mul(mvp, float4(i.vertexPosition, 1.0)); return o; }\n";
 static const char *FS =
-    "cbuffer fs_params : register(b0) { float4 k[10]; };\n"
+    "cbuffer fs_params : register(b0) { float4 k[14]; };\n"
     "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "Texture2D cloudA : register(t1); SamplerState cloudA_smp : register(s1);\n"
+    "Texture2D cloudB : register(t2); SamplerState cloudB_smp : register(s2);\n"
+    "#define TAP_OF(MAP, uv) MAP.SampleLevel(MAP##_smp, uv, 0)\n"
     "float4 tap4(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0); }\n"
     "float3 tap(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0).rgb; }\n"
     "float atan2_(float y, float x) { return atan2(y, x); }\n"
@@ -154,7 +204,9 @@ static const char *VS =
 static const char *FS =
     "#version 330\n"
     "in vec2 fragTexCoord; out vec4 finalColor;\n"
-    "uniform sampler2D texture0; uniform vec4 k[10];\n"
+    "uniform sampler2D texture0; uniform vec4 k[14];\n"
+    "uniform sampler2D cloudA; uniform sampler2D cloudB;\n"
+    "#define TAP_OF(MAP, uv) textureLod(MAP, uv, 0.0)\n"
     "vec4 tap4(vec2 uv) { return textureLod(texture0, uv, 0.0); }\n"
     "vec3 tap(vec2 uv) { return textureLod(texture0, uv, 0.0).rgb; }\n"
     "float atan2_(float y, float x) { return atan(y, x); }\n"
@@ -188,12 +240,12 @@ typedef struct {
 
 typedef struct { Entity entity; const CReflectionProbe *p; Vector3 pos, axis[3], half; float dist, volume; int slot; } Probe;
 
-typedef struct { float v[24]; uint32_t tex; const World *world; } SkyKey;
+typedef struct { float v[36]; uint32_t tex; const World *world; } SkyKey;
 
 typedef struct {
     RenderShader shader;
     bool failed;
-    int loc;
+    int loc, loc_cloud[2];
     uint8_t opaque;
     RenderImage atlas, face, work[3];
     int cols, rows;
@@ -214,6 +266,8 @@ typedef struct {
     int screen_w, screen_h, screen_room;        // the last frame's picture (0: not wanted), below the grids; rows of pixels there is room for
     float screen_reach, screen_row[16];
     bool screen_taken;
+    int cloud_room;                             // the clouds' shadows, rows below the screen's
+    float cloud[8];                             // ebCloud
     int lamp_room, lamp_had, lamp_rows;                   // the lamps' rows at the very end; how many of them hold lamp_now
     float *lamp_now;                            // what is there (NULL: nothing)
 } Around;
@@ -234,7 +288,7 @@ static bool shader_ready(void) {
         E.shader = Render_LoadShader(VS, FS);
         E.failed = !E.shader.id;
         if (E.failed) Log_Error("Sky: the lighting shader did not build; no light from the sky and no reflections");
-        else { E.loc = Render_ShaderLocation(E.shader, "k"); E.opaque = Render_Blend((RenderBlend){ 0 }); }
+        else { E.loc = Render_ShaderLocation(E.shader, "k"); E.loc_cloud[0] = Render_ShaderLocation(E.shader, "cloudA"); E.loc_cloud[1] = Render_ShaderLocation(E.shader, "cloudB"); E.opaque = Render_Blend((RenderBlend){ 0 }); }
     }
     return E.shader.id != 0;
 }
@@ -250,17 +304,19 @@ static RenderImage make_target(int w, int h) {
 }
 
 static int atlas_w(void) { return E.cols * ENV_SLOT_W; }
-static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h + E.screen_room + E.lamp_room; }
+static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h + E.screen_room + E.cloud_room + E.lamp_room; }
 
+static bool cloud_wanted;
 static bool images_ready(bool probes, int grid_h) {
     int cols = probes || E.cols > 1 ? COLS : 1, rows = probes || E.cols > 1 ? ROWS : 1;
     int screen = (E.screen_h + 127) / 128 * 128;        // (so that dragging a window larger does not make it new every frame)
-    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h || screen > E.screen_room || E.lamp_room > E.lamp_had) {
+    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h || screen > E.screen_room || E.lamp_room > E.lamp_had || (cloud_wanted && !E.cloud_room)) {
         Render_FreeImage(E.atlas);
         E.cols = cols;
         E.rows = rows;
         if (grid_h > E.grid_h) E.grid_h = grid_h;
         if (screen > E.screen_room) E.screen_room = screen;
+        if (cloud_wanted) E.cloud_room = CLOUD_SHADOW;
         E.screen_taken = false;
         E.lamp_had = E.lamp_room;
         E.lamp_rows = 0;
@@ -300,19 +356,19 @@ static void rect(RenderShader shader, RenderImage target, int w, int h, int x, i
     Render_SetBatchShader((RenderShader){ 0 });
 }
 
-static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, int tall, float su, float sv, RenderImage source, float k[10][4]) {
-    Render_SetUniform(E.shader, E.loc, k, 160);
+static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, int tall, float su, float sv, RenderImage source, float k[SKY_K][4]) {
+    Render_SetUniform(E.shader, E.loc, k, SKY_K * 16);
     rect(E.shader, target, w, h, x, y, wide, tall, su, sv, source);
 }
 
-static void pass(RenderImage target, int w, int h, int x, int y, int size, RenderImage source, int source_size, int kind, float param, float k[10][4]) {
+static void pass(RenderImage target, int w, int h, int x, int y, int size, RenderImage source, int source_size, int kind, float param, float k[SKY_K][4]) {
     k[0][0] = (float)kind; k[0][1] = (float)source_size; k[0][2] = (float)size; k[0][3] = param;
     pass_rect(target, w, h, x, y, size, size, (float)size, (float)size, source, k);
 }
 
 // The picture in work[0] becomes slot's maps
 static void blur_into(int slot) {
-    float k[10][4] = { 0 };
+    float k[SKY_K][4] = { 0 };
     for (int i = 1; i < 3; i++) pass(E.work[i], WORK[i], WORK[i], 0, 0, WORK[i], E.work[i - 1], WORK[i - 1], PASS_SHRINK, 0, k);
     int aw = atlas_w(), ah = atlas_h();
     int sx = slot % E.cols * ENV_SLOT_W, sy = slot / E.cols * ENV_SLOT_H;
@@ -327,19 +383,93 @@ static void blur_into(int slot) {
 
 static void put(float *v, Color c, float w) { v[0] = c.r / 255.0f; v[1] = c.g / 255.0f; v[2] = c.b / 255.0f; v[3] = w; }
 
-static Texture2D sky_params(const CSky *s, const char *root, bool disc, float k[10][4]) {
+static Vector3 col(Color c) { return (Vector3){ c.r / 255.0f, c.g / 255.0f, c.b / 255.0f }; }
+
+// eb_air and eb_sky_air, for the colours the CPU needs
+static float air(float X, float h, float slant) {
+    const float c = sqrtf(X + h);
+    if (slant >= 0) return c / (c * slant + 1) * expf(-h);
+    const float x0 = sqrtf(1 - slant * slant) * (X + h);
+    return 2 * sqrtf(x0) * expf(X - x0) - c / (1 - c * slant) * expf(-h);
+}
+static const float AIR_BLUE[3] = { 5.8e-6f, 13.5e-6f, 33.1e-6f }, AIR_OZONE[3] = { 1.3e-6f, 3.76e-6f, 0.18e-6f };
+#define EARTH 6.371e6f
+
+Vector3 Air_Sun(Vector3 to_sun, float haze) {
+    float out[3];
+    const float a = 8000 * air(EARTH / 8000, 0, to_sun.y), b = 1200 * air(EARTH / 1200, 0, to_sun.y) * 4.4e-6f * fmaxf(haze, 0);
+    for (int i = 0; i < 3; i++) out[i] = powf(expf(-fminf((AIR_BLUE[i] + AIR_OZONE[i]) * a + b, 80)), 0.4545f);
+    const float noon[3] = { 0.965f, 0.915f, 0.86f };                       // (white when it is high)
+    const float set = Clamp((to_sun.y + 0.03f) / 0.05f, 0, 1);
+    return (Vector3){ fminf(out[0] / noon[0], 1) * set, fminf(out[1] / noon[1], 1) * set, fminf(out[2] / noon[2], 1) * set };
+}
+
+Vector3 Air_Color(Vector3 d, Vector3 sun, float haze) {
+    const float up = fmaxf(d.y, 0), dust = 4.0e-6f * fmaxf(haze, 0), reach = fminf((sqrtf(up * up + 2 * 6.0e4f / EARTH) - up) * EARTH, 6.0e5f), c = Vector3DotProduct(d, sun), g = 0.76f;
+    const float small = 0.0597f * (1 + c * c), large = 0.1194f * (1 - g * g) * (1 + c * c) / ((2 + g * g) * powf(fmaxf(1 + g * g - 2 * g * c, 1e-4f), 1.5f));
+    float sum[3] = { 0 }, gone[3] = { 0 }, before = 0;
+    for (int i = 0; i < 14; i++) {
+        const float u = (float)(i + 1) / 14, t1 = reach * u * u, t = (before + t1) * 0.5f, dt = t1 - before;
+        before = t1;
+        const float h = up * t + t * t / (2 * EARTH), slant = Clamp((sun.y * (EARTH + up * t) + (d.x * sun.x + d.z * sun.z) * t) / (EARTH + h), -1, 1);
+        const float a = expf(-h / 8000), b = expf(-h / 1200), far_a = 8000 * air(EARTH / 8000, h / 8000, slant), far_b = 1200 * air(EARTH / 1200, h / 1200, slant);
+        for (int k = 0; k < 3; k++) {
+            const float out = (AIR_BLUE[k] + AIR_OZONE[k]) * a + dust * 1.1f * b, s = (AIR_BLUE[k] + AIR_OZONE[k]) * far_a + dust * 1.1f * far_b, seen = expf(-(gone[k] + out * dt * 0.5f));
+            gone[k] += out * dt;
+            sum[k] += seen * dt * (expf(-fminf(s, 80)) * (AIR_BLUE[k] * a * small + dust * b * large) + expf(-fminf(s * 0.25f, 80)) * (AIR_BLUE[k] * a + dust * b) * 0.022f);
+        }
+    }
+    for (int k = 0; k < 3; k++) sum[k] = powf(fmaxf(1 - expf(-sum[k] * 22 * 1.35f), 1e-6f), 0.4545f);
+    return (Vector3){ sum[0] + 0.014f, sum[1] + 0.02f, sum[2] + 0.036f };                  // (a night is not quite black)
+}
+
+Color Sky_Horizon(const CSky *s) {
+    if (s->mode != SKY_REALISTIC) return s->color;
+    Vector3 dir = { 0, -1, 0 }, sum = { 0 };
+    Lighting_Sun(&dir, NULL, NULL);
+    dir = Vector3Negate(dir);
+    for (int i = 0; i < 6; i++) {                                           // all around, a little above the horizon
+        const float a = (float)i * PI / 3;
+        sum = Vector3Add(sum, Air_Color(Vector3Normalize((Vector3){ sinf(a), 0.05f, cosf(a) }), dir, s->haze));
+    }
+    return (Color){ (unsigned char)fminf(sum.x * 42.5f, 255), (unsigned char)fminf(sum.y * 42.5f, 255), (unsigned char)fminf(sum.z * 42.5f, 255), 255 };
+}
+
+static Texture2D sky_params(const CSky *s, const char *root, bool disc, float k[SKY_K][4]) {
     Texture2D tex = s->mode == SKY_PICTURE && s->texture[0] ? MatCache_Texture(root, s->texture) : (Texture2D){ 0 };
     put(k[4], s->color, tex.id ? 1.0f : s->mode == SKY_GRADIENT ? 2.0f : 0.0f);
     put(k[5], s->top, s->rotation * DEG2RAD);
     put(k[6], s->ground, cosf(Clamp(s->sun_size, 0, 90) * 0.5f * DEG2RAD));
     put(k[7], s->tint, 0);
-    Vector3 dir;
-    const CLight *sun;
-    if (s->mode == SKY_GRADIENT && Lighting_Sun(&dir, &sun, NULL)) {
-        dir = Vector3Negate(dir);
+    Vector3 dir = { 0, -1, 0 };
+    const CLight *sun = NULL;
+    const bool has_sun = Lighting_Sun(&dir, &sun, NULL);
+    dir = Vector3Negate(dir);
+    if (s->mode >= SKY_GRADIENT && has_sun) {
         float up = Clamp((dir.y + 0.1f) / 0.15f, 0, 1);            // gone once it has set
         memcpy(k[8], (float[4]){ dir.x, dir.y, dir.z, s->sun_glow * up }, 16);
         put(k[9], sun->color, disc && s->sun_size > 0 ? 1.0f : 0.0f);
+    }
+    if (s->mode == SKY_REALISTIC) {
+        put(k[4], WHITE, 3);
+        memcpy(k[5], (float[4]){ fmaxf(s->haze, 0), fmaxf(s->stars, 0) }, 16);
+        if (!has_sun) dir = (Vector3){ 0, 1, 0 };
+        memcpy(k[8], (float[4]){ dir.x, dir.y, dir.z, s->sun_glow / 0.6f }, 16);
+        const float day = Clamp((dir.y + 0.1f) / 0.3f, 0.03f, 1);          // the ground is as dark as the sky
+        for (int i = 0; i < 3; i++) k[6][i] *= day;
+        k[9][3] = disc ? 1.0f : 0.0f;
+        if (s->sun_size <= 0) k[6][3] = 2;
+    }
+    CloudLook look;
+    if (Clouds_Look(s, &look)) {
+        const Vector3 high = s->mode == SKY_REALISTIC ? Air_Color((Vector3){ 0, 1, 0 }, dir, s->haze) : s->mode == SKY_GRADIENT ? Vector3Lerp(col(s->color), col(s->top), 0.4f) : col(s->color);
+        const float grey = (high.x + high.y + high.z) / 3;                 // from all of the sky and the ground: less blue than straight up
+        memcpy(k[10], (float[4]){ (high.x + grey) * 0.55f, (high.y + grey) * 0.55f, (high.z + grey) * 0.55f, look.height }, 16);
+        put(k[11], s->cloud_color, look.blend);
+        if (s->mode == SKY_COLOR) put(k[9], has_sun ? sun->color : WHITE, 0);
+        if (s->mode == SKY_COLOR && has_sun) memcpy(k[8], (float[4]){ dir.x, dir.y, dir.z, 0 }, 16);
+        memcpy(k[12], (float[4]){ look.moved[0].x, look.moved[0].y, look.moved[1].x, look.moved[1].y }, 16);
+        for (int i = 0; i < 2; i++) Render_SetUniformImage(E.shader, E.loc_cloud[i], look.map[i]);
     }
     return tex;
 }
@@ -348,7 +478,7 @@ bool environment_draw_sky(const CSky *s, const char *root) {
     if (!shader_ready()) return false;
     Matrix view = Render_View(), proj = Render_Projection(), back = MatrixInvert(view);
     Vector3 right = { back.m0, back.m1, back.m2 }, up = { back.m4, back.m5, back.m6 }, fwd = { -back.m8, -back.m9, -back.m10 };
-    float k[10][4] = { { PASS_BACKGROUND } };
+    float k[SKY_K][4] = { { PASS_BACKGROUND } };
     if (proj.m15 == 0 && proj.m0 != 0 && proj.m5 != 0) {           // perspective: the rays through the picture (an orthographic camera sees one point of the sky)
         Vector3 x = Vector3Scale(right, 1 / proj.m0), y = Vector3Scale(up, 1 / proj.m5);
         fwd = Vector3Add(fwd, Vector3Add(Vector3Scale(x, proj.m8), Vector3Scale(y, proj.m9)));
@@ -364,7 +494,7 @@ bool environment_draw_sky(const CSky *s, const char *root) {
     Render_SetState(st);
     Render_SetView(MatrixIdentity());
     Render_SetProjection(MatrixIdentity());
-    Render_SetUniform(E.shader, E.loc, k, 160);
+    Render_SetUniform(E.shader, E.loc, k, SKY_K * 16);
     Render_SetBatchShader(E.shader);
     RenderVertex v[6] = {
         { -1, -1, 0, -1, -1, 255, 255, 255, 255 }, { 1, -1, 0, 1, -1, 255, 255, 255, 255 }, { 1, 1, 0, 1, 1, 255, 255, 255, 255 },
@@ -380,11 +510,13 @@ bool environment_draw_sky(const CSky *s, const char *root) {
 }
 
 static void update_sky(const CSky *s, const char *root, const World *world) {
-    float k[10][4] = { 0 };
+    float k[SKY_K][4] = { 0 };
     Texture2D tex = sky_params(s, root, false, k);
     SkyKey key;
     memset(&key, 0, sizeof key);                                   // (compared as bytes)
     memcpy(key.v, k[4], sizeof key.v);
+    memset(key.v + 27, 0, 36);                                      // (the clouds move all the time: Clouds_Update says when it is worth it)
+    if (s->mode == SKY_REALISTIC) for (int i = 0; i < 3; i++) key.v[16 + i] = roundf(key.v[16 + i] * 300);
     key.tex = tex.id;
     key.world = world;
     if (E.sky_done && memcmp(&key, &E.sky, sizeof key) == 0) return;
@@ -404,7 +536,7 @@ static void take_side(const Probe *p, int f, const World *world, ModelCache *c, 
     const float wide = 1.0f + 2.0f / FACE;                         // a little over 90 degrees, so the sides meet without a seam
     Render_SetTarget(E.face);
     const CSky *sky = Sky_Find(world);
-    Render_Clear(sky ? sky->color : (Color){ 150, 182, 214, 255 });
+    Render_Clear(sky ? Sky_Horizon(sky) : (Color){ 150, 182, 214, 255 });
     Render_SetView(MatrixLookAt(p->pos, Vector3Add(p->pos, FWD[f]), UP[f]));
     Render_SetProjection(MatrixPerspective(2.0 * atan(wide), 1.0, 0.05, fmaxf(p->p->distance, 1.0f)));
     RenderState st = Render_GetState();
@@ -414,7 +546,7 @@ static void take_side(const Probe *p, int f, const World *world, ModelCache *c, 
     st.scissor = st.wire = false;
     Render_SetState(st);
     scene_draw_surroundings(world, c, terrain, p->pos, p->p->mode == PROBE_ONCE);
-    float k[10][4] = { 0 };
+    float k[SKY_K][4] = { 0 };
     Vector3 right = Vector3CrossProduct(FWD[f], UP[f]);
     memcpy(k[1], &right, 12);
     memcpy(k[2], &UP[f], 12);
@@ -551,7 +683,7 @@ static void update_grids(void) {
                     memcpy(px + ((size_t)(t / p * g->n[2] + z) * (size_t)w + (size_t)(t % p * g->n[0])) * 4, g->texel + (size_t)(t * g->n[2] + z) * line, line);
             RenderImage img = Render_MakeImage(w, h, px);
             free(px);
-            float k[10][4] = { { PASS_GRID } };
+            float k[SKY_K][4] = { { PASS_GRID } };
             pass_rect(E.atlas, atlas_w(), atlas_h(), 0, y, w, h, 1, 1, img, k);
             Render_FreeImage(img);
             for (int j = i + 1; j < LIGHT_VOLUMES; j++) E.grid_stamp[j] = 0;        // (they may lie elsewhere now)
@@ -574,6 +706,12 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
     if (!world || !c || !ModelCache_Gpu(c) || E.capturing) return;
     const CSky *sky = Sky_Find(world);
     bool lit = sky && sky->light > 0;
+    Vector3 to_sun = { 0, -1, 0 };
+    const bool sun = Lighting_Sun(&to_sun, NULL, NULL);
+    to_sun = sun ? Vector3Negate(to_sun) : (Vector3){ 0, 1, 0 };
+    if (Clouds_Update(sky, to_sun, eye)) E.sky_done = false;
+    cloud_wanted = Clouds_On(sky) && sun && sky->clouds > 0 && sky->cloud_shadows > 0;
+    memset(E.cloud, 0, sizeof E.cloud);
     static Probe probes[GATHER];
     int n = gather(world, eye, probes);
     if (world != E.world) {                                        // another scene: nothing here is its
@@ -585,7 +723,7 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
     assign(probes, n);
     E.grid_n = LightVolume_Gather(world, c, eye, E.grid);
     bool wide = n > 0 || E.screen_h > 0;                           // the screen needs the atlas as wide as with probes
-    if (!lit && !n && !E.grid_n && !E.screen_h) return;
+    if (!lit && !n && !E.grid_n && !E.screen_h && !cloud_wanted) return;
     if (!shader_ready()) return;
     int cols = E.cols, grid_h = 0;
     E.cols = wide || cols > 1 ? COLS : 1;                         // (rows_of counts with it)
@@ -598,6 +736,11 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
     RenderState state = Render_GetState();
     if (images_ready(wide, grid_h)) {
         update_grids();
+        if (cloud_wanted) {
+            const int y = E.rows * ENV_SLOT_H + E.grid_h + E.screen_room;
+            Clouds_DrawShadow(sky, to_sun, eye, E.atlas, atlas_w(), atlas_h(), 0, y, E.cloud, E.cloud + 4);
+            E.cloud[6] = (float)y;
+        }
         if (lit) {
             update_sky(sky, root, world);
             E.strength[0] = sky->light;
@@ -627,6 +770,7 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
 
 void Environment_Locate(RenderShader s, EnvironmentLocs *l) {
     l->strength = Render_ShaderLocation(s, "ebEnv");
+    l->cloud = Render_ShaderLocation(s, "ebCloud");
     l->atlas_size = Render_ShaderLocation(s, "ebEnvAtlas");
     l->pos = Render_ShaderLocation(s, "ebProbePos");
     l->row_x = Render_ShaderLocation(s, "ebProbeX");
@@ -650,11 +794,12 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
     memcpy(strength, E.strength, 16);
     if (E.capturing) strength[2] = 0;                              // a probe's picture has no other probes' light in it
     Render_SetUniform(s, l->strength, strength, 16);
+    Render_SetUniform(s, l->cloud, E.cloud, 32);
     bool on = E.screen_taken && E.screen_h > 0 && !E.capturing;
     float screen[4] = { (float)(E.rows * ENV_SLOT_H + E.grid_h), (float)E.screen_w, (float)E.screen_h, on ? E.screen_reach : 0 };
     Render_SetUniform(s, l->screen, screen, 16);
     if (on) Render_SetUniform(s, l->screen_row, E.screen_row, 64);
-    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0 && !on && !E.lamp_rows) return;
+    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0 && !on && !E.lamp_rows && E.cloud[3] <= 0) return;
     float size[4] = { 1.0f / (float)atlas_w(), 1.0f / (float)atlas_h(), (float)E.cols, 0 };
     Render_SetUniform(s, l->atlas_size, size, 16);
     if (E.probe_n) {
@@ -758,4 +903,5 @@ void Environment_Unload(void) {
     Environment_Swap();
     LightVolume_Unload();
     MaterialPreview_Unload();
+    Clouds_Unload();
 }

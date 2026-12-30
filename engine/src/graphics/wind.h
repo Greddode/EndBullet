@@ -31,6 +31,7 @@
 
 typedef struct { int wind, mat; } WindLocs;
 void Wind_Locate(RenderShader s, WindLocs *l);
+Vector2 Wind_Direction(void);                                                    // x and z, 1 long
 void Wind_Collect(const World *world);                                          // once a frame, and before shadows are drawn
 void Wind_Apply(RenderShader s, const WindLocs *l, const float material[4]);     // the uniforms of the next draw
 #endif

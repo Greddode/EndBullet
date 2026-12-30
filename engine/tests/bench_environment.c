@@ -1642,6 +1642,105 @@ static void valley_build(void) {                   // nothing to check: the pict
     Terrain_SetGround(ground, TERRAIN_GROUND_NEW);
     look((Vector3){ 66, Terrain_HeightAt(ground, 66, 84) + 1.9f, 84 }, (Vector3){ 57, 2.4f, 52 }, 60);
 }
+static CSky *real_sky(float height, float turn, float clouds, float high) {      // the sun this many degrees up
+    const float up = height * DEG2RAD, t = turn * DEG2RAD;
+    CLight *l = sun(1.2f, (Vector3){ -cosf(up) * sinf(t), -sinf(up), cosf(up) * cosf(t) });
+    l->shadows = SHADOWS_SOFT;
+    CSky *s = sky(SKY_REALISTIC, 0.55f);
+    s->clouds = clouds; s->high_clouds = high;
+    strips(256, 1);
+    for (int z = 0; z <= 256; z++) for (int x = 0; x <= 256; x++) Terrain_SetSample(ground, x, z, 5 * sinf((float)x * 0.05f) * cosf((float)z * 0.04f));
+    look((Vector3){ 128, 9, 200 }, (Vector3){ 128, 22, 140 }, 70);
+    return s;
+}
+static void noon_build(void) { real_sky(50, 60, 0.45f, 0.5f); }
+static void dusk_build(void) { real_sky(4, 15, 0.4f, 0.7f); }
+static void late_build(void) { real_sky(-12, 15, 0.15f, 0)->stars = 1.5f; }
+static void grey_build(void) { real_sky(40, 60, 1, 0); }
+// How much of the sky before the camera is blue, and how much is bright and grey
+static void sky_parts(float *blue, float *white, Vector3 *mean) {
+    int n = 0, b = 0, g = 0;
+    Vector3 sum = { 0 };
+    for (int y = 0; y < 20; y++) for (int x = 0; x < 20; x++, n++) {
+        const Vector3 c = at((Vector3){ 128 + ((float)x - 9.5f) * 8, 14 + (float)y * 3.5f, 100 });
+        if (c.z > c.x + 45) b++; else if (c.x > 90 && fabsf(c.z - c.x) < 40) g++;
+        sum = Vector3Add(sum, c);
+    }
+    *blue = (float)b / (float)n; *white = (float)g / (float)n; *mean = Vector3Scale(sum, 1.0f / (float)n);
+}
+static void noon_check(void) {
+    float blue, white; Vector3 m;
+    sky_parts(&blue, &white, &m);
+    CHECK(blue > 0.15f && white > 0.2f, "a half clouded noon: %.2f blue, %.2f cloud", blue, white);
+}
+static void dusk_check(void) {
+    const Vector3 low = Vector3Scale(Vector3Add(at((Vector3){ 85, 14, 100 }), at((Vector3){ 175, 14, 100 })), 0.5f);     // beside the sun
+    CHECK(low.x > low.z + 30, "the sky near a low sun: %.0f %.0f %.0f, wanted redder than blue", RGB(low));
+}
+static void late_check(void) {
+    float blue, white; Vector3 m;
+    sky_parts(&blue, &white, &m);
+    CHECK(m.x + m.y + m.z < 120, "the sky at night: %.0f %.0f %.0f, wanted dark", RGB(m));
+}
+static void grey_check(void) {
+    float blue, white; Vector3 m;
+    sky_parts(&blue, &white, &m);
+    CHECK(blue < 0.1f && m.x > 60, "an overcast sky: %.2f blue, mean %.0f %.0f %.0f", blue, RGB(m));
+}
+static CWater *lake(float level, float clarity) {
+    Entity e = Scene_Create(w, "Lake", ENTITY_NULL);
+    CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+    t->position = (Vector3){ 128, level, 128 };
+    CWater *water = add(e, "Water", &CWaterType);
+    water->size = (Vector2){ 900, 900 };
+    water->clarity = clarity;
+    return water;
+}
+static void shore_build(void) {
+    real_sky(35, 70, 0.4f, 0.4f);
+    for (int z = 0; z <= 256; z++) for (int x = 0; x <= 256; x++) {
+        const float d = hypotf((float)x - 128, (float)z - 110) - 60 + 9 * sinf((float)x * 0.09f) + 5 * cosf((float)z * 0.13f);
+        Terrain_SetSample(ground, x, z, Clamp(d * 0.14f, -7, 9));
+        Terrain_SetSplat(ground, x, z, d > 6 ? (Color){ 255, 0, 0, 0 } : (Color){ 0, 0, 0, 255 });
+    }
+    lake(-0.4f, 6);
+    thing("gen:box", material("post", (Color){ 130, 90, 60, 255 }, 0, 0.9f), (Vector3){ 128, -1, 158 }, (Vector3){ 1, 5, 1 });
+    look((Vector3){ 128, 3.2f, 172 }, (Vector3){ 126, -0.5f, 140 }, 60);
+}
+static void sea_build(void) {
+    real_sky(12, 20, 0.35f, 0.6f);
+    for (int z = 0; z <= 256; z++) for (int x = 0; x <= 256; x++) Terrain_SetSample(ground, x, z, -30);
+    CWater *water = lake(0, 12);
+    water->size = (Vector2){ 6000, 6000 };
+    water->waves = 1.6f; water->wave_length = 30;
+    look((Vector3){ 128, 4, 200 }, (Vector3){ 128, 2.2f, 170 }, 60);
+}
+static void depths_build(void) {                  // white boxes with their tops 0.5 and 4 m under calm water, from above
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    CWater *water = lake(0, 4);
+    water->ripples = water->caustics = water->foam = 0;
+    const char *white = material("bottom", WHITE, 0, 1);
+    thing("gen:box", white, (Vector3){ -2, -1, 0 }, (Vector3){ 2, 1, 2 });
+    thing("gen:box", white, (Vector3){ 2, -4.5f, 0 }, (Vector3){ 2, 1, 2 });
+    look((Vector3){ 0, 8, 0.1f }, (Vector3){ 0, 0, 0 }, 50);
+}
+static void depths_check(void) {
+    const Vector3 a = at((Vector3){ -2, -0.5f, 0 }), b = at((Vector3){ 2, -4, 0 });
+    CHECK(a.y > b.y + 40 && b.z > b.x + 20, "0.5 m down %.0f %.0f %.0f, 4 m down %.0f %.0f %.0f: wanted the deeper one darker and bluer", RGB(a), RGB(b));
+}
+static void below_build(void) {
+    shore_build();
+    look((Vector3){ 128, -2.5f, 154 }, (Vector3){ 128, -1.0f, 150 }, 90);
+}
+static void shore_check(void) {
+    const Vector3 post_ = at((Vector3){ 128, 0.6f, 158.5f }), shallow = at((Vector3){ 128, -0.4f, 166 });
+    CHECK(post_.x > post_.z, "a post out of the water: %.0f %.0f %.0f, wanted its own brown", RGB(post_));
+    CHECK(shallow.y > shallow.x + 15 && shallow.z > shallow.x + 15, "water: %.0f %.0f %.0f, wanted blue and green", RGB(shallow));
+}
+static void below_check(void) {
+    const Vector3 far_ = at((Vector3){ 128, -2.5f, 100 });
+    CHECK(far_.z > far_.x + 15 && far_.x + far_.y + far_.z < 420, "under water, far off: %.0f %.0f %.0f, wanted the water's colour", RGB(far_));
+}
 static void forest_build(void) {                  // nothing to check: the picture
     CLight *l = sun(1.1f, (Vector3){ -0.6f, -0.55f, 0.35f });
     l->ambient = (Color){ 90, 95, 105, 255 };
@@ -1681,6 +1780,8 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
     { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
     { "eight", eight_build, eight_check }, { "meet", meet_build, meet_check }, { "cliff", cliff_build, cliff_check }, { "tilt", tilt_build, tilt_check }, { "valley", valley_build, show_check },
+    { "noon", noon_build, noon_check }, { "dusk", dusk_build, dusk_check }, { "late", late_build, late_check }, { "grey", grey_build, grey_check },
+    { "shore", shore_build, shore_check }, { "depths", depths_build, depths_check }, { "sea", sea_build, show_check }, { "below", below_build, below_check },
     { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
