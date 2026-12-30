@@ -76,6 +76,8 @@ typedef struct SurfaceMaterial {
     char    detail_normal_map[MATERIAL_PATH_MAX];
     Vector2 detail_tiling;                    // its repeats per UV unit (not multiplied by tiling)
     float   detail_strength;                  // 0..2
+    float   wind;                             // 0..1: how far it leans in the scene's Wind (wind.h), more the higher up: 0.1 a big tree, 1 grass
+    float   wind_flutter;                     // 0..1: how much it trembles: leaves. A tree's bark and leaves need the same wind, or they come apart
     float   refraction;                       // 0..1, Transparent: how strongly it bends what is behind it (0: plain blending)
     float   thickness;                        // metres of it the light goes through: more shifts the picture further
     // A shader of the material's own (see docs/extension-points.md). Empty: the engine's lit shader.

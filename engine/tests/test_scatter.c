@@ -4,6 +4,8 @@
 #include "engine/scatter.h"
 #include "engine/scene.h"
 #include "engine/terrain.h"
+#include "engine/wind.h"
+#include "graphics/grass.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -170,6 +172,66 @@ TEST(fill_skips_terrain_holes) {
     Scatter_FreeAll();
 }
 
+static int grow(const CGrass *g, const Terrain *t, int x, int z, GrassTuft *out) { return Grass_Grow(g, t, (Vector3){ 32, 5, 32 }, x, z, out, 2048); }
+TEST(grass_grows_where_it_may) {
+    static GrassTuft a[2048], b[2048];
+    CGrass g;
+    Reflect_SetDefaults(&CGrassType, &g);
+    g.density = 10;
+    Terrain *t = Terrain_Create(64, 1.0f);
+    int n = grow(&g, t, 1, 1, a);
+    CHECK_EQ_INT(n, 640);                                              // everywhere: density times 8 x 8 metres
+    CHECK(grow(&g, t, 1, 1, b) == n && memcmp(a, b, sizeof *a * (size_t)n) == 0);      // the same each time
+    int quarter[4] = { 0 };
+    for (int i = 0; i < n; i++) {
+        CHECK(a[i].x >= 8 && a[i].x <= 16 && a[i].z >= 8 && a[i].z <= 16);
+        if (i < n / 4) quarter[(a[i].x > 12) + 2 * (a[i].z > 12)]++;
+    }
+    for (int k = 0; k < 4; k++) CHECK(quarter[k] > 30 && quarter[k] < 50);              // a part of them is as even as all
+    CHECK_EQ_INT(grow(&g, t, -1, 0, a), 0);                            // outside
+    // On a layer: only where it is painted
+    g.layer = 2;
+    CHECK_EQ_INT(grow(&g, t, 1, 1, a), 0);
+    for (int z = 0; z <= 64; z++) for (int x = 12; x <= 64; x++) Terrain_SetSplat(t, x, z, (Color){ 0, 0, 255, 0 });
+    n = grow(&g, t, 1, 1, a);
+    CHECK(n > 280 && n < 400);
+    for (int i = 0; i < n; i++) CHECK(a[i].x > 11);
+    // Not over a hole, on a cliff or outside its area; and it stands on the ground
+    g.layer = -1;
+    for (int z = 8; z < 16; z++) for (int x = 8; x < 12; x++) Terrain_SetHole(t, x, z, true);
+    n = grow(&g, t, 1, 1, a);
+    CHECK(n > 280 && n < 360);
+    for (int z = 0; z <= 64; z++) for (int x = 0; x <= 64; x++) Terrain_SetSample(t, x, z, (float)x * 0.5f);
+    n = grow(&g, t, 3, 3, a);
+    CHECK(n == 640 && fabsf(a[0].y - a[0].x * 0.5f) < 0.01f && a[0].slope_x < -0.4f);
+    g.max_slope = 20;                                                  // (the ground rises 26 degrees)
+    CHECK_EQ_INT(grow(&g, t, 3, 3, a), 0);
+    g.max_slope = 40;
+    g.area = (Vector2){ 8, 8 };                                        // 28..36 around the middle: a quarter of this cell
+    n = grow(&g, t, 3, 3, a);
+    CHECK(n > 130 && n < 190);
+    CHECK_EQ_INT(grow(&g, t, 0, 0, a), 0);
+    n = grow(&g, NULL, 3, 3, a);                                       // without a terrain: at the entity's height
+    CHECK(n > 130 && a[0].y == 5);
+    Terrain_Free(t);
+}
+
+TEST(wind_blows_its_way) {
+    World *world = World_Create();
+    Scene_Register(world);
+    CHECK(Vector3Length(Wind_At(world, (Vector3){ 0, 0, 0 })) > 0);    // no component: a breeze
+    CWind *c = World_AddRaw(world, World_CreateEntity(world), World_FindComponent(world, "Wind"));
+    Reflect_SetDefaults(&CWindType, c);
+    c->direction = 90; c->strength = 2; c->gusts = 0;
+    Vector3 v = Wind_At(world, (Vector3){ 3, 0, 9 });
+    CHECK(fabsf(v.x - 2) < 0.001f && fabsf(v.z) < 0.001f);
+    c->gusts = 1;
+    float least = 99, most = 0;
+    for (int i = 0; i < 100; i++) { float x = Wind_At(world, (Vector3){ (float)i, 0, 0 }).x; least = fminf(least, x); most = fmaxf(most, x); }
+    CHECK(least < 0.4f && most > 3);
+    World_Destroy(world);
+}
+
 int main(void) {
     RUN(fill_is_repeatable_and_dense_enough);
     RUN(rules_slope_height_spacing_and_scale);
@@ -177,5 +239,7 @@ int main(void) {
     RUN(fill_skips_terrain_holes);
     RUN(file_round_trip);
     RUN(component_registered_and_lua_functions_by_entity);
+    RUN(grass_grows_where_it_may);
+    RUN(wind_blows_its_way);
     return TEST_RESULT();
 }

@@ -10,6 +10,10 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Materials read more kinds of maps.** Normal maps with green down, smoothness instead of roughness, and four more orders for a packed map.
 - **`.dds` pictures** can be used in materials (BC1, 3, 4, 5, 7 and plain).
 - **Large models load.** glTF meshes with more than 65,535 vertices came out broken. FBX and OBJ models take much less memory, because corners that are the same now share a vertex. Models are cooked again once.
+- **Wind.** Give a material **Wind** and its models lean and sway, their shadows too; **Wind flutter** makes leaves tremble. A `Wind` component sets the direction, strength and gusts of the scene. No shader needed. See `docs/foliage.md`.
+- **Grass.** A `Grass` component covers the ground with blades, or with flowers and ferns of your own, wherever a terrain layer is painted. It grows around the camera, moves in the wind and thins out in the distance.
+- **Bigger forests.** A `Scatter` can switch to a simpler model farther away, and then to flat pictures of the tree that turn to the camera and are lit like it. The engine makes the pictures by itself. Copies can vary in colour.
+- **Leaves cast shadows with holes.** Materials with **Cutout** used to throw the shadow of the whole card.
 - glTF models that move or scale their textures (`KHR_texture_transform`) look right. The Inspector shows the names of a model's slots.
 - **The sky lights the scene.** A `Sky` has a **Light** setting: above 0, every surface gets the light of the part of the sky or ground it faces instead of one flat colour, and metal, water and other shiny things reflect the sky, sharp or blurred by their roughness. It is 0 in scenes you already have, so they look the same until you raise it; new skies and new projects have it on. See `docs/sky-lighting.md`.
 - **A gradient sky.** The new `Gradient` mode goes from the horizon's colour to another straight up, with a ground colour below and the sun where the Directional light comes from.

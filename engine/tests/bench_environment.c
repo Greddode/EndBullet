@@ -21,6 +21,10 @@
 #include "engine/decal.h"
 #include "engine/extra_pass.h"
 #include "engine/water.h"
+#include "engine/grass.h"
+#include "engine/scatter.h"
+#include "engine/terrain.h"
+#include "engine/wind.h"
 #include <raylib.h>
 #include "rlcompat.h"
 #include <raymath.h>
@@ -43,6 +47,7 @@ static ModelCache *models;
 static int frame, scene_at, failed;
 static Camera3D cam;
 static World *w;
+static Terrain *ground;             // the scene's, if it has one
 
 #define CHECK(ok, ...) do { if (!(ok)) { failed++; printf("  FAILED: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -1363,6 +1368,155 @@ static void gallery_build(void) {                 // nothing to check: the pictu
     look((Vector3){ -0.4f, 1.9f, 6 }, (Vector3){ -0.4f, 0.9f, 0 }, 50);
 }
 
+
+// ---------- Foliage ----------
+
+static CWind *wind(float strength) {
+    CWind *c = add(Scene_Create(w, "Wind", ENTITY_NULL), "Wind", &CWindType);
+    c->strength = strength; c->direction = 90; c->gusts = 0;
+    return c;
+}
+static void lean_build(void) {                    // two poles before a wall in a storm, one of which gives way; the sun throws both on the wall
+    CLight *l = sun(0.8f, (Vector3){ 0, -0.15f, -1 });
+    l->ambient = (Color){ 60, 60, 60, 255 };
+    l->shadows = SHADOWS_HARD;
+    l->shadow_strength = 1;
+    wind(2);
+    for (int i = 0; i < 2; i++) {
+        SurfaceMaterial m = matte();
+        m.albedo = (Color){ 200, 40, 40, 255 };
+        m.wind = (float)i;
+        char path[640];
+        snprintf(path, sizeof path, "%s/pole%d.mat", dir, i);
+        Material_Save(&m, path);
+        thing("gen:box", i ? "pole1.mat" : "pole0.mat", (Vector3){ (float)i * 5 - 4, 2, 0 }, (Vector3){ 0.4f, 4, 0.4f });
+    }
+    thing("gen:box", material("wall", WHITE, 0, 1), (Vector3){ 0, 2, -1.5f }, (Vector3){ 14, 7, 0.2f });
+    look((Vector3){ 0, 2, 9 }, (Vector3){ 0, 2, 0 }, 45);
+}
+// How far right of its foot a pole's top is, metres: the red pixels of a row, or the dark ones of the wall
+static float lean_of(float foot, float y, float z, bool shadow) {
+    float sum = 0, n = 0;
+    for (float x = foot - 1; x < foot + 3.6f; x += 0.05f) {
+        Vector3 c = at((Vector3){ x, y, z });
+        if (shadow ? c.x < 110 && c.x - c.y < 15 : c.x > c.y * 2 && c.x > 120) { sum += x; n++; }
+    }
+    return n > 0 ? sum / n - foot : -99;
+}
+static void lean_check(void) {
+    float still = lean_of(-4, 3.4f, 0.2f, false), leans = lean_of(1, 3.0f, 0.2f, false), still_s = lean_of(-4, 3.6f, -1.4f, true), leans_s = lean_of(1, 2.8f, -1.4f, true);
+    CHECK(fabsf(still) < 0.1f && leans > 0.4f, "in the wind: %.2f m, without: %.2f m", leans, still);
+    CHECK(leans_s > 0.3f && leans_s > still_s + 0.3f, "their shadows: %.2f m and %.2f m", leans_s, still_s);
+}
+
+static const char *leaf_picture(void) {           // left half: bark. Right half: leaves with holes between them
+    char path[640];
+    snprintf(path, sizeof path, "%s/leaves.png", dir);
+    Image im = GenImageColor(256, 128, (Color){ 96, 70, 46, 255 });
+    ImageDrawRectangle(&im, 128, 0, 128, 128, (Color){ 60, 90, 30, 0 });
+    SetRandomSeed(5);
+    for (int i = 0; i < 60; i++) ImageDrawCircle(&im, 192 + GetRandomValue(-50, 50), 64 + GetRandomValue(-50, 50), GetRandomValue(4, 8), (Color){ (unsigned char)GetRandomValue(50, 90), (unsigned char)GetRandomValue(90, 130), 40, 255 });
+    ExportImage(im, path);
+    UnloadImage(im);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    snprintf(m.albedo_map, sizeof m.albedo_map, "leaves.png");
+    m.roughness = 0.9f; m.double_sided = true; m.blend = MATERIAL_CUTOUT; m.wind = 0.5f; m.wind_flutter = 0.5f; m.translucency = 0.4f;
+    snprintf(path, sizeof path, "%s/tree.mat", dir);
+    Material_Save(&m, path);
+    return "tree.mat";
+}
+static CScatter *trees(const char *name, float cards) {
+    CScatter *s = add(Scene_Create(w, name, ENTITY_NULL), "Scatter", &CScatterType);
+    snprintf(s->model, sizeof s->model, "gen:tree");
+    snprintf(s->material, sizeof s->material, "%s", leaf_picture());
+    snprintf(s->data, sizeof s->data, "%s.scatter", name);
+    s->card_distance = cards;
+    ScatterSet_Clear(Scatter_Get(dir, s->data));
+    return s;
+}
+static void cards_build(void) {                   // the same tree three times: left as it is, right as a picture; turned differently
+    sun(0.9f, (Vector3){ 0, -1, -0.8f })->ambient = (Color){ 90, 95, 105, 255 };
+    sky(SKY_COLOR, 0)->color = (Color){ 150, 180, 220, 255 };
+    wind(0);
+    ScatterSet *near_ = Scatter_Get(dir, trees("near", 0)->data), *far_ = Scatter_Get(dir, trees("far", 1)->data);
+    for (int i = 0; i < 3; i++) {
+        ScatterSet_Add(near_, (ScatterInstance){ -20 + (float)i * 7, 0, 0, (float)i * 1.1f, 1 });
+        ScatterSet_Add(far_, (ScatterInstance){ 6 + (float)i * 7, 0, 0, (float)i * 1.1f, 1 });
+    }
+    look((Vector3){ 0, 9, 34 }, (Vector3){ 0, 3, 0 }, 45);
+}
+static void cards_check(void) {
+    for (int i = 0; i < 3; i++) {
+        Vector3 sum[2] = { { 0, 0, 0 }, { 0, 0, 0 } };
+        int n[2] = { 0, 0 }, differ = 0;
+        for (float y = 0.2f; y < 6.4f; y += 0.15f)
+            for (float x = -3; x < 3; x += 0.15f) {
+                bool there[2];
+                for (int k = 0; k < 2; k++) {
+                    Vector3 c = at((Vector3){ (k ? 6 : -20) + (float)i * 7 + x, y, 0 });
+                    there[k] = c.z < 165 && c.y > c.z * 0.8f && c.z < 130;
+                    if (there[k]) { sum[k] = Vector3Add(sum[k], c); n[k]++; }
+                }
+                differ += there[0] != there[1];
+            }
+        Vector3 a = Vector3Scale(sum[0], 1.0f / fmaxf((float)n[0], 1)), b = Vector3Scale(sum[1], 1.0f / fmaxf((float)n[1], 1));
+        CHECK(n[0] > 200 && abs(n[0] - n[1]) < n[0] / 4, "tree %d covers %d places, its picture %d (%d differ)", i, n[0], n[1], differ);
+        CHECK(Vector3Distance(a, b) < 22, "tree %d is %.0f %.0f %.0f, its picture %.0f %.0f %.0f", i, RGB(a), RGB(b));
+    }
+}
+
+static void hills(int cells, float high) {        // bare earth on the left half, the layer for grass on the right
+    ground = Terrain_Create(cells, 1);
+    float mid = (float)cells * 0.5f;
+    for (int z = 0; z <= Terrain_Cells(ground); z++)
+        for (int x = 0; x <= Terrain_Cells(ground); x++) {
+            Terrain_SetSample(ground, x, z, high * (sinf((float)x * 0.07f) + cosf((float)z * 0.05f + 1)));
+            Terrain_SetSplat(ground, x, z, (float)x < mid ? (Color){ 255, 0, 0, 0 } : (Color){ 0, 255, 0, 0 });
+        }
+    Terrain_SetLayerTint(ground, 0, (Color){ 110, 84, 60, 255 });
+    Terrain_SetLayerTint(ground, 1, (Color){ 70, 74, 34, 255 });
+}
+static void meadow_build(void) {
+    sun(0.9f, (Vector3){ -0.6f, -0.8f, 0.4f })->ambient = (Color){ 100, 105, 115, 255 };
+    sky(SKY_COLOR, 0)->color = (Color){ 150, 180, 220, 255 };
+    wind(0.6f);
+    hills(64, 0);
+    CGrass *g = add(Scene_Create(w, "Grass", ENTITY_NULL), "Grass", &CGrassType);
+    g->layer = 1;
+    g->color_a = (Color){ 40, 160, 30, 255 }; g->color_b = (Color){ 60, 180, 40, 255 };
+    g->density = 12;
+    look((Vector3){ 32, 6, 50 }, (Vector3){ 32, 0, 36 }, 50);
+}
+static void meadow_check(void) {
+    int green[2] = { 0, 0 }, all = 0;
+    for (float z = 30; z < 42; z += 0.25f)
+        for (float x = 1; x < 6; x += 0.25f, all++)
+            for (int k = 0; k < 2; k++) { Vector3 c = at((Vector3){ k ? 32 + x : 32 - x, 0, z }); green[k] += c.y > c.x * 1.3f && c.y > c.z * 1.3f; }
+    CHECK(green[0] == 0 && green[1] > all * 6 / 10, "grass on %d of %d places where it is painted, on %d where it is not", green[1], all, green[0]);
+    CHECK(Grass_Tufts() > 1000, "only %d tufts", Grass_Tufts());
+}
+static void forest_build(void) {                  // nothing to check: the picture
+    CLight *l = sun(1.1f, (Vector3){ -0.6f, -0.55f, 0.35f });
+    l->ambient = (Color){ 90, 95, 105, 255 };
+    l->shadows = SHADOWS_SOFT;
+    CSky *s = sky(SKY_GRADIENT, 0.7f);
+    s->color = (Color){ 190, 205, 215, 255 };
+    wind(0.8f);
+    hills(256, 3);
+    for (int z = 0; z <= 256; z++) for (int x = 0; x <= 256; x++) Terrain_SetSplat(ground, x, z, fabsf((float)x - 128 - 6 * sinf((float)z * 0.05f)) < 2.5f ? (Color){ 255, 0, 0, 0 } : (Color){ 0, 255, 0, 0 });
+    CGrass *g = add(Scene_Create(w, "Grass", ENTITY_NULL), "Grass", &CGrassType);
+    g->layer = 1; g->density = 10; g->distance = 80;
+    CScatter *t = trees("forest", 45);
+    t->cull_distance = 0;
+    t->tint_a = (Color){ 255, 235, 170, 255 }; t->tint_b = (Color){ 170, 215, 160, 255 };
+    ScatterRules r = { .density = 1.6f, .min_scale = 0.8f, .max_scale = 1.5f, .max_slope = 45, .min_spacing = 5, .seed = 3 };
+    Scatter_FillRect(Scatter_Get(dir, t->data), ground, 134, 0, 256, 256, &r);
+    Scatter_FillRect(Scatter_Get(dir, t->data), ground, 0, 0, 119, 256, &r);
+    float y = Terrain_HeightAt(ground, 128, 190);
+    look((Vector3){ 128, y + 2.2f, 190 }, (Vector3){ 125, y + 1.2f, 160 }, 55);
+}
+
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
@@ -1379,6 +1533,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
     { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
+    { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
     { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
@@ -1447,6 +1602,35 @@ static Mesh head_mesh(void) {
     UpdateMeshBuffer(m, 2, m.normals, m.vertexCount * 12, 0);
     return m;
 }
+// A trunk of eight sides and a crown of leaf cards turned every way
+static Mesh tree_mesh(void) {
+    enum { CARDS = 170, V = 8 * 6 + CARDS * 6 };
+    Mesh m = { .vertexCount = V, .triangleCount = V / 3 };
+    m.vertices = MemAlloc(V * 12); m.normals = MemAlloc(V * 12); m.texcoords = MemAlloc(V * 8);
+    int n = 0;
+    static const float ax[6] = { 0, 1, 1, 0, 1, 0 }, ay[6] = { 0, 0, 1, 0, 1, 1 };
+    for (int i = 0; i < 8; i++)
+        for (int k = 0; k < 6; k++, n++) {
+            float a = ((float)i + (1 - ax[k])) / 8 * 2 * PI, y = ay[k] * 4.5f, r = 0.28f - 0.2f * ay[k];
+            Vector3 p = { cosf(a) * r, y, sinf(a) * r }, d = { cosf(a), 0, sinf(a) };
+            memcpy(m.vertices + n * 3, &p, 12); memcpy(m.normals + n * 3, &d, 12);
+            m.texcoords[n * 2] = 0.1f + 0.2f * ax[k]; m.texcoords[n * 2 + 1] = 0.5f;
+        }
+    SetRandomSeed(9);
+    for (int i = 0; i < CARDS; i++) {
+        Vector3 d = Vector3Normalize((Vector3){ (float)GetRandomValue(-100, 100), (float)GetRandomValue(-100, 100) + 0.5f, (float)GetRandomValue(-100, 100) });
+        float r = 0.5f + 0.5f * (float)GetRandomValue(0, 100) / 100.0f;
+        Vector3 c = { d.x * r * 1.9f, 4.2f + d.y * r * 1.7f, d.z * r * 1.9f };
+        Vector3 u = Vector3Normalize(Vector3CrossProduct(d, (Vector3){ (float)GetRandomValue(-100, 100), 101, (float)GetRandomValue(-100, 100) })), v = Vector3CrossProduct(d, u);
+        for (int k = 0; k < 6; k++, n++) {
+            Vector3 p = Vector3Add(c, Vector3Add(Vector3Scale(u, (ax[k] - 0.5f) * 1.3f), Vector3Scale(v, (ay[k] - 0.5f) * 1.3f)));
+            memcpy(m.vertices + n * 3, &p, 12); memcpy(m.normals + n * 3, &d, 12);
+            m.texcoords[n * 2] = 0.5f + 0.5f * ax[k]; m.texcoords[n * 2 + 1] = ay[k];
+        }
+    }
+    UploadMesh(&m, false);
+    return m;
+}
 static Model model_of(Mesh mesh) { return LoadModelFromMesh(mesh); }
 
 static void on_init(World *world) {
@@ -1454,11 +1638,12 @@ static void on_init(World *world) {
     MakeDirectory(dir);
     if (shots) MakeDirectory(shots);
     models = ModelCache_Create(dir, true);
-    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1)), flat = model_of(card_mesh()), head = model_of(head_mesh());
+    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1)), flat = model_of(card_mesh()), head = model_of(head_mesh()), tree = model_of(tree_mesh());
     ModelCache_SetGenerated(models, "gen:ball", &ball);
     ModelCache_SetGenerated(models, "gen:box", &box);
     ModelCache_SetGenerated(models, "gen:card", &flat);
     ModelCache_SetGenerated(models, "gen:head", &head);
+    ModelCache_SetGenerated(models, "gen:tree", &tree);
 }
 static void on_update(World *world, float dt) { (void)world; (void)dt; }
 
@@ -1480,7 +1665,8 @@ static void on_draw(World *world) {
     bool passes = PostFx_Begin(w);
     ClearBackground((Color){ 20, 20, 30, 255 });
     BeginMode3D(cam);
-    Scene_Lighting(w, models, NULL, cam.position);
+    Scene_Lighting(w, models, ground, cam.position);
+    if (ground) Terrain_Draw(ground, cam.position);
     Scene_Draw(w, models);
     Scene_DrawViewModels(w, models);
     EndMode3D();
@@ -1501,6 +1687,8 @@ static void on_draw(World *world) {
     if (shots) TakeScreenshot(TextFormat("%s/%s.png", shots, scenes[scene_at].name));
     free(px);
     World_Destroy(w);
+    if (ground) Terrain_Free(ground);
+    ground = NULL;
     frame = 0;
     scene_at++;
     while (only && scene_at < SCENES && !listed(only, scenes[scene_at].name)) scene_at++;

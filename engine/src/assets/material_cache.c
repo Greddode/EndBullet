@@ -25,6 +25,47 @@ static int       tex_n, tex_cap;
 static MatEntry *mats;
 static int       mat_n, mat_cap;
 
+// Which entry a path has: found by its hash, as a scene asks for thousands a frame
+typedef struct { int *at; int size; } PathTable;           // entry + 1, 0: free
+static PathTable tex_table, mat_table;
+
+static uint32_t path_hash(const char *s, int use) {
+    uint32_t h = 2166136261u ^ (uint32_t)use;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h ^ h >> 15;
+}
+static const char *tex_path(int i, int *use) { *use = texs[i].use; return texs[i].full; }
+static const char *mat_path(int i, int *use) { *use = 0; return mats[i].full; }
+
+static int table_find(const PathTable *t, const char *(*path)(int, int *), const char *full, int use) {
+    if (!t->size) return -1;
+    for (uint32_t k = path_hash(full, use) & (uint32_t)(t->size - 1); t->at[k]; k = (k + 1) & (uint32_t)(t->size - 1)) {
+        int u, i = t->at[k] - 1;
+        if (strcmp(path(i, &u), full) == 0 && u == use) return i;
+    }
+    return -1;
+}
+
+// After entry n - 1 was added
+static void table_add(PathTable *t, const char *(*path)(int, int *), int n) {
+    int from = n - 1;
+    if (n * 2 > t->size) {
+        int size = t->size ? t->size * 2 : 64;
+        int *at = calloc((size_t)size, sizeof *at);
+        if (!at) return;                                    // (not found again: loaded twice, nothing worse)
+        free(t->at);
+        *t = (PathTable){ at, size };
+        from = 0;
+    }
+    for (int i = from; i < n; i++) {
+        int use;
+        const char *full = path(i, &use);
+        uint32_t k = path_hash(full, use) & (uint32_t)(t->size - 1);
+        while (t->at[k]) k = (k + 1) & (uint32_t)(t->size - 1);
+        t->at[k] = i + 1;
+    }
+}
+
 static bool full_of(const char *root, const char *path, char *out, size_t size) {
     if (!path || !path[0]) return false;
     const char *rel = Asset_IsRef(path) ? Assets_Resolve(root, path) : path;
@@ -366,7 +407,8 @@ static void load_tex(TexEntry *e) {
 static Texture2D texture(const char *root, const char *path, int use) {
     char full[1024];
     if (!full_of(root, path, full, sizeof full)) return (Texture2D){ 0 };
-    for (int i = 0; i < tex_n; i++) if (texs[i].use == use && strcmp(texs[i].full, full) == 0) return texs[i].tex;
+    int have = table_find(&tex_table, tex_path, full, use);
+    if (have >= 0) return texs[have].tex;
     if (tex_n == tex_cap) {
         int cap = tex_cap ? tex_cap * 2 : 32;
         TexEntry *grown = realloc(texs, sizeof *texs * (size_t)cap);
@@ -378,6 +420,7 @@ static Texture2D texture(const char *root, const char *path, int use) {
     snprintf(e->full, sizeof e->full, "%s", full);
     snprintf(e->root, sizeof e->root, "%s", root ? root : "");
     e->use = use;
+    table_add(&tex_table, tex_path, tex_n);
     load_tex(e);
     return e->tex;
 }
@@ -428,7 +471,8 @@ static MatEntry *mat_entry(const char *root, const char *path, bool *fresh) {
     char full[1024];
     *fresh = false;
     if (!full_of(root, path, full, sizeof full)) return NULL;
-    for (int i = 0; i < mat_n; i++) if (strcmp(mats[i].full, full) == 0) return &mats[i];
+    int have = table_find(&mat_table, mat_path, full, 0);
+    if (have >= 0) return &mats[have];
     if (mat_n == mat_cap) {
         int cap = mat_cap ? mat_cap * 2 : 16;
         MatEntry *grown = realloc(mats, sizeof *mats * (size_t)cap);
@@ -439,6 +483,7 @@ static MatEntry *mat_entry(const char *root, const char *path, bool *fresh) {
     memset(e, 0, sizeof *e);
     snprintf(e->full, sizeof e->full, "%s", full);
     snprintf(e->root, sizeof e->root, "%s", root ? root : "");
+    table_add(&mat_table, mat_path, mat_n);
     load_mat(e);
     *fresh = true;
     return e;
@@ -472,6 +517,8 @@ void MatCache_Clear(void) {
     stop_jobs();
     for (int i = 0; i < tex_n; i++) if (texs[i].tex.id) UnloadTexture(texs[i].tex);
     free(texs); free(mats);
+    free(tex_table.at); free(mat_table.at);
+    tex_table = mat_table = (PathTable){ 0 };
     texs = NULL; mats = NULL;
     tex_n = tex_cap = mat_n = mat_cap = 0;
 }

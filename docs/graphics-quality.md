@@ -12,6 +12,7 @@ There are four levels: **Low**, **Medium**, **High** and **Ultra**. Open the Pro
 | `shadow_distance` | Times the Light's own |
 | `texture_size` | Pictures of materials are shown at this many pixels across at most. 0: no limit. Halving it takes a quarter of the graphics memory |
 | `texture_filter` | How sharp pictures stay on ground and walls seen at a slant (1 to 16) |
+| `grass` | This share of the tufts of `Grass` (0 to 1) |
 | `lamp_shadows` | Shadow maps for lamps: a spot light takes one, a point light six. 0: none |
 | `draw_distance` | Times the distances where models vanish or get simpler |
 | `relief` | Materials' height maps |

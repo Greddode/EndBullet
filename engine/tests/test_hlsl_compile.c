@@ -64,6 +64,26 @@ TEST(mist_shader) {
     free(fs);
 }
 
+const char *scene_copies_vs_source(void), *scene_cut_depth_vs_source(bool local), *scene_cut_depth_fs_source(void);
+const char *cards_vs_source(void), *cards_bake_vs_source(void), *cards_bake_fs_source(void), *grass_vs_source(void);
+char *cards_fs_source(void), *grass_fs_source(void);
+TEST(foliage_shaders) {
+    CHECK(compiles(scene_copies_vs_source(), "vs_5_0", "copies vertex"));
+    CHECK(compiles(scene_cut_depth_vs_source(false), "vs_5_0", "cut-out depth vertex, sun"));
+    CHECK(compiles(scene_cut_depth_vs_source(true), "vs_5_0", "cut-out depth vertex, lamps"));
+    CHECK(compiles(scene_cut_depth_fs_source(), "ps_5_0", "cut-out depth fragment"));
+    CHECK(compiles(cards_bake_vs_source(), "vs_5_0", "far-away pictures vertex, making them"));
+    CHECK(compiles(cards_bake_fs_source(), "ps_5_0", "far-away pictures fragment, making them"));
+    CHECK(compiles(cards_vs_source(), "vs_5_0", "far-away pictures vertex"));
+    char *fs = cards_fs_source();
+    CHECK(compiles(fs, "ps_5_0", "far-away pictures fragment"));
+    free(fs);
+    CHECK(compiles(grass_vs_source(), "vs_5_0", "grass vertex"));
+    fs = grass_fs_source();
+    CHECK(compiles(fs, "ps_5_0", "grass fragment"));
+    free(fs);
+}
+
 TEST(terrain_shader) {
     CHECK(compiles(terrain_vs_source(), "vs_5_0", "terrain vertex"));
     char *fs = terrain_fs_source(NULL);
@@ -137,7 +157,7 @@ int main(void) {
     if (!dll) { printf("d3dcompiler_47.dll not found: skipped\n"); return 0; }
     compile_fn = (CompileFn)(void *)GetProcAddress(dll, "D3DCompile");
     CHECK(compile_fn != NULL);
-    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(decal_shader); RUN(mist_shader); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
+    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(decal_shader); RUN(mist_shader); RUN(foliage_shaders); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
     return TEST_RESULT();
 }
 #else

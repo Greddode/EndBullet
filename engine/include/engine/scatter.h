@@ -24,6 +24,10 @@ typedef struct {
     char  material[128];
     char  data[128];
     float cull_distance;
+    char  simpler[128];          // a model with fewer triangles, from simpler_distance on ("": none)
+    float simpler_distance;
+    float card_distance;         // from here on, flat pictures of the model that turn to the camera (0: never)
+    Color tint_a, tint_b;        // each copy gets a colour between these two, times its own
 } CScatter;
 
 extern EB_DATA const TypeInfo CScatterType;
