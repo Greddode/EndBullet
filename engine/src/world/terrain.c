@@ -1023,8 +1023,11 @@ void Terrain_SetLayerTexture(Terrain *terrain, int layer, const char *path) {
     if (!terrain->layer_path[layer][0]) terrain->layer_tex[layer] = (Texture2D){ 0 };
 }
 void  Terrain_SetLayerTint(Terrain *terrain, int layer, Color tint) {
-    if (layer >= 0 && layer < TERRAIN_LAYERS) terrain->layer_tint[layer] = tint;
+    if (layer < 0 || layer >= TERRAIN_LAYERS || memcmp(&terrain->layer_tint[layer], &tint, sizeof tint) == 0) return;
+    terrain->layer_tint[layer] = tint;
+    terrain->tints_changed = true;
 }
+bool Terrain_TintsChanged(const Terrain *terrain) { return terrain && terrain->tints_changed; }
 
 // ---------- Meshes ----------
 
