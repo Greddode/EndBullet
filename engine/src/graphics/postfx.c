@@ -2,6 +2,7 @@
 // passes: bright-pass and downsample, upsample (bloom), then one composite (exposure, bloom,
 // tone mapping, vignette) into the real target. Every pass is a full-target quad through the
 // batch with one shader, `mode` choosing the pass.
+#include "engine/quality.h"
 #include "postfx_internal.h"
 #include "engine/hooks.h"
 #include "engine/lighting.h"
@@ -602,22 +603,30 @@ void PostFx_AllowLens(bool allow) { no_lens = !allow; }
 bool PostFx_Begin(const World *world) {
     P.active = false;
     const CPostFx *p = PostFx_Find(world);
+    const GraphicsQuality *q = Quality_Now();
     CPostFx plain;
-    if (p && no_lens) {
+    if (p) {                                           // without what the quality level leaves out
         plain = *p;
-        plain.focus = plain.motion_blur = false;
+        plain.focus = p->focus && !no_lens && q->focus;
+        plain.motion_blur = p->motion_blur && !no_lens && q->motion_blur;
+        plain.bloom = p->bloom && q->bloom;
+        plain.occlusion = p->occlusion && q->occlusion;
+        plain.screen_reflections = p->screen_reflections && q->screen_reflections;
+        plain.sun_rays = p->sun_rays && q->sun_rays;
         p = &plain;
     }
     if (!p || !p->screen_reflections) Environment_WantScreen(0, 0, 0);
     if (!p || !p->motion_blur) P.last_world = NULL;
     P.chain_n = PostFx_Chain(world, P.chain, CHAIN_MAX);
     bool passes = PostFx_NeedsPasses(p);
-    if (!passes && !P.chain_n) return false;
+    bool smaller = q->render_scale < 0.999f;
+    if (!passes && !P.chain_n && !smaller) return false;
     if (!ready()) return false;
     P.dest = Render_Target();
     int tw, th;
     Render_TargetSize(&tw, &th);
-    if (tw < 4 || th < 4 || !images(tw, th)) return false;
+    int sw = smaller ? (int)((float)tw * q->render_scale + 0.5f) : tw, sh = smaller ? (int)((float)th * q->render_scale + 0.5f) : th;
+    if (sw < 4 || sh < 4 || !images(sw, sh)) return false;
     if (P.chain_n && !ping_images(tw, th)) P.chain_n = 0;
     P.fx = p ? *p : neutral;
     if (!passes) { P.fx.exposure = 1.0f; P.fx.tonemap = TONEMAP_NONE; P.fx.bloom = false; P.fx.vignette = false; }
@@ -630,7 +639,7 @@ bool PostFx_Begin(const World *world) {
     P.have_camera = P.have_distance = false;
     P.depth = (DepthFrame){ .scene = P.scene, .w = P.w, .h = P.h, .format = P.scene_hdr ? RENDER_FORMAT_RGBA16F : RENDER_FORMAT_RGBA8 };
     P.want_distance = P.fx.focus || P.fx.screen_reflections || P.fx.sun_rays || P.fx.motion_blur;
-    if (P.fx.screen_reflections) Environment_WantScreen(tw, th, P.fx.reflection_reach);
+    if (P.fx.screen_reflections) Environment_WantScreen(sw, sh, P.fx.reflection_reach);
     ComponentId eid = P.chain_n ? World_FindComponent(world, CPostEffectType.name) : COMPONENT_NONE;
     for (int i = 0; i < P.chain_n && !P.want_distance; i++) {
         const CPostEffect *e = World_GetRaw((World *)world, P.chain[i], eid);
@@ -729,7 +738,7 @@ static void effect_pass(RenderImage src, const CPostEffect *e) {
         copy_pass(src);
         return;
     }
-    float texel[4] = { 1.0f / (float)P.w, 1.0f / (float)P.h, (float)e->kind, (float)fmod(GetTime(), 1000.0) };
+    float texel[4] = { 1.0f / (float)P.pw, 1.0f / (float)P.ph, (float)e->kind, (float)fmod(GetTime(), 1000.0) };
     float amount = e->amount < 0 ? 0 : e->amount > 1 ? 1 : e->amount;
     float pa[4] = { amount, e->radius, e->saturation, e->contrast };
     float pb[4] = { e->brightness, e->tint.r / 255.0f, e->tint.g / 255.0f, e->tint.b / 255.0f };

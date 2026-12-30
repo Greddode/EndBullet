@@ -52,6 +52,18 @@ local function build(self)
     slider(self, 300, "Volume", 0, 1, function() return Audio.BusVolume("master") end,
            function(v) Audio.SetBusVolume("master", v) end)
 
+    local levels = { "Low", "Medium", "High", "Ultra" }
+    make(self, "Label", "Graphics label", 24, 340, 190, "Graphics")
+    self.graphics = make(self, "Button", "Graphics", 220, 340, 144)
+    UI.connect(self.graphics, "pressed", function()          -- each press: the next level
+        local at = 0
+        for i, name in ipairs(levels) do if name == Quality.Level() then at = i end end
+        Quality.SetLevel(levels[at % #levels + 1])
+        for _, refresh in ipairs(self.refresh) do refresh() end
+    end)
+    slider(self, 380, "3D resolution", 0.25, 1, function() return Quality.Get("render_scale") end,
+           function(v) Quality.Set("render_scale", v) end)
+
     make(self, "Label", "Keys", 540, 24, 130, "Key")
     make(self, "Label", "Pad", 690, 24, 140, "Gamepad")
     for row, action in ipairs(actions) do
@@ -71,6 +83,7 @@ local function build(self)
         Input.ResetBindings()
         Accessibility.Reset()
         Audio.ResetBuses()
+        Quality.Reset()
         for _, refresh in ipairs(self.refresh) do refresh() end
     end)
 end
@@ -91,6 +104,7 @@ end
 function Options.update(self, dt)
     if Input.ActionPressed("menu") then open(self, not UI.visible(self.entity)) end
     if not UI.visible(self.entity) then return end
+    UI.set_text(self.graphics, Quality.Level())
     for _, b in ipairs(self.buttons) do
         UI.set_text(b.e, Input.CodeName(Input.Binding(b.action, b.slot)))
     end

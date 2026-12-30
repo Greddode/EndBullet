@@ -18,6 +18,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Sun rays.** Shafts of light past whatever stands before the sun (the Directional light).
 - **Motion blur.** Smears moving models, and the picture when the camera turns. A character the camera follows stays sharp.
 - **Shader graphs.** Make a material's shader by linking nodes: noise, cells, bricks, textures by place, edge glow, moving coordinates, maths and more, into colour, bumps, glow, holes, clear coat and even the shape. The Graph panel shows the result on a ball while you work, and the scene follows. Values and pictures you name become settings of each material. Works on OpenGL and Direct3D 11. See `docs/shader-graph.md`.
+- **Graphics quality levels.** Low, Medium, High and Ultra leave out shadows, effects, distance and resolution on weaker computers, without changing the scene. The Project panel sets what each level means, which one players start with on Windows and on Linux, and shows any of them in the view. Scripts offer the choice with `Quality.SetLevel` and `Quality.Set`, and it is remembered. See `docs/graphics-quality.md`.
 - **Your own post effects can read depth.** `scene_depth(uv)` in a `.postfx` file is how many metres away a pixel is. In C, `Render_TargetDepth` gives a target's depth as an image.
 - The log no longer lists the values a shader declares but does not use as warnings.
 - **Fixed: no shadows on Direct3D 11.** Neither the sun nor lamps cast any in the Direct3D 11 version.

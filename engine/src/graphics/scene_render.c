@@ -2,6 +2,7 @@
 #include "engine/profiler.h"
 #include "engine/jobs.h"
 #include "engine/scene_render.h"
+#include "engine/quality.h"
 #include "engine/hooks.h"
 #include "graphics/material_shader.h"
 #include "engine/sky.h"
@@ -1231,7 +1232,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         s->maps[0] = lm->metallic.id ? 1.0f : 0.0f;
         s->maps[1] = lm->occlusion.id ? Clamp(m->occlusion_strength, 0, 1) : 0;
         s->maps[2] = lm->emission.id ? 1.0f : 0.0f;
-        s->maps[3] = lm->height.id ? fmaxf(m->height_depth, 0) : 0;
+        s->maps[3] = lm->height.id && Quality_Now()->relief ? fmaxf(m->height_depth, 0) : 0;
         s->coat[0] = Clamp(m->clear_coat, 0, 1); s->coat[1] = Clamp(m->clear_coat_roughness, 0.02f, 1);
         s->coat[2] = Clamp(m->translucency, 0, 1); s->coat[3] = Clamp(m->detail_strength, 0, 2);
         s->detail[0] = m->detail_tiling.x; s->detail[1] = m->detail_tiling.y;
@@ -1702,8 +1703,9 @@ static const char *path_from(const World *w, ComponentId lod_id, Entity entity, 
     const CModelLod *lod = lod_id != COMPONENT_NONE ? World_GetRaw(w, entity, lod_id) : NULL;
     float limit = m->draw_distance != 0 ? m->draw_distance : draw_distance_default;
     if (limit <= 0 && !lod) return m->path;
+    float far = Quality_Now()->draw_distance;
     Vector3 nearest = box_empty(wb) ? (Vector3){ world.m12, world.m13, world.m14 } : Vector3Max(wb.min, Vector3Min(eye, wb.max));
-    float d = Vector3DistanceSqr(eye, nearest);
+    float d = Vector3DistanceSqr(eye, nearest) / (far * far);
     if (limit > 0 && d > limit * limit) return NULL;
     if (lod && lod->mesh2[0] && lod->distance2 > 0 && d >= lod->distance2 * lod->distance2) return lod->mesh2;
     if (lod && lod->mesh1[0] && lod->distance1 > 0 && d >= lod->distance1 * lod->distance1) return lod->mesh1;

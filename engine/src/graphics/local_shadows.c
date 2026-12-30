@@ -3,6 +3,7 @@
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
 #include "engine/log.h"
+#include "engine/quality.h"
 #include "engine/hooks.h"
 #include <raymath.h>
 #include <math.h>
@@ -89,7 +90,8 @@ void LocalShadows_Render(const World *world, ModelCache *c, Terrain *terrain, Ve
         LocalLight l;
         if (Lighting_Local(i, &l) && l.wanted) want[n_want++] = i;
     }
-    if (n_want == 0 || !ready()) return;
+    int tiles = Quality_Now()->lamp_shadows < LOCAL_SHADOW_TILES ? Quality_Now()->lamp_shadows : LOCAL_SHADOW_TILES;
+    if (n_want == 0 || tiles < 1 || !ready()) return;
 
     int next = 0;
     int granted[LIGHT_MAX], first[LIGHT_MAX], n_granted = 0;
@@ -97,7 +99,7 @@ void LocalShadows_Render(const World *world, ModelCache *c, Terrain *terrain, Ve
         LocalLight l;
         Lighting_Local(want[k], &l);
         int need = l.point ? 6 : 1;
-        if (next + need > LOCAL_SHADOW_TILES) continue;           // a spot may still fit after a point did not
+        if (next + need > tiles) continue;           // a spot may still fit after a point did not
         granted[n_granted] = want[k];
         first[n_granted++] = next;
         next += need;

@@ -12,6 +12,7 @@
 #include "engine/audio.h"
 #include "engine/profiler.h"
 #include "engine/crash.h"
+#include "engine/quality.h"
 #include "engine/physics.h"
 #include "engine/scene.h"
 #include "engine/scene_render.h"
@@ -1105,6 +1106,10 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
         Audio_SetSettingsFile(file);
         snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", in_project(h) ? "/.saves/controls.cfg" : "/controls.cfg");
         Input_SetSettingsFile(file);
+        char levels[640];
+        snprintf(levels, sizeof levels, "%.600s%s" QUALITY_FILE, root, root[0] ? "/" : "");
+        snprintf(file, sizeof file, "%s%s", base && base[0] ? base : ".", in_project(h) ? "/.saves/graphics.cfg" : "/graphics.cfg");
+        Quality_Start(levels, file);
     }
     h->models = ModelCache_Create(root, true);
     Scene_SetDrawDistance(h->project ? (float)atof(Project_GetString(h->project, "draw_distance", "0")) : 0);
@@ -1318,6 +1323,7 @@ void GameRuntime_Stop(GameHost *h) {
     Scene_SetDrawDistance(0);                                 // the editor's own view has no default limit
     VoxelWorlds_SetScripts(NULL);
     ScriptVM_Destroy(h->scripts);
+    Quality_Stop();
     Input_SetSettingsFile(NULL);                           // saves; the editor's UI preview is back to normal
     Mesh_CloseLua();
     VoxelWorlds_SetPhysics(NULL);

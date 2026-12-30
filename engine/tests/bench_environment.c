@@ -9,6 +9,7 @@
 #include "engine/light_volume.h"
 #include "engine/material.h"
 #include "engine/postfx.h"
+#include "engine/quality.h"
 #include "engine/reflection_probe.h"
 #include "engine/render.h"
 #include "engine/scene.h"
@@ -770,6 +771,35 @@ static void nodes_check(void) {
     CHECK(fabsf(white.x - black.x) > 200, "bars laid on by place: %.0f and %.0f", white.x, black.x);
 }
 
+// Lower quality: the same scenes, at a smaller size and with less
+static void small_build(void) {
+    shadow_build();
+    GraphicsQuality q = *Quality_Now();
+    q.render_scale = 0.5f; q.shadow_size = 512; q.shadow_cascades = 1; q.shadow_distance = 0.5f;
+    Quality_Use(&q);
+}
+static void small_check(void) {
+    int sharp = 0;                                // half the size: pixels come in soft pairs, so no hard step from one to the next
+    int y = H / 2;
+    for (int x = 1; x < W; x++) {
+        const unsigned char *a = px + ((size_t)y * (size_t)W + (size_t)x) * 4;
+        if (abs(a[0] - a[-4]) > 150) sharp++;
+    }
+    CHECK(sharp == 0, "%d hard steps in a picture drawn at half size", sharp);
+    shadow_check();
+    Quality_Use(NULL);
+}
+static void bare_build(void) {
+    shadow_build();
+    GraphicsQuality q = *Quality_Now();
+    q.shadow_cascades = 0; q.lamp_shadows = 0;
+    Quality_Use(&q);
+}
+static void bare_check(void) {
+    CHECK(at((Vector3){ 1.5f, 0, 0.5f }).x > 120 && at((Vector3){ 0, 0, 3.5f }).z > 20, "shadows are drawn at a level without them");
+    Quality_Use(NULL);
+}
+
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
@@ -777,7 +807,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
-    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "show", show_build, show_check },
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4
