@@ -415,7 +415,7 @@ char *Graph_CompileShader(const Graph *g, bool hlsl, char *err, size_t err_size)
     }
     free(c.at);
     puts_(&fs, SURFACE_TAIL);
-    puts_(&fs, lit ? "    float3 o = eb_lit_full(c.rgb, saturate(metallic), clamp(roughness, 0.02, 1.0), N, sg_P, saturate(occlusion), float3(coat, coat_roughness, translucency), sg_N);\n"
+    puts_(&fs, lit ? "    eb_set_skin(saturate(subsurface), subsurface_color, subsurface_radius, sg_N, sg_P);\n    float3 o = eb_lit_full(c.rgb, saturate(metallic), clamp(roughness, 0.02, 1.0), N, sg_P, saturate(occlusion), float3(coat, coat_roughness, translucency), sg_N);\n"
                    : "    float3 o = c.rgb;\n");
     puts_(&fs, "    return float4(eb_fog(o + emission, sg_P), cutoff > 0.0 ? 1.0 : c.a);\n}\n");
     putf(&fs, hlsl ? "float4 main(ps_in i) : SV_Target0 { %s return sg_surface(i.uv, i.normal, i.color, i.world, i.origin, i.local); }\n"

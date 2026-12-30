@@ -840,7 +840,7 @@ static const char *MODEL_VS =
 // jumps from pixel to pixel, so it gives the slopes of the uv the relief started from.
 #if defined(RLC_HLSL)
 static const char *MODEL_FS_HEAD =
-    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; float4 matMaps; float4 matCoat; float4 matDetail; float4 matSee[4]; };\n"
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; float4 matMaps; float4 matCoat; float4 matDetail; float4 matSkin; float4 matSee[4]; };\n"
     "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
     "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
     "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
@@ -881,6 +881,7 @@ static const char *MODEL_FS_HEAD =
     "uniform vec4 matMaps;\n"
     "uniform vec4 matCoat;\n"
     "uniform vec4 matDetail;\n"
+    "uniform vec4 matSkin;\n"
     "uniform vec4 matSee[4];\n"
     "out vec4 finalColor;\n"
     "vec2 eb_gx, eb_gy;\n"
@@ -897,6 +898,7 @@ static const char *MODEL_FS_HEAD =
 // matParams: metallic, roughness, the opacity that is cut away, has a roughness map.  matTiling: x, y, two-sided, one packed map
 // matEmission: colour, normal strength (0: no map).  matMaps: has metallic, occlusion strength (0: none), has emission, height in metres (0: none)
 // matCoat: clear coat, its roughness, translucency, detail strength (0: none).  matDetail: tiling, has a detail map, a detail normal map
+// matSkin: how much each colour spreads under the surface, how far (metres; 0: not at all)
 // Glass: matMaps.w is below 0 (minus how much it refracts), heightMap holds the picture of what is behind it (PostFx_Behind);
 // matSee: the camera's x, y and w rows, and the thickness.  matParams.z -1: the light is added to what is there
 static const char *MODEL_FS_MAIN =
@@ -946,6 +948,7 @@ static const char *MODEL_FS_MAIN =
     "    if (matMaps.y > 0.0) open_ = 1.0 - matMaps.y * (1.0 - SAMPLE(occlusionMap, st).r);\n"
     "    if (matMaps.z > 0.5) glow *= SAMPLE(emissionMap, st).rgb;\n"
     "    " V3 " o = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
+    "    if (lit_ && matSkin.w > 0.0) eb_set_skin(1.0, matSkin.rgb, matSkin.w, Ng, P);\n"
     "    if (lit_ && matParams.y >= 0.0) o = eb_lit_full(matMaps.w < 0.0 ? c.rgb * c.a : c.rgb, metal, rough, N, P, open_, matCoat.xyz, Ng);\n"
     "    " V3 " none = " V3 "(0.0, 0.0, 0.0);\n"
     "    if (matMaps.w < 0.0) return " V4 "(eb_fog(o + glow, P) - eb_fog(none, P) * (1.0 - c.a) + eb_behind(P, V, N, rough) * c.rgb * (1.0 - c.a), 1.0);\n"
@@ -1009,7 +1012,7 @@ static int          model_grow;
 
 // The maps a surface can have, and where a lit shader takes them and its numbers
 enum { MAP_ALBEDO, MAP_ROUGH, MAP_NORMAL, MAP_METALLIC, MAP_OCCLUSION, MAP_EMISSION, MAP_HEIGHT, MAP_DETAIL, MAP_DETAIL_NORMAL, MAPS };
-typedef struct { int see, params, tiling, emission, maps, coat, detail, tex[MAPS]; } SurfaceLocs;
+typedef struct { int see, params, tiling, emission, maps, coat, detail, skin, tex[MAPS]; } SurfaceLocs;
 static SurfaceLocs model_surface, inst_surface, skin_surface;
 
 static void locate_surface(RenderShader s, SurfaceLocs *l) {
@@ -1020,6 +1023,7 @@ static void locate_surface(RenderShader s, SurfaceLocs *l) {
     l->maps = Render_ShaderLocation(s, "matMaps");
     l->coat = Render_ShaderLocation(s, "matCoat");
     l->detail = Render_ShaderLocation(s, "matDetail");
+    l->skin = Render_ShaderLocation(s, "matSkin");
     l->see = Render_ShaderLocation(s, "matSee");
     for (int i = 0; i < MAPS; i++) l->tex[i] = Render_ShaderLocation(s, names[i]) - RENDER_IMAGE_LOC;
 }
@@ -1211,7 +1215,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
 
 // What one mesh is drawn with
 typedef struct {
-    float color[4], params[4], tiling[4], emission[4], maps[4], coat[4], detail[4];     // as the shader has them (MODEL_FS_MAIN)
+    float color[4], params[4], tiling[4], emission[4], maps[4], coat[4], detail[4], skin[4];     // as the shader has them (MODEL_FS_MAIN)
     unsigned map[MAPS];
     float thick;                        // of glass (maps[3] below 0)
     int blend;
@@ -1247,6 +1251,7 @@ static void bind_surface(RenderDraw *d, RenderShader sh, const SurfaceLocs *l, c
     Render_SetUniform(sh, l->maps, s->maps, 16);
     Render_SetUniform(sh, l->coat, s->coat, 16);
     Render_SetUniform(sh, l->detail, s->detail, 16);
+    Render_SetUniform(sh, l->skin, s->skin, 16);
     if (s->maps[3] < 0 && l->see >= 0) {
         Matrix m = MatrixMultiply(Render_View(), Render_Projection());
         float see[16] = { m.m0, m.m4, m.m8, m.m12, m.m1, m.m5, m.m9, m.m13, m.m3, m.m7, m.m11, m.m15, s->thick, Render_Projection().m0 / Render_Projection().m5, 0, 0 };
@@ -1279,6 +1284,11 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         if (m->blend == MATERIAL_TRANSPARENT && m->refraction > 0 && !m->shader[0]) { s->maps[3] = -fminf(m->refraction, 1); s->thick = fmaxf(m->thickness, 0); }
         s->coat[0] = Clamp(m->clear_coat, 0, 1); s->coat[1] = Clamp(m->clear_coat_roughness, 0.02f, 1);
         s->coat[2] = Clamp(m->translucency, 0, 1); s->coat[3] = Clamp(m->detail_strength, 0, 2);
+        if (m->subsurface > 0 && m->subsurface_radius > 0) {
+            float a = fminf(m->subsurface, 1) / 255.0f;
+            s->skin[0] = m->subsurface_color.r * a; s->skin[1] = m->subsurface_color.g * a; s->skin[2] = m->subsurface_color.b * a;
+            s->skin[3] = m->subsurface_radius;
+        }
         s->detail[0] = m->detail_tiling.x; s->detail[1] = m->detail_tiling.y;
         s->detail[2] = lm->detail.id && s->coat[3] > 0 ? 1.0f : 0.0f; s->detail[3] = lm->detail_normal.id && s->coat[3] > 0 ? 1.0f : 0.0f;
         const unsigned map[MAPS] = { lm->albedo.id, lm->rough.id, lm->normal.id, lm->metallic.id, lm->occlusion.id, lm->emission.id, lm->height.id, lm->detail.id, lm->detail_normal.id };

@@ -55,6 +55,9 @@ typedef struct SurfaceMaterial {
     float   clear_coat;                       // 0..1: a clear glossy layer over it (car paint, varnish, wet stone)
     float   clear_coat_roughness;
     float   translucency;                     // 0..1: light from behind shines through (leaves, cloth, paper)
+    float   subsurface;                       // 0..1: light spreads under the surface before it comes out: skin, wax, marble, milk
+    Color   subsurface_color;                 // how far each colour goes: red furthest in skin (alpha unused)
+    float   subsurface_radius;                // metres: about 0.01 for skin. The rounder the surface against it, the more it shows
     char    detail_map[MATERIAL_PATH_MAX];    // a fine pattern seen up close, over the albedo: mid grey changes nothing
     char    detail_normal_map[MATERIAL_PATH_MAX];
     Vector2 detail_tiling;                    // its repeats per UV unit (not multiplied by tiling)

@@ -42,6 +42,11 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, clear_coat_roughness, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider", .visible_if = "clear_coat!=0"),
     REFLECT_FIELD(SurfaceMaterial, translucency, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider",
                   .tooltip = "Light from behind shines through: leaves, cloth, paper"),
+    REFLECT_FIELD(SurfaceMaterial, subsurface, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider",
+                  .tooltip = "Light spreads under the surface: skin, wax, marble. Shadows and bumps get softer, with a red edge"),
+    REFLECT_FIELD(SurfaceMaterial, subsurface_color, FIELD_COLOR, .visible_if = "subsurface!=0", .tooltip = "How far each colour spreads: red furthest in skin"),
+    REFLECT_FIELD(SurfaceMaterial, subsurface_radius, FIELD_F32, .min = 0, .max = 1, .step = 0.001f, .visible_if = "subsurface!=0",
+                  .tooltip = "How far, metres: about 0.01 for skin. For a model that is not life-size, change it with the size"),
     REFLECT_FIELD(SurfaceMaterial, detail_map, FIELD_ASSET, .tooltip = "A fine pattern over the colour, seen up close; mid grey changes nothing"),
     REFLECT_FIELD(SurfaceMaterial, detail_normal_map, FIELD_ASSET, .tooltip = "Fine bumps on top of the normal map's"),
     REFLECT_FIELD(SurfaceMaterial, detail_tiling, FIELD_VEC2, .step = 0.5f, .tooltip = "The detail maps' repeats"),
@@ -61,7 +66,7 @@ static const FieldInfo fields[] = {
 static const SurfaceMaterial defaults = {
     .albedo = { 255, 255, 255, 255 }, .opacity = 1, .metallic = 0, .roughness = 0.6f, .normal_strength = 1,
     .tiling = { 1, 1 }, .blend = MATERIAL_OPAQUE, .emission = { 0, 0, 0, 255 },
-    .occlusion_strength = 1, .height_depth = 0.05f, .clear_coat_roughness = 0.05f, .detail_tiling = { 8, 8 }, .detail_strength = 1, .thickness = 0.1f,
+    .occlusion_strength = 1, .height_depth = 0.05f, .subsurface_color = { 255, 90, 50, 255 }, .subsurface_radius = 0.01f, .clear_coat_roughness = 0.05f, .detail_tiling = { 8, 8 }, .detail_strength = 1, .thickness = 0.1f,
 };
 
 const TypeInfo SurfaceMaterialType = REFLECT_NAMED_TYPE(SurfaceMaterial, "Material", fields, &defaults,

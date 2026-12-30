@@ -632,6 +632,42 @@ static void shafts_build(void) {                  // nothing to check: the pictu
     p->tonemap = TONEMAP_ACES; p->mist_glow = 0.6f; p->mist_height = 6; p->mist_patches = 0.5f; p->mist_distance = 60; p->mist_light = 0.55f;
     look((Vector3){ 1.2f, 1.7f, 11 }, (Vector3){ -0.4f, 2.8f, 0 }, 62);
 }
+static const char *skin(const char *name, Color c, float amount, float radius) {
+    static char file[4][64];
+    static int k;
+    char path[640], *f = file[k++ & 3];
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = c; m.roughness = 0.45f; m.subsurface = amount; m.subsurface_radius = radius;
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+// Two balls lit from the side, one with light under its surface: past the edge of the light it glows red, and is as bright where it is lit
+static void skin_build(void) {
+    sun(1, (Vector3){ 1, 0, 0 })->ambient = BLACK;
+    thing("gen:ball", skin("plain", (Color){ 200, 200, 200, 255 }, 0, 1), (Vector3){ -1.2f, 1.1f, 0 }, (Vector3){ 2, 2, 2 });
+    thing("gen:ball", skin("skin", (Color){ 200, 200, 200, 255 }, 1, 0.25f), (Vector3){ 1.2f, -1.1f, 0 }, (Vector3){ 2, 2, 2 });
+    look((Vector3){ 0, 0, 6 }, (Vector3){ 0 }, 45);
+}
+static void skin_check(void) {
+    float a = 80 * DEG2RAD, b = 97 * DEG2RAD;                // from the light's side to the edge and a little past it
+    Vector3 edge0 = at((Vector3){ -1.2f - cosf(b), 1.1f, sinf(b) }), edge = at((Vector3){ 1.2f - cosf(b), -1.1f, sinf(b) }), lit = at((Vector3){ 1.2f - cosf(a - 0.6f), -1.1f, sinf(a - 0.6f) });
+    CHECK(edge0.x < 4 && edge.x > 15 && edge.x > edge.z * 3, "past the light's edge: %.0f %.0f %.0f, without %.0f", RGB(edge), edge0.x);
+    Vector3 lit0 = at((Vector3){ -1.2f - cosf(a - 0.6f), 1.1f, sinf(a - 0.6f) });
+    CHECK(lit.y > lit0.y * 0.9f && lit.x < lit0.x * 1.35f && lit.x >= lit.z, "in the light: %.0f %.0f %.0f", RGB(lit));
+}
+
+static void heads_build(void) {                   // nothing to check: the picture. The same head without and with it
+    sky(SKY_COLOR, 0)->color = (Color){ 26, 28, 34, 255 };
+    CLight *l = sun(1.15f, (Vector3){ 0.9f, -0.35f, -0.35f });
+    l->ambient = (Color){ 26, 30, 40, 255 }; l->shadows = SHADOWS_OFF;
+    Color c = { 224, 172, 146, 255 };
+    thing("gen:head", skin("head_plain", c, 0, 1), (Vector3){ -0.1f, 0, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:head", skin("head_skin", c, 1, 0.012f), (Vector3){ 0.1f, 0, 0 }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0, 0.01f, 0.72f }, (Vector3){ 0, 0, 0 }, 23);
+}
 static void town_build(void) {                    // nothing to check: the picture. A town at night, a lamp at every corner
     CSky *s = sky(SKY_GRADIENT, 0.25f);
     s->color = (Color){ 34, 40, 66, 255 }; s->top = (Color){ 6, 8, 20, 255 }; s->ground = (Color){ 8, 8, 12, 255 };
@@ -1168,6 +1204,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
+    { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
     { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
@@ -1186,6 +1223,51 @@ static Mesh card_mesh(void) {                     // 1 x 1 m facing +z, v down
     UploadMesh(&m, false);
     return m;
 }
+// A life-size head, more or less: a ball pushed out and in
+static float bump_of(Vector3 d, float x, float y, float z, float wide, float high, float out) {
+    float a = (d.x - x) / wide, b = (d.y - y) / high;
+    return d.z * z > 0 ? out * expf(-a * a - b * b) : 0;
+}
+static Mesh head_mesh(void) {
+    Mesh m = GenMeshSphere(1, 160, 160);
+    for (int i = 0; i < m.vertexCount; i++) {
+        float *p = m.vertices + i * 3;
+        Vector3 d = Vector3Normalize((Vector3){ p[0], p[1], p[2] });
+        float r = 0.092f + 0.028f * d.y * d.y + (d.z < 0 ? 0.012f * d.z * d.z : 0) - 0.018f * fmaxf(-d.y, 0) * fabsf(d.x);
+        r += bump_of(d, 0, -0.06f, 1, 0.12f, 0.17f, 0.016f) + bump_of(d, 0, -0.17f, 1, 0.13f, 0.08f, 0.012f);                    // nose
+        r += bump_of(d, 0.33f, 0.17f, 1, 0.17f, 0.10f, -0.011f) + bump_of(d, -0.33f, 0.17f, 1, 0.17f, 0.10f, -0.011f);           // eyes
+        r += bump_of(d, 0.33f, 0.16f, 1, 0.11f, 0.055f, 0.007f) + bump_of(d, -0.33f, 0.16f, 1, 0.11f, 0.055f, 0.007f);
+        r += bump_of(d, 0, 0.36f, 1, 0.5f, 0.08f, 0.004f) + bump_of(d, 0.42f, -0.15f, 1, 0.2f, 0.16f, 0.005f) + bump_of(d, -0.42f, -0.15f, 1, 0.2f, 0.16f, 0.005f);
+        r += bump_of(d, 0, -0.42f, 1, 0.2f, 0.045f, 0.006f) + bump_of(d, 0, -0.52f, 1, 0.17f, 0.045f, 0.007f) - bump_of(d, 0, -0.47f, 1, 0.22f, 0.018f, 0.005f);   // lips
+        r += bump_of(d, 0, -0.76f, 1, 0.2f, 0.1f, 0.010f);                                                                       // chin
+        p[0] = d.x * r * 0.86f; p[1] = d.y * r; p[2] = d.z * r;
+    }
+    if (m.vertexCount < 1) return m;
+    Vector3 *sum = calloc((size_t)m.vertexCount, sizeof *sum);
+    for (int t = 0; t < m.triangleCount; t++) {
+        int v[3];
+        for (int k = 0; k < 3; k++) v[k] = m.indices ? m.indices[t * 3 + k] : t * 3 + k;
+        Vector3 q[3];
+        for (int k = 0; k < 3; k++) q[k] = (Vector3){ m.vertices[v[k] * 3], m.vertices[v[k] * 3 + 1], m.vertices[v[k] * 3 + 2] };
+        Vector3 n = Vector3CrossProduct(Vector3Subtract(q[1], q[0]), Vector3Subtract(q[2], q[0]));
+        for (int k = 0; k < 3; k++) sum[v[k]] = Vector3Add(sum[v[k]], n);
+    }
+    // (corners that lie in the same place share their direction)
+    for (int i = 0; i < m.vertexCount; i++) {
+        Vector3 n = { 0 };
+        const float *a = m.vertices + i * 3;
+        for (int k = 0; k < m.vertexCount; k++) {
+            const float *b = m.vertices + k * 3;
+            if (fabsf(a[0] - b[0]) < 1e-6f && fabsf(a[1] - b[1]) < 1e-6f && fabsf(a[2] - b[2]) < 1e-6f) n = Vector3Add(n, sum[k]);
+        }
+        n = Vector3Normalize(n);
+        memcpy(m.normals + i * 3, &n, 12);
+    }
+    free(sum);
+    UpdateMeshBuffer(m, 0, m.vertices, m.vertexCount * 12, 0);
+    UpdateMeshBuffer(m, 2, m.normals, m.vertexCount * 12, 0);
+    return m;
+}
 static Model model_of(Mesh mesh) { return LoadModelFromMesh(mesh); }
 
 static void on_init(World *world) {
@@ -1193,10 +1275,11 @@ static void on_init(World *world) {
     MakeDirectory(dir);
     if (shots) MakeDirectory(shots);
     models = ModelCache_Create(dir, true);
-    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1)), flat = model_of(card_mesh());
+    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1)), flat = model_of(card_mesh()), head = model_of(head_mesh());
     ModelCache_SetGenerated(models, "gen:ball", &ball);
     ModelCache_SetGenerated(models, "gen:box", &box);
     ModelCache_SetGenerated(models, "gen:card", &flat);
+    ModelCache_SetGenerated(models, "gen:head", &head);
 }
 static void on_update(World *world, float dt) { (void)world; (void)dt; }
 

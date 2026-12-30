@@ -104,7 +104,7 @@ static const NodeSrc anim_nodes[] = {
 // Shader graphs. A pin's fallback is a value ("0.5", "1,1,1") or one of the names uv, world, normal, time.
 static const NodeSrc shader_nodes[] = {
     { "out.surface", "Surface", "Result",
-      "albedo:3=1,1,1 metallic:n=0 roughness:n=0.6 normal:3=0,0,1 bump:n=0 emission:3=0,0,0 occlusion:n=1 opacity:n=1 cutoff:n=0 coat:n=0 coat_roughness:n=0.1 translucency:n=0 offset:3=0,0,0", "", "lit=yes", "#surface" },
+      "albedo:3=1,1,1 metallic:n=0 roughness:n=0.6 normal:3=0,0,1 bump:n=0 emission:3=0,0,0 occlusion:n=1 opacity:n=1 cutoff:n=0 coat:n=0 coat_roughness:n=0.1 translucency:n=0 subsurface:n=0 subsurface_color:3=1,0.35,0.2 subsurface_radius:n=0.01 offset:3=0,0,0", "", "lit=yes", "#surface" },
     // What the material says
     { "mat.values",  "Material values", "Material", "", "rgb:3 x:n y:n z:n w:n", "name=Values slot=1 value=1,1,1,1",
       "SG_PARAM_$slot.rgb|SG_PARAM_$slot.x|SG_PARAM_$slot.y|SG_PARAM_$slot.z|SG_PARAM_$slot.w" },

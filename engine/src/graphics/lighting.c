@@ -232,8 +232,9 @@ int Lighting_Total(void) { return light_total; }
     "        if (type > 1.5 && type < 2.5) f *= smoothstep(dir.w, max(eb_lamp(i + 4).w, dir.w + 1e-3), dot(-L, dir.xyz));\n" \
     "        if (f <= 0.0) continue;\n" \
     "        " V4 " colour = eb_lamp(i + 2);\n"   /* and its first shadow map, or -1 */ \
-    "        if (type < 2.5 && colour.w > -0.5) f *= eb_local_shadow_soft(colour.w, eb_lamp(i + 5).w, type, toP, P, coat.z > 0.0 && dot(N, L) < 0.0 ? -N : N, 1);\n" \
-    "        c += eb_direct(albedo, metallic, rough, N, V, L, colour.rgb * f, coat, Ng);\n" \
+    "        " V3 " bright = colour.rgb * f;\n" \
+    "        if (type < 2.5 && colour.w > -0.5) bright *= eb_bleed(eb_local_shadow_soft(colour.w, eb_lamp(i + 5).w, type, toP, P, (coat.z > 0.0 && dot(N, L) < 0.0 ? -N : N) * (1.0 + 2.0 * ebSkin.w), 1), 1.0 - eb_lamp(i + 5).w);\n" \
+    "        c += eb_direct(albedo, metallic, rough, N, V, L, bright, coat, Ng);\n" \
     "    }\n" \
     "    return c;\n" \
     "}\n" \
@@ -242,7 +243,7 @@ int Lighting_Total(void) { return light_total; }
     "    " V3 " V = normalize(ebView.xyz - P);\n" \
     "    " V3 " c = eb_ambient(albedo, metallic, rough, N, P, V, occlusion, coat.xy, Ng);\n" \
     "    " V3 " toSun = -normalize(ebSunDir.xyz); " V3 " Ns = coat.z > 0.0 && dot(N, toSun) < 0.0 ? -N : N;\n" \
-    "    c += eb_direct(albedo, metallic, rough, N, V, toSun, ebSunColor.rgb, coat, Ng) * eb_shadow(P, Ns);\n" \
+    "    c += eb_direct(albedo, metallic, rough, N, V, toSun, ebSunColor.rgb, coat, Ng) * eb_bleed(eb_shadow(P, Ns * (1.0 + 2.0 * ebSkin.w)), 1.0 - ebShadow.x);\n" \
     "    return c + eb_lamps(albedo, metallic, rough, N, V, P, coat, Ng);\n" \
     "}\n"
 

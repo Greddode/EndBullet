@@ -25,6 +25,7 @@ The material's `albedo` and `opacity` always tint the result.
 | `opacity`, `cutoff` | Where opacity is under `cutoff` there is a hole. For see-through materials leave `cutoff` at 0 and set the material's **Blend** to Transparent |
 | `coat`, `coat_roughness` | A clear glossy layer on top |
 | `translucency` | Light from behind shines through |
+| `subsurface`, `subsurface_color`, `subsurface_radius` | Light spreads under the surface: skin, wax (see `docs/materials.md`) |
 | `offset` | Moves the surface, in metres along the world's x, y and z: waves, flags, swaying leaves. Textures cannot be used here |
 
 `lit: no` shows the colour as it is, without lights.

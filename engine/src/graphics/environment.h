@@ -66,7 +66,9 @@ Vector3 Environment_Decode(Vector2 at);
         "Texture2D envMap : register(t15); SamplerState envMap_smp : register(s10);\n" \
         "float4 eb_env_tap4(float2 at) { return envMap.SampleLevel(envMap_smp, at, 0); }\n" \
         "float3 eb_env_tap(float2 at) { return eb_env_tap4(at).rgb; }\n" \
-        "float4 eb_env_texel(int x, int y) { return envMap.Load(int3(x, y, 0)); }\n"
+        "float4 eb_env_texel(int x, int y) { return envMap.Load(int3(x, y, 0)); }\n" \
+        "static float4 ebSkin = float4(0.0, 0.0, 0.0, 0.0);\n" \
+        "#define EB_DDX ddx\n#define EB_DDY ddy\n"
 #else
     #define V2 "vec2"
     #define V3 "vec3"
@@ -80,7 +82,9 @@ Vector3 Environment_Decode(Vector2 at);
         "uniform sampler2D envMap;\n" \
         "vec4 eb_env_tap4(vec2 at) { return textureLod(envMap, at, 0.0); }\n" \
         "vec3 eb_env_tap(vec2 at) { return eb_env_tap4(at).rgb; }\n" \
-        "vec4 eb_env_texel(int x, int y) { return texelFetch(envMap, ivec2(x, y), 0); }\n"
+        "vec4 eb_env_texel(int x, int y) { return texelFetch(envMap, ivec2(x, y), 0); }\n" \
+        "vec4 ebSkin = vec4(0.0);\n" \
+        "#define EB_DDX dFdx\n#define EB_DDY dFdy\n"
 #endif
 
 // A direction to the unit square
@@ -222,6 +226,25 @@ Vector3 Environment_Decode(Vector2 at);
     "    k *= clamp((1.0 - way / ebScreen.w) * 4.0, 0.0, 1.0) * clamp((0.6 - rough) * 5.0, 0.0, 1.0);\n" \
     "    mirror = mirror * (1.0 - k) + c * k; return k;\n" \
     "}\n" \
+    /* Skin, wax, marble: light spreads under the surface, one colour further than another. ebSkin: how much each colour does, and how far \
+       that is against how round the surface is (0: not such a surface). radius: metres */ \
+    "void eb_set_skin(float amount, " V3 " color, float radius, " V3 " Ng, " V3 " P) {\n" \
+    "    ebSkin = " V4 "(0.0, 0.0, 0.0, 0.0); if (amount <= 0.0) return;\n" \
+    "    float bend = max(length(EB_DDX(Ng)) / max(length(EB_DDX(P)), 1e-6), length(EB_DDY(Ng)) / max(length(EB_DDY(P)), 1e-6));\n" \
+    "    ebSkin = " V4 "(color * amount, clamp(bend * radius * 4.0, 0.3, 1.0));\n" \
+    "}\n" \
+    /* a shadow's edge, or a crease, on such a surface: the colour that spreads furthest gets into it. dark: how light the darkest is */ \
+    V3 " eb_bleed(float lit, float dark) {\n" \
+    "    " V3 " c = " V3 "(lit, lit, lit); if (ebSkin.w <= 0.0 || dark > 0.999) return c;\n" \
+    "    float t = max((lit - dark) / (1.0 - dark), 1e-5); return dark + (1.0 - dark) * pow(" V3 "(t, t, t), 1.0 / (1.0 + ebSkin.rgb * 1.5));\n" \
+    "}\n" \
+    V3 " eb_skin(" V3 " albedo, float rough, " V3 " N, " V3 " V, " V3 " L, " V3 " radiance, " V3 " Ng) {\n" \
+    /* small bumps are blurred away for that colour, and it goes on past where the surface turns from the light */ \
+    "    " V3 " black = " V3 "(0.0, 0.0, 0.0), soft = ebSkin.rgb * 0.8, wide = ebSkin.rgb * (ebSkin.w * 0.5), d = dot(N, L) * (1.0 - soft) + dot(Ng, L) * soft;\n" \
+    "    d = clamp((d + wide) / (1.0 + wide), 0.0, 1.0);\n" \
+    /* two highlights: the oily film's and a broad one */ \
+    "    return albedo * radiance * d * 0.96 + eb_brdf(black, 0.0, rough * 0.7, N, V, L, radiance) * 0.25 + eb_brdf(black, 0.0, min(rough * 1.2, 1.0), N, V, L, radiance) * 0.75;\n" \
+    "}\n" \
     /* How much of the surroundings a surface of this roughness gives back at this angle (Karis' fit) */ \
     V3 " eb_give_back(" V3 " F0, float rough, float NdV) {\n" \
     "    " V4 " q = " V4 "(-1.0, -0.0275, -0.572, 0.022) * rough + " V4 "(1.0, 0.0425, 1.04, -0.04);\n" \
@@ -236,7 +259,7 @@ Vector3 Environment_Decode(Vector2 at);
     "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic * (1.0 - met)) * (1.0 - metallic * met) + F0 * ebAmbient.rgb * ((1.2 - rough) * (1.0 - met));\n" \
     /* (a crease hides less of a sharp reflection than of soft light: Lagarde's fit) */ \
     "    float hidden = clamp(pow(NdV + occlusion, exp2(-16.0 * rough - 1.0)) - 1.0 + occlusion, 0.0, 1.0);\n" \
-    "    " V3 " c = (flat_ * rest + matte * albedo * (1.0 - F) * (1.0 - metallic)) * occlusion + mirror * F * hidden;\n" \
+    "    " V3 " c = (flat_ * rest + matte * albedo * (1.0 - F) * (1.0 - metallic)) * eb_bleed(occlusion, 0.0) + mirror * F * hidden;\n" \
     "    if (coat.x > 0.0) {\n" \
     "        float Fc = eb_give_back(" V3 "(0.04, 0.04, 0.04), coat.y, clamp(dot(Ng, V), 0.0, 1.0)).x * coat.x;\n" \
     "        rest = eb_around(Ng, P, V, coat.y, matte, mirror); rest *= 1.0 - eb_screen(P, Ng, reflect(-V, Ng), coat.y, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
@@ -245,12 +268,14 @@ Vector3 Environment_Decode(Vector2 at);
     "}\n" \
     /* The light one lamp gives: eb_brdf, a clear layer over it, and light that comes through a thin thing from behind */ \
     V3 " eb_direct(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " V, " V3 " L, " V3 " radiance, " V3 " coat, " V3 " Ng) {\n" \
-    "    " V3 " c = eb_brdf(albedo, metallic, rough, N, V, L, radiance);\n" \
+    "    " V3 " c, through = albedo;\n" \
+    "    if (ebSkin.w > 0.0) { c = eb_skin(albedo, rough, N, V, L, radiance, Ng); through *= ebSkin.rgb / max(max(ebSkin.r, max(ebSkin.g, ebSkin.b)), 1e-4); }\n" \
+    "    else c = eb_brdf(albedo, metallic, rough, N, V, L, radiance);\n" \
     "    if (coat.x > 0.0) {\n" \
     "        " V3 " black = " V3 "(0.0, 0.0, 0.0); float Fc = coat.x * (0.04 + 0.96 * pow(1.0 - max(dot(V, normalize(V + L)), 0.0), 5.0));\n" \
     "        c = c * (1.0 - Fc) + eb_brdf(black, 0.0, coat.y, Ng, V, L, radiance) * coat.x;\n" \
     "    }\n" \
-    "    if (coat.z > 0.0) c += albedo * radiance * (coat.z * (1.0 - metallic) * max(-dot(N, L), 0.0));\n" \
+    "    if (coat.z > 0.0) c += through * radiance * (coat.z * (1.0 - metallic) * max(-dot(N, L), 0.0));\n" \
     "    return c;\n" \
     "}\n"
 #endif
