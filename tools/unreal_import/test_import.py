@@ -20,7 +20,8 @@ def ident():
 
 
 def main():
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp0:
+        tmp = os.environ.get("KEEP") or tmp0
         ex, pr = os.path.join(tmp, "export"), os.path.join(tmp, "project")
         os.makedirs(ex + "/meshes"); os.makedirs(ex + "/textures"); os.makedirs(pr)
         for n in ("T_Wall_BaseColor", "T_Wall_Normal", "T_Wall_ORM"):
@@ -54,7 +55,8 @@ def main():
         assert mat["albedo_map"].endswith("T_Wall_BaseColor.png") and mat["normal_map"].endswith("T_Wall_Normal.png")
         assert mat["packed_map"].endswith("T_Wall_ORM.png") and mat["double_sided"] and "roughness_map" not in mat
         meta = json.load(open(pr + "/assets/Test/models/SM_Wall.fbx.meta"))
-        assert meta["type"] == "model" and meta["settings"]["slots"][0]["material"].endswith("MI_Wall.mat")
+        assert meta["type"] == "model" and meta["settings"]["slots"][0]["material"] == "" and meta["settings"]["slots"][1]["material"].endswith("MI_Wall.mat")
+        assert mat["normal_directx"] is True
         sc = json.load(open(pr + "/scenes/Test_L_Town.scene"))
         by = {e["components"]["Name"]["text"]: e["components"] for e in sc["entities"]}
         wall = by["Wall A"]

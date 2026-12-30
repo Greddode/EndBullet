@@ -18,7 +18,7 @@ UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py 
 python3 -I tools/unreal_import/import_unreal.py /data/export/Pack /path/to/project --pack Pack
 ```
 
-Python 3 with nothing else installed is enough; with Pillow (`pip install pillow`) the green channel of normal maps is flipped, because Unreal's point down and EndBullet's up. It writes, in the project:
+Python 3 with nothing else installed is enough; Unreal normal maps point their green channel down: the `.mat` gets `"normal_directx": true` (needs a build with that setting), or use `--flip-normals pixels` to flip the PNGs here instead (needs Pillow, `pip install pillow`). It writes, in the project:
 
 | What | Where |
 | --- | --- |

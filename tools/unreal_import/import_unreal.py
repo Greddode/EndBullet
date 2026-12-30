@@ -7,9 +7,9 @@ EXPORT_DIR  the folder export_from_unreal.py wrote (manifest.json, meshes/, text
 PROJECT_DIR an EndBullet project folder (has project.json or scenes/). Files go under
             assets/<pack>/ and scenes/<pack>_<level>.scene.
 
-Needs only the Python standard library. Pillow (pip install pillow), when present, flips the
-green channel of normal maps (Unreal's are DirectX style, EndBullet's are green-up) and
-the importer says so when it is missing. Nothing is written outside PROJECT_DIR.
+Needs only the Python standard library. Normal maps from Unreal point their green channel down: the
+.mat gets "normal_directx": true (--flip-normals field, the default), or with
+--flip-normals pixels the importer flips the PNGs itself (needs Pillow: pip install pillow). Nothing is written outside PROJECT_DIR.
 """
 import argparse
 import hashlib
@@ -178,7 +178,7 @@ def effective(manifest_materials, key):
     return out
 
 
-def make_material(eff, tex_files, textures, notes):
+def make_material(eff, tex_files, textures, notes, normal_field=True):
     mat = {}
     roles = {}
     for param, tkey in eff["textures"].items():
@@ -206,6 +206,8 @@ def make_material(eff, tex_files, textures, notes):
                 mat[r + "_map"] = roles[r]
     if "normal" in roles:
         mat["normal_map"] = roles["normal"]
+        if normal_field:
+            mat["normal_directx"] = True        # Unreal's green points down
     if "height" in roles:
         mat["height_map"] = roles["height"]
     if "emission" in roles:
@@ -342,6 +344,9 @@ def main():
     ap.add_argument("export_dir")
     ap.add_argument("project_dir")
     ap.add_argument("--pack")
+    ap.add_argument("--flip-normals", choices=("field", "pixels"), default="field",
+                    help="field: mark the .mat 'normal_directx' (the engine flips; needs a build that has it). "
+                         "pixels: flip the green channel of the PNGs here (needs Pillow)")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
                     help="instance lists at least this long become a Scatter, not one entity each")
     a = ap.parse_args()
@@ -370,7 +375,7 @@ def main():
             rel = "%s/textures/%s_%d.png" % (proj.base, clean(t["asset"].split("/")[-1]), n)
             n += 1
         proj.copy(src, rel)
-        if "Normalmap" in t.get("compression", ""):
+        if a.flip_normals == "pixels" and "Normalmap" in t.get("compression", ""):
             if flip_green(proj.full(rel)):
                 stats["normals_flipped"] += 1
             else:
@@ -382,7 +387,7 @@ def main():
     mat_files, notes = {}, {}
     for key, m in by_asset.items():
         n = []
-        doc = make_material(effective(by_asset, key), tex_files, textures, n)
+        doc = make_material(effective(by_asset, key), tex_files, textures, n, a.flip_normals == "field")
         rel = "%s/materials/%s.mat" % (proj.base, clean(m["name"]))
         k = 2
         while rel in proj.written:
@@ -408,8 +413,8 @@ def main():
             rel = "%s/models/%s_%d.fbx" % (proj.base, clean(m["asset"].split("/")[-1]), k)
             k += 1
         proj.copy(src, rel)
-        slots = [{"material": mat_files.get(x, ""), "texture": ""} for x in m["materials"]]
-        proj.meta(rel, "model", {"slots": slots} if slots else {})
+        slots = [{"material": "", "texture": ""}] + [{"material": mat_files.get(x, ""), "texture": ""} for x in m["materials"]]   # slot 0 is the engine's default; the file's first material is slot 1
+        proj.meta(rel, "model", {"slots": slots} if len(slots) > 1 else {})
         models[m["asset"]] = dict(m, path=rel)
         stats["meshes"] += 1
     # levels
