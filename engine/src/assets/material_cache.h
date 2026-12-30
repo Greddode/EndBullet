@@ -25,6 +25,9 @@ void                  MatCache_Wait(void);               // until all are, and s
 int                   MatCache_Left(void);
 // Makes a picture ready from RGBA8 pixels (malloc'd: taken) on another thread, keeps it at path and shows it in image
 void                  MatCache_Compress(unsigned char *rgba, int w, int h, int use, const char *path, RenderImage image);
+// Other work on the same threads, counted with the pictures: work(data, stop) runs on one, then done(data, ok) here, in a later
+// MatCache_Frame. done with ok false: it was not run, only to be freed
+void                  MatCache_Run(void (*work)(void *data, atomic_bool *stop), void (*done)(void *data, bool ok), void *data);
 void                  MatCache_Sampling(RenderImage image);          // filtered as the quality settings say
 unsigned char        *MatCache_Pixels(unsigned id, int *w, int *h);  // a small RGBA8 version of a surface's picture (free it), or NULL
 // What a material's maps are read as

@@ -119,6 +119,9 @@ RenderImage     Render_MakePicture(int width, int height, int levels, RenderForm
 // Puts another picture into an image made by Render_MakePicture: whatever shows it shows the new one. False: nothing changed
 bool            Render_ReplacePicture(RenderImage image, int width, int height, int levels, RenderFormat format, const void *data, size_t size);
 bool            Render_PictureFormatOk(RenderFormat format);
+// Pictures of one size and format in one image: a shader's sampler2DArray (HLSL: Texture2DArray), read with the picture's number as
+// third coordinate. data: the first level of all of them, then the second level of all, and so on. Copies; trilinear, repeat
+RenderImage     Render_MakeArray(int width, int height, int count, int levels, RenderFormat format, const void *data, size_t size);
 RenderImage     Render_MakeDataImage(int width, int height, const float *rgba);   // RGBA32F numbers for shaders to read (a shader's sampler2D named data..., read with texelFetch, not filtered, in either stage); nearest, clamp
 void            Render_UpdateDataImage(RenderImage image, const float *rgba);   // a data image's new numbers, all of them (the size stays); changes what later draws read, like a storage buffer written by the CPU
 RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank

@@ -336,6 +336,17 @@ bool TextureCook_Make(const unsigned char *file, size_t size, int use, TextureSe
     return TextureCook_FromPixels(px, w, h, use, s, cancel, out);
 }
 
+unsigned char *TextureCook_Square(const unsigned char *file, size_t bytes, int use, int size) {
+    Picture p;
+    if (!TextureCook_Make(file, bytes, use, (TextureSettings){ size, true }, NULL, &p)) return NULL;
+    if (p.width == size && p.height == size) return p.data;                 // (its smaller levels stay behind it)
+    unsigned char *px = stretch(p.data, p.width, p.height, size, size);
+    free(p.data);
+    return px;
+}
+
+unsigned char *TextureCook_Resize(const unsigned char *rgba, int w, int h, int size) { return stretch(rgba, w, h, size, size); }
+
 bool TextureCook_FromPixels(unsigned char *px, int w, int h, int use, TextureSettings s, atomic_bool *cancel, Picture *out) {
     memset(out, 0, sizeof *out);
     int kind = use & TEX_USE;

@@ -7,6 +7,7 @@
 #include "engine/vfs.h"
 #include "engine/bjson.h"
 #include "engine/project.h"
+#include "engine/terrain.h"
 #include "engine/script_language.h"
 #include "cJSON.h"
 
@@ -200,12 +201,39 @@ TEST(surfaces_are_compressed) {
     remove_tree(DIR);
 }
 
+TEST(ground_layers_are_made_ready) {
+    make_project();
+    Image img = GenImageChecked(128, 128, 16, 16, RED, BLUE);
+    CHECK(ExportImage(img, DIR "/proj/assets/soil.png"));
+    UnloadImage(img);
+    put_text(DIR "/proj/assets/rock.mat", "{\"albedo\": [90, 90, 90, 255], \"roughness\": 0.7}");
+    MakeDirectory(DIR "/proj/terrain");
+    Terrain *t = Terrain_Create(32, 1);
+    Terrain_SetLayerTexture(t, 0, "assets/soil.png");
+    Terrain_SetLayerTexture(t, 5, "assets/rock.mat");
+    CHECK(Terrain_Save(t, DIR "/proj/terrain/more.terrain"));
+    Terrain_Free(t);
+    Project project;
+    CHECK(Project_Open(&project, DIR "/proj"));
+    ExportOptions opt = ExportOptions_Default();
+    CHECK(Export_Project(&project, DIR "/out", NULL, &opt));
+    Pack *pk = Pack_Open(opt.pak_path);
+    CHECK(pk != NULL);
+    int ground = 0;
+    for (int i = 0; pk && i < Pack_Count(pk); i++) ground += strncmp(Pack_EntryPath(pk, i), "ground/", 7) == 0 && strstr(Pack_EntryPath(pk, i), "_128") != NULL;
+    CHECK_EQ_INT(ground, 4);                                         // two pictures for each of the two layers
+    if (pk) Pack_Close(pk);
+    Project_Close(&project);
+    remove_tree(DIR);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(exports_a_project);
     RUN(missing_program_fails_cleanly);
     RUN(program_name_renames_program_and_pack);
     RUN(surfaces_are_compressed);
+    RUN(ground_layers_are_made_ready);
     RUN(runtimes_of_used_languages_only);
     return TEST_RESULT();
 }

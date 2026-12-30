@@ -213,6 +213,7 @@ void Editor_SyncTerrain(void) {
         if (FileExists(path)) Log_Error("Could not read the terrain %s: started a flat one in its place", want);
         else Log_Info("New terrain %s: flat, 512 x 512 m (saved with the project)", want);
         terrain = Terrain_Create(512, 1.0f);
+        if (terrain) Terrain_SetGround(terrain, TERRAIN_GROUND_NEW);
         Editor_MarkDirty();
     }
     History_Clear();                                     // its undo steps were for another terrain
@@ -251,6 +252,7 @@ static bool load_project_terrain(void) {
     }
     if (!terrain) {
         terrain = Terrain_Create(512, 1.0f);
+        if (terrain) Terrain_SetGround(terrain, TERRAIN_GROUND_NEW);
         Log_Info("No terrain yet: started a flat 512 x 512 m one (saved with the project)");
         Editor_MarkDirty();
     }

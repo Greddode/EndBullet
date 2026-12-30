@@ -1496,6 +1496,152 @@ static void meadow_check(void) {
     CHECK(green[0] == 0 && green[1] > all * 6 / 10, "grass on %d of %d places where it is painted, on %d where it is not", green[1], all, green[0]);
     CHECK(Grass_Tufts() > 1000, "only %d tufts", Grass_Tufts());
 }
+// ---------- The ground's layers ----------
+static void strips(int cells, int layers) {          // layer after layer from left to right
+    ground = Terrain_Create(cells, 1);
+    for (int z = 0; z <= cells; z++) for (int x = 0; x <= cells; x++) {
+        TerrainWeights k = { { 0 } };
+        k.w[x * layers / (cells + 1)] = 255;
+        Terrain_SetWeights(ground, x, z, k);
+    }
+}
+static const Color eight[8] = { { 200, 40, 40, 255 }, { 40, 200, 40, 255 }, { 40, 40, 200, 255 }, { 200, 200, 40, 255 }, { 200, 40, 200, 255 }, { 40, 200, 200, 255 }, { 220, 220, 220, 255 }, { 60, 60, 60, 255 } };
+static void ground_material(const char *name, SurfaceMaterial m, int layer) {
+    Material_Save(&m, TextFormat("%s/%s.mat", dir, name));
+    Terrain_SetLayerTexture(ground, layer, TextFormat("%s.mat", name));
+    Terrain_SetLayerTint(ground, layer, WHITE);
+}
+static void eight_build(void) {                    // six plain colours, one from a picture and one from a material
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    strips(64, 8);
+    for (int i = 0; i < 8; i++) Terrain_SetLayerTint(ground, i, eight[i]);
+    picture("ground_five", eight[5], eight[5], eight[5], eight[5]);
+    Terrain_SetLayerTexture(ground, 5, "ground_five.png");
+    Terrain_SetLayerTint(ground, 5, WHITE);
+    SurfaceMaterial m = matte();
+    m.albedo = eight[2];
+    ground_material("ground_two", m, 2);
+    look((Vector3){ 32, 60, 32.1f }, (Vector3){ 32, 0, 32 }, 60);
+}
+static void eight_check(void) {
+    for (int i = 0; i < 8; i++) {
+        Vector3 c = at((Vector3){ 4 + (float)i * 8, 0, 32 }), k = { eight[i].r, eight[i].g, eight[i].b };
+        const float light = (c.x + c.y + c.z) / (k.x + k.y + k.z);
+        CHECK(light > 0.4f && Vector3Distance(c, Vector3Scale(k, light)) < 30, "layer %d is %.0f %.0f %.0f, painted %.0f %.0f %.0f", i, RGB(c), RGB(k));
+    }
+}
+// Where red and blue ground are half and half: by height the red one's high half stands out, and the blue one's where the red is low
+static void meet_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    strips(16, 1);
+    for (int z = 0; z <= 16; z++) for (int x = 0; x <= 16; x++) Terrain_SetWeights(ground, x, z, (TerrainWeights){ { 128, 127 } });
+    picture("ground_high", WHITE, BLACK, WHITE, BLACK);
+    SurfaceMaterial m = matte();
+    m.albedo = (Color){ 220, 30, 30, 255 };
+    SET(height_map, "ground_high");
+    ground_material("ground_red", m, 0);
+    m = matte();
+    m.albedo = (Color){ 30, 30, 220, 255 };
+    ground_material("ground_blue", m, 1);
+    Terrain_SetLayerTiling(ground, 0, 0.25f);
+    Terrain_SetGround(ground, (TerrainGround){ .blend = 1 });
+    look((Vector3){ 8, 14, 8.1f }, (Vector3){ 8, 0, 8 }, 60);
+}
+static void meet_check(void) {
+    Vector3 high = at((Vector3){ 9, 0, 9 }), low = at((Vector3){ 11, 0, 9 });
+    CHECK(high.x > high.z * 3 && low.z > low.x * 2, "high red %.0f %.0f %.0f, low red %.0f %.0f %.0f", RGB(high), RGB(low));
+}
+// A slope of 80 degrees with a striped picture: the stripes stay as wide as they are
+static void cliff_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    strips(32, 1);
+    for (int z = 0; z <= 32; z++) for (int x = 0; x <= 32; x++) Terrain_SetSample(ground, x, z, z < 16 ? 12 : z < 18 ? 12 - (float)(z - 15) * 6 + 6 : 0);
+    picture("ground_stripes", WHITE, WHITE, BLACK, BLACK);
+    Terrain_SetLayerTexture(ground, 0, "ground_stripes.png");
+    Terrain_SetLayerTint(ground, 0, WHITE);
+    Terrain_SetLayerTiling(ground, 0, 0.5f);
+    Terrain_SetGround(ground, (TerrainGround){ .cliffs = 1 });
+    look((Vector3){ 16, 6, 40 }, (Vector3){ 16, 6, 17 }, 40);
+}
+static void cliff_check(void) {
+    int turns = 0;
+    bool was = false;
+    for (float y = 1; y < 11; y += 0.05f) {
+        const bool light = at((Vector3){ 16.3f, y, 18 - y / 6 }).x > 100;
+        turns += y > 1 && light != was;
+        was = light;
+    }
+    CHECK(turns >= 8 && turns <= 12, "%d edges of stripes over 10 m of cliff, not 10", turns);
+}
+// Halves of a picture that lean left and right, the sun from the right
+static void tilt_build(void) {
+    sun(1, (Vector3){ -1, -0.6f, 0 })->ambient = BLACK;
+    strips(16, 1);
+    picture("ground_tilt", (Color){ 50, 128, 220, 255 }, (Color){ 206, 128, 220, 255 }, (Color){ 50, 128, 220, 255 }, (Color){ 206, 128, 220, 255 });
+    SurfaceMaterial m = matte();
+    SET(normal_map, "ground_tilt");
+    ground_material("ground_tilt", m, 0);
+    Terrain_SetLayerTiling(ground, 0, 0.25f);
+    look((Vector3){ 8, 14, 8.1f }, (Vector3){ 8, 0, 8 }, 60);
+}
+static void tilt_check(void) {
+    float left = at((Vector3){ 9, 0, 9 }).x, right = at((Vector3){ 11, 0, 9 }).x;
+    CHECK(right > left * 1.5f && right > 60, "leaning to the sun %.0f, away %.0f", right, left);
+}
+static float knobs(float u, float v, int seed) {     // a repeating pattern of rounded stones, 0..1
+    float best = 9;
+    for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) {
+        const unsigned h = (unsigned)(i * 7349 + j * 9151 + seed * 3571) * 2654435761u;
+        float dx = fabsf(u * 5 - ((float)i + 0.2f + (float)(h >> 24) / 430.0f)), dy = fabsf(v * 5 - ((float)j + 0.2f + (float)(h >> 16 & 255) / 430.0f));
+        dx = fminf(dx, 5 - dx); dy = fminf(dy, 5 - dy);
+        best = fminf(best, sqrtf(dx * dx + dy * dy) / (0.5f + (float)(h >> 8 & 255) / 900.0f));
+    }
+    return best < 1 ? sqrtf(1 - best * best) : 0;
+}
+static void stony(const char *name, Color low, Color high, int seed, float bumps, float bands, int layer) {
+    enum { N = 512 };
+    Image c = GenImageColor(N, N, low), n = GenImageColor(N, N, WHITE), h = GenImageColor(N, N, BLACK);
+    float *e = malloc(sizeof *e * N * N);
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        const float u = (float)x / N, v = (float)y / N;
+        e[y * N + x] = (bands > 0 ? 0.6f * fabsf(sinf(v * PI * bands + 0.8f * sinf(u * 2 * PI))) : 0) + 0.7f * knobs(u, v, seed) + 0.3f * knobs(fmodf(u * 3, 1), fmodf(v * 3, 1), seed + 5) + 0.05f * (float)GetRandomValue(0, 100) / 100;
+    }
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        const float k = Clamp(e[y * N + x], 0, 1), dx = (e[y * N + (x + 1) % N] - e[y * N + (x + N - 1) % N]) * bumps, dy = (e[(y + 1) % N * N + x] - e[(y + N - 1) % N * N + x]) * bumps;
+        const Vector3 d = Vector3Normalize((Vector3){ -dx, dy, 1 });
+        ImageDrawPixel(&c, x, y, ColorLerp(low, high, k));
+        ImageDrawPixel(&h, x, y, GREY((unsigned char)(k * 255)));
+        ImageDrawPixel(&n, x, y, (Color){ (unsigned char)(127.5f + d.x * 127), (unsigned char)(127.5f + d.y * 127), (unsigned char)(127.5f + d.z * 127), 255 });
+    }
+    free(e);
+    ExportImage(c, TextFormat("%s/%s.png", dir, name)); ExportImage(n, TextFormat("%s/%s_n.png", dir, name)); ExportImage(h, TextFormat("%s/%s_h.png", dir, name));
+    UnloadImage(c); UnloadImage(n); UnloadImage(h);
+    SurfaceMaterial m = matte();
+    m.roughness = 0.85f;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "%s.png", name);
+    snprintf(m.normal_map, sizeof m.normal_map, "%s_n.png", name);
+    snprintf(m.height_map, sizeof m.height_map, "%s_h.png", name);
+    ground_material(name, m, layer);
+}
+static void valley_build(void) {                   // nothing to check: the picture
+    CLight *l = sun(1.3f, (Vector3){ -0.7f, -0.45f, -0.35f });
+    l->ambient = (Color){ 80, 86, 98, 255 };
+    l->shadows = SHADOWS_SOFT;
+    sky(SKY_GRADIENT, 0.6f);
+    strips(128, 1);
+    for (int z = 0; z <= 128; z++) for (int x = 0; x <= 128; x++) {
+        const float path = fabsf((float)x - 64 - 9 * sinf((float)z * 0.06f)), up = Clamp((path - 14) / 5, 0, 1);
+        Terrain_SetSample(ground, x, z, 11 * up * up * (3 - 2 * up) + 0.5f * sinf((float)x * 0.31f) * cosf((float)z * 0.27f));
+        const float rock = Clamp((path - 12) / 4, 0, 1), dirt = Clamp((6 - path) / 5, 0, 1);
+        Terrain_SetWeights(ground, x, z, (TerrainWeights){ { (unsigned char)(255 * (1 - rock) * (1 - dirt)), 0, (unsigned char)(255 * rock), 0, 0, (unsigned char)(255 * (1 - rock) * dirt) } });
+    }
+    stony("valley_moss", (Color){ 40, 52, 22, 255 }, (Color){ 96, 112, 48, 255 }, 1, 3, 0, 0);
+    stony("valley_rock", (Color){ 66, 62, 58, 255 }, (Color){ 150, 142, 130, 255 }, 2, 6, 6, 2);
+    stony("valley_path", (Color){ 74, 56, 40, 255 }, (Color){ 150, 128, 104, 255 }, 3, 5, 0, 5);
+    Terrain_SetLayerTiling(ground, 2, 0.16f);
+    Terrain_SetGround(ground, TERRAIN_GROUND_NEW);
+    look((Vector3){ 66, Terrain_HeightAt(ground, 66, 84) + 1.9f, 84 }, (Vector3){ 57, 2.4f, 52 }, 60);
+}
 static void forest_build(void) {                  // nothing to check: the picture
     CLight *l = sun(1.1f, (Vector3){ -0.6f, -0.55f, 0.35f });
     l->ambient = (Color){ 90, 95, 105, 255 };
@@ -1534,6 +1680,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
     { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
     { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
+    { "eight", eight_build, eight_check }, { "meet", meet_build, meet_check }, { "cliff", cliff_build, cliff_check }, { "tilt", tilt_build, tilt_check }, { "valley", valley_build, show_check },
     { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)

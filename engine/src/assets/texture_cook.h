@@ -37,6 +37,11 @@ bool     TextureCook_Make(const unsigned char *file, size_t size, int use, Textu
 bool     TextureCook_FromPixels(unsigned char *rgba, int w, int h, int use, TextureSettings s, atomic_bool *cancel, Picture *out);
 bool     TextureCook_Size(const unsigned char *file, size_t size, int *w, int *h);      // without decoding it
 
+// A picture file's pixels for a use, at size x size (free them). NULL when it cannot be read
+unsigned char *TextureCook_Square(const unsigned char *file, size_t bytes, int use, int size);
+
+unsigned char *TextureCook_Resize(const unsigned char *rgba, int w, int h, int size);      // to size x size, blended (free it)
+
 void     TextureCook_CachePath(const char *root, const char *rel, int use, char *out, size_t size);
 void     TextureCook_PackName(const char *path, int use, char *out, size_t size);
 uint64_t TextureCook_Stamp(const char *full, int use);

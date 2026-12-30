@@ -257,6 +257,8 @@ TEST(save_only_changed_regions_and_round_trip) {
     Terrain_SetLayerTint(terrain, 2, (Color){ 1, 2, 3, 255 });
     Terrain_SetHole(terrain, 100, 100, true);
     Terrain_SetSplat(terrain, 30, 30, (Color){ 0, 255, 0, 0 });
+    Terrain_SetWeights(terrain, RC + 9, 31, (TerrainWeights){ { 55, 0, 0, 0, 0, 0, 200 } });
+    Terrain_SetGround(terrain, (TerrainGround){ .cliffs = 1 });
     CHECK(Terrain_IsDirty(terrain));
     CHECK(Terrain_Save(terrain, DIR "/w.terrain"));
     CHECK(!Terrain_IsDirty(terrain));
@@ -284,6 +286,9 @@ TEST(save_only_changed_regions_and_round_trip) {
     CHECK(Terrain_IsHole(terrain, 100.5f, 100.5f) && Terrain_HoleCount(terrain) == 1);
     Color c = Terrain_GetSplat(terrain, 30, 30);
     CHECK(c.g == 255 && c.r == 0);
+    TerrainWeights k = Terrain_GetWeights(terrain, RC + 9, 31);
+    CHECK(k.w[0] == 55 && k.w[6] == 200 && Terrain_GetWeights(terrain, RC + 10, 31).w[6] == 0);
+    CHECK(Terrain_Ground(terrain).cliffs == 1);
     Terrain_Free(terrain);
 
     // A corrupt region is not read, and not overwritten by a flat one
@@ -526,6 +531,7 @@ TEST(changes_are_saved_apart_from_the_files) {
     Terrain_Raise(terrain, RC, 20, 6, 5);                                       // on the border of two regions
     Terrain_CutHole(terrain, 10, 10, 2, true);
     Terrain_Paint(terrain, 2 * RC + 30, 2 * RC + 30, 5, 3, 1);                  // in a flat one
+    Terrain_Paint(terrain, 2 * RC + 40, 30, 5, 6, 1);                           // a layer past the fourth
     unsigned char *bytes = Terrain_SaveChanges(terrain, DIR "/w.terrain", &size);
     CHECK(bytes && size < 40000);                                               // not whole regions (over 34,000 bytes of each)
     Terrain *again = Terrain_Load(DIR "/w.terrain");
@@ -535,7 +541,7 @@ TEST(changes_are_saved_apart_from_the_files) {
     int differ = 0;
     for (int z = 0; z <= 3 * RC; z++)
         for (int x = 0; x <= 3 * RC; x++) {
-            Color a = Terrain_GetSplat(terrain, x, z), b = Terrain_GetSplat(again, x, z);
+            TerrainWeights a = Terrain_GetWeights(terrain, x, z), b = Terrain_GetWeights(again, x, z);
             differ += Terrain_GetSample(terrain, x, z) != Terrain_GetSample(again, x, z) || memcmp(&a, &b, sizeof a) != 0 || Terrain_GetHole(terrain, x, z) != Terrain_GetHole(again, x, z);
         }
     CHECK_EQ_INT(differ, 0);

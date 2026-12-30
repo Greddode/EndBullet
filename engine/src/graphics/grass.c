@@ -155,9 +155,7 @@ static float painted(const Terrain *t, int layer, float x, float z) {
     fz -= (float)iz;
     float sum = 0;
     for (int k = 0; k < 4; k++) {
-        Color c = Terrain_GetSplat(t, ix + (k & 1), iz + (k >> 1));
-        unsigned char part[4] = { c.r, c.g, c.b, c.a };
-        sum += (float)part[layer] / 255.0f * ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fz : 1 - fz);
+        sum += (float)Terrain_GetWeight(t, ix + (k & 1), iz + (k >> 1), layer) / 255.0f * ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fz : 1 - fz);
     }
     return sum;
 }

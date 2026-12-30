@@ -2,6 +2,7 @@
 #define ENGINE_TERRAIN_H
 #include "engine/script_bind.h"
 #include <stdbool.h>
+#include <stdint.h>
 #include <raylib.h>
 #include "engine/savefile.h"
 
@@ -9,7 +10,7 @@
 //
 // The grid has (cells + 1) x (cells + 1) height samples, 'spacing' metres apart. The terrain
 // starts at world (0, 0) and runs to (cells * spacing) along +X and +Z. Every sample also
-// has four layer weights (the "splat map"), which blend up to four ground looks: grass where
+// has four layer weights (the "splat map"), which blend up to eight ground looks: grass where
 // layer 0 is strong, rock where layer 2 is, and so on.
 //
 // It is drawn in tiles of TERRAIN_TILE cells. Far tiles use fewer triangles (level of
@@ -29,7 +30,7 @@
 
 #define TERRAIN_TILE       32     // cells per tile side
 #define TERRAIN_FORMAT     2      // the JSON file's "format"; the old binary files count as 1 (migrate.h)
-#define TERRAIN_LAYERS     4
+#define TERRAIN_LAYERS     8
 #define TERRAIN_PATH_MAX   128   // a layer texture path
 #define TERRAIN_SURFACE_MAX 32   // a layer's surface name
 #define TERRAIN_MIN_CELLS  64
@@ -63,7 +64,12 @@ EB_SCRIPT bool     Terrain_Raycast(const Terrain *terrain, Ray ray, float max_di
 
 EB_SCRIPT float    Terrain_GetSample(const Terrain *terrain, int ix, int iz);    // 0 outside the grid
 EB_SCRIPT void     Terrain_SetSample(Terrain *terrain, int ix, int iz, float h);
-// Layer weights 0..255 for layers 0..3 in r, g, b, a. They always add up to 255.
+// How much of each layer a sample has, 0..255. They always add up to 255.
+typedef struct { uint8_t w[TERRAIN_LAYERS]; } TerrainWeights;
+TerrainWeights Terrain_GetWeights(const Terrain *terrain, int ix, int iz);
+void     Terrain_SetWeights(Terrain *terrain, int ix, int iz, TerrainWeights weights);   // rescaled to 255
+EB_SCRIPT int      Terrain_GetWeight(const Terrain *terrain, int ix, int iz, int layer);
+// The same for layers 0..3 alone, in r, g, b, a. SetSplat takes the others away.
 EB_SCRIPT Color    Terrain_GetSplat(const Terrain *terrain, int ix, int iz);
 void     Terrain_SetSplat(Terrain *terrain, int ix, int iz, Color weights);   // rescaled to 255
 
@@ -72,7 +78,7 @@ void     Terrain_SetSplat(Terrain *terrain, int ix, int iz, Color weights);   //
 // in the editor's Layer look): the one of the layer that is strongest under a point, for
 // footsteps, foliage, AI and the like. "" over a hole or outside the terrain.
 EB_SCRIPT const char *Terrain_SurfaceAt(const Terrain *terrain, float x, float z);
-EB_SCRIPT int      Terrain_LayerAt(const Terrain *terrain, float x, float z);      // 0..3, -1 over a hole or outside
+EB_SCRIPT int      Terrain_LayerAt(const Terrain *terrain, float x, float z);      // 0..7, -1 over a hole or outside
 void     Terrain_SplatAt(const Terrain *terrain, float x, float z, float weights[TERRAIN_LAYERS]);   // smooth, adds up to 1
 EB_SCRIPT const char *Terrain_LayerSurface(const Terrain *terrain, int layer);
 void     Terrain_SetLayerSurface(Terrain *terrain, int layer, const char *name);
@@ -129,7 +135,7 @@ float    Terrain_BrushWeight(const TerrainBrush *b, float dist);
 // metres from (x, z). A saved game keeps the changes (docs/parking-levels.md); the terrain's file never changes.
 EB_SCRIPT void Terrain_Raise(Terrain *terrain, float x, float z, float radius, float metres);        // a smooth hill, or a crater when metres is below 0
 EB_SCRIPT void Terrain_Flatten(Terrain *terrain, float x, float z, float radius, float height);      // level ground at that height, easing out over its outer third
-EB_SCRIPT void Terrain_Paint(Terrain *terrain, float x, float z, float radius, int layer, float amount);   // amount 0..1: how much of the layer (0..3) is added
+EB_SCRIPT void Terrain_Paint(Terrain *terrain, float x, float z, float radius, int layer, float amount);   // amount 0..1: how much of the layer (0..7) is added
 EB_SCRIPT void Terrain_CutHole(Terrain *terrain, float x, float z, float radius, bool open);         // false closes the holes there
 
 // ---------- Roads and paths ----------
@@ -169,15 +175,26 @@ void         Terrain_FreeUndo(TerrainUndo *u);
 // (id 0) the layer is a plain colour. The terrain does not own the texture: unload it
 // yourself after Terrain_Free.
 void     Terrain_SetLayer(Terrain *terrain, int layer, Texture2D tex, Color tint, float tiling);
-EB_SCRIPT Color Terrain_LayerTint(const Terrain *terrain, int layer);            // layer 0..3
+EB_SCRIPT Color Terrain_LayerTint(const Terrain *terrain, int layer);            // layer 0..7
 float    Terrain_LayerTiling(const Terrain *terrain, int layer);
 EB_SCRIPT void Terrain_SetLayerTint(Terrain *terrain, int layer, Color tint);    // at once and without cost: grass that turns yellow in autumn
 bool     Terrain_TintsChanged(const Terrain *terrain);     // by Terrain_SetLayerTint, since it was made or loaded
 void     Terrain_SetLayerTiling(Terrain *terrain, int layer, float tiling);
 // A layer's texture file (relative to the project, or an asset reference; "" = none). It is
 // saved with the terrain; Scene_Lighting loads it and hands it to Terrain_SetLayer.
+// It may be a material (.mat) instead: its colour, normal, roughness, occlusion and height maps are then used, and its colour.
 const char *Terrain_LayerTexture(const Terrain *terrain, int layer);
 void     Terrain_SetLayerTexture(Terrain *terrain, int layer, const char *path);
+
+// How the layers meet and lie. All 0: plainly mixed, and seen from above.
+typedef struct {
+    float blend;               // 0..1: where two layers meet, the higher parts of one stand out of the other (stones out of sand), by the height maps or the brightness of the pictures
+    float cliffs;              // 0..1: steep ground takes its pictures from the side too, so they are not stretched down a cliff
+    float variation;           // 0..1: hides that the pictures repeat
+} TerrainGround;
+#define TERRAIN_GROUND_NEW ((TerrainGround){ 0.5f, 1.0f, 0.5f })        // what the editor gives new terrains
+TerrainGround Terrain_Ground(const Terrain *terrain);
+void     Terrain_SetGround(Terrain *terrain, TerrainGround ground);
 
 // Sun direction (the way the light travels), sun and ambient colours, and distance fog
 // (density 0 = none). Shared by every terrain.

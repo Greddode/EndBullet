@@ -90,6 +90,9 @@ typedef struct Job {
     unsigned serial;
     bool  ok;
     Picture pic;
+    void (*work)(void *data, atomic_bool *stop);        // MatCache_Run
+    void (*finish)(void *data, bool ok);
+    void *data;
 } Job;
 
 #define MAX_THREADS 8
@@ -105,6 +108,7 @@ static struct {
 static int last_size, last_filter;
 
 static void do_job(Job *j) {
+    if (j->work) { j->work(j->data, &J.stop); return; }
     unsigned char *file = j->file;
     size_t size = j->size;
     if (j->rgba) {
@@ -142,7 +146,7 @@ static void worker(void *arg) {
     Mutex_Unlock(&J.lock);
 }
 
-static void free_job(Job *j) { free(j->file); free(j->rgba); free(j->pic.data); free(j); }
+static void free_job(Job *j) { if (j->finish) j->finish(j->data, false); free(j->file); free(j->rgba); free(j->pic.data); free(j); }
 
 static void add_job(Job *j) {
     TextureCook_Init();
@@ -236,6 +240,13 @@ static void show_ready(size_t most) {
         if (!j) break;
         J.left--;
         J.ready++;
+        if (j->finish) {
+            void (*finish)(void *, bool) = j->finish;
+            j->finish = NULL;
+            finish(j->data, true);
+            free_job(j);
+            continue;
+        }
         if (Render_ImageSerial(j->image) == j->serial && j->serial) {
             TexEntry *e = entry_with(j->image.id);
             if (e) e->making = false;
@@ -259,6 +270,13 @@ void MatCache_Wait(void) {
         }
         show_ready((size_t)-1);
     }
+}
+
+void MatCache_Run(void (*work)(void *, atomic_bool *), void (*done)(void *, bool), void *data) {
+    Job *j = calloc(1, sizeof *j);
+    if (!j) { done(data, false); return; }
+    j->work = work; j->finish = done; j->data = data;
+    add_job(j);
 }
 
 void MatCache_Compress(unsigned char *rgba, int w, int h, int use, const char *path, RenderImage image) {

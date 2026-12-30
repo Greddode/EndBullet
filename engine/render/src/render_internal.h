@@ -30,7 +30,7 @@ typedef struct {
     RenderSampling sampling;
     unsigned char *pending;             // RGBA8 pixels not on the GPU yet (see r_image_ready)
     bool want_mipmaps;
-    bool cube;
+    bool cube, array;                   // array: Render_MakeArray
     bool data;                          // RGBA32F numbers (Render_MakeDataImage)
     bool target;
     bool picture;                       // Render_MakePicture: made once, maybe compressed
@@ -44,6 +44,7 @@ RImage  *r_image(uint32_t id);          // NULL for an unknown id
 bool     r_image_ready(uint32_t id);    // puts pending pixels on the GPU
 uint32_t r_white(void);
 uint32_t r_white_cube(void);
+uint32_t r_white_array(void);
 void     r_images_init(void);
 void     r_images_shutdown(void);
 
@@ -84,7 +85,7 @@ typedef struct {
     char images[RENDER_MAX_IMAGES][64];
     uint32_t image_val[RENDER_MAX_IMAGES];        // Render_SetUniformImage
     sg_shader_stage image_stage[RENDER_MAX_IMAGES];
-    bool image_cube[RENDER_MAX_IMAGES];
+    bool image_cube[RENDER_MAX_IMAGES], image_array[RENDER_MAX_IMAGES];
     bool image_data[RENDER_MAX_IMAGES];           // a sampler named data...: unfiltered float numbers
     int image_reg[RENDER_MAX_IMAGES];             // HLSL: Texture2D at register tN
     int image_smp_reg[RENDER_MAX_IMAGES];         // and its SamplerState, NAME_smp, at sN (the same N if it has none)

@@ -5,6 +5,8 @@
 #include "engine/asset_deps.h"
 #include "engine/jobs.h"
 #include "engine/version.h"
+#include "engine/vfs.h"
+#include "graphics/ground_layers.h"
 #include "engine/assets.h"
 #include "engine/pack.h"
 #include "engine/bjson.h"
@@ -333,6 +335,28 @@ static bool add_surfaces(Job *j) {
     return ok;
 }
 
+static bool add_ground_picture(void *data, const char *name, const char *file) { return add_named(data, name, file); }
+
+// The pictures of every terrain's layers (ground_layers.h)
+static bool add_grounds(Job *j) {
+    const int count = j->count;
+    bool ok = true;
+    for (int i = 0; i < count && ok; i++) {
+        if (!ends_with(j->items[i].rel, ".terrain")) continue;
+        cJSON *doc = VirtualFiles_LoadJSON(j->items[i].disk);
+        const char *path[TERRAIN_LAYERS] = { 0 };
+        int n = 0;
+        const cJSON *layer;
+        cJSON_ArrayForEach(layer, cJSON_GetObjectItemCaseSensitive(doc, "layers")) {
+            const cJSON *t = cJSON_GetObjectItemCaseSensitive(layer, "texture");
+            if (n < TERRAIN_LAYERS) path[n++] = cJSON_IsString(t) ? t->valuestring : "";
+        }
+        ok = GroundLayers_Export(j->root, path, add_ground_picture, j);
+        cJSON_Delete(doc);
+    }
+    return ok;
+}
+
 static int cmp_item(const void *a, const void *b) {
     return strcmp(((const Item *)a)->rel, ((const Item *)b)->rel);
 }
@@ -367,7 +391,7 @@ static bool collect(Job *j) {
         }
     }
 
-    if (!add_surfaces(j)) return false;
+    if (!add_grounds(j) || !add_surfaces(j)) return false;
     if (j->p->main_terrain[0] && !FileExists(Project_Path(j->p, j->p->main_terrain)))
         warn(j, "the main terrain %s does not exist", j->p->main_terrain);
     const char *scene = Project_GetString(j->p, "main_scene", "");

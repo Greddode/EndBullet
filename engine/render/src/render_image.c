@@ -10,7 +10,7 @@
 static struct {
     RImage *slots;
     int count, cap;
-    uint32_t white, white_cube;
+    uint32_t white, white_cube, white_array;
     unsigned serial;
 } T;
 
@@ -126,7 +126,7 @@ bool r_image_ready(uint32_t id) {
 
 // The image's pixels as RGBA8 (the caller frees them), from the CPU copy or the GPU
 static unsigned char *read_pixels(const RImage *t) {
-    if (t->cube || t->data || ((t->target || t->picture) && t->format != SG_PIXELFORMAT_RGBA8)) return NULL;   // only 2D RGBA8 reads back
+    if (t->cube || t->array || t->data || ((t->target || t->picture) && t->format != SG_PIXELFORMAT_RGBA8)) return NULL;   // only 2D RGBA8 reads back
     size_t size = (size_t)t->width * (size_t)t->height * 4;
     unsigned char *px = malloc(size);
     if (!px) return NULL;
@@ -154,6 +154,12 @@ uint32_t r_white_cube(void) {
     unsigned char white[6 * 4];
     memset(white, 255, sizeof white);
     return T.white_cube = Render_MakeCube(1, white).id;
+}
+
+uint32_t r_white_array(void) {
+    if (r_image(T.white_array) && r_image(T.white_array)->array) return T.white_array;
+    const unsigned char white[4] = { 255, 255, 255, 255 };
+    return T.white_array = Render_MakeArray(1, 1, 1, 1, RENDER_FORMAT_RGBA8, white, 4).id;
 }
 
 // --- Making and freeing ---
@@ -276,6 +282,29 @@ RenderImage Render_MakeCube(int size, const void *rgba) {
     return (RenderImage){ id };
 }
 
+RenderImage Render_MakeArray(int width, int height, int count, int levels, RenderFormat format, const void *data, size_t size) {
+    sg_limits most = sg_query_limits();
+    if (!data || width <= 0 || height <= 0 || count < 1 || levels < 1 || levels > mip_count(width, height) || width > most.max_image_size_array || height > most.max_image_size_array ||
+        count > most.max_image_array_layers) return (RenderImage){ 0 };
+    sg_pixel_format fmt = picture_format(format);
+    if (!Render_PictureFormatOk(format) || (fmt != SG_PIXELFORMAT_RGBA8 && (width % 4 || height % 4))) return (RenderImage){ 0 };
+    size_t want = 0;
+    for (int i = 0, w = width, h = height; i < levels; i++, w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1) want += (size_t)sg_query_surface_pitch(fmt, w, h, 1) * (size_t)count;
+    uint32_t id = size < want ? 0 : new_slot();
+    RImage *t = id ? r_image(id) : NULL;
+    if (!t) return (RenderImage){ 0 };
+    t->width = width;
+    t->height = height;
+    t->mipmaps = levels;
+    t->array = true;
+    t->format = fmt;
+    t->sampling = (RenderSampling){ RENDER_FILTER_LINEAR, RENDER_FILTER_LINEAR, RENDER_FILTER_LINEAR, RENDER_WRAP_REPEAT, RENDER_WRAP_REPEAT, 1 };
+    t->image = sg_make_image(&(sg_image_desc){ .type = SG_IMAGETYPE_ARRAY, .width = width, .height = height, .num_slices = count, .num_mipmaps = levels, .pixel_format = fmt, .data = { data, want } });
+    t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
+    make_sampler(t);
+    return (RenderImage){ id };
+}
+
 static sg_pixel_format target_format(RenderFormat f) {
     switch (f) {
     case RENDER_FORMAT_RGBA8: return SG_PIXELFORMAT_RGBA8;
@@ -373,7 +402,7 @@ void Render_SetSampling(RenderImage image, RenderSampling s) {
 
 bool Render_GenMipmaps(RenderImage image) {
     RImage *t = r_image(image.id);
-    if (!t || t->target || t->cube || t->picture) return false;
+    if (!t || t->target || t->cube || t->array || t->picture) return false;
     if (!t->pending) {
         r_batch_flush();
         t->pending = read_pixels(t);
@@ -389,7 +418,7 @@ bool Render_GenMipmaps(RenderImage image) {
 bool Render_UpdateImage(RenderImage image, int x0, int y0, int w, int h, const void *rgba) {
     RImage *t = r_image(image.id);
     if (!t || !rgba) return false;
-    if (t->target || t->cube || t->picture) { R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] A render target's, picture's or cubemap's pixels cannot be updated", image.id); return false; }
+    if (t->target || t->cube || t->array || t->picture) { R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] A render target's, picture's or cubemap's pixels cannot be updated", image.id); return false; }
     if (x0 < 0 || y0 < 0 || w <= 0 || h <= 0 || x0 + w > t->width || y0 + h > t->height) {
         R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] Update rectangle is out of bounds", image.id);
         return false;

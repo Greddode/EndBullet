@@ -28,6 +28,7 @@
 #include "engine/frustum.h"
 #include "engine/scatter.h"
 #include "graphics/grass.h"
+#include "graphics/ground_layers.h"
 #include "graphics/wind.h"
 #include "graphics/cards.h"
 #include "assets/material_cache.h"
@@ -619,7 +620,7 @@ void ModelCache_Destroy(ModelCache *c) {
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
     if (c->has_sheet) UnloadModel(c->sheet);
-    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); }   // loaded again as they are drawn
+    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); GroundLayers_Clear(); }   // loaded again as they are drawn
     free(c->slots);
     free(c->root);
     free(c);
@@ -1211,10 +1212,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
     ground_now = terrain;
     Lighting_Collect(world, eye);
     Profiler_End(z_light);
-    for (int i = 0; terrain && c && c->gpu && i < TERRAIN_LAYERS; i++) {     // layer textures (cached)
-        const char *tex = Terrain_LayerTexture(terrain, i);
-        if (tex[0]) Terrain_SetLayer(terrain, i, MatCache_Surface(c->root, tex, TEX_COLOR), Terrain_LayerTint(terrain, i), Terrain_LayerTiling(terrain, i));
-    }
+    if (terrain && c && c->gpu) GroundLayers_SetRoot(c->root);
     if (terrain && c && c->gpu) {                                            // the ground's own shader, if the Terrain component names one
         ComponentId tid = World_FindComponent(world, "Terrain");
         const CTerrain *tc = NULL;

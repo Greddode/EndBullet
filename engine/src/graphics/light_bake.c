@@ -3,6 +3,7 @@
 // A round follows each point's rays to what they hit. That surface gives back the lamps' light it gets (a shadow ray each) and,
 // from the second round on, the light the round before left in the grid around it; so each round adds a bounce.
 #include "graphics/light_volume.h"
+#include "engine/assets.h"
 #include "engine/jobs.h"
 #include "engine/lighting.h"
 #include "engine/log.h"
@@ -377,14 +378,24 @@ static Vector3 mean(const Map *m) {
     return (Vector3){ (float)(s[0] * k), (float)(s[1] * k), (float)(s[2] * k) };
 }
 
+// A layer's colour picture, and the colour it is multiplied with
+static unsigned layer_picture(const char *root, const Terrain *t, int i, Vector3 *color) {
+    const char *path = Terrain_LayerTexture(t, i);
+    *color = rgb(Terrain_LayerTint(t, i), 1);
+    const char *file = Asset_IsRef(path) ? Assets_Resolve(root, path) : path;
+    if (!file || !IsFileExtension(file, MATERIAL_EXT)) return MatCache_Surface(root, path, TEX_COLOR).id;
+    const LoadedMaterial *lm = MatCache_Material(root, path);
+    if (lm) *color = Vector3Multiply(*color, rgb(lm->m.albedo, 1));
+    return lm ? lm->albedo.id : 0;
+}
+
 static void take_ground(LightBake *b, const char *root, const Terrain *t, BoundingBox reach) {
     Vector3 c = Terrain_Center(t), layer[TERRAIN_LAYERS];
     float half = Terrain_Size(t) * 0.5f, step = Terrain_Spacing(t);
-    for (int i = 0; i < TERRAIN_LAYERS; i++) MatCache_Surface(root, Terrain_LayerTexture(t, i), TEX_COLOR);
+    for (int i = 0; i < TERRAIN_LAYERS; i++) layer_picture(root, t, i, &layer[i]);
     MatCache_Wait();
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
-        layer[i] = rgb(Terrain_LayerTint(t, i), 1);
-        int m = map_of(b, (int)MatCache_Surface(root, Terrain_LayerTexture(t, i), TEX_COLOR).id);
+        int m = map_of(b, (int)layer_picture(root, t, i, &layer[i]));
         if (m >= 0) layer[i] = Vector3Multiply(layer[i], mean(&b->map[m]));
     }
     float x0 = fmaxf(c.x - half, reach.min.x), x1 = fminf(c.x + half, reach.max.x), z0 = fmaxf(c.z - half, reach.min.z), z1 = fminf(c.z + half, reach.max.z);
