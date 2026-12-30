@@ -29,6 +29,7 @@
 #include "engine/scatter.h"
 #include "graphics/grass.h"
 #include "graphics/ground_layers.h"
+#include "graphics/occlusion.h"
 #include "graphics/water_draw.h"
 #include "graphics/wind.h"
 #include "graphics/cards.h"
@@ -258,6 +259,9 @@ typedef struct {
     long        meta_mtime;
     Vector3    *middle;        // each mesh's middle (mesh_middle), when it was loaded for the middle_loads'th time
     unsigned    middle_loads;
+    struct { int first, n; } *cover;   // each mesh's largest triangles in cover_at, for hiding what is behind them (cover_of)
+    Vector3    *cover_at;
+    unsigned    cover_loads;
     int         slot_n;
     char        (*slot_mat)[128];
     char        (*slot_tex)[128];
@@ -614,14 +618,14 @@ void ModelCache_Destroy(ModelCache *c) {
         free(e->tris_old);
         if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
         free(e->slot_mat);
-        free(e->middle);
+        free(e->middle); free(e->cover); free(e->cover_at);
         free(e->slot_tex);
         free(e->path);
         free(e);
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
     if (c->has_sheet) UnloadModel(c->sheet);
-    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); GroundLayers_Clear(); WaterDraw_Unload(); }   // loaded again as they are drawn
+    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); GroundLayers_Clear(); WaterDraw_Unload(); Occlusion_Unload(); }   // loaded again as they are drawn
     free(c->slots);
     free(c->root);
     free(c);
@@ -998,7 +1002,8 @@ static const char *INST_VS =
     "    vs_out o;\n"
     "    float4x4 m = instModel[i.iid]; float3 root = mul(m, float4(0.0, 0.0, 0.0, 1.0)).xyz;\n"
     "    o.uv = i.vertexTexCoord; o.color = i.vertexColor * lerp(instTint[0], instTint[1], eb_vary(root));\n"
-    "    o.normal = mul(m, float4(i.vertexNormal, 0.0)).xyz;\n"
+    "    float3 c0 = float3(m[0][0], m[1][0], m[2][0]), c1 = float3(m[0][1], m[1][1], m[2][1]), c2 = float3(m[0][2], m[1][2], m[2][2]), n0 = cross(c1, c2);\n"
+    "    o.normal = normalize(n0 * i.vertexNormal.x + cross(c2, c0) * i.vertexNormal.y + cross(c0, c1) * i.vertexNormal.z + float3(0.0, 1e-20, 0.0)) * (dot(c0, n0) < 0.0 ? -1.0 : 1.0);\n"
     "    float3 w = eb_wind(mul(m, float4(i.vertexPosition, 1.0)).xyz, root, length(mul(m, float4(0.0, 1.0, 0.0, 0.0)).xyz));\n"
     "    o.world = w + float3(step(1e30, abs(i.vertexTangent.w)), 0.0, 0.0);\n"
     "    o.pos = mul(mvp, float4(w, 1.0));\n"
@@ -1013,7 +1018,8 @@ static const char *INST_VS =
     "void main() {\n"
     "    mat4 m = instModel[gl_InstanceID]; vec3 root = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n"
     "    uv = vertexTexCoord; color = vertexColor * mix(instTint[0], instTint[1], eb_vary(root));\n"
-    "    normal = (m * vec4(vertexNormal, 0.0)).xyz;\n"          /* right for even scaling, which foliage has */
+    "    vec3 c0 = m[0].xyz, c1 = m[1].xyz, c2 = m[2].xyz, n0 = cross(c1, c2);\n"                    /* right for uneven scaling too */
+    "    normal = normalize(n0 * vertexNormal.x + cross(c2, c0) * vertexNormal.y + cross(c0, c1) * vertexNormal.z + vec3(0.0, 1e-20, 0.0)) * (dot(c0, n0) < 0.0 ? -1.0 : 1.0);\n"
     "    vec3 w = eb_wind((m * vec4(vertexPosition, 1.0)).xyz, root, length((m * vec4(0.0, 1.0, 0.0, 0.0)).xyz));\n"
     "    world = w + vec3(step(1e30, abs(vertexTangent.w)), 0.0, 0.0);\n"       /* uses the tangent, which makes sokol draw instances */
     "    gl_Position = mvp * vec4(w, 1.0);\n"
@@ -1452,14 +1458,26 @@ static void custom_bind(RenderDraw *d, const MaterialShader *ms, const CustomRef
 static float grow_by;             // ExtraPass: how far the next meshes stand out along their normals, in the model's own units
 
 // Two-sided things: both sides; see-through ones the far side first, so that the near one lies over it
+// A mirrored thing (scaled by less than 0) has its triangles the other way round
+static bool is_mirrored(Matrix m) { return MatrixDeterminant(m) < 0; }
+static RenderCull other_side(RenderCull c) { return c == RENDER_CULL_BACK ? RENDER_CULL_FRONT : c == RENDER_CULL_FRONT ? RENDER_CULL_BACK : c; }
+
 static void draw_sided(const RenderDraw *d, const Shade *s) {
-    if (s->tiling[2] <= 0.5f) { Render_Draw(d); return; }
+    const bool mirrored = is_mirrored(d->model);
+    if (s->tiling[2] <= 0.5f && !mirrored) { Render_Draw(d); return; }
     RenderState saved = Render_GetState(), st = saved;
-    if (see_through(s)) {
-        st.cull = RENDER_CULL_FRONT;
+    if (s->tiling[2] <= 0.5f) {
+        st.cull = other_side(st.cull);
         Render_SetState(st);
         Render_Draw(d);
-        st.cull = RENDER_CULL_BACK;
+        Render_SetState(saved);
+        return;
+    }
+    if (see_through(s)) {
+        st.cull = mirrored ? RENDER_CULL_BACK : RENDER_CULL_FRONT;
+        Render_SetState(st);
+        Render_Draw(d);
+        st.cull = other_side(st.cull);
     } else st.cull = RENDER_CULL_NONE;
     Render_SetState(st);
     Render_Draw(d);
@@ -1537,10 +1555,11 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     static const float plain[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
     Render_SetUniform(inst_shader, inst_loc_tint, tints ? tints : plain, 32);
     Wind_Apply(inst_shader, &inst_wind, s->wind);
+    const bool mirrored = is_mirrored(mats[0]);                    // (all are, or none: draw_batched)
     RenderState saved = Render_GetState();
-    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    if (s->tiling[2] > 0.5f || mirrored) { RenderState st = saved; st.cull = s->tiling[2] > 0.5f ? RENDER_CULL_NONE : other_side(st.cull); Render_SetState(st); }
     Render_Draw(&d);
-    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+    if (s->tiling[2] > 0.5f || mirrored) Render_SetState(saved);
 }
 
 
@@ -1807,6 +1826,7 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
                 if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) { if (!depth) scatter_stats.culled += ch->count; continue; }
             }
             if (culling && !Frustum_SeesBox(view, box)) { if (!depth) scatter_stats.culled += ch->count; continue; }
+            if (!depth && Occlusion_Hides(box)) { scatter_stats.culled += ch->count; scatter_stats.hidden += ch->count; continue; }
             Matrix mats[2][INSTANCES];
             int kept[2] = { 0, 0 };
             for (int k = 0; k <= ch->count; k++) {
@@ -1859,12 +1879,13 @@ typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade sha
 typedef struct { Later *at; int n, cap; } LaterList;
 
 // Opaque meshes that are the same model, mesh and material are drawn together, up to INSTANCES copies a call
-typedef struct { const Model *model; int mesh; Matrix world; Shade shade; } Batched;
+typedef struct { const Model *model; int mesh; Matrix world; Shade shade; bool mirrored; } Batched;
 
 static int by_batch(const void *pa, const void *pb) {
     const Batched *a = pa, *b = pb;
     if (a->model != b->model) return a->model < b->model ? -1 : 1;
     if (a->mesh != b->mesh) return a->mesh - b->mesh;
+    if (a->mirrored != b->mirrored) return (int)a->mirrored - (int)b->mirrored;
     return memcmp(&a->shade, &b->shade, sizeof a->shade);
 }
 
@@ -2039,9 +2060,9 @@ static bool in_view_model(const World *world, Entity entity, ComponentId vm_id, 
 
 // Every Model is gathered, then tested on the job threads. A thread only reads: a model the cache
 // has not met yet (which means loading it) is left for the main thread.
-enum { CULL_NEW, CULL_SEEN, CULL_OUT, CULL_SKIP };
+enum { CULL_NEW, CULL_SEEN, CULL_OUT, CULL_HIDDEN, CULL_SKIP };
 typedef struct { Entity entity; const CModel *m; const CWorldTransform *wt; CacheEntry *entry; uint8_t state;
-                 const char *path; } Candidate;     // path: the file to draw it from
+                 const char *path; BoundingBox box; } Candidate;     // path: the file to draw it from; box: in the world
 
 typedef struct {
     const World   *world;
@@ -2067,6 +2088,7 @@ static void test_candidate(const CullPass *p, Candidate *it, bool load) {
     Matrix world = it->wt->matrix;
     bool animated = p->anim_id != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->anim_id);
     BoundingBox wb = world_box(base ? base->bounds : UNIT_CUBE, world, animated);
+    it->box = wb;
     if (p->view && !box_empty(wb) && !Frustum_SeesBox(p->view, wb)) { it->state = CULL_OUT; return; }
     if (!p->view_models) {                     // (what is held in first person is never far)
         const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye);
@@ -2111,7 +2133,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
             if (!grown) break;
             items = grown; cap = next;
         }
-        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL };
+        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL, { { 0, 0, 0 }, { 0, 0, 0 } } };
     }
     p->items = items;
     Jobs_ParallelFor(n, 2048, cull_range, p);
@@ -2123,7 +2145,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
 }
 
 SceneCullStats Scene_Cull(const World *w, ModelCache *c, const Frustum *view, Vector3 eye) {
-    SceneCullStats out = { 0, 0 };
+    SceneCullStats out = { 0 };
     if (!c) return out;
     PROFILE_ZONE(z_cull, "Cull");
     Profiler_Begin(z_cull);
@@ -2139,6 +2161,117 @@ SceneCullStats Scene_Cull(const World *w, ModelCache *c, const Frustum *view, Ve
     return out;
 }
 
+
+// ---------- What is behind something big ----------
+
+static bool hiding = true;
+void Scene_SetHiding(bool on) { hiding = on; }
+bool Scene_Hiding(void) { return hiding; }
+
+typedef struct { float area; int tri; } Sized;
+static int largest_first(const void *a, const void *b) { const float x = ((const Sized *)a)->area, y = ((const Sized *)b)->area; return (x < y) - (x > y); }
+
+// The triangles that make up most of each mesh's surface. Leaving small ones out only makes holes, so nothing is hidden by mistake
+#define COVER_MOST 3000
+static bool cover_of(CacheEntry *e) {
+    if (e->cover && e->cover_loads == e->loads) return true;
+    free(e->cover); free(e->cover_at);
+    e->cover = NULL; e->cover_at = NULL;
+    const Model *m = &e->model;
+    e->cover_loads = e->loads;
+    e->cover = calloc((size_t)(m->meshCount > 0 ? m->meshCount : 1), sizeof *e->cover);
+    if (!e->cover) return false;
+    int all = 0;
+    for (int i = 0; i < m->meshCount; i++) {
+        const Mesh *mesh = &m->meshes[i];
+        e->cover[i].first = all;
+        const int count = mesh->indices ? mesh->triangleCount : mesh->vertexCount / 3;
+        if (!mesh->vertices || mesh->boneWeights || count < 1) continue;
+        Sized *by = malloc(sizeof *by * (size_t)count);
+        Vector3 *grown = realloc(e->cover_at, sizeof(Vector3) * 3 * (size_t)(all + (count < COVER_MOST ? count : COVER_MOST)));
+        if (grown) e->cover_at = grown;
+        if (!by || !grown) { free(by); continue; }
+        double sum = 0, got = 0;
+        Vector3 p[3];
+        for (int pass = 0; pass < 2; pass++) {
+            for (int t = 0; t < count && (pass == 0 || (t < COVER_MOST && got < sum * 0.98)); t++) {
+                const int from = pass ? by[t].tri : t;
+                for (int k = 0; k < 3; k++) {
+                    int v = mesh->indices ? mesh->indices[3 * from + k] : 3 * from + k;
+                    if (v >= mesh->vertexCount) v = 0;
+                    p[k] = Vector3Transform((Vector3){ mesh->vertices[3 * v], mesh->vertices[3 * v + 1], mesh->vertices[3 * v + 2] }, m->transform);
+                }
+                if (pass) { memcpy(e->cover_at + (all + t) * 3, p, sizeof p); got += by[t].area; e->cover[i].n = t + 1; continue; }
+                by[t] = (Sized){ Vector3Length(Vector3CrossProduct(Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0]))), t };
+                sum += by[t].area;
+            }
+            if (!pass) qsort(by, (size_t)count, sizeof *by, largest_first);
+        }
+        free(by);
+        all += e->cover[i].n;
+    }
+    return true;
+}
+
+typedef struct { Candidate *items; const World *world; ComponentId anim, extra; } HidePass;
+static void hide_range(void *data, int begin, int end, int thread) {
+    (void)thread;
+    const HidePass *p = data;
+    for (int i = begin; i < end; i++) {
+        Candidate *it = &p->items[i];
+        if (it->state != CULL_SEEN || !Occlusion_Hides(it->box)) continue;
+        // (an animated one is posed when it is drawn, and its shadow may be in view; an ExtraPass can show what is hidden)
+        if ((p->anim != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->anim)) || (p->extra != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->extra))) continue;
+        it->state = CULL_HIDDEN;
+    }
+}
+
+#define COVERS 256                       // things that hide others, and their triangles: the largest on the screen
+#define COVER_TRIANGLES 60000
+// Marks the models that lie behind others or behind hills; how many
+static int hide_covered(const World *w, ModelCache *c, Candidate *items, int n, Vector3 eye, ComponentId anim_id) {
+    Occlusion_End();
+    if (!hiding || !culling || (n < 16 && World_FindComponent(w, CScatterType.name) == COMPONENT_NONE)) return 0;
+    int tw, th;
+    Render_TargetSize(&tw, &th);
+    if (!Occlusion_Begin(Render_View(), Render_Projection(), tw, th)) return 0;
+    PROFILE_ZONE(zone, "Hidden");
+    Profiler_Begin(zone);
+    static Sized best[COVERS];
+    int best_n = 0;
+    for (int i = 0; i < n; i++) {
+        const Candidate *it = &items[i];
+        if (it->state != CULL_SEEN || !it->entry || !it->entry->loaded || box_empty(it->box)) continue;
+        const float across = Vector3Distance(it->box.min, it->box.max), size = across / fmaxf(Vector3Distance(eye, Vector3Clamp(eye, it->box.min, it->box.max)) + across * 0.1f, 0.01f);
+        if (size < 0.12f || (best_n == COVERS && size <= best[COVERS - 1].area)) continue;
+        if (anim_id != COMPONENT_NONE && World_GetRaw(w, it->entity, anim_id)) continue;
+        int at = best_n < COVERS ? best_n++ : COVERS - 1;
+        for (; at > 0 && best[at - 1].area < size; at--) best[at] = best[at - 1];
+        best[at] = (Sized){ size, i };
+    }
+    int left = COVER_TRIANGLES;
+    for (int k = 0; k < best_n && left > 0; k++) {
+        const Candidate *it = &items[best[k].tri];
+        if (!cover_of(it->entry)) continue;
+        for (int i = 0; i < it->entry->model.meshCount; i++) {
+            if (!it->entry->cover[i].n) continue;
+            Shade s;
+            shade_of(c, it->entry, &it->entry->model, it->m, i, &s);
+            if (see_through(&s) || s.custom || !shadow_is_plain(&s)) continue;      // not one with holes, or that sways
+            const int take = it->entry->cover[i].n < left ? it->entry->cover[i].n : left;
+            Occlusion_Add(it->entry->cover_at + it->entry->cover[i].first * 3, take, it->wt->matrix, s.tiling[2] > 0.5f);
+            left -= take;
+        }
+    }
+    Occlusion_AddGround(ground_now, eye);
+    Occlusion_Finish();
+    HidePass p = { items, w, anim_id, World_FindComponent(w, "ExtraPass") };
+    Jobs_ParallelFor(n, 256, hide_range, &p);
+    int hidden = 0;
+    for (int i = 0; i < n; i++) hidden += items[i].state == CULL_HIDDEN;
+    Profiler_End(zone);
+    return hidden;
+}
 
 // ---------- Animated copies on the GPU ----------
 
@@ -2283,7 +2416,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (lit) Lighting_Apply(model_shader, &model_locs, eye);
     ComponentId anim_id = World_FindComponent(w, "Animator");
     Frustum view = Frustum_Current();
-    if (!view_models) stats.drawn = stats.culled = 0;
+    if (!view_models) stats = (SceneCullStats){ 0 };
     LaterList later = { 0 };
     Batched *batch = NULL;
     int batch_n = 0, batch_cap = 0;
@@ -2298,8 +2431,9 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     CullPass pass = { w, c, culling ? &view : NULL, anim_id, vm_id, World_FindComponent(w, "ModelLod"),
                       view_models, eye, NULL };
     int seen_n;
-    const Candidate *seen = cull_models(&pass, &seen_n);
+    Candidate *seen = cull_models(&pass, &seen_n);
     Profiler_End(z_cull);
+    if (!view_models) stats.hidden = hide_covered(w, c, seen, seen_n, eye, anim_id);
     if (skin_ok) {                                         // how many animated copies of each model are in view
         for (int k = 0; k < seen_n; k++) if (seen[k].entry) seen[k].entry->anim_count = 0;
         for (int k = 0; k < seen_n; k++)
@@ -2326,7 +2460,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         const Model *model = e && e->loaded ? &e->model : ModelCache_Get(c, seen[k].path ? seen[k].path : m->path);
         if (!model) continue;
         drawn++;
-        if (seen[k].state == CULL_OUT) { stats.culled++; continue; }
+        if (seen[k].state == CULL_OUT || seen[k].state == CULL_HIDDEN) { stats.culled++; continue; }
         stats.drawn++;
         Matrix world = seen[k].wt->matrix;
         if (e && e->loaded) {
@@ -2367,7 +2501,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                             if (!grown) { draw_mesh(model, i, world, &s); continue; }
                             batch = grown; batch_cap = cap;
                         }
-                        batch[batch_n++] = (Batched){ model, i, world, s };
+                        batch[batch_n++] = (Batched){ model, i, world, s, is_mirrored(world) };
                     }
                 }
                 skin_drawn++;
@@ -2389,7 +2523,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                         if (!grown) { draw_mesh(model, i, world, &s); continue; }
                         batch = grown; batch_cap = cap;
                     }
-                    batch[batch_n++] = (Batched){ model, i, world, s };
+                    batch[batch_n++] = (Batched){ model, i, world, s, is_mirrored(world) };
                 } else draw_mesh(model, i, world, &s);
                 continue;
             }
@@ -2400,13 +2534,15 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (skin_n) draw_skinned(skinq, skin_n, eye);
     batch_n = skin_n = 0;
     if (part == 0 && !view_models) {
-        scatter_stats = (SceneCullStats){ 0, 0 };
+        scatter_stats = (SceneCullStats){ 0 };
         if (lit) {
             draw_scatter(w, c, &view, eye, NULL);
             mesh_draw_calls += Grass_Draw(w, c, ground_now, &view, eye);
         }
         stats.drawn += scatter_stats.drawn;
         stats.culled += scatter_stats.culled;
+        stats.hidden += scatter_stats.hidden;
+        Occlusion_End();
         if (decals.n) Decals_Draw(&decals, c->root, postfx_distance_now(w), eye);
         if (extra.hidden) draw_extra(w, c, &extra, EXTRA_PASS_HIDDEN, anim_id);
     }
@@ -2620,7 +2756,7 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
                 kept.params[2] = look.params[2]; kept.tiling[0] = look.tiling[0]; kept.tiling[1] = look.tiling[1]; kept.tiling[2] = look.tiling[2];
                 kept.color[3] = look.color[3]; kept.map[MAP_ALBEDO] = look.map[MAP_ALBEDO];
             }
-            casters[cast_n++] = (Batched){ model, i, world, kept };
+            casters[cast_n++] = (Batched){ model, i, world, kept, false };
         }
     }
     if (cast_n) qsort(casters, (size_t)cast_n, sizeof *casters, by_batch);

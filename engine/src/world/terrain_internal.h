@@ -51,6 +51,7 @@ struct Terrain {
     uint8_t *hole;            // n * n: 1 = the cell whose corner this sample is has no ground (cells x, z < cells)
     int      hole_cells;      // how many are set
     float    min_h, max_h;    // never shrinks while editing: a safe box for raycasts
+    unsigned version;         // another number whenever heights or holes changed, and no two terrains share one
     bool     dirty;           // edited since it was loaded or saved
 
     int      tiles;           // tiles per side
@@ -88,6 +89,7 @@ struct Terrain {
 };
 
 // terrain.c, for the streaming code
+unsigned terrain_next_version(void);
 float   terrain_h(const Terrain *terrain, int ix, int iz);                    // clamped; beyond a region's edge: the neighbour's sample
 void    terrain_mark_rect(Terrain *terrain, int x0, int z0, int x1, int z1);  // meshes using these samples are out of date (clamped, no dirty flag)
 bool    terrain_write_file(const char *path, const void *data, size_t len);   // via "<path>.tmp" and a rename

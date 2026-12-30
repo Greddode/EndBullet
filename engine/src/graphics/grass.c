@@ -1,6 +1,7 @@
 // Grass (grass.h). The ground around the camera is cut into cells of 8 metres. A cell's tufts follow from its place and the seed, so
 // they are the same each time it comes near. A few cells are grown again each frame: painting or digging the ground shows at once.
 #include "graphics/grass.h"
+#include "graphics/occlusion.h"
 #include "engine/quality.h"
 #include "engine/scene.h"
 #include "graphics/lighting_internal.h"
@@ -324,7 +325,7 @@ int Grass_Draw(const World *w, ModelCache *c, const Terrain *ground, const Frust
                 if (!cell->grown || cell->x != x || cell->z != z) grow_cell(f, cell, x, z);
                 if (!cell->n) continue;
                 BoundingBox box = { { bx - round, cell->low - round, bz - round }, { bx + GRASS_CELL + round, cell->high + round, bz + GRASS_CELL + round } };
-                if (view && !Frustum_SeesBox(view, box)) continue;
+                if ((view && !Frustum_SeesBox(view, box)) || Occlusion_Hides(box)) continue;
                 for (int i = 0; i < cell->n; i++) {
                     const GrassTuft *t = &cell->tufts[i];
                     float ex = t->x - eye.x, ey = t->y - eye.y, ez = t->z - eye.z, far = sqrtf(ex * ex + ey * ey + ez * ez) / reach;

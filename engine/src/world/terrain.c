@@ -347,6 +347,8 @@ static const char *const default_surface[TERRAIN_LAYERS] = { "grass", "dirt", "r
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+unsigned terrain_next_version(void) { static unsigned last; return ++last; }
+
 Terrain *Terrain_Create(int cells, float spacing) {
     cells = clampi(cells, TERRAIN_MIN_CELLS, TERRAIN_MAX_CELLS);
     cells = (cells + TERRAIN_TILE - 1) / TERRAIN_TILE * TERRAIN_TILE;
@@ -354,6 +356,7 @@ Terrain *Terrain_Create(int cells, float spacing) {
 
     Terrain *terrain = calloc(1, sizeof *terrain);
     if (!terrain) return NULL;
+    terrain->version = terrain_next_version();
     terrain->cells = cells;
     terrain->n = cells + 1;
     terrain->spacing = spacing;
@@ -489,6 +492,7 @@ static void touch(Terrain *terrain, int ix, int iz) {
 
 // Tiles whose meshes use samples in [x0..x1] x [z0..z1] (normals reach one sample further)
 void terrain_mark_rect(Terrain *terrain, int x0, int z0, int x1, int z1) {
+    terrain->version = terrain_next_version();
     if (x1 < 0 || z1 < 0 || x0 > terrain->cells || z0 > terrain->cells) return;
     int a = clampi((x0 - 1) / TERRAIN_TILE, 0, terrain->tiles - 1), b = clampi((x1 + 1) / TERRAIN_TILE, 0, terrain->tiles - 1);
     int c = clampi((z0 - 1) / TERRAIN_TILE, 0, terrain->tiles - 1), d = clampi((z1 + 1) / TERRAIN_TILE, 0, terrain->tiles - 1);
