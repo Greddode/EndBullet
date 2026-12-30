@@ -18,7 +18,7 @@ TEST(without_a_file_nothing_is_left_out) {
 }
 
 TEST(levels_from_the_project) {
-    QualityLevels l, back;
+    QualityLevels l, back = { 0 };
     Quality_Defaults(&l);
     l.windows = l.linux_ = QUALITY_MEDIUM;
     l.level[QUALITY_MEDIUM].render_scale = 0.7f;
