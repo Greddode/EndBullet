@@ -36,6 +36,7 @@
 #include "engine/prefab.h"
 #include "engine/physics.h"
 #include "engine/character.h"
+#include "engine/camera_rail.h"
 #include "engine/migrate.h"
 #include "cJSON.h"
 #include "engine/strategy.h"
@@ -155,6 +156,7 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CRigidBodyType);    // everywhere (not Physics_Register: it calls this)
     World_RegisterComponent(world, &CJointType);
     Character_Register(world);
+    CameraRail_Register(world);
     World_RegisterComponent(world, &CLightType);
     World_RegisterComponent(world, &CParticlesType);
     World_RegisterComponent(world, &CStatsType);
