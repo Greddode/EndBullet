@@ -630,7 +630,7 @@ static void shafts_build(void) {                  // nothing to check: the pictu
     lamp(LIGHT_POINT, (Vector3){ 3.2f, 1.6f, 1.5f }, (Color){ 255, 150, 70, 255 }, 5, 6);
     CPostFx *p = mist(0.035f);
     p->tonemap = TONEMAP_ACES; p->mist_glow = 0.6f; p->mist_height = 6; p->mist_patches = 0.5f; p->mist_distance = 60; p->mist_light = 0.55f;
-    look((Vector3){ 0, 1.7f, 9 }, (Vector3){ 0, 2.6f, 0 }, 62);
+    look((Vector3){ 1.2f, 1.7f, 11 }, (Vector3){ -0.4f, 2.8f, 0 }, 62);
 }
 static void town_build(void) {                    // nothing to check: the picture. A town at night, a lamp at every corner
     CSky *s = sky(SKY_GRADIENT, 0.25f);
