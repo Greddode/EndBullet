@@ -174,8 +174,8 @@ static bool add_cooked(Job *j, const char *rel) {
     if (!have || have != ModelCook_Stamp(j->root, rel, j->assets)) return true;   // not cooked yet: the source still works
     snprintf(name, sizeof name, "%s%s", rel, MODEL_COOK_EXT);
     if (!add_named(j, name, cook)) return false;
-    static char tex[64][1100];
-    int n = ModelCook_Textures(cook, tex, 64);
+    static char tex[256][1100];
+    int n = ModelCook_Textures(cook, tex, 256);
     char dir[PACK_PATH_MAX];
     snprintf(dir, sizeof dir, "%s", rel);
     char *slash = strrchr(dir, '/');

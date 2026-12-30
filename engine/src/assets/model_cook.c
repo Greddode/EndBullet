@@ -362,9 +362,10 @@ int ModelCook_Textures(const char *path, char (*out)[1100], int max) {
         get_i32(&in);
         int32_t materials = get_i32(&in);
         get(&in, NULL, 2 * sizeof(int32_t) + sizeof(Matrix));
-        for (int i = 0; i < materials && in.ok; i++) {
+        int maps = (int)(sizeof cooked_maps / sizeof *cooked_maps);
+        for (int i = 0; i < materials * maps && in.ok; i++) {       // as put_material has them
             uint64_t hash = 0;
-            get(&in, NULL, sizeof(Color));
+            get(&in, NULL, sizeof(Color) + sizeof(float));
             get(&in, &hash, sizeof hash);
             if (!hash || !in.ok) continue;
             char file[1100];
