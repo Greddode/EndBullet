@@ -776,7 +776,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
                 char label[72];                                  // a shader's inputs say what they are when left empty
                 if (g->kind == GRAPH_SHADER) snprintf(label, sizeof label, "%s (%s)", pin->name, pin->fallback);
                 else snprintf(label, sizeof label, "%s", pin->name);
-                if (field_row(ctx, label, g->kind == GRAPH_SHADER ? 150 : 90, tmp, sizeof tmp, nk_filter_default)) {
+                if (field_row(ctx, label, g->kind == GRAPH_SHADER ? 150.0f : 90.0f, tmp, sizeof tmp, nk_filter_default)) {
                     Graph_SetProp(n, pin->name, tmp);
                     changed = true;
                     field = 0x2000 + (uintptr_t)(n->id * 32 + 16 + i);

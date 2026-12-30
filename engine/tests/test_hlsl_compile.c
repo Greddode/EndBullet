@@ -73,30 +73,41 @@ TEST(instanced_material_shader) {
     }
 }
 
-// Every shader node by itself, then the text it becomes
+// Every shader node, a dozen to a shader (each compile takes a second or so)
 TEST(shader_graphs) {
-    for (int i = 0; i < Graph_DefCount(GRAPH_SHADER); i++) {
-        GraphNodeDef d;
-        Graph_DefAt(GRAPH_SHADER, i, &d);
+    int count = Graph_DefCount(GRAPH_SHADER);
+    for (int first = 0; first < count; first += 12) {
         Graph *g = Graph_New(GRAPH_SHADER);
-        int out = Graph_AddNode(g, "out.surface", 0, 0), n = strcmp(d.type, "out.surface") ? Graph_AddNode(g, d.type, 0, 0) : out;
-        static const char *const into[] = { "albedo", "emission", "metallic", "roughness", "bump", "normal" };
-        for (int p = 0, k = 0; p < d.pin_count; p++) if (d.pins[p].output) Graph_Connect(g, n, d.pins[p].name, out, into[k++ % 6]);
+        int out = Graph_AddNode(g, "out.surface", 0, 0), sum = Graph_AddNode(g, "math.add", 0, 0);
+        Graph_Connect(g, sum, "r", out, "albedo");
+        for (int i = first; i < first + 12 && i < count; i++) {
+            GraphNodeDef d;
+            Graph_DefAt(GRAPH_SHADER, i, &d);
+            if (strcmp(d.type, "out.surface") == 0) continue;
+            int n = Graph_AddNode(g, d.type, 0, 0);
+            for (int p = 0; p < d.pin_count; p++) {
+                if (!d.pins[p].output) continue;
+                int next = Graph_AddNode(g, "math.add", 0, 0);              // all outputs added up, so none is left out
+                CHECK(Graph_Connect(g, n, d.pins[p].name, sum, "a") && Graph_Connect(g, next, "r", sum, "b"));
+                sum = next;
+            }
+        }
         char err[200], *text = Graph_CompileShader(g, true, err, sizeof err);
         CHECK(text != NULL);
         if (text) {
             char *fs = strstr(text, "//@fragment"), *mark = strstr(text, "//@lighting");
             const char *lit = LIGHTING_FS;
-            size_t size = strlen(text) + strlen(lit) + 1;
-            char *whole = malloc(size), *vert = malloc(size);
+            size_t size = strlen(text) + strlen(lit) + 1024;
+            char *whole = malloc(size), *vert = malloc(size), what[40];
+            snprintf(what, sizeof what, "shader nodes from %d", first);
             *mark = 0;
             snprintf(whole, size, "%s%s%s", fs, lit, mark + strlen("//@lighting"));
             *fs = 0;
             char *inst = strstr(text, "//@instance");
             *inst = 0;
             snprintf(vert, size, "%s%s", MaterialShader_InstanceText(true), inst + strlen("//@instance"));
-            CHECK(compiles(whole, "ps_5_0", d.type));
-            if (i == 0) CHECK(compiles(vert, "vs_5_0", d.type));
+            CHECK(compiles(whole, "ps_5_0", what));
+            if (first == 0) CHECK(compiles(vert, "vs_5_0", what));
             free(whole); free(vert); free(text);
         }
         Graph_Free(g);
