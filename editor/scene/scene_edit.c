@@ -8,6 +8,7 @@
 #include "engine/reflection_probe.h"
 #include "engine/decal.h"
 #include "engine/light_volume.h"
+#include "engine/mist.h"
 #include "engine/postfx.h"
 #include "engine/particles.h"
 #include "undo/scene_cmd.h"
@@ -203,6 +204,50 @@ Entity SceneEdit_CreateDecal(Vector3 at, Vector3 normal) {
     Entity entity = Decal_Place(ed.world, "", at, normal, 1, 0, 0);
     if (!entity) return ENTITY_NULL;
     begin("Create decal");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+// What shows a MistVolume: the scene's PostFx with Mist on. Its density stays 0 then, so that only the box has any
+static void want_mist(void) {
+    ComponentId id = World_RegisterComponent(ed.world, &CPostFxType);
+    const CPostFx *now = PostFx_Find(ed.world);
+    if (now && now->mist) return;
+    for (Query q = World_Query(ed.world, &id, 1); now && Query_Next(&q);) {
+        CPostFx *p = q.data[0];
+        if (p != now) continue;
+        CPostFx before = *p;
+        p->mist = true;
+        p->mist_density = 0;
+        History_Values(q.entity, id, &before, p, sizeof *p);
+        return;
+    }
+    Entity entity = Scene_Create(ed.world, "Post-processing", ENTITY_NULL);
+    CPostFx *p = entity ? World_AddRaw(ed.world, entity, id) : NULL;
+    if (!p) return;
+    Reflect_SetDefaults(&CPostFxType, p);
+    p->bloom = false;
+    p->tonemap = TONEMAP_NONE;                                             // (the rest of the picture stays as it was)
+    p->mist = true;
+    p->mist_density = 0;
+    SceneCmd_Created(&ed.world, entity);
+}
+
+Entity SceneEdit_CreateMistVolume(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Mist volume", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CMistVolume *v = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CMistVolumeType));
+    if (v) {
+        Reflect_SetDefaults(&CMistVolumeType, v);
+        world_pos.y += v->size.y * 0.5f - v->blend;                        // thick at the ground
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    begin("Create mist volume");
+    want_mist();
+    Scene_UpdateTransforms(ed.world);
     SceneCmd_Created(&ed.world, entity);
     Selection_Set(entity);
     end();

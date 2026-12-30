@@ -13,7 +13,7 @@ TEST(without_a_file_nothing_is_left_out) {
     CHECK(strcmp(Quality_Level(), "Ultra") == 0);
     const GraphicsQuality *q = Quality_Now();
     CHECK(q->render_scale == 1 && q->shadow_size == 2048 && q->shadow_cascades == 3 && q->lamp_shadows == 16);
-    CHECK(q->relief && q->bloom && q->occlusion && q->screen_reflections && q->sun_rays && q->focus && q->motion_blur);
+    CHECK(q->relief && q->bloom && q->occlusion && q->screen_reflections && q->sun_rays && q->focus && q->motion_blur && q->mist);
     Quality_Stop();
 }
 

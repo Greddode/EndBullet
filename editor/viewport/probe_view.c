@@ -3,6 +3,7 @@
 #include "engine/reflection_probe.h"
 #include "engine/light_volume.h"
 #include "engine/decal.h"
+#include "engine/mist.h"
 #include <raymath.h>
 #include <math.h>
 
@@ -40,6 +41,23 @@ static void volumes(void) {
     }
 }
 
+// Boxes of mist: a small flat cube; a selected one shows its box and, thinner, where it is at its full density
+static void mists(void) {
+    ComponentId ids[] = { World_FindComponent(ed.world, "MistVolume"), ed.ids.world_transform };
+    if (ids[0] == COMPONENT_NONE) return;
+    for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
+        const CMistVolume *v = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        if (!Selection_Has(q.entity)) { box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.2f, 0.08f, 0.2f }, (Color){ 190, 200, 215, 180 }); continue; }
+        Color c = { 215, 225, 240, 255 };
+        Vector3 half = Vector3Scale(v->size, 0.5f);
+        box(m, half, c);
+        Vector3 in = { half.x - v->blend / fmaxf(Vector3Length((Vector3){ m.m0, m.m1, m.m2 }), 1e-4f), half.y - v->blend / fmaxf(Vector3Length((Vector3){ m.m4, m.m5, m.m6 }), 1e-4f),
+                       half.z - v->blend / fmaxf(Vector3Length((Vector3){ m.m8, m.m9, m.m10 }), 1e-4f) };
+        if (v->blend > 0 && in.x > 0 && in.y > 0 && in.z > 0) box(m, in, (Color){ c.r, c.g, c.b, 80 });
+    }
+}
+
 // Decals: a small square where one is; a selected one shows its box, and an arrow the way it is laid on
 static void decals(void) {
     ComponentId ids[] = { World_FindComponent(ed.world, "Decal"), ed.ids.world_transform };
@@ -62,6 +80,7 @@ static void decals(void) {
 void ProbeView_Draw(void) {
     volumes();
     decals();
+    mists();
     ComponentId id = World_FindComponent(ed.world, "ReflectionProbe");
     if (id == COMPONENT_NONE) return;
     ComponentId ids[] = { id, ed.ids.world_transform };

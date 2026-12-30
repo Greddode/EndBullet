@@ -71,6 +71,20 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(CPostFx, motion_blur, FIELD_BOOL, .tooltip = "Smears what moves, and everything when the camera turns"),
     REFLECT_FIELD(CPostFx, motion_blur_amount, FIELD_F32, .min = 0, .max = 1, .step = 0.05f, .visible_if = "motion_blur",
                   .tooltip = "How much of a frame's motion shows: 0.5 is like film"),
+    REFLECT_FIELD(CPostFx, mist, FIELD_BOOL, .tooltip = "Volumetric fog: shafts of sunlight, cones of spot lights and glowing lamps in the air. MistVolumes need it on"),
+    REFLECT_FIELD(CPostFx, mist_color, FIELD_COLOR, .visible_if = "mist"),
+    REFLECT_FIELD(CPostFx, mist_density, FIELD_F32, .min = 0, .max = 2, .step = 0.002f, .visible_if = "mist",
+                  .tooltip = "0.02 is a light mist, 0.2 leaves a few metres of sight. 0: only in MistVolumes"),
+    REFLECT_FIELD(CPostFx, mist_light, FIELD_F32, .min = 0, .max = 10, .step = 0.05f, .visible_if = "mist", .tooltip = "How strongly the sun, the sky and lamps light it"),
+    REFLECT_FIELD(CPostFx, mist_glow, FIELD_F32, .min = -0.9f, .max = 0.9f, .step = 0.02f, .visible_if = "mist",
+                  .tooltip = "0 is lit the same from every side; higher is brighter when you look towards a light"),
+    REFLECT_FIELD(CPostFx, mist_ground, FIELD_F32, .min = -10000, .max = 10000, .step = 0.1f, .visible_if = "mist", .tooltip = "The height it lies on"),
+    REFLECT_FIELD(CPostFx, mist_height, FIELD_F32, .min = 0, .max = 1000, .step = 0.1f, .visible_if = "mist",
+                  .tooltip = "Metres above that in which it thins out. 0: the same at every height"),
+    REFLECT_FIELD(CPostFx, mist_distance, FIELD_F32, .min = 1, .max = 1000, .step = 1, .visible_if = "mist",
+                  .tooltip = "How far from the camera it is drawn. Shorter is finer; use Fog for the distance"),
+    REFLECT_FIELD(CPostFx, mist_patches, FIELD_F32, .min = 0, .max = 1, .step = 0.02f, .visible_if = "mist", .tooltip = "How uneven it is"),
+    REFLECT_FIELD(CPostFx, mist_drift, FIELD_F32, .min = -20, .max = 20, .step = 0.05f, .visible_if = "mist", .tooltip = "Metres a second the patches move"),
 };
 
 static const CPostFx defaults = {
@@ -82,10 +96,12 @@ static const CPostFx defaults = {
     .focus = false, .focus_on = ENTITY_NULL, .focus_distance = 8, .focus_range = 4, .focus_falloff = 12, .focus_blur = 12,
     .screen_reflections = false, .reflection_reach = 30, .sun_rays = false, .sun_rays_intensity = 0.6f, .sun_rays_length = 0.7f,
     .motion_blur = false, .motion_blur_amount = 0.5f,
+    .mist = false, .mist_color = { 235, 240, 245, 255 }, .mist_density = 0.03f, .mist_light = 1, .mist_glow = 0.5f, .mist_ground = 0, .mist_height = 10,
+    .mist_distance = 80, .mist_patches = 0.3f, .mist_drift = 0.4f,
 };
 
 const TypeInfo CPostFxType = REFLECT_NAMED_TYPE(CPostFx, "PostFx", fields, &defaults,
-                                                .tooltip = "Post-processing: exposure, tone mapping, bloom, vignette, ambient occlusion, depth of field, screen reflections, sun rays, motion blur and fog");
+                                                .tooltip = "Post-processing: exposure, tone mapping, bloom, vignette, ambient occlusion, depth of field, screen reflections, sun rays, motion blur, mist and fog");
 
 const CPostFx *PostFx_Find(const World *world) {
     if (!world) return NULL;
@@ -159,7 +175,7 @@ int PostFx_Chain(const World *world, Entity *out, int max) {
 }
 
 bool PostFx_NeedsPasses(const CPostFx *p) {
-    return p && (p->tonemap != TONEMAP_NONE || p->bloom || p->vignette || p->occlusion || p->focus || p->screen_reflections || p->sun_rays || p->motion_blur || fabsf(p->exposure - 1.0f) > 1e-4f);
+    return p && (p->tonemap != TONEMAP_NONE || p->bloom || p->vignette || p->occlusion || p->focus || p->screen_reflections || p->sun_rays || p->motion_blur || p->mist || fabsf(p->exposure - 1.0f) > 1e-4f);
 }
 
 void PostFx_ApplyFog(const World *world) {
@@ -617,6 +633,7 @@ bool PostFx_Begin(const World *world) {
         plain.occlusion = p->occlusion && q->occlusion;
         plain.screen_reflections = p->screen_reflections && q->screen_reflections;
         plain.sun_rays = p->sun_rays && q->sun_rays;
+        plain.mist = p->mist && q->mist;
         p = &plain;
     }
     if (!p || !p->screen_reflections) Environment_WantScreen(0, 0, 0);
@@ -644,7 +661,7 @@ bool PostFx_Begin(const World *world) {
     P.world = world;
     P.have_camera = P.have_distance = P.have_behind = false;
     P.depth = (DepthFrame){ .scene = P.scene, .w = P.w, .h = P.h, .format = P.scene_hdr ? RENDER_FORMAT_RGBA16F : RENDER_FORMAT_RGBA8 };
-    P.want_distance = P.fx.focus || P.fx.screen_reflections || P.fx.sun_rays || P.fx.motion_blur;
+    P.want_distance = P.fx.focus || P.fx.screen_reflections || P.fx.sun_rays || P.fx.motion_blur || P.fx.mist;
     if (P.fx.screen_reflections) Environment_WantScreen(sw, sh, P.fx.reflection_reach);
     ComponentId eid = P.chain_n ? World_FindComponent(world, CPostEffectType.name) : COMPONENT_NONE;
     for (int i = 0; i < P.chain_n && !P.want_distance; i++) {
@@ -736,6 +753,7 @@ static RenderImage depth_passes(RenderImage scene) {
     Matrix vp = MatrixMultiply(P.cam_view, P.depth.projection);
     bool perspective = P.depth.projection.m11 != 0;
     if (fx->screen_reflections && perspective) DepthFx_Keep(&P.depth, vp);
+    if (fx->mist) DepthFx_Mist(&P.depth, fx, P.cam_view, P.world);
     if (fx->focus && fx->focus_blur > 0) {
         RenderImage focused = DepthFx_Focus(&P.depth, fx, focus_distance());
         if (focused.id) scene = focused;
@@ -847,6 +865,7 @@ void PostFx_Unload(void) {
     P.last_world = NULL;
     free_images();
     DepthFx_Unload();
+    mist_unload();
     if (P.shader.id) Render_FreeShader(P.shader);
     P.shader = (RenderShader){ 0 };
     P.failed = false;

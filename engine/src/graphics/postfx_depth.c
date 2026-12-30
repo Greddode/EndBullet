@@ -11,7 +11,7 @@
 #include <math.h>
 #include <string.h>
 
-enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_FOCUS, M_KEEP, M_SUN, M_RAYS, M_ADD, M_VELOCITY, M_TILE, M_MOTION };
+enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_FOCUS, M_KEEP, M_SUN, M_RAYS, M_ADD, M_VELOCITY, M_TILE, M_MOTION, M_LAY };
 #define TILE 16                  // motion blur: pixels a side of the squares whose fastest motion is looked up
 
 //   texel: one pixel of the full-size image in uv, mode, seconds;  halfp: one half-size pixel in uv, the half size
@@ -48,28 +48,31 @@ enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_F
     "    return saturate(1.0 - sum * dA.y * 6.0 / 14.0);\n" \
     "}\n" \
     "float4 smoothed(float2 uv) {\n" \
-    "    float d = D(snap(uv)), sum = 0.0, all = 0.0;\n" \
+    "    float d = D(snap(uv)), all = 0.0; float4 sum = float4(0.0, 0.0, 0.0, 0.0);\n" \
     "    for (float i = -2.0; i < 2.5; i += 1.0) {\n" \
     "        float2 q = uv + dA.zw * i;\n" \
     "        float w = (abs(i) > 1.5 ? 0.5 : 1.0) * saturate(1.0 - abs(D(snap(q)) - d) / (0.04 * abs(d) + 0.001)) + 1e-5;\n" \
-    "        sum += S0(q).r * w; all += w;\n" \
+    "        sum += S0(q) * w; all += w;\n" \
     "    }\n" \
-    "    float a = sum / all;\n" \
-    "    return float4(a, a, a, 1.0);\n" \
+    "    return sum / all;\n" \
     "}\n" \
-    "float4 darken(float2 uv) {\n"                    /* the four half-size pixels around, those at this distance */ \
+    "float4 lay(float2 uv) {\n"                       /* the four half-size pixels around, those at this distance */ \
     "    float d = D(uv);\n" \
-    "    if (d < 0.0 || d > 5000.0) return float4(1.0, 1.0, 1.0, 1.0);\n" \
     "    float2 at = uv / halfp.xy - 0.5, base = floor(at), f = at - base;\n" \
-    "    float sum = 0.0, all = 0.0;\n" \
+    "    float all = 0.0; float4 sum = float4(0.0, 0.0, 0.0, 0.0);\n" \
     "    for (float i = 0.0; i < 4.0; i += 1.0) {\n" \
     "        float2 o = float2(frac(i * 0.5) * 2.0, floor(i * 0.5));\n" \
     "        float2 q = (base + o + 0.5) * halfp.xy;\n" \
     "        float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) + 0.01;\n" \
-    "        w = w * (saturate(1.0 - abs(D(snap(q)) - d) / (0.04 * d + 0.001)) + 1e-4);\n" \
-    "        sum += S0(q).r * w; all += w;\n" \
+    "        w = w * (saturate(1.0 - abs(D(snap(q)) - d) / (0.04 * abs(d) + 0.001)) + 1e-4);\n" \
+    "        sum += S0(q) * w; all += w;\n" \
     "    }\n" \
-    "    float a = lerp(1.0, sum / all, exp(-dB.x * max(d - dB.y, 0.0)));\n"      /* fog lies over it */ \
+    "    return sum / all;\n" \
+    "}\n" \
+    "float4 darken(float2 uv) {\n" \
+    "    float d = D(uv);\n" \
+    "    if (d < 0.0 || d > 5000.0) return float4(1.0, 1.0, 1.0, 1.0);\n" \
+    "    float a = lerp(1.0, lay(uv).r, exp(-dB.x * max(d - dB.y, 0.0)));\n"      /* fog lies over it */ \
     "    return float4(a, a, a, 1.0);\n" \
     "}\n" \
     /* dA: focus, half the sharp range, falloff, the widest blur in half-size pixels. Minus: nearer than the focus */ \
@@ -161,6 +164,7 @@ enum { M_DISTANCE, M_MASK, M_OCCLUSION, M_SMOOTH, M_DARKEN, M_COC, M_GATHER, M_F
     "    if (mode < 4.5) return darken(uv);\n" \
     "    if (mode < 5.5) return float4(min(S0(uv).rgb, float3(12.0, 12.0, 12.0)), coc(D(snap(uv))));\n" \
     "    if (mode < 6.5) return gather(uv);\n" \
+    "    if (mode > 14.5) return lay(uv);\n" \
     "    if (mode > 13.5) return motion(uv);\n" \
     "    if (mode > 12.5) return tile(uv);\n" \
     "    if (mode > 11.5) return velocity(uv);\n" \
@@ -257,7 +261,7 @@ static struct {
     RenderShader shader, moved;
     bool failed;
     int texel, halfp, lens, a, b, mat, blur, depth, move, moved_info, moved_depth;
-    uint8_t off, multiply, add;
+    uint8_t off, multiply, add, veil;
     RenderImage velocity, tiles, behind;
     int w, h, hw, hh;
     RenderImage distance, shade[2], soft[2], out[2];      // full: distance, out; half: shade (occlusion), soft (focus)
@@ -282,6 +286,7 @@ static bool ready(const DepthFrame *f) {
         X.mat = Render_ShaderLocation(X.shader, "mat");
         X.move = Render_ShaderLocation(X.shader, "moveTex");
         X.add = Render_Blend((RenderBlend){ true, RENDER_ONE, RENDER_ONE, RENDER_ADD, RENDER_ZERO, RENDER_ONE, RENDER_ADD });
+        X.veil = Render_Blend((RenderBlend){ true, RENDER_ONE, RENDER_SRC_ALPHA, RENDER_ADD, RENDER_ZERO, RENDER_ONE, RENDER_ADD });
         X.off = Render_Blend((RenderBlend){ 0 });
         X.multiply = Render_Blend((RenderBlend){ true, RENDER_DST_COLOR, RENDER_ZERO, RENDER_ADD, RENDER_ZERO, RENDER_ONE, RENDER_ADD });
     }
@@ -410,6 +415,14 @@ void DepthFx_SunRays(const DepthFrame *f, const CPostFx *fx, RenderImage image, 
     run(f, M_RAYS, X.soft[1], X.soft[0], X.distance, none, (Vector4){ at.x, at.y, length_, 0.05f }, (Vector4){ 0 }, X.off);
     run(f, M_RAYS, X.soft[0], X.soft[1], X.distance, none, (Vector4){ at.x, at.y, length_ / 12, 0 }, (Vector4){ 0 }, X.off);
     run(f, M_ADD, image, X.soft[0], X.distance, none, (Vector4){ color.x * seen, color.y * seen, color.z * seen, 0 }, (Vector4){ 0 }, X.add);
+}
+
+void DepthFx_Mist(const DepthFrame *f, const CPostFx *fx, Matrix view, const World *world) {
+    if (!ready(f) || !half_images(X.soft, f->format)) return;
+    if (!mist_draw(f, fx, X.soft[0], X.hw, X.hh, X.distance, view, world)) return;
+    run(f, M_SMOOTH, X.soft[1], X.soft[0], X.distance, none, (Vector4){ 0, 0, 1.0f / (float)X.hw, 0 }, (Vector4){ 0 }, X.off);
+    run(f, M_SMOOTH, X.soft[0], X.soft[1], X.distance, none, (Vector4){ 0, 0, 0, 1.0f / (float)X.hh }, (Vector4){ 0 }, X.off);
+    run(f, M_LAY, f->scene, X.soft[0], X.distance, none, (Vector4){ 0 }, (Vector4){ 0 }, X.veil);
 }
 
 RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage image, Matrix view, Matrix before, const World *world, ModelCache *models) {

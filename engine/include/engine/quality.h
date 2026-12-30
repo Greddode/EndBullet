@@ -31,6 +31,7 @@ typedef struct {
     bool    sun_rays;
     bool    focus;
     bool    motion_blur;
+    bool    mist;
 } GraphicsQuality;
 extern EB_DATA const TypeInfo GraphicsQualityType;      // defaults: everything (as Ultra is at first)
 
@@ -53,7 +54,7 @@ void Quality_Use(const GraphicsQuality *q);                    // draw with this
 EB_SCRIPT const char *Quality_Level(void);
 EB_SCRIPT bool  Quality_SetLevel(const char *name);            // false: no such level
 // One setting by its name: "render_scale", "shadow_size", "shadow_cascades", "shadow_distance", "lamp_shadows", "draw_distance", and
-// 0 or 1 for "relief", "bloom", "occlusion", "screen_reflections", "sun_rays", "focus", "motion_blur". Get gives 0 for an unknown name
+// 0 or 1 for "relief", "bloom", "occlusion", "screen_reflections", "sun_rays", "focus", "motion_blur", "mist". Get gives 0 for an unknown name
 EB_SCRIPT float Quality_Get(const char *name);
 EB_SCRIPT bool  Quality_Set(const char *name, float value);    // false: no such setting. Values out of range are brought into it
 EB_SCRIPT void  Quality_Reset(void);                           // back to the level this computer starts with

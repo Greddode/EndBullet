@@ -18,6 +18,7 @@
 #include "engine/sky.h"
 #include "engine/reflection_probe.h"
 #include "engine/light_volume.h"
+#include "engine/mist.h"
 #include "engine/postfx.h"
 #include "engine/scatter.h"
 #include "engine/audio.h"
@@ -162,6 +163,7 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CDecalType);
     World_RegisterComponent(world, &CExtraPassType);
     World_RegisterComponent(world, &CLightVolumeType);
+    World_RegisterComponent(world, &CMistVolumeType);
     World_RegisterComponent(world, &CPostFxType);
     World_RegisterComponent(world, &CSpriteType);
     World_RegisterComponent(world, &CCamera2DType);

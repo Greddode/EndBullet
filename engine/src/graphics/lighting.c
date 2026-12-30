@@ -203,6 +203,7 @@ int Lighting_Total(void) { return light_total; }
 // Every light on a point, one source for both languages (V3 and so on: environment.h). The lamps come from the table that
 // lamp_grid.h describes: the cell P is in, its list, and six texels for each lamp in it.
 #define LIT_FS \
+    "float eb_shadow(" V3 " P, " V3 " N) { return eb_shadow_soft(P, N, ebShadow.y > 1.5 ? 2 : 0); }\n" \
     V4 " eb_lamp(int i) { return eb_env_texel(i % 768, int(ebCount.y + 0.5) + i / 768); }\n" \
     "int eb_lamp_cell(" V3 " P) {\n" \
     "    for (int l = 0; l < 4; l++) {\n" \
@@ -231,7 +232,7 @@ int Lighting_Total(void) { return light_total; }
     "        if (type > 1.5 && type < 2.5) f *= smoothstep(dir.w, max(eb_lamp(i + 4).w, dir.w + 1e-3), dot(-L, dir.xyz));\n" \
     "        if (f <= 0.0) continue;\n" \
     "        " V4 " colour = eb_lamp(i + 2);\n"   /* and its first shadow map, or -1 */ \
-    "        if (type < 2.5 && colour.w > -0.5) f *= eb_local_shadow(colour.w, eb_lamp(i + 5).w, type, toP, P, coat.z > 0.0 && dot(N, L) < 0.0 ? -N : N);\n" \
+    "        if (type < 2.5 && colour.w > -0.5) f *= eb_local_shadow_soft(colour.w, eb_lamp(i + 5).w, type, toP, P, coat.z > 0.0 && dot(N, L) < 0.0 ? -N : N, 1);\n" \
     "        c += eb_direct(albedo, metallic, rough, N, V, L, colour.rgb * f, coat, Ng);\n" \
     "    }\n" \
     "    return c;\n" \
@@ -270,7 +271,7 @@ const char *const LIGHTING_FS =
     "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n"
     "}\n"
     ENVIRONMENT_FS
-    "float eb_shadow(float3 P, float3 N) {\n"
+    "float eb_shadow_soft(float3 P, float3 N, int r) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
     "    float dist = length(P - ebView.xyz); int c = 0;\n"
     "    if (ebCascade.x > 1.5 && dist > ebCascade.y) c = 1;\n"
@@ -278,16 +279,15 @@ const char *const LIGHTING_FS =
     "    float4 s = mul(ebShadowVP[c], float4(P + N * ebShadow.w * (c == 0 ? 1.0 : c == 1 ? ebCascadeB.y : ebCascadeB.z), 1.0)); s.xyz /= s.w;\n"
     "    float2 uv = s.xy * 0.5 + 0.5; float z = s.z * 0.5 + 0.5;\n"
     "    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || z > 1.0) return 1.0;\n"
-    "    float lit = 0.0; float n = 0.0; int r = ebShadow.y > 1.5 ? 2 : 0;\n"
-    "    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {\n"
-    "        if (abs(x) > r || abs(y) > r) continue;\n"
+    "    float lit = 0.0; float n = 0.0;\n"
+    "    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {\n"
     "        float2 q = uv + float2(x, y) * ebShadow.z; float d;\n"
     "        if (c == 0) d = shadowMap.SampleLevel(shadowMap_smp, q, 0).r; else if (c == 1) d = shadowMap1.SampleLevel(shadowMap_smp, q, 0).r; else d = shadowMap2.SampleLevel(shadowMap_smp, q, 0).r;\n"
     "        lit += z - 0.0015 <= d ? 1.0 : 0.0; n += 1.0;\n"
     "    }\n"
     "    return lerp(1.0, lit / n, ebShadow.x);\n"
     "}\n"
-    "float eb_local_shadow(float first, float strength, float type, float3 toP, float3 P, float3 N) {\n"
+    "float eb_local_shadow_soft(float first, float strength, float type, float3 toP, float3 P, float3 N, int r) {\n"
     "    int tile = int(first + 0.5);\n"
     "    if (type < 1.5) {\n"
     "        float3 a = abs(toP); int face;\n"
@@ -299,11 +299,11 @@ const char *const LIGHTING_FS =
     "    float2 an = ndc * 0.25 + float2(-0.75 + 0.5 * (float)(tile % 4), -0.75 + 0.5 * (float)(tile / 4));\n"
     "    float2 uv = an * 0.5 + 0.5; float z = s.w * 0.01;\n"
     "    float lit = 0.0;\n"
-    "    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n"
+    "    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {\n"
     "        float d = localShadowMap.SampleLevel(shadowMap_smp, uv + float2(x, y) / 2048.0, 0).r;\n"
     "        lit += z - 0.0006 - z * 0.012 <= d ? 1.0 : 0.0;\n"
     "    }\n"
-    "    return lerp(1.0, lit / 9.0, strength);\n"
+    "    return lerp(1.0, lit / float((2 * r + 1) * (2 * r + 1)), strength);\n"
     "}\n"
     LIT_FS
     "float3 eb_lit(float3 albedo, float metallic, float rough, float3 N, float3 P) { return eb_lit_full(albedo, metallic, rough, N, P, 1.0, float3(0.0, 0.1, 0.0), N); }\n"
@@ -338,7 +338,7 @@ const char *const LIGHTING_FS =
     "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n"
     "}\n"
     ENVIRONMENT_FS
-    "float eb_shadow(vec3 P, vec3 N) {\n"
+    "float eb_shadow_soft(vec3 P, vec3 N, int r) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
     "    float dist = length(P - ebView.xyz); int c = 0;\n"
     "    if (ebCascade.x > 1.5 && dist > ebCascade.y) c = 1;\n"
@@ -346,16 +346,15 @@ const char *const LIGHTING_FS =
     "    vec4 s = ebShadowVP[c] * vec4(P + N * ebShadow.w * (c == 0 ? 1.0 : c == 1 ? ebCascadeB.y : ebCascadeB.z), 1.0); s.xyz /= s.w;\n"
     "    vec2 uv = s.xy * 0.5 + 0.5; float z = s.z * 0.5 + 0.5;\n"
     "    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || z > 1.0) return 1.0;\n"
-    "    float lit = 0.0; float n = 0.0; int r = ebShadow.y > 1.5 ? 2 : 0;\n"
-    "    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {\n"
-    "        if (abs(x) > r || abs(y) > r) continue;\n"
+    "    float lit = 0.0; float n = 0.0;\n"
+    "    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {\n"
     "        vec2 q = uv + vec2(x, y) * ebShadow.z; float d;\n"
     "        if (c == 0) d = textureLod(shadowMap, q, 0.0).r; else if (c == 1) d = textureLod(shadowMap1, q, 0.0).r; else d = textureLod(shadowMap2, q, 0.0).r;\n"
     "        lit += z - 0.0015 <= d ? 1.0 : 0.0; n += 1.0;\n"
     "    }\n"
     "    return mix(1.0, lit / n, ebShadow.x);\n"
     "}\n"
-    "float eb_local_shadow(float first, float strength, float type, vec3 toP, vec3 P, vec3 N) {\n"
+    "float eb_local_shadow_soft(float first, float strength, float type, vec3 toP, vec3 P, vec3 N, int r) {\n"
     "    int tile = int(first + 0.5);\n"
     "    if (type < 1.5) {\n"
     "        vec3 a = abs(toP); int face;\n"
@@ -367,11 +366,11 @@ const char *const LIGHTING_FS =
     "    vec2 an = ndc * 0.25 + vec2(-0.75 + 0.5 * float(tile % 4), -0.75 + 0.5 * float(tile / 4));\n"
     "    vec2 uv = an * 0.5 + 0.5; float z = s.w * 0.01;\n"
     "    float lit = 0.0;\n"
-    "    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n"
+    "    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {\n"
     "        float d = textureLod(localShadowMap, uv + vec2(x, y) / 2048.0, 0.0).r;\n"
     "        lit += z - 0.0006 - z * 0.012 <= d ? 1.0 : 0.0;\n"
     "    }\n"
-    "    return mix(1.0, lit / 9.0, strength);\n"
+    "    return mix(1.0, lit / float((2 * r + 1) * (2 * r + 1)), strength);\n"
     "}\n"
     LIT_FS
     "vec3 eb_lit(vec3 albedo, float metallic, float rough, vec3 N, vec3 P) { return eb_lit_full(albedo, metallic, rough, N, P, 1.0, vec3(0.0, 0.1, 0.0), N); }\n"

@@ -8,6 +8,7 @@
 #include "engine/lighting.h"
 #include "engine/light_volume.h"
 #include "engine/material.h"
+#include "engine/mist.h"
 #include "engine/postfx.h"
 #include "engine/quality.h"
 #include "engine/reflection_probe.h"
@@ -551,6 +552,86 @@ static void kinds_check(void) {
     CHECK(lit.x > 50 && dark.x < 6, "a lamp's shadow: %.0f beside it, %.0f in it", lit.x, dark.x);
 }
 
+static CPostFx *mist(float density) {             // and nothing else that changes the picture
+    CPostFx *p = add(Scene_Create(w, "Post", ENTITY_NULL), "PostFx", &CPostFxType);
+    p->tonemap = TONEMAP_NONE;
+    p->bloom = false;
+    p->mist = true;
+    p->mist_density = density;
+    p->mist_color = WHITE;
+    p->mist_glow = p->mist_height = p->mist_patches = 0;
+    return p;
+}
+static void mist_box(Vector3 at_, Vector3 size, float density, Color c) {
+    Entity e = Scene_Create(w, "Mist", ENTITY_NULL);
+    Scene_SetWorldPosition(w, e, at_);
+    CMistVolume *v = add(e, "MistVolume", &CMistVolumeType);
+    v->size = size; v->density = density; v->color = c; v->blend = 0;
+}
+
+// Even air before a black wall 10 metres off, under a flat light: exp(-density * way) of the wall is left. A box adds red, another clears
+static void mist_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0, 0, -10.5f }, (Vector3){ 40, 40, 1 });
+    mist(0.1f);
+    mist_box((Vector3){ 3, 0, -8 }, (Vector3){ 2, 2, 2 }, 0.5f, RED);
+    mist_box((Vector3){ -3, 0, -5 }, (Vector3){ 3, 3, 10 }, -1, WHITE);
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void mist_check(void) {
+    Vector3 mid = at((Vector3){ 0, 0, -10 }), up = at((Vector3){ 0, 4, -10 }), red = at((Vector3){ 3, 0, -8 }), clear = at((Vector3){ -3.8f, 0, -10 });
+    float want = 200 * (1 - expf(-1)), slant = 200 * (1 - expf(-1.077f));
+    CHECK(fabsf(mid.x - want) < 6 && fabsf(up.x - slant) < 6, "even mist: %.0f and %.0f, wanted %.0f and %.0f", mid.x, up.x, want, slant);
+    CHECK(red.x > red.y * 1.25f && red.x > mid.x, "a red box: %.0f %.0f %.0f", RGB(red));
+    CHECK(clear.x < mid.x * 0.75f, "a clear box: %.0f, beside it %.0f", clear.x, mid.x);
+}
+
+static void box_build(void) {                     // no mist but in a box, further off than the mist's distance
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0, 0, -310.5f }, (Vector3){ 400, 400, 1 });
+    mist(0);
+    mist_box((Vector3){ 0, 0, -300 }, (Vector3){ 60, 60, 10 }, 0.1f, WHITE);
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void box_check(void) {
+    Vector3 in = at((Vector3){ 0, 0, -300 }), out = at((Vector3){ 60, 0, -300 });
+    CHECK(fabsf(in.x - 126) < 6 && out.x < 3, "a far box: %.0f, wanted 126; beside it %.0f", in.x, out.x);
+}
+
+// A spot light's cone, and the shadow a slab leaves in it; the sun past a wall with a gap
+static void cone_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0, 0, -6 }, (Vector3){ 60, 60, 1 });
+    CLight *l = lamp(LIGHT_SPOT, (Vector3){ 0, 3, 0 }, WHITE, 20, 12);
+    l->spot_angle = 50; l->cast_shadows = true; l->shadow_strength = 1;
+    down();
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ 0.6f, 1, 0 }, (Vector3){ 1.2f, 0.1f, 3 });
+    mist(0.05f);
+    look((Vector3){ 0, 0, 9 }, (Vector3){ 0 }, 60);
+}
+static void cone_check(void) {
+    Vector3 in = at((Vector3){ -0.7f, -1, 0 }), out = at((Vector3){ -3.5f, 0, 0 }), dark = at((Vector3){ 0.8f, -1, 0 });
+    CHECK(in.x > 12 && out.x < in.x * 0.2f && dark.x < in.x * 0.35f, "a spot light's cone: %.0f in it, %.0f beside it, %.0f in its shadow", in.x, out.x, dark.x);
+}
+
+static void shafts_build(void) {                  // nothing to check: the picture. Trunks in low sun, mist on the ground, a lamp
+    CSky *s = sky(SKY_GRADIENT, 0.4f);
+    s->color = (Color){ 150, 150, 150, 255 }; s->top = (Color){ 96, 130, 176, 255 }; s->ground = (Color){ 60, 56, 48, 255 };
+    CLight *l = sun(1.5f, (Vector3){ 0.35f, -0.42f, 1 });
+    l->color = (Color){ 255, 214, 160, 255 }; l->shadow_distance = 120; l->shadow_strength = 1;
+    thing("gen:box", material("moss", (Color){ 72, 84, 50, 255 }, 0, 0.95f), (Vector3){ 0, -0.1f, 0 }, (Vector3){ 120, 0.2f, 120 });
+    const char *bark = material("bark", (Color){ 70, 54, 42, 255 }, 0, 0.9f), *leaf = material("leaves", (Color){ 60, 92, 40, 255 }, 0, 0.9f);
+    for (int i = 0; i < 70; i++) {
+        float a = (float)i * 2.399963f, r = 3.5f + sqrtf((float)i) * 3.2f, x = cosf(a) * r, z = sinf(a) * r - 12;
+        if (fabsf(x) < 1.8f && z > -8) continue;
+        thing("gen:box", bark, (Vector3){ x, 4, z }, (Vector3){ 0.5f + (float)(i % 3) * 0.12f, 8, 0.5f + (float)(i % 3) * 0.12f });
+        thing("gen:ball", leaf, (Vector3){ x, 9.2f, z }, (Vector3){ 4.4f, 3.6f, 4.4f });
+    }
+    lamp(LIGHT_POINT, (Vector3){ 3.2f, 1.6f, 1.5f }, (Color){ 255, 150, 70, 255 }, 5, 6);
+    CPostFx *p = mist(0.035f);
+    p->tonemap = TONEMAP_ACES; p->mist_glow = 0.6f; p->mist_height = 6; p->mist_patches = 0.5f; p->mist_distance = 60; p->mist_light = 0.55f;
+    look((Vector3){ 0, 1.7f, 9 }, (Vector3){ 0, 2.6f, 0 }, 62);
+}
 static void town_build(void) {                    // nothing to check: the picture. A town at night, a lamp at every corner
     CSky *s = sky(SKY_GRADIENT, 0.25f);
     s->color = (Color){ 34, 40, 66, 255 }; s->top = (Color){ 6, 8, 20, 255 }; s->ground = (Color){ 8, 8, 12, 255 };
@@ -1086,6 +1167,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
     { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
+    { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
     { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)

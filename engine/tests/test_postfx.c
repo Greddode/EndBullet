@@ -41,7 +41,9 @@ TEST(defaults_and_registration) {
     CHECK(PostFx_NeedsPasses(p));
     p->screen_reflections = false; p->sun_rays = true;
     CHECK(PostFx_NeedsPasses(p));
-    p->sun_rays = false; p->motion_blur = true;
+    p->sun_rays = false; p->mist = true;
+    CHECK(PostFx_NeedsPasses(p));
+    p->mist = false; p->motion_blur = true;
     CHECK(PostFx_NeedsPasses(p));
     p->enabled = false;
     CHECK(PostFx_Find(world) == NULL);

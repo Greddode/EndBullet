@@ -188,6 +188,7 @@ void NkViewport_Menu(struct nk_context *ctx) {
         }
         if (item(ctx, "Create reflection probe here")) SceneEdit_CreateReflectionProbe(menu_at);
         if (item(ctx, "Create baked light volume here")) SceneEdit_CreateLightVolume(menu_at);
+        if (item(ctx, "Create mist volume here")) SceneEdit_CreateMistVolume(menu_at);
         if (item(ctx, "Create sky")) SceneEdit_CreateSky();
         if (item(ctx, "Create post-processing")) SceneEdit_CreatePostFx();
         if (item(ctx, "Create post effect")) SceneEdit_CreatePostEffect();

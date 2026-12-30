@@ -61,6 +61,16 @@ typedef struct {
     float   sun_rays_length;      // 0..1: of the way to the sun on the screen
     bool    motion_blur;          // the camera's and moving models' motion, smeared
     float   motion_blur_amount;   // 0..1: how much of a frame's motion shows (0.5: a film camera's shutter)
+    bool    mist;                 // volumetric fog (mist.h): light shows in the air. The nearer part of the scene; fog is for the far part
+    Color   mist_color;
+    float   mist_density;         // 0.02: a light mist; 0.2: a few metres of sight
+    float   mist_light;           // how strongly the sun, the sky and lamps light it
+    float   mist_glow;            // -0.9..0.9: 0 scatters evenly, more: brighter towards a light
+    float   mist_ground;          // world height it lies on
+    float   mist_height;          // metres above that in which it thins out; 0: the same at every height
+    float   mist_distance;        // metres from the camera it is drawn for
+    float   mist_patches;         // 0..1: how uneven it is
+    float   mist_drift;           // metres a second the patches move
 } CPostFx;
 
 extern EB_DATA const TypeInfo CPostFxType;
@@ -104,7 +114,7 @@ const char *PostEffect_ShaderHelp(void);
 // The PostFx in w that applies (NULL if none, or it is switched off)
 const CPostFx *PostFx_Find(const World *world);
 // Whether p changes the picture itself (tone mapping, exposure, bloom, vignette,
-// occlusion, focus, reflections, sun rays, motion blur): the image-space passes. Fog alone needs none.
+// occlusion, focus, reflections, sun rays, motion blur, mist): the image-space passes. Fog alone needs none.
 bool PostFx_NeedsPasses(const CPostFx *p);
 
 // Hands the fog (colour, density, start) to the shaders; with no PostFx, or its fog off,

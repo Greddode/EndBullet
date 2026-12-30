@@ -33,6 +33,11 @@ void DepthFx_Occlusion(const DepthFrame *f, const CPostFx *fx);
 RenderImage DepthFx_Focus(const DepthFrame *f, const CPostFx *fx, float focus);
 // The last frame's picture for reflections: the scene image and its distance, into the atlas (environment.h)
 void DepthFx_Keep(const DepthFrame *f, Matrix view_projection);
+// Volumetric fog, laid on the scene image
+void DepthFx_Mist(const DepthFrame *f, const CPostFx *fx, Matrix view, const World *world);
+// mist.c: its light (colour) and what comes through it (alpha) into target, w x h; false: there is none
+bool mist_draw(const DepthFrame *f, const CPostFx *fx, RenderImage target, int w, int h, RenderImage distance, Matrix view, const World *world);
+void mist_unload(void);
 // Shafts of the sun's light, added to image; to_sun: towards it
 void DepthFx_SunRays(const DepthFrame *f, const CPostFx *fx, RenderImage image, Matrix view, Vector3 to_sun, Vector3 color);
 // image smeared along how each pixel moved since the frame seen with before (that frame's view and projection)
