@@ -22,6 +22,7 @@
 #include "engine/prefab.h"
 #include "engine/network.h"
 #include "engine/character.h"
+#include "engine/camera_rail.h"
 #include "engine/gui.h"
 #include "engine/app.h"
 #include "scripting/script_internal.h"
@@ -1251,6 +1252,8 @@ static void step_world(GameHost *h, float dt) {
     Physics2D_Step(h->world, dt, h->scripts ? event_2d : NULL, h);
     Scene_UpdateTransforms(h->world);
     Camera2D_Update(h->world, dt);                         // after what they follow has moved
+    Scene_UpdateTransforms(h->world);
+    CameraRail_Update(h->world, dt);                       // cameras flying along a curve
     Scene_UpdateTransforms(h->world);
     if (!h->physics) {                                     // no physics: the hooks still run, in order
         Hooks_RunSystems(HOOK_BEFORE_PHYSICS, h->world, dt);
