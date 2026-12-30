@@ -1445,7 +1445,8 @@ static void on_draw(World *world) {
     px = Render_ReadScreen(W, H);
     if (timing) printf("%-10s %.2f ms a frame\n", scenes[scene_at].name, (GetTime() - began) * 1000 / frames / repeat);
     int before = failed;
-    if (px) scenes[scene_at].check();
+    if (px && timing) (void)before;               // (other frames than the checks were made for)
+    else if (px) scenes[scene_at].check();
     else CHECK(false, "no pixels");
     printf("%-10s %s\n", scenes[scene_at].name, failed == before ? "ok" : "FAILED");
     if (shots) TakeScreenshot(TextFormat("%s/%s.png", shots, scenes[scene_at].name));

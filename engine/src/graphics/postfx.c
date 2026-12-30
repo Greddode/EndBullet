@@ -931,8 +931,8 @@ static RenderImage depth_passes(RenderImage scene) {
     bool perspective = P.depth.projection.m11 != 0;
     if (fx->screen_reflections && perspective) DepthFx_Keep(&P.depth, vp);
     if (fx->mist) DepthFx_Mist(&P.depth, fx, P.cam_view, P.world);
-    Vector3 dir;
-    const CLight *sun;
+    Vector3 dir = { 0 };
+    const CLight *sun = NULL;
     bool rays = fx->sun_rays && perspective && Lighting_Sun(&dir, &sun, NULL);
     if (rays && P.temporal) { sun_rays(scene, dir, sun); rays = false; }     // (before, as they are added onto the picture that is kept)
     bool blur = fx->motion_blur && fx->motion_blur_amount > 0, moved = false;

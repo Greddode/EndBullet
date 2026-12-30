@@ -109,9 +109,9 @@ typedef struct { Vector2 at; float distance, size; Vector3 color; float near; } 
 
 static int sources(const DepthFrame *f, const CPostFx *fx, Matrix view, const World *world, Source *out) {
     int n = 0;
-    Vector3 dir;
-    const CLight *sun;
-    float far_[MOST];
+    Vector3 dir = { 0 };
+    const CLight *sun = NULL;
+    float far_[MOST] = { 0 };
     if (Lighting_Sun(&dir, &sun, NULL) && sun->intensity > 0) {
         Vector3 to = Vector3Negate(Vector3Normalize(dir));
         Vector3 v = { view.m0 * to.x + view.m4 * to.y + view.m8 * to.z, view.m1 * to.x + view.m5 * to.y + view.m9 * to.z, view.m2 * to.x + view.m6 * to.y + view.m10 * to.z };
