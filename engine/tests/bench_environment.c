@@ -940,6 +940,80 @@ static void spin_check(void) {
     CHECK(bars > 215, "Temporal while the camera turns: contrast %.0f", bars);
 }
 
+// Automatic exposure brings a dark wall and a bright one to the same brightness, as far as it may
+static CPostFx *wall(unsigned char light) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ light, light, light, 255 };
+    thing("gen:box", material("white_matte", WHITE, 0, 1), (Vector3){ 0, 0, -5 }, (Vector3){ 40, 40, 1 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+    CPostFx *p = post();
+    p->auto_exposure = true;
+    p->auto_exposure_max = 4;
+    p->auto_exposure_min = 0.5f;
+    return p;
+}
+static void dim_build(void) { wall(50); }
+static void bright_build(void) { wall(170); }
+static void night_build(void) { wall(8); }
+static void dim_check(void) { Vector3 c = at((Vector3){ 1, 0, -4.5f }); CHECK(fabsf(c.x - 102) < 6, "after adapting: %.0f, wanted 102", c.x); }
+static void night_check(void) { Vector3 c = at((Vector3){ 1, 0, -4.5f }); CHECK(fabsf(c.x - 32) < 5, "no brighter than it may: %.0f, wanted 32", c.x); }
+
+// A colour table that swaps red and green, and an effect area that is half-way in
+static void table_build(void) {
+    SaveFileText(TextFormat("%s/swap.cube", dir), "TITLE \"swap\"\nLUT_3D_SIZE 2\n0 0 0\n0 1 0\n1 0 0\n1 1 0\n0 0 1\n0 1 1\n1 0 1\n1 1 1\n");
+    CPostFx *p = wall(255);
+    p->auto_exposure = false;
+    snprintf(p->lut, sizeof p->lut, "swap.cube");
+    thing("gen:box", material("orange", (Color){ 200, 100, 40, 255 }, 0, 1), (Vector3){ 0, 0, -4 }, (Vector3){ 2, 2, 1 });
+}
+static void table_check(void) {
+    Vector3 c = at((Vector3){ 0, 0, -3.5f }), white = at((Vector3){ 3, 0, -4.5f });
+    CHECK(fabsf(c.x - 100) < 5 && fabsf(c.y - 200) < 5 && fabsf(c.z - 40) < 5 && white.x > 250, "red and green swapped: %.0f %.0f %.0f", RGB(c));
+}
+static void area_build(void) {
+    CPostFx *p = wall(100);
+    p->auto_exposure = false;
+    Entity e = Scene_Create(w, "Area", ENTITY_NULL);
+    Scene_SetWorldPosition(w, e, (Vector3){ 4, 0, 0 });
+    CPostFxArea *a = add(e, "PostFxArea", &CPostFxAreaType);
+    a->size = (Vector3){ 10, 10, 10 };
+    a->blend = 2;                                 // the eye is a metre inside
+    p = add(e, "PostFx", &CPostFxType);
+    p->tonemap = TONEMAP_NONE;
+    p->bloom = false;
+    p->exposure = 2;
+    CPostEffect *g = add(e, "PostEffect", &CPostEffectType);
+    g->tint = (Color){ 255, 0, 255, 255 };
+}
+static void area_check(void) {
+    Vector3 c = at((Vector3){ 1, 0, -4.5f });
+    CHECK(fabsf(c.x - 150) < 5 && fabsf(c.y - 75) < 5, "half-way into an area: %.0f %.0f %.0f, wanted 150 75 150", RGB(c));
+}
+
+// Lens flares: the sun's shows, unless something stands before it
+static void flare_scene(bool hidden) {
+    sky(SKY_COLOR, 0)->color = (Color){ 30, 40, 60, 255 };
+    sun(1, Vector3Negate((Vector3){ 0.25f, 0.15f, -1 }))->ambient = (Color){ 60, 60, 70, 255 };
+    CPostFx *p = post();
+    p->flares = true;
+    p->flares_intensity = 1;
+    p->flares_streak = 0.5f;
+    thing("gen:box", material("black", BLACK, 0, 1), (Vector3){ -3, 0, -9 }, (Vector3){ 1, 6, 1 });
+    if (hidden) thing("gen:ball", material("black", BLACK, 0, 1), (Vector3){ 2.5f, 1.5f, -10 }, (Vector3){ 1.5f, 1.5f, 1.5f });
+    CLight *l = lamp(LIGHT_POINT, (Vector3){ -1.2f, 0.8f, -6 }, (Color){ 255, 170, 80, 255 }, 2, 6);
+    l->flare = 1;
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void flare_build(void) { flare_scene(false); }
+static void flare_check(void) {
+    Vector3 s = at((Vector3){ 2.5f, 1.5f, -10 }), l = at((Vector3){ -1.2f, 0.8f, -6 });
+    CHECK(s.x > 150 && l.x > 110 && l.x > l.z, "a flare at the sun: %.0f, at a lamp: %.0f %.0f %.0f", s.x, RGB(l));
+}
+static void hidden_build(void) { flare_scene(true); }
+static void hidden_check(void) {
+    Vector3 s = at((Vector3){ 2.5f, 1.5f, -9.25f });
+    CHECK(s.x < 20, "a flare of a hidden sun: %.0f", s.x);
+}
+
 // Shader graphs: a material whose colour, glow and shape come from nodes
 static Graph *graph(int *out) {
     Graph *g = Graph_New(GRAPH_SHADER);
@@ -1253,6 +1327,8 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
     { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, 
     { "jagged", jagged_build, jagged_check }, { "edges", edges_build, edges_check }, { "frames", frames_build, frames_check }, { "trail", trail_build, trail_check }, { "spin", spin_build, spin_check },
+    { "dim", dim_build, dim_check }, { "table", table_build, table_check }, { "bright", bright_build, dim_check }, { "area", area_build, area_check }, { "night", night_build, night_check },
+    { "flare", flare_build, flare_check }, { "hidden", hidden_build, hidden_check },
     { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
     { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },

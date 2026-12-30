@@ -23,20 +23,21 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(GraphicsQuality, focus, FIELD_BOOL),
     REFLECT_FIELD(GraphicsQuality, motion_blur, FIELD_BOOL),
     REFLECT_FIELD(GraphicsQuality, mist, FIELD_BOOL, .tooltip = "Volumetric fog"),
+    REFLECT_FIELD(GraphicsQuality, flares, FIELD_BOOL, .tooltip = "Lens flares"),
     REFLECT_FIELD(GraphicsQuality, antialiasing, FIELD_I32, .min = 0, .max = 2, .tooltip = "Smooth edges. 0: none, 1: at most Edges, 2: Temporal too"),
 };
 #define FIELDS (int)(sizeof fields / sizeof *fields)
 
-#define EVERYTHING { 1, 2048, 3, 1, 16, 1, true, true, true, true, true, true, true, true, 2 }
+#define EVERYTHING { 1, 2048, 3, 1, 16, 1, true, true, true, true, true, true, true, true, true, 2 }
 static const GraphicsQuality everything = EVERYTHING;
 const TypeInfo GraphicsQualityType = REFLECT_NAMED_TYPE(GraphicsQuality, "GraphicsQuality", fields, &everything);
 
 static const char *const names[QUALITY_LEVELS] = { "Low", "Medium", "High", "Ultra" };
 static const QualityLevels defaults = {
     .level = {
-        { 0.6f, 1024, 1, 0.5f, 0, 0.5f, false, false, false, false, false, false, false, false, 1 },
-        { 0.8f, 1024, 2, 0.75f, 6, 0.75f, false, true, false, false, true, true, false, true, 1 },
-        { 1, 2048, 3, 1, 12, 1, true, true, true, false, true, true, true, true, 2 },
+        { 0.6f, 1024, 1, 0.5f, 0, 0.5f, false, false, false, false, false, false, false, false, false, 1 },
+        { 0.8f, 1024, 2, 0.75f, 6, 0.75f, false, true, false, false, true, true, false, true, true, 1 },
+        { 1, 2048, 3, 1, 12, 1, true, true, true, false, true, true, true, true, true, 2 },
         EVERYTHING,
     },
     .windows = QUALITY_ULTRA, .linux_ = QUALITY_ULTRA,

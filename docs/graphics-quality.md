@@ -13,7 +13,8 @@ There are four levels: **Low**, **Medium**, **High** and **Ultra**. Open the Pro
 | `lamp_shadows` | Shadow maps for lamps: a spot light takes one, a point light six. 0: none |
 | `draw_distance` | Times the distances where models vanish or get simpler |
 | `relief` | Materials' height maps |
-| `bloom`, `occlusion`, `screen_reflections`, `sun_rays`, `focus`, `motion_blur`, `mist` | Whether a `PostFx` may use them. A level never switches on what the scene does not |
+| `bloom`, `occlusion`, `screen_reflections`, `sun_rays`, `focus`, `motion_blur`, `mist`, `flares` | Whether a `PostFx` may use them. A level never switches on what the scene does not |
+| `antialiasing` | Smooth edges in a scene with a `PostFx`. 0: none, 1: at most Edges, 2: Temporal too |
 
 ## In the game's options menu
 

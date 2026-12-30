@@ -254,6 +254,29 @@ Entity SceneEdit_CreateMistVolume(Vector3 world_pos) {
     return entity;
 }
 
+Entity SceneEdit_CreatePostFxArea(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Effect area", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    ComponentId id = World_RegisterComponent(ed.world, &CPostFxType), area = World_RegisterComponent(ed.world, &CPostFxAreaType);
+    const CPostFx *now = PostFx_Find(ed.world);
+    CPostFx like = now ? *now : *(const CPostFx *)CPostFxType.defaults;    // starts as the scene looks; what is changed shows inside
+    CPostFxArea *a = World_AddRaw(ed.world, entity, area);
+    if (a) { Reflect_SetDefaults(&CPostFxAreaType, a); world_pos.y += a->size.y * 0.5f; }
+    CPostFx *p = World_AddRaw(ed.world, entity, id);
+    if (p) {
+        *p = like;
+        if (!now) { p->bloom = false; p->tonemap = TONEMAP_NONE; }
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    begin("Create effect area");
+    Scene_UpdateTransforms(ed.world);
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
 Entity SceneEdit_CreateLightVolume(Vector3 world_pos) {
     if (!ed.world) return ENTITY_NULL;
     Entity entity = Scene_Create(ed.world, "Light volume", ENTITY_NULL);

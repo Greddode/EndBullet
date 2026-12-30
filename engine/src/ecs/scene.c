@@ -164,6 +164,7 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CExtraPassType);
     World_RegisterComponent(world, &CLightVolumeType);
     World_RegisterComponent(world, &CMistVolumeType);
+    World_RegisterComponent(world, &CPostFxAreaType);
     World_RegisterComponent(world, &CPostFxType);
     World_RegisterComponent(world, &CSpriteType);
     World_RegisterComponent(world, &CCamera2DType);

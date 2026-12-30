@@ -151,6 +151,7 @@ static void menu(struct nk_context *ctx) {
         if (nk_contextual_item_label(ctx, "Create baked light volume", NK_TEXT_LEFT)) SceneEdit_CreateLightVolume(at);
         if (nk_contextual_item_label(ctx, "Create mist volume", NK_TEXT_LEFT)) SceneEdit_CreateMistVolume(at);
         if (nk_contextual_item_label(ctx, "Create post-processing", NK_TEXT_LEFT)) SceneEdit_CreatePostFx();
+        if (nk_contextual_item_label(ctx, "Create effect area", NK_TEXT_LEFT)) SceneEdit_CreatePostFxArea(at);
         if (nk_contextual_item_label(ctx, "Create post effect", NK_TEXT_LEFT)) SceneEdit_CreatePostEffect();
     }
     nk_contextual_end(ctx);

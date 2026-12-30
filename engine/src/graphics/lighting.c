@@ -43,6 +43,8 @@ static const FieldInfo fields[] = {
                   .tooltip = "Realtime shadows in this many maps, each for a longer stretch from the camera: sharp near and far, at this many depth passes"),
     REFLECT_FIELD(CLight, shadow_distance, FIELD_F32, .min = 10, .max = 2000, .step = 1, .visible_if = "type==Directional",
                   .tooltip = "Realtime shadows reach this far from the camera"),
+    REFLECT_FIELD(CLight, flare, FIELD_F32, .min = 0, .max = 10, .step = 0.05f, .visible_if = "type!=Directional",
+                  .tooltip = "A lens flare this strong. Needs a PostFx with Flares on (the sun then has one by itself)"),
     REFLECT_FIELD(CLight, baked, FIELD_BOOL, .visible_if = "type!=Directional",
                   .tooltip = "Its light and shadows are baked into the LightVolumes, and it costs nothing afterwards. For lamps that never move or change"),
 };

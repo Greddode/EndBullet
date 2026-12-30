@@ -45,6 +45,7 @@ typedef struct {
                              // nearest few lights that ask get them; see LOCAL_SHADOW_TILES)
     bool    baked;           // point, spot and area lights: part of the baked light (light_volume.h). Once the scene has any, the
                              // light itself is not drawn any more, so any number of them costs nothing
+    float   flare;           // point, spot and area lights: a lens flare this strong, when the PostFx has Flares on
 } CLight;
 
 extern EB_DATA const TypeInfo CLightType;

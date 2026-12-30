@@ -191,6 +191,7 @@ void NkViewport_Menu(struct nk_context *ctx) {
         if (item(ctx, "Create mist volume here")) SceneEdit_CreateMistVolume(menu_at);
         if (item(ctx, "Create sky")) SceneEdit_CreateSky();
         if (item(ctx, "Create post-processing")) SceneEdit_CreatePostFx();
+        if (item(ctx, "Create effect area here")) SceneEdit_CreatePostFxArea(menu_at);
         if (item(ctx, "Create post effect")) SceneEdit_CreatePostEffect();
         Addons_MenuItems(ctx, "Create", item);                 // the add-ons' (addons.h)
         if (!sel && item(ctx, keyed("Frame terrain", "view.frame_terrain"))) Editor_FrameTerrain();
