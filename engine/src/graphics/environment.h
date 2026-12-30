@@ -28,10 +28,17 @@ void Environment_Swap(void);             // a second set of everything, for a sm
 void MaterialPreview_Unload(void);       // (material_preview.c)
 bool Environment_Capturing(void);        // the scene is being drawn for a probe
 
+// The last frame's picture, for reflections of what is on the screen (postfx.c). Want: before the frame's lights, every frame it is
+// wanted (reach: how far a ray goes, metres). Place: where to draw it, at the frame's end: an image, the rows from *y, *w x *h
+// pixels (false: nowhere). Taken: it is drawn, seen by this camera.
+void Environment_WantScreen(int width, int height, float reach);
+bool Environment_ScreenPlace(RenderImage *atlas, int *atlas_width, int *atlas_height, int *y, int *w, int *h);
+void Environment_ScreenTaken(Matrix view_projection);
+
 struct CSky;
 bool environment_draw_sky(const struct CSky *sky, const char *root);   // the background, where the picture is worked out (Gradient); false: no shader
 
-typedef struct { int strength, atlas_size, pos, row_x, row_y, row_z, half, info, map, grid_x, grid_y, grid_z, grid_half, grid_size, grid_info; } EnvironmentLocs;
+typedef struct { int strength, atlas_size, pos, row_x, row_y, row_z, half, info, map, grid_x, grid_y, grid_z, grid_half, grid_size, grid_info, screen, screen_row; } EnvironmentLocs;
 void Environment_Locate(RenderShader s, EnvironmentLocs *l);
 void Environment_Apply(RenderShader s, const EnvironmentLocs *l);
 
@@ -48,7 +55,8 @@ Vector3 Environment_Decode(Vector2 at);
     #define ENV_UNIFORMS \
         "    float4 ebEnv; float4 ebEnvAtlas; float4 ebProbePos[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeX[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeY[" ENV_XSTR(ENV_PROBES) "];\n" \
         "    float4 ebProbeZ[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeHalf[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeInfo[" ENV_XSTR(ENV_PROBES) "];\n" \
-        "    float4 ebGridX[4]; float4 ebGridY[4]; float4 ebGridZ[4]; float4 ebGridHalf[4]; float4 ebGridSize[4]; float4 ebGridInfo[4];\n"
+        "    float4 ebGridX[4]; float4 ebGridY[4]; float4 ebGridZ[4]; float4 ebGridHalf[4]; float4 ebGridSize[4]; float4 ebGridInfo[4];\n" \
+        "    float4 ebScreen; float4 ebScreenRow[4];\n"
     #define ENV_TAP \
         "Texture2D envMap : register(t15); SamplerState envMap_smp : register(s10);\n" \
         "float4 eb_env_tap4(float2 at) { return envMap.SampleLevel(envMap_smp, at, 0); }\n" \
@@ -60,7 +68,8 @@ Vector3 Environment_Decode(Vector2 at);
     #define ENV_UNIFORMS \
         "uniform vec4 ebEnv; uniform vec4 ebEnvAtlas; uniform vec4 ebProbePos[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeX[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeY[" ENV_XSTR(ENV_PROBES) "];\n" \
         "uniform vec4 ebProbeZ[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeHalf[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeInfo[" ENV_XSTR(ENV_PROBES) "];\n" \
-        "uniform vec4 ebGridX[4]; uniform vec4 ebGridY[4]; uniform vec4 ebGridZ[4]; uniform vec4 ebGridHalf[4]; uniform vec4 ebGridSize[4]; uniform vec4 ebGridInfo[4];\n"
+        "uniform vec4 ebGridX[4]; uniform vec4 ebGridY[4]; uniform vec4 ebGridZ[4]; uniform vec4 ebGridHalf[4]; uniform vec4 ebGridSize[4]; uniform vec4 ebGridInfo[4];\n" \
+        "uniform vec4 ebScreen; uniform vec4 ebScreenRow[4];\n"
     #define ENV_TAP \
         "uniform sampler2D envMap;\n" \
         "vec4 eb_env_tap4(vec2 at) { return textureLod(envMap, at, 0.0); }\n" \
@@ -157,6 +166,55 @@ Vector3 Environment_Decode(Vector2 at);
     "    mirror += baked * (rest * w); rest *= 1.0 - w; matte = matte * (1.0 - w) + baked * w;\n" \
     "    return rest;\n" \
     "}\n" \
+    /* What the ray from P along R meets in the last frame's picture (it lies in the atlas, the distance in its alpha): puts it over \
+       mirror and returns how much of it there is. ebScreen: first row, width, height in pixels, how far a ray goes (0: off); \
+       ebScreenRow: that frame's camera */ \
+    V3 " eb_screen_at(" V3 " p) {\n"                 /* where a point showed, and how far it was */ \
+    "    " V4 " h = " V4 "(p, 1.0); float w = dot(ebScreenRow[3], h);\n" \
+    "    return " V3 "(" V2 "(dot(ebScreenRow[0], h), dot(ebScreenRow[1], h)) / max(w, 0.0001) * 0.5 + 0.5, w);\n" \
+    "}\n" \
+    V4 " eb_screen_tap(" V2 " uv, float whole) {\n"    /* whole 1: one pixel as it is, for the distance; 0: blended */ \
+    "    " V2 " px = clamp(uv * ebScreen.yz, " V2 "(0.5, 0.5), ebScreen.yz - 0.5);\n" \
+    "    if (whole > 0.5) px = floor(px) + 0.5;\n" \
+    "    return eb_env_tap4((px + " V2 "(0.0, ebScreen.x)) * ebEnvAtlas.xy);\n" \
+    "}\n" \
+    "float eb_screen(" V3 " P, " V3 " N, " V3 " R, float rough, inout " V3 " mirror) {\n" \
+    "    if (ebScreen.w <= 0.0 || rough > 0.6) return 0.0;\n" \
+    "    " V3 " a = eb_screen_at(P); if (a.z <= 0.05) return 0.0;\n" \
+    "    float back = clamp(1.0 - 2.5 * dot(R, normalize(ebView.xyz - P)), 0.0, 1.0); if (back <= 0.0) return 0.0;\n"   /* what faces away is not in the picture */ \
+    "    " V3 " from = P + N * (0.01 + 0.002 * a.z); a = eb_screen_at(from);\n" \
+    "    float far_ = ebScreen.w, turn = dot(ebScreenRow[3].xyz, R); if (a.z + turn * far_ < 0.1) far_ = (a.z - 0.1) / max(-turn, 1e-5);\n" \
+    "    " V3 " b = eb_screen_at(from + R * far_); if (a.z <= 0.05 || far_ <= 0.0) return 0.0;\n" \
+    /* even steps along its line on the screen, up to the edge: 1 / distance and way / distance are straight lines there */ \
+    "    " V2 " go = b.xy - a.xy, room = " V2 "(go.x > 0.0 ? 1.0 - a.x : a.x, go.y > 0.0 ? 1.0 - a.y : a.y) / max(abs(go), " V2 "(1e-6, 1e-6));\n" \
+    "    float most = clamp(min(room.x, room.y), 0.0, 1.0), ia = 1.0 / a.z, ib = 1.0 / b.z;\n" \
+    "    float before = 0.0, hit = -1.0, was = a.z;\n" \
+    "    for (int i = 1; i <= 48; i++) {\n" \
+    "        float u = most * float(i) / 48.0, w = 1.0 / (ia + (ib - ia) * u), d = eb_screen_tap(a.xy + go * u, 1.0).a;\n" \
+    "        if (d > 0.0 && max(w, was) > d && min(w, was) < d + 0.15 + 0.02 * d) { hit = u; break; }\n" \
+    "        before = u; was = w;\n" \
+    "    }\n" \
+    "    if (hit < 0.0) return 0.0;\n" \
+    "    for (int j = 0; j < 6; j++) {\n"               /* closer: halve the last step */ \
+    "        float u = (before + hit) * 0.5, d = eb_screen_tap(a.xy + go * u, 1.0).a;\n" \
+    "        if (d > 0.0 && 1.0 / (ia + (ib - ia) * u) > d) hit = u; else before = u;\n" \
+    "    }\n" \
+    "    " V2 " e = a.xy + go * hit; float w = 1.0 / (ia + (ib - ia) * hit), way = far_ * hit * ib * w, d = eb_screen_tap(e, 1.0).a; if (d <= 0.0) return 0.0;\n" \
+    "    float k = back * clamp(2.0 - abs(w - d) / (0.1 + 0.015 * d), 0.0, 1.0);\n" \
+    "    " V3 " c = eb_screen_tap(e, 0.0).rgb;\n" \
+    "    float wide = rough * rough * 1.2 * way / max(w, 0.05);\n"         /* a rough surface sees a blur that grows with the way */ \
+    "    if (wide * ebScreen.z > 1.0) {\n" \
+    "        float total = 1.0;\n" \
+    "        for (int k = 0; k < 12; k++) {\n" \
+    "            float an = float(k) * 2.39996323, r = sqrt((float(k) + 0.5) / 12.0) * wide;\n" \
+    "            " V4 " s = eb_screen_tap(e + " V2 "(cos(an) * ebScreen.z / ebScreen.y, sin(an)) * r, 0.0); if (s.a <= 0.0) continue; c += s.rgb; total += 1.0;\n" \
+    "        }\n" \
+    "        c /= total;\n" \
+    "    }\n" \
+    "    " V2 " rim = min(e, 1.0 - e); k *= clamp(min(rim.x, rim.y) * 10.0, 0.0, 1.0);\n" \
+    "    k *= clamp((1.0 - way / ebScreen.w) * 4.0, 0.0, 1.0) * clamp((0.6 - rough) * 5.0, 0.0, 1.0);\n" \
+    "    mirror = mirror * (1.0 - k) + c * k; return k;\n" \
+    "}\n" \
     /* How much of the surroundings a surface of this roughness gives back at this angle (Karis' fit) */ \
     V3 " eb_give_back(" V3 " F0, float rough, float NdV) {\n" \
     "    " V4 " q = " V4 "(-1.0, -0.0275, -0.572, 0.022) * rough + " V4 "(1.0, 0.0425, 1.04, -0.04);\n" \
@@ -166,14 +224,15 @@ Vector3 Environment_Decode(Vector2 at);
     /* occlusion: 1 = open, 0 = no light from around gets there. coat: a clear layer's strength and roughness, on the normal Ng */ \
     V3 " eb_ambient(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " P, " V3 " V, float occlusion, " V2 " coat, " V3 " Ng) {\n" \
     "    " V3 " F0 = " V3 "(0.04, 0.04, 0.04) * (1.0 - metallic) + albedo * metallic; float NdV = clamp(dot(N, V), 0.0, 1.0);\n" \
-    "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + F0 * ebAmbient.rgb * (1.2 - rough);\n" \
     "    " V3 " matte; " V3 " mirror; float rest = eb_around(N, P, V, rough, matte, mirror); " V3 " F = eb_give_back(F0, rough, NdV);\n" \
+    "    float met = eb_screen(P, N, reflect(-V, N), rough, mirror);\n" \
+    "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic * (1.0 - met)) * (1.0 - metallic * met) + F0 * ebAmbient.rgb * ((1.2 - rough) * (1.0 - met));\n" \
     /* (a crease hides less of a sharp reflection than of soft light: Lagarde's fit) */ \
     "    float hidden = clamp(pow(NdV + occlusion, exp2(-16.0 * rough - 1.0)) - 1.0 + occlusion, 0.0, 1.0);\n" \
     "    " V3 " c = (flat_ * rest + matte * albedo * (1.0 - F) * (1.0 - metallic)) * occlusion + mirror * F * hidden;\n" \
     "    if (coat.x > 0.0) {\n" \
     "        float Fc = eb_give_back(" V3 "(0.04, 0.04, 0.04), coat.y, clamp(dot(Ng, V), 0.0, 1.0)).x * coat.x;\n" \
-    "        rest = eb_around(Ng, P, V, coat.y, matte, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
+    "        rest = eb_around(Ng, P, V, coat.y, matte, mirror); rest *= 1.0 - eb_screen(P, Ng, reflect(-V, Ng), coat.y, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
     "    }\n" \
     "    return c;\n" \
     "}\n" \

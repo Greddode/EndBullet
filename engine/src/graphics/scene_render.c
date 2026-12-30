@@ -2020,7 +2020,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         if (lit) draw_scatter(w, c, &view, eye, NULL);
         stats.drawn += scatter_stats.drawn;
         stats.culled += scatter_stats.culled;
-        PostFx_Solids(w);                       // ambient occlusion goes under what is see-through
+        PostFx_Solids(w, c);                       // ambient occlusion goes under what is see-through
     }
     if (later_n) {
         qsort(later, (size_t)later_n, sizeof *later, farthest_first);
@@ -2082,6 +2082,81 @@ int Scene_DrawViewModels(const World *world, ModelCache *c) {
     Render_Flush();
     Render_SetProjection(saved);
     return n;
+}
+
+// Where every model in view was, for motion blur: an open hash table of entities, this frame's and the last one's
+typedef struct { Entity entity; Matrix world; } Place;
+static struct { Place *at; size_t cap, n; } places[2];
+
+static Place *place_of(int which, Entity e) {                 // its place, or the free one where it goes (NULL: no table)
+    size_t cap = places[which].cap;
+    if (!cap) return NULL;
+    size_t i = (size_t)((uint32_t)e * 2654435761u) & (cap - 1);
+    while (places[which].at[i].entity != ENTITY_NULL && places[which].at[i].entity != e) i = (i + 1) & (cap - 1);
+    return &places[which].at[i];
+}
+
+static void remember_place(Entity e, Matrix world) {
+    if (places[1].n * 2 >= places[1].cap) {
+        size_t cap = places[1].cap ? places[1].cap * 2 : 256, old_cap = places[1].cap;
+        Place *old = places[1].at, *grown = calloc(cap, sizeof *grown);
+        if (!grown) return;
+        places[1].at = grown;
+        places[1].cap = cap;
+        for (size_t i = 0; i < old_cap; i++) if (old[i].entity != ENTITY_NULL) *place_of(1, old[i].entity) = old[i];
+        free(old);
+    }
+    Place *p = place_of(1, e);
+    if (p->entity == ENTITY_NULL) places[1].n++;
+    *p = (Place){ e, world };
+}
+
+void scene_draw_moved(const World *w, ModelCache *c, RenderShader s, Matrix now, Matrix before, bool forget) {
+    if (!c || !c->gpu) return;
+    if (places[1].cap) memset(places[1].at, 0, places[1].cap * sizeof *places[1].at);
+    places[1].n = 0;
+    ComponentId vm_id = World_FindComponent(w, "ViewModel"), anim_id = World_FindComponent(w, "Animator"), lod_id = World_FindComponent(w, "ModelLod");
+    ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
+    int loc_now = forget ? -1 : Render_ShaderLocation(s, "nowMvp"), loc_before = forget ? -1 : Render_ShaderLocation(s, "beforeMvp");
+    Frustum view = Frustum_Current();
+    Matrix eye_at = MatrixInvert(Render_View());
+    Vector3 eye = { eye_at.m12, eye_at.m13, eye_at.m14 };
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
+        const CModel *m = q.data[0];
+        if (m->hidden || in_view_model(w, q.entity, vm_id, NULL, NULL)) continue;
+        Matrix world = ((const CWorldTransform *)q.data[1])->matrix;
+        remember_place(q.entity, world);
+        const Place *old = forget ? NULL : place_of(0, q.entity);
+        if (!old || old->entity == ENTITY_NULL || memcmp(&old->world, &world, sizeof world) == 0) continue;
+        const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL;
+        BoundingBox wb = world_box(ModelCache_Bounds(c, m->path), world, a != NULL);
+        if (culling && !box_empty(wb) && !Frustum_SeesBox(&view, wb)) continue;
+        const char *path = path_from(w, lod_id, q.entity, m, wb, world, eye);
+        const Model *model = path ? ModelCache_Get(c, path) : NULL;
+        if (!model) continue;
+        if (a && skin_min > 0) {                              // posed on the GPU: its vertices here are not in its pose
+            CacheEntry *e = entry_of(c, path);
+            float A[4], B[4];
+            if (e && e->loaded && e->anim_count >= skin_min && skin_ready(e) && skin_pose(e, a, A, B)) continue;
+        }
+        Matrix here = MatrixMultiply(model->transform, world), there = MatrixMultiply(model->transform, old->world);
+        Render_SetUniform(s, loc_now, MatrixToFloatV(MatrixMultiply(here, now)).v, 64);
+        Render_SetUniform(s, loc_before, MatrixToFloatV(MatrixMultiply(there, before)).v, 64);
+        for (int i = 0; i < model->meshCount; i++) {
+            const Mesh *mesh = &model->meshes[i];
+            if (!mesh->vboId || !mesh->vaoId) continue;
+            RenderDraw d = { .shader = s, .model = here };
+            for (int k = 0; k < RENDER_MESH_ATTRS; k++) d.attrs[k].id = mesh->vboId[k];
+            if (mesh->indices) d.indices.id = mesh->vboId[6];
+            d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+            Render_Draw(&d);
+        }
+    }
+    Place *at = places[0].at;                                 // this frame's becomes the last one's
+    size_t cap = places[0].cap;
+    places[0] = places[1];
+    places[1].at = at; places[1].cap = cap; places[1].n = 0;
 }
 
 // Every model with shader s (the shadow map's depth pass): no materials, no animation pose

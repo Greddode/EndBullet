@@ -4,6 +4,8 @@
 // batch with one shader, `mode` choosing the pass.
 #include "postfx_internal.h"
 #include "engine/hooks.h"
+#include "engine/lighting.h"
+#include "environment.h"
 #include "engine/scene.h"
 #include "engine/sky.h"
 #include "engine/terrain.h"
@@ -58,6 +60,15 @@ static const FieldInfo fields[] = {
                   .tooltip = "Metres from the sharp part to the full blur"),
     REFLECT_FIELD(CPostFx, focus_blur, FIELD_F32, .min = 0, .max = 40, .step = 0.5f, .visible_if = "focus",
                   .tooltip = "The full blur, in pixels of a 1080-line picture"),
+    REFLECT_FIELD(CPostFx, screen_reflections, FIELD_BOOL, .tooltip = "Smooth floors, water and metal reflect what is on the screen"),
+    REFLECT_FIELD(CPostFx, reflection_reach, FIELD_F32, .min = 0.5f, .max = 500, .step = 0.5f, .visible_if = "screen_reflections",
+                  .tooltip = "How far a reflected ray goes, in metres. Shorter is more exact"),
+    REFLECT_FIELD(CPostFx, sun_rays, FIELD_BOOL, .tooltip = "Shafts of light from the Directional light, past what stands before it"),
+    REFLECT_FIELD(CPostFx, sun_rays_intensity, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .visible_if = "sun_rays"),
+    REFLECT_FIELD(CPostFx, sun_rays_length, FIELD_F32, .min = 0.05f, .max = 1, .step = 0.05f, .visible_if = "sun_rays"),
+    REFLECT_FIELD(CPostFx, motion_blur, FIELD_BOOL, .tooltip = "Smears what moves, and everything when the camera turns"),
+    REFLECT_FIELD(CPostFx, motion_blur_amount, FIELD_F32, .min = 0, .max = 1, .step = 0.05f, .visible_if = "motion_blur",
+                  .tooltip = "How much of a frame's motion shows: 0.5 is like film"),
 };
 
 static const CPostFx defaults = {
@@ -67,10 +78,12 @@ static const CPostFx defaults = {
     .fog = false, .fog_sky_color = true, .fog_color = { 160, 180, 200, 255 }, .fog_density = 0.0012f, .fog_start = 0,
     .occlusion = false, .occlusion_radius = 0.6f, .occlusion_intensity = 1.0f,
     .focus = false, .focus_on = ENTITY_NULL, .focus_distance = 8, .focus_range = 4, .focus_falloff = 12, .focus_blur = 12,
+    .screen_reflections = false, .reflection_reach = 30, .sun_rays = false, .sun_rays_intensity = 0.6f, .sun_rays_length = 0.7f,
+    .motion_blur = false, .motion_blur_amount = 0.5f,
 };
 
 const TypeInfo CPostFxType = REFLECT_NAMED_TYPE(CPostFx, "PostFx", fields, &defaults,
-                                                .tooltip = "Post-processing: exposure, tone mapping, bloom, vignette, ambient occlusion, depth of field and fog");
+                                                .tooltip = "Post-processing: exposure, tone mapping, bloom, vignette, ambient occlusion, depth of field, screen reflections, sun rays, motion blur and fog");
 
 const CPostFx *PostFx_Find(const World *world) {
     if (!world) return NULL;
@@ -144,7 +157,7 @@ int PostFx_Chain(const World *world, Entity *out, int max) {
 }
 
 bool PostFx_NeedsPasses(const CPostFx *p) {
-    return p && (p->tonemap != TONEMAP_NONE || p->bloom || p->vignette || p->occlusion || p->focus || fabsf(p->exposure - 1.0f) > 1e-4f);
+    return p && (p->tonemap != TONEMAP_NONE || p->bloom || p->vignette || p->occlusion || p->focus || p->screen_reflections || p->sun_rays || p->motion_blur || fabsf(p->exposure - 1.0f) > 1e-4f);
 }
 
 void PostFx_ApplyFog(const World *world) {
@@ -468,6 +481,9 @@ static struct {
     // depth (postfx_depth.c): the camera the solid things were drawn with, and what was worked out
     bool have_camera, want_distance, have_distance;
     Matrix cam_view;
+    Matrix last_view, last_projection;  // the frame before
+    const World *last_world;            // NULL: there is none
+    ModelCache *models;
     DepthFrame depth;
     RenderImage distance;
 } P;
@@ -536,7 +552,9 @@ static bool images(int w, int h) {
 // ---------- Passes ----------
 
 // A full-target quad of src through shader sh, with the state a pass needs
-void postfx_quad(RenderShader sh, RenderImage src, uint8_t blend) {
+void postfx_quad(RenderShader sh, RenderImage src, uint8_t blend) { postfx_quad_in(sh, src, blend, (Rectangle){ 0 }); }
+
+void postfx_quad_in(RenderShader sh, RenderImage src, uint8_t blend, Rectangle part) {
     int w, h;
     Render_TargetSize(&w, &h);
     RenderState st = Render_GetState();
@@ -546,9 +564,11 @@ void postfx_quad(RenderShader sh, RenderImage src, uint8_t blend) {
     Render_SetState(st);
     Render_SetBatchShader(sh);
     // Rows lie as they do in memory (a target is upside down in the image): v runs up
+    if (part.width <= 0) part = (Rectangle){ 0, 0, (float)w, (float)h };
+    float x0 = part.x, x1 = part.x + part.width, y1 = (float)h - part.y, y0 = y1 - part.height;
     RenderVertex v[6] = {
-        { 0, 0, 0, 0, 1, 255, 255, 255, 255 }, { 0, (float)h, 0, 0, 0, 255, 255, 255, 255 }, { (float)w, (float)h, 0, 1, 0, 255, 255, 255, 255 },
-        { 0, 0, 0, 0, 1, 255, 255, 255, 255 }, { (float)w, (float)h, 0, 1, 0, 255, 255, 255, 255 }, { (float)w, 0, 0, 1, 1, 255, 255, 255, 255 },
+        { x0, y0, 0, 0, 1, 255, 255, 255, 255 }, { x0, y1, 0, 0, 0, 255, 255, 255, 255 }, { x1, y1, 0, 1, 0, 255, 255, 255, 255 },
+        { x0, y0, 0, 0, 1, 255, 255, 255, 255 }, { x1, y1, 0, 1, 0, 255, 255, 255, 255 }, { x1, y0, 0, 1, 1, 255, 255, 255, 255 },
     };
     Render_Vertices(RENDER_TRIANGLES, src, v, 6);
     Render_Flush();
@@ -576,18 +596,20 @@ static bool ping_images(int w, int h) {
     return P.ping[0].id && P.ping[1].id;
 }
 
-static bool no_focus;
-void PostFx_AllowFocus(bool allow) { no_focus = !allow; }
+static bool no_lens;
+void PostFx_AllowLens(bool allow) { no_lens = !allow; }
 
 bool PostFx_Begin(const World *world) {
     P.active = false;
     const CPostFx *p = PostFx_Find(world);
-    CPostFx unfocused;
-    if (p && p->focus && no_focus) {
-        unfocused = *p;
-        unfocused.focus = false;
-        p = &unfocused;
+    CPostFx plain;
+    if (p && no_lens) {
+        plain = *p;
+        plain.focus = plain.motion_blur = false;
+        p = &plain;
     }
+    if (!p || !p->screen_reflections) Environment_WantScreen(0, 0, 0);
+    if (!p || !p->motion_blur) P.last_world = NULL;
     P.chain_n = PostFx_Chain(world, P.chain, CHAIN_MAX);
     bool passes = PostFx_NeedsPasses(p);
     if (!passes && !P.chain_n) return false;
@@ -607,7 +629,8 @@ bool PostFx_Begin(const World *world) {
     P.world = world;
     P.have_camera = P.have_distance = false;
     P.depth = (DepthFrame){ .scene = P.scene, .w = P.w, .h = P.h, .format = P.scene_hdr ? RENDER_FORMAT_RGBA16F : RENDER_FORMAT_RGBA8 };
-    P.want_distance = P.fx.focus;
+    P.want_distance = P.fx.focus || P.fx.screen_reflections || P.fx.sun_rays || P.fx.motion_blur;
+    if (P.fx.screen_reflections) Environment_WantScreen(tw, th, P.fx.reflection_reach);
     ComponentId eid = P.chain_n ? World_FindComponent(world, CPostEffectType.name) : COMPONENT_NONE;
     for (int i = 0; i < P.chain_n && !P.want_distance; i++) {
         const CPostEffect *e = World_GetRaw((World *)world, P.chain[i], eid);
@@ -620,12 +643,13 @@ bool PostFx_Begin(const World *world) {
     return true;
 }
 
-void PostFx_Solids(const World *world) {
+void PostFx_Solids(const World *world, ModelCache *models) {
     // (a reflection probe's picture or a thumbnail is not the frame's scene)
     if (!P.active || P.have_camera || world != P.world || Render_Target().id != P.scene.id) return;
     P.cam_view = Render_View();
     P.depth.projection = Render_Projection();
     P.have_camera = true;
+    P.models = models;
     if (!P.fx.occlusion || P.fx.occlusion_intensity <= 0) return;
     RenderState st = Render_GetState();
     DepthFx_Occlusion(&P.depth, &P.fx);
@@ -652,6 +676,42 @@ static float focus_distance(void) {
     if (P.fx.focus_on == ENTITY_NULL || !World_IsAlive(P.world, P.fx.focus_on)) return P.fx.focus_distance;
     float z = -Vector3Transform(Scene_WorldPosition(P.world, P.fx.focus_on), P.cam_view).z;
     return z > 0 ? z : P.fx.focus_distance;
+}
+
+// Whether the picture goes on from the last frame's, and was not cut to another view
+static bool goes_on(void) {
+    if (P.last_world != P.world) return false;
+    Matrix a = MatrixInvert(P.cam_view), b = MatrixInvert(P.last_view);
+    float turn = a.m8 * b.m8 + a.m9 * b.m9 + a.m10 * b.m10;
+    return turn > 0.8f && Vector3Distance((Vector3){ a.m12, a.m13, a.m14 }, (Vector3){ b.m12, b.m13, b.m14 }) < 10;
+}
+
+// The passes that read the distance; returns the image that is now the scene
+static RenderImage depth_passes(RenderImage scene) {
+    const CPostFx *fx = &P.fx;
+    Matrix vp = MatrixMultiply(P.cam_view, P.depth.projection);
+    bool perspective = P.depth.projection.m11 != 0;
+    if (fx->screen_reflections && perspective) DepthFx_Keep(&P.depth, vp);
+    if (fx->focus && fx->focus_blur > 0) {
+        RenderImage focused = DepthFx_Focus(&P.depth, fx, focus_distance());
+        if (focused.id) scene = focused;
+    }
+    Vector3 dir;
+    const CLight *sun;
+    if (fx->sun_rays && perspective && Lighting_Sun(&dir, &sun, NULL)) {
+        Vector3 color = Vector3Scale((Vector3){ sun->color.r, sun->color.g, sun->color.b }, fminf(sun->intensity, 4) / 255.0f);
+        DepthFx_SunRays(&P.depth, fx, scene, P.cam_view, Vector3Negate(Vector3Normalize(dir)), color);
+    }
+    if (fx->motion_blur && fx->motion_blur_amount > 0) {
+        if (goes_on()) {
+            RenderImage smeared = DepthFx_Motion(&P.depth, fx, scene, P.cam_view, MatrixMultiply(P.last_view, P.last_projection), P.world, P.models);
+            if (smeared.id) scene = smeared;
+        } else scene_draw_moved(P.world, P.models, (RenderShader){ 0 }, vp, vp, true);
+        P.last_view = P.cam_view;
+        P.last_projection = P.depth.projection;
+        P.last_world = P.world;
+    }
+    return scene;
 }
 
 // src into the current target unchanged
@@ -694,10 +754,7 @@ void PostFx_End(void) {
             P.distance = DepthFx_Distance(&P.depth);
             P.have_distance = P.distance.id != 0;
         }
-        if (P.have_distance && P.fx.focus && P.fx.focus_blur > 0) {
-            RenderImage focused = DepthFx_Focus(&P.depth, &P.fx, focus_distance());
-            if (focused.id) scene = focused;
-        }
+        if (P.have_distance) scene = depth_passes(scene);
     }
     int levels = 0;
     while (levels < P.fx.bloom_levels && P.level[levels].id) levels++;
@@ -735,6 +792,7 @@ void PostFx_End(void) {
 
 void PostFx_Unload(void) {
     P.active = false;
+    P.last_world = NULL;
     free_images();
     DepthFx_Unload();
     if (P.shader.id) Render_FreeShader(P.shader);

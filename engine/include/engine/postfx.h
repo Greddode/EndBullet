@@ -15,6 +15,8 @@
 // water, glass and particles are not, so it lies under those. A Custom effect can read how far
 // each pixel is with scene_depth(uv).
 //
+// Screen reflections are drawn by the lit shaders, from the picture of the frame before.
+//
 // The scene is drawn into a high-range (16-bit float) image, then PostFx_End runs the
 // passes and writes the result to the target PostFx_Begin was called on. Fog is not a
 // pass: Scene_Lighting hands it to the lit shaders (terrain, models), so it needs no
@@ -51,6 +53,13 @@ typedef struct {
     float   focus_range;          // metres around the focus that stay sharp
     float   focus_falloff;        // metres from there to the full blur
     float   focus_blur;           // the full blur's radius, in pixels of a 1080-line picture
+    bool    screen_reflections;   // smooth surfaces reflect what is on the screen
+    float   reflection_reach;     // metres a reflected ray goes
+    bool    sun_rays;             // light shafts from the Directional light past what stands before it
+    float   sun_rays_intensity;
+    float   sun_rays_length;      // 0..1: of the way to the sun on the screen
+    bool    motion_blur;          // the camera's and moving models' motion, smeared
+    float   motion_blur_amount;   // 0..1: how much of a frame's motion shows (0.5: a film camera's shutter)
 } CPostFx;
 
 extern EB_DATA const TypeInfo CPostFxType;
@@ -94,7 +103,7 @@ const char *PostEffect_ShaderHelp(void);
 // The PostFx in w that applies (NULL if none, or it is switched off)
 const CPostFx *PostFx_Find(const World *world);
 // Whether p changes the picture itself (tone mapping, exposure, bloom, vignette,
-// occlusion, focus): the image-space passes. Fog alone needs none.
+// occlusion, focus, reflections, sun rays, motion blur): the image-space passes. Fog alone needs none.
 bool PostFx_NeedsPasses(const CPostFx *p);
 
 // Hands the fog (colour, density, start) to the shaders; with no PostFx, or its fog off,
@@ -108,8 +117,8 @@ void PostFx_ApplyFog(const World *world);
 // clear: what is drawn after (tool gizmos, a HUD) lands over the processed picture.
 bool PostFx_Begin(const World *world);
 void PostFx_End(void);
-// Off: no depth of field, whatever the component says (the editor's own camera is not the game's)
-void PostFx_AllowFocus(bool allow);
+// Off: no depth of field and motion blur, whatever the component says (the editor's own camera is not the game's)
+void PostFx_AllowLens(bool allow);
 // Frees the images and shaders (the GPU is about to go)
 void PostFx_Unload(void);
 

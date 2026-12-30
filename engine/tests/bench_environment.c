@@ -605,13 +605,90 @@ static void depth_check(void) {
     CHECK(arm.x < 2 && arm.z > 240, "first-person arms: %.0f %.0f %.0f, wanted distance 0", RGB(arm));
 }
 
+static void glow(const char *name, Color c, Vector3 at_, Vector3 size) {      // a box of one plain colour, whatever the light
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = BLACK; m.roughness = 1; m.emission = c; m.emission_strength = 1;
+    Material_Save(&m, TextFormat("%s/%s", dir, name));
+    thing("gen:box", name, at_, size);
+}
+static void mirror_build(void) {                  // a mirror floor and a half rough one, with nothing but the screen to reflect
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:box", material("mirror", WHITE, 1, 0), (Vector3){ -5, -0.5f, 0 }, (Vector3){ 10, 1, 20 });
+    thing("gen:box", material("brushed", WHITE, 1, 0.35f), (Vector3){ 5, -0.5f, 0 }, (Vector3){ 10, 1, 20 });
+    glow("glow_red.mat", (Color){ 255, 0, 0, 255 }, (Vector3){ -2, 1, -2 }, (Vector3){ 1.5f, 2, 0.5f });
+    glow("glow_green.mat", (Color){ 0, 255, 0, 255 }, (Vector3){ 2, 1, -2 }, (Vector3){ 1.5f, 2, 0.5f });
+    post()->screen_reflections = true;
+    look((Vector3){ 0, 2, 6 }, (Vector3){ 0, 0.3f, -2 }, 50);
+}
+static void mirror_check(void) {
+    // The floor shows a point where the line from the eye to the point's image below the floor meets it
+    Vector3 eye = cam.position, low = { -2, -1, -1.75f }, high = { -2, -3.2f, -1.75f };
+    Vector3 hit = at(Vector3Lerp(eye, low, eye.y / (eye.y - low.y))), miss = at(Vector3Lerp(eye, high, eye.y / (eye.y - high.y)));
+    CHECK(hit.x > 235 && hit.y < 12, "the red box in the floor: %.0f %.0f %.0f", RGB(hit));
+    CHECK(miss.x < 40, "above it in the floor: %.0f %.0f %.0f, wanted dark", RGB(miss));
+    low.x = high.x = 2;
+    Vector3 rough = at(Vector3Lerp(eye, low, eye.y / (eye.y - low.y)));
+    CHECK(rough.y > 90 && rough.x < 12, "the green box in the brushed floor: %.0f %.0f %.0f", RGB(rough));
+    Vector3 front = at((Vector3){ -2, 1, -1.75f });
+    CHECK(front.x > 250 && front.y < 5, "the red box itself: %.0f %.0f %.0f", RGB(front));
+}
+
+static void rays_build(void) {                    // the sun low behind a wall
+    sun(1, (Vector3){ 0, -0.05f, 1 })->ambient = BLACK;
+    glow("black.mat", BLACK, (Vector3){ 2.2f, 0, -5 }, (Vector3){ 4, 1.5f, 0.2f });
+    CPostFx *p = post();
+    p->sun_rays = true;
+    p->sun_rays_intensity = 1;
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 60);
+}
+static void rays_check(void) {
+    Vector3 near = at((Vector3){ 0.25f, 0.2f, -4.9f }), far = at((Vector3){ 4, -0.6f, -4.9f }), sky_ = at((Vector3){ 0, 0.25f, -5 });
+    CHECK(near.x > 25 && near.x > far.x + 15, "light over the wall: %.0f by the sun, %.0f far from it", near.x, far.x);
+    CHECK(sky_.x > 120, "the sky at the sun: %.0f", sky_.x);
+}
+
+static Entity mover_entity;
+static void move_step(int n) {                    // 0.25 m a frame past a still copy
+    CTransform *t = World_GetRaw(w, mover_entity, World_FindComponent(w, "Transform"));
+    t->position.x = -2 + 0.25f * (float)(n % 4);
+    Scene_UpdateTransforms(w);
+}
+static void moving_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    stripes("bars.mat", (Vector3){ 1.6f, 0, -5 }, 2);
+    stripes("bars.mat", (Vector3){ -2, 0, -5 }, 2);
+    ComponentId id = World_FindComponent(w, "Model");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) if (((CTransform *)World_GetRaw(w, q.entity, World_FindComponent(w, "Transform")))->position.x < 0) mover_entity = q.entity;
+    CPostFx *p = post();
+    p->motion_blur = true;
+    p->motion_blur_amount = 1;
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void moving_check(void) {
+    float x = ((CTransform *)World_GetRaw(w, mover_entity, World_FindComponent(w, "Transform")))->position.x;
+    float still = contrast((Vector3){ 1.6f, 0, -5 }, 0.8f), moves = contrast((Vector3){ x, 0, -5 }, 0.5f);
+    CHECK(still > 235, "still bars: contrast %.0f, wanted 255", still);
+    CHECK(moves < 110, "moving bars: contrast %.0f, wanted a smear", moves);
+}
+static void turn_step(int n) { cam.target = (Vector3){ sinf(0.04f * (float)n), 0, -cosf(0.04f * (float)n) }; }
+static void turning_build(void) {
+    moving_build();
+    mover_entity = ENTITY_NULL;
+}
+static void turning_check(void) {
+    float bars = contrast((Vector3){ 1.6f, 0, -5 }, 0.6f);
+    CHECK(bars < 200, "bars while the camera turns: contrast %.0f, wanted a smear", bars);
+}
+
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
     { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
-    { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "show", show_build, show_check },
+    { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4
@@ -654,6 +731,8 @@ static void on_draw(World *world) {
         began = GetTime();
     }
     if (scenes[scene_at].build == preview_build) CHECK(Material_DrawPreview(models, "mirror.mat", PREVIEW_BALL, 0, preview), "no preview drawn");
+    if (scenes[scene_at].build == moving_build) move_step(frame);
+    if (scenes[scene_at].build == turning_build) turn_step(frame);
     PostFx_SetRoot(dir);
     bool passes = PostFx_Begin(w);
     ClearBackground((Color){ 20, 20, 30, 255 });

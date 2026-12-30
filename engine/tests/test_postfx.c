@@ -35,6 +35,14 @@ TEST(defaults_and_registration) {
     CHECK(PostFx_NeedsPasses(p));
     p->occlusion = false; p->focus = true;
     CHECK(PostFx_NeedsPasses(p));
+    p->focus = false;
+    CHECK(!PostFx_NeedsPasses(p) && !p->screen_reflections && !p->sun_rays && !p->motion_blur);
+    p->screen_reflections = true;
+    CHECK(PostFx_NeedsPasses(p));
+    p->screen_reflections = false; p->sun_rays = true;
+    CHECK(PostFx_NeedsPasses(p));
+    p->sun_rays = false; p->motion_blur = true;
+    CHECK(PostFx_NeedsPasses(p));
     p->enabled = false;
     CHECK(PostFx_Find(world) == NULL);
     CHECK(!PostFx_NeedsPasses(NULL));

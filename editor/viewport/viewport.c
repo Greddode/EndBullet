@@ -603,7 +603,7 @@ static void viewport_render(Terrain *terrain) {
     rlSetClipPlanes(0.1, 6000.0);      // a game's camera too: big terrains reach well past the default 1 km
     Render_SetTarget(rt);
     if (Play_IsPlaying()) {
-        PostFx_AllowFocus(true);
+        PostFx_AllowLens(true);
         Play_Draw(w, h);
         Render_SetTarget((RenderImage){ 0 });
         return;
@@ -614,9 +614,9 @@ static void viewport_render(Terrain *terrain) {
         return;
     }
     PostFx_SetRoot(ed.project.root);
-    // Depth of field is for the game's camera: here it shows only while its component is selected
+    // Depth of field and motion blur are for the game's camera: here they show only while the component is selected
     ComponentId fx_id = ed.world ? World_FindComponent(ed.world, "PostFx") : COMPONENT_NONE;
-    PostFx_AllowFocus(fx_id != COMPONENT_NONE && Selection_Primary() != ENTITY_NULL && World_Has(ed.world, Selection_Primary(), fx_id));
+    PostFx_AllowLens(fx_id != COMPONENT_NONE && Selection_Primary() != ENTITY_NULL && World_Has(ed.world, Selection_Primary(), fx_id));
     bool post = ed.world && PostFx_Begin(ed.world);     // the scene goes through a PostFx's passes (until PostFx_End)
     Render_Clear(flat ? FLAT_BACK : SKY);
     Render_SetView(MatrixLookAt(cam.position, cam.target, cam.up));

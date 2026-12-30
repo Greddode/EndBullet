@@ -14,6 +14,9 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **glTF models use the maps in their file.** Metallic, roughness, normal, occlusion and emission maps were read but not drawn. **Models without a `.mat` can look different: usually as their maker meant them.** Models are cooked again once.
 - **Darker creases (ambient occlusion).** Switch on **Occlusion** in a `PostFx`: corners, cracks and the places where things stand on the ground get darker, so they no longer seem to float. It lies under water, glass and particles, and fades with the fog.
 - **Background blur (depth of field).** Switch on **Focus** in a `PostFx`: what is nearer or farther than the focus is blurred. The focus is a distance, or an entity it follows. In the editor it shows during Play and while the component is selected.
+- **Screen reflections.** Switch on **Screen reflections** in a `PostFx`: smooth floors, water and metal reflect the things that are on the screen. Where a reflection would need something that is not, the sky's or a probe's is used.
+- **Sun rays.** Shafts of light past whatever stands before the sun (the Directional light).
+- **Motion blur.** Smears moving models, and the picture when the camera turns. A character the camera follows stays sharp.
 - **Your own post effects can read depth.** `scene_depth(uv)` in a `.postfx` file is how many metres away a pixel is. In C, `Render_TargetDepth` gives a target's depth as an image.
 - **Fixed: no shadows on Direct3D 11.** Neither the sun nor lamps cast any in the Direct3D 11 version.
 - **Fixed: the ground's own shader (`surface`) could not be used on Direct3D 11**, because it needed more texture samplers than there are.

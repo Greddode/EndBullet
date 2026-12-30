@@ -201,6 +201,9 @@ typedef struct {
     int grid_n, grid_h;                         // rows of pixels there is room for
     unsigned grid_stamp[LIGHT_VOLUMES];
     float grid_x[LIGHT_VOLUMES * 4], grid_y[LIGHT_VOLUMES * 4], grid_z[LIGHT_VOLUMES * 4], grid_half[LIGHT_VOLUMES * 4], grid_size[LIGHT_VOLUMES * 4], grid_info[LIGHT_VOLUMES * 4];
+    int screen_w, screen_h, screen_room;        // the last frame's picture (0: not wanted), below the grids; rows of pixels there is room for
+    float screen_reach, screen_row[16];
+    bool screen_taken;
 } Around;
 static Around E = { .job = -1 }, other = { .job = -1 };     // the scene's, and a material preview's (Environment_Swap)
 
@@ -235,15 +238,18 @@ static RenderImage make_target(int w, int h) {
 }
 
 static int atlas_w(void) { return E.cols * ENV_SLOT_W; }
-static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h; }
+static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h + E.screen_room; }
 
 static bool images_ready(bool probes, int grid_h) {
     int cols = probes || E.cols > 1 ? COLS : 1, rows = probes || E.cols > 1 ? ROWS : 1;
-    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h) {
+    int screen = (E.screen_h + 127) / 128 * 128;        // (so that dragging a window larger does not make it new every frame)
+    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h || screen > E.screen_room) {
         Render_FreeImage(E.atlas);
         E.cols = cols;
         E.rows = rows;
         if (grid_h > E.grid_h) E.grid_h = grid_h;
+        if (screen > E.screen_room) E.screen_room = screen;
+        E.screen_taken = false;
         E.atlas = make_target(atlas_w(), atlas_h());
         memset(E.grid_stamp, 0, sizeof E.grid_stamp);
         E.sky_done = false;
@@ -552,13 +558,15 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
         E.world = world;
         memset(E.slot, 0, sizeof E.slot);
         E.job = -1;
+        E.screen_taken = false;
     }
     assign(probes, n);
     E.grid_n = LightVolume_Gather(world, c, eye, E.grid);
-    if (!lit && !n && !E.grid_n) return;
+    bool wide = n > 0 || E.screen_h > 0;                           // the screen needs the atlas as wide as with probes
+    if (!lit && !n && !E.grid_n && !E.screen_h) return;
     if (!shader_ready()) return;
     int cols = E.cols, grid_h = 0;
-    E.cols = n > 0 || cols > 1 ? COLS : 1;                         // (rows_of counts with it)
+    E.cols = wide || cols > 1 ? COLS : 1;                         // (rows_of counts with it)
     for (int i = 0; i < E.grid_n; i++) grid_h += rows_of(E.grid[i].grid);
     E.cols = cols;
     PROFILE_ZONE(zone, "Sky and probes");
@@ -566,7 +574,7 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
     RenderImage target = Render_Target();
     Matrix view = Render_View(), proj = Render_Projection();
     RenderState state = Render_GetState();
-    if (images_ready(n > 0, grid_h)) {
+    if (images_ready(wide, grid_h)) {
         update_grids();
         if (lit) {
             update_sky(sky, root, world);
@@ -611,6 +619,8 @@ void Environment_Locate(RenderShader s, EnvironmentLocs *l) {
     l->grid_half = Render_ShaderLocation(s, "ebGridHalf");
     l->grid_size = Render_ShaderLocation(s, "ebGridSize");
     l->grid_info = Render_ShaderLocation(s, "ebGridInfo");
+    l->screen = Render_ShaderLocation(s, "ebScreen");
+    l->screen_row = Render_ShaderLocation(s, "ebScreenRow");
 }
 
 void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
@@ -618,7 +628,11 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
     memcpy(strength, E.strength, 16);
     if (E.capturing) strength[2] = 0;                              // a probe's picture has no other probes' light in it
     Render_SetUniform(s, l->strength, strength, 16);
-    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0) return;
+    bool on = E.screen_taken && E.screen_h > 0 && !E.capturing;
+    float screen[4] = { (float)(E.rows * ENV_SLOT_H + E.grid_h), (float)E.screen_w, (float)E.screen_h, on ? E.screen_reach : 0 };
+    Render_SetUniform(s, l->screen, screen, 16);
+    if (on) Render_SetUniform(s, l->screen_row, E.screen_row, 64);
+    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0 && !on) return;
     float size[4] = { 1.0f / (float)atlas_w(), 1.0f / (float)atlas_h(), (float)E.cols, 0 };
     Render_SetUniform(s, l->atlas_size, size, 16);
     if (E.probe_n) {
@@ -638,6 +652,30 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
         Render_SetUniform(s, l->grid_info, E.grid_info, (int)sizeof E.grid_info);
     }
     if (l->map >= 0) Render_SetUniformImage(s, l->map, E.atlas);
+}
+
+void Environment_WantScreen(int width, int height, float reach) {
+    int most = COLS * ENV_SLOT_W;
+    if (width > most) { height = (int)((float)height * (float)most / (float)width); width = most; }
+    if (reach <= 0 || width < 1 || height < 1) width = height = 0;
+    if (width != E.screen_w || height != E.screen_h) E.screen_taken = false;
+    E.screen_w = width;
+    E.screen_h = height;
+    E.screen_reach = reach;
+}
+
+bool Environment_ScreenPlace(RenderImage *atlas, int *aw, int *ah, int *y, int *w, int *h) {
+    if (!E.atlas.id || !E.screen_h || E.screen_h > E.screen_room || E.cols < COLS) return false;
+    *atlas = E.atlas;
+    *aw = atlas_w(); *ah = atlas_h();
+    *y = E.rows * ENV_SLOT_H + E.grid_h;
+    *w = E.screen_w; *h = E.screen_h;
+    return true;
+}
+
+void Environment_ScreenTaken(Matrix m) {
+    memcpy(E.screen_row, (float[16]){ m.m0, m.m4, m.m8, m.m12, m.m1, m.m5, m.m9, m.m13, m.m2, m.m6, m.m10, m.m14, m.m3, m.m7, m.m11, m.m15 }, 64);
+    E.screen_taken = true;
 }
 
 static void unload(void) {
