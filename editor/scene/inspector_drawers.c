@@ -271,4 +271,5 @@ static void add_builtins(void) {
     Inspector_AddComponentDrawer("ReflectionProbe", reflection_probe);
     NavEdit_Register();
     SplineEdit_Register();
+    LightBakeEdit_Register();
 }

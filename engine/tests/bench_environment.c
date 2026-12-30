@@ -3,7 +3,9 @@
 //
 //   ./bench_environment [--dir tmp_folder] [--shots folder] [--time]      --shots: a PNG of each scene; --time: frame times
 #include "engine/app.h"
+#include "engine/jobs.h"
 #include "engine/lighting.h"
+#include "engine/light_volume.h"
 #include "engine/material.h"
 #include "engine/reflection_probe.h"
 #include "engine/render.h"
@@ -393,6 +395,86 @@ static void leaf_check(void) {
     CHECK(board < 10 && leaf > 200, "lit from behind: %.0f with translucency, %.0f without", leaf, board);
 }
 
+// Bakes a box of light around a place, there and then
+static CLightVolume *bake(const char *name, Vector3 at, Vector3 size, float spacing) {
+    Entity e = Scene_Create(w, "Volume", ENTITY_NULL);
+    CLightVolume *v = add(e, "LightVolume", &CLightVolumeType);
+    v->size = size;
+    v->spacing = spacing;
+    Scene_SetWorldPosition(w, e, at);
+    Scene_UpdateTransforms(w);
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s.light", dir, name);
+    LightBake *b = LightBake_Start(w, models, NULL, e);
+    CHECK(b != NULL, "the bake does not start");
+    double t = GetTime();
+    while (LightBake_Step(b, 100) < 1) {}
+    if (timing) printf("%s: baked %d triangles in %.2f s\n", name, LightBake_Triangles(b), GetTime() - t);
+    CHECK(LightBake_Finish(b, path), "cannot write %s", path);
+    LightBake_Free(b);
+    snprintf(v->data, sizeof v->data, "%s.light", name);
+    return v;
+}
+
+static void walls(const char *left, const char *rest) {      // a closed room, 8 x 6 x 8 m inside; the camera's side is seen through from outside
+    thing("gen:box", left, (Vector3){ -4.5f, 0, 0 }, (Vector3){ 1, 8, 10 });
+    thing("gen:box", rest, (Vector3){ 4.5f, 0, 0 }, (Vector3){ 1, 8, 10 });
+    thing("gen:box", rest, (Vector3){ 0, 0, 4.5f }, (Vector3){ 8, 8, 1 });
+    thing("gen:box", rest, (Vector3){ 0, 0, -4.5f }, (Vector3){ 8, 8, 1 });
+    thing("gen:box", rest, (Vector3){ 0, 3.5f, 0 }, (Vector3){ 8, 1, 8 });
+    thing("gen:box", rest, (Vector3){ 0, -3.5f, 0 }, (Vector3){ 8, 1, 8 });
+}
+
+static void closed_build(void) {                  // a bright even sky; a shut room beside an open place, both baked
+    CSky *s = sky(SKY_COLOR, 1);
+    s->color = s->ground = GREY(128);
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = RED;
+    const char *white = material("white_matte", WHITE, 0, 1), *mirror = material("mirror", WHITE, 1, 0);
+    walls(white, white);
+    thing("gen:ball", white, (Vector3){ -1.2f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    thing("gen:ball", mirror, (Vector3){ 1.2f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    bake("closed", (Vector3){ 0 }, (Vector3){ 9, 7, 9 }, 1);
+    look((Vector3){ 0, 0, 3.9f }, (Vector3){ 0 }, 60);
+}
+static void closed_check(void) {
+    Vector3 c = at((Vector3){ -1.2f, 0, 1 }), m = at((Vector3){ 1.2f, 0, 1 }), wall = at((Vector3){ 0, 1.6f, -4 });
+    CHECK(c.x < 6 && m.x < 6 && wall.x < 6, "in a shut room: matte %.0f, mirror %.0f, wall %.0f, wanted dark", c.x, m.x, wall.x);
+}
+
+static void open_build(void) {                    // the same light from everywhere, baked: white gives all of it back
+    even_build();
+    bake("open", (Vector3){ 0 }, (Vector3){ 14, 4, 4 }, 0.5f);
+}
+static void open_check(void) {
+    Vector3 c = at((Vector3){ 2.2f, 0, 1 }), d = at((Vector3){ 4.4f, 0, 1 }), m = at((Vector3){ -4.4f, 0, 1 });
+    CHECK(c.x > 112 && c.x < 134 && d.x > 112 && d.x < 134 && fabsf(c.x - c.y) < 4, "baked in the open: %.0f %.0f, wanted near 128", c.x, d.x);
+    CHECK(m.x > 100 && m.x < 134, "its mirror: %.0f", m.x);
+}
+
+static void lamp_build(void) {                    // a baked lamp in a shut room with one red wall, a post in its way
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    const char *white = material("white_matte", (Color){ 200, 200, 200, 255 }, 0, 1), *red = material("red_matte", (Color){ 230, 0, 0, 255 }, 0, 1);
+    walls(red, white);
+    thing("gen:ball", white, (Vector3){ -2.6f, -1.5f, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:box", white, (Vector3){ 1.5f, -1.5f, 0 }, (Vector3){ 1, 3, 1 });
+    Entity e = Scene_Create(w, "Lamp", ENTITY_NULL);
+    CLight *l = add(e, "Light", &CLightType);
+    l->type = LIGHT_POINT;
+    l->color = WHITE;
+    l->intensity = 2;
+    l->range = 20;
+    l->baked = true;
+    Scene_SetWorldPosition(w, e, (Vector3){ -0.8f, 0, 0 });
+    bake("lamp", (Vector3){ 0 }, (Vector3){ 9, 7, 9 }, 0.5f);
+    look((Vector3){ 0, 1.5f, 3.9f }, (Vector3){ 0, -1.2f, 0 }, 75);
+}
+static void lamp_check(void) {
+    CHECK(Lighting_Count() == 0, "%d lamps are still drawn", Lighting_Count());
+    Vector3 lit = at((Vector3){ 0, -3, 0 }), dark = at((Vector3){ 3, -3, 0 }), ball = at((Vector3){ -2.95f, -1.5f, 0.35f });
+    CHECK(lit.x > 60 && dark.x > 3 && lit.x > dark.x * 1.8f, "a baked lamp: floor %.0f under it, %.0f behind the post", lit.x, dark.x);
+    CHECK(ball.x > ball.y * 1.15f && ball.y > 5, "a white ball by the red wall: %.0f %.0f %.0f", RGB(ball));
+}
+
 static void show_build(void) {                    // nothing to check: the picture
     CSky *s = sky(SKY_GRADIENT, 1);
     s->color = (Color){ 186, 204, 222, 255 };
@@ -414,7 +496,8 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
     { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
-    { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "show", show_build, show_check },
+    { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
+    { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4

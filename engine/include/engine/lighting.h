@@ -42,6 +42,8 @@ typedef struct {
     int32_t shadow_cascades; // 1..3: realtime shadows in this many maps, nearer ones covering less ground and so sharper (a depth pass each)
     bool    cast_shadows;    // point and spot lights: things block their light (costs a depth pass per cube face; the
                              // nearest few lights that ask get them; see LOCAL_SHADOW_TILES)
+    bool    baked;           // point, spot and area lights: part of the baked light (light_volume.h). Once the scene has any, the
+                             // light itself is not drawn any more, so any number of them costs nothing
 } CLight;
 
 extern EB_DATA const TypeInfo CLightType;

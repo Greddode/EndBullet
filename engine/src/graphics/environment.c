@@ -1,5 +1,6 @@
 // The sky's light and the reflection probes (environment.h, reflection_probe.h)
 #include "graphics/environment.h"
+#include "graphics/light_volume.h"
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
 #include "graphics/local_shadows.h"
@@ -58,7 +59,7 @@ Vector3 Environment_Decode(Vector2 at) {
 
 // ---------- The shader that makes the maps ----------
 
-enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS_BACKGROUND };
+enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS_BACKGROUND, PASS_GRID };
 
 // k[0]: pass, the source's size, the map's size, roughness.  k[1..3]: right, up, forward (a face's, or the view's rays)
 // k[4..9]: the sky: colour + mode, top + turn, ground + cos of the sun's radius, tint, to the sun + glow, sun colour + 1 to draw its disc
@@ -89,6 +90,11 @@ enum { PASS_SKY, PASS_FACE, PASS_SHRINK, PASS_ROUGH, PASS_MATTE, PASS_COPY, PASS
     "}\n" \
     V4 " frag(" V2 " at) {\n" \
     "    float mode = k[0].x;\n" \
+    "    if (mode > 6.5) {\n"                /* baked light: a colour and its power of two, 0 where there is none */ \
+    "        " V4 " c = tap4(at); float e = floor(c.a * 255.0 + 0.5); if (e < 0.5) return " V4 "(0.0, 0.0, 0.0, 0.0);\n" \
+    "        float w = e > 159.5 ? 0.02 : 1.0;\n" \
+    "        return " V4 "(c.rgb * (exp2(e - (e > 159.5 ? 192.0 : 128.0)) * w), w);\n" \
+    "    }\n" \
     "    if (mode > 5.5) return " V4 "(sky(normalize(k[3].xyz + k[1].xyz * at.x + k[2].xyz * at.y)), 1.0);\n" \
     "    " V2 " e = (at - 1.0) / (k[0].z - 2.0); " V3 " N = eb_dir(e);\n" \
     "    if (mode > 4.5) return " V4 "(around(N), 1.0);\n" \
@@ -127,6 +133,7 @@ static const char *VS =
 static const char *FS =
     "cbuffer fs_params : register(b0) { float4 k[10]; };\n"
     "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "float4 tap4(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0); }\n"
     "float3 tap(float2 uv) { return texture0.SampleLevel(texture0_smp, uv, 0).rgb; }\n"
     "float atan2_(float y, float x) { return atan2(y, x); }\n"
     MAPS_FS
@@ -143,6 +150,7 @@ static const char *FS =
     "#version 330\n"
     "in vec2 fragTexCoord; out vec4 finalColor;\n"
     "uniform sampler2D texture0; uniform vec4 k[10];\n"
+    "vec4 tap4(vec2 uv) { return textureLod(texture0, uv, 0.0); }\n"
     "vec3 tap(vec2 uv) { return textureLod(texture0, uv, 0.0).rgb; }\n"
     "float atan2_(float y, float x) { return atan(y, x); }\n"
     MAPS_FS
@@ -189,6 +197,10 @@ typedef struct {
     float strength[4];
     int probe_n;
     float pos[ENV_PROBES * 4], x[ENV_PROBES * 4], y[ENV_PROBES * 4], z[ENV_PROBES * 4], half[ENV_PROBES * 4], info[ENV_PROBES * 4];
+    LightBox grid[LIGHT_VOLUMES];               // the baked boxes in use; their light is in the atlas below the slots, for these stamps
+    int grid_n, grid_h;                         // rows of pixels there is room for
+    unsigned grid_stamp[LIGHT_VOLUMES];
+    float grid_x[LIGHT_VOLUMES * 4], grid_y[LIGHT_VOLUMES * 4], grid_z[LIGHT_VOLUMES * 4], grid_half[LIGHT_VOLUMES * 4], grid_size[LIGHT_VOLUMES * 4], grid_info[LIGHT_VOLUMES * 4];
 } Around;
 static Around E = { .job = -1 }, other = { .job = -1 };     // the scene's, and a material preview's (Environment_Swap)
 
@@ -222,13 +234,18 @@ static RenderImage make_target(int w, int h) {
     return t;
 }
 
-static bool images_ready(bool probes) {
+static int atlas_w(void) { return E.cols * ENV_SLOT_W; }
+static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h; }
+
+static bool images_ready(bool probes, int grid_h) {
     int cols = probes || E.cols > 1 ? COLS : 1, rows = probes || E.cols > 1 ? ROWS : 1;
-    if (!E.atlas.id || cols != E.cols) {
+    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h) {
         Render_FreeImage(E.atlas);
-        E.atlas = make_target(cols * ENV_SLOT_W, rows * ENV_SLOT_H);
         E.cols = cols;
         E.rows = rows;
+        if (grid_h > E.grid_h) E.grid_h = grid_h;
+        E.atlas = make_target(atlas_w(), atlas_h());
+        memset(E.grid_stamp, 0, sizeof E.grid_stamp);
         E.sky_done = false;
         for (int i = 0; i < ENV_PROBES; i++) E.slot[i].done = false;
         E.job = -1;
@@ -242,8 +259,7 @@ static bool images_ready(bool probes) {
 // ---------- Passes ----------
 
 // Fills the square of 'size' pixels at x, y (from the corner clip space calls -1, -1) of a w x h target
-static void pass(RenderImage target, int w, int h, int x, int y, int size, RenderImage source, int source_size, int kind, float param, float k[10][4]) {
-    k[0][0] = (float)kind; k[0][1] = (float)source_size; k[0][2] = (float)size; k[0][3] = param;
+static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, int tall, float su, float sv, RenderImage source, float k[10][4]) {
     Render_SetTarget(target);
     Render_SetView(MatrixIdentity());
     Render_SetProjection(MatrixIdentity());
@@ -254,22 +270,27 @@ static void pass(RenderImage target, int w, int h, int x, int y, int size, Rende
     Render_SetState(st);
     Render_SetUniform(E.shader, E.loc, k, 160);
     Render_SetBatchShader(E.shader);
-    float x0 = 2.0f * (float)x / (float)w - 1, x1 = 2.0f * (float)(x + size) / (float)w - 1, s = (float)size;
-    float y0 = 2.0f * (float)y / (float)h - 1, y1 = 2.0f * (float)(y + size) / (float)h - 1;
+    float x0 = 2.0f * (float)x / (float)w - 1, x1 = 2.0f * (float)(x + wide) / (float)w - 1;
+    float y0 = 2.0f * (float)y / (float)h - 1, y1 = 2.0f * (float)(y + tall) / (float)h - 1;
     RenderVertex v[6] = {
-        { x0, y0, 0, 0, 0, 255, 255, 255, 255 }, { x1, y0, 0, s, 0, 255, 255, 255, 255 }, { x1, y1, 0, s, s, 255, 255, 255, 255 },
-        { x0, y0, 0, 0, 0, 255, 255, 255, 255 }, { x1, y1, 0, s, s, 255, 255, 255, 255 }, { x0, y1, 0, 0, s, 255, 255, 255, 255 },
+        { x0, y0, 0, 0, 0, 255, 255, 255, 255 }, { x1, y0, 0, su, 0, 255, 255, 255, 255 }, { x1, y1, 0, su, sv, 255, 255, 255, 255 },
+        { x0, y0, 0, 0, 0, 255, 255, 255, 255 }, { x1, y1, 0, su, sv, 255, 255, 255, 255 }, { x0, y1, 0, 0, sv, 255, 255, 255, 255 },
     };
     Render_Vertices(RENDER_TRIANGLES, source, v, 6);
     Render_Flush();
     Render_SetBatchShader((RenderShader){ 0 });
 }
 
+static void pass(RenderImage target, int w, int h, int x, int y, int size, RenderImage source, int source_size, int kind, float param, float k[10][4]) {
+    k[0][0] = (float)kind; k[0][1] = (float)source_size; k[0][2] = (float)size; k[0][3] = param;
+    pass_rect(target, w, h, x, y, size, size, (float)size, (float)size, source, k);
+}
+
 // The picture in work[0] becomes slot's maps
 static void blur_into(int slot) {
     float k[10][4] = { 0 };
     for (int i = 1; i < 3; i++) pass(E.work[i], WORK[i], WORK[i], 0, 0, WORK[i], E.work[i - 1], WORK[i - 1], PASS_SHRINK, 0, k);
-    int aw = E.cols * ENV_SLOT_W, ah = E.rows * ENV_SLOT_H;
+    int aw = atlas_w(), ah = atlas_h();
     int sx = slot % E.cols * ENV_SLOT_W, sy = slot / E.cols * ENV_SLOT_H;
     for (int l = 0; l < ENV_LEVELS; l++) {
         int src = l == 0 ? 0 : l < 3 ? 1 : 2;
@@ -481,6 +502,44 @@ static bool update_probes(const World *world, ModelCache *c, Terrain *terrain, c
     return true;
 }
 
+// ---------- Baked light ----------
+
+static int per_row(const LightGrid *g) { return E.cols * ENV_SLOT_W / g->n[0]; }
+static int rows_of(const LightGrid *g) { int p = per_row(g); return (g->n[1] * 6 + p - 1) / p * g->n[2]; }
+
+// The boxes' light into the atlas, when they or the atlas changed; then their numbers for the shaders
+static void update_grids(void) {
+    int y = E.rows * ENV_SLOT_H, kept = 0;
+    for (int i = 0; i < E.grid_n; i++) {
+        LightBox *b = &E.grid[i];
+        const LightGrid *g = b->grid;
+        int p = per_row(g), h = rows_of(g), w = p * g->n[0];
+        if (E.grid_stamp[i] != b->stamp) {
+            unsigned char *px = calloc((size_t)w * (size_t)h, 4);
+            if (!px) continue;
+            size_t line = (size_t)g->n[0] * 4;
+            for (int t = 0; t < g->n[1] * 6; t++)
+                for (int z = 0; z < g->n[2]; z++)
+                    memcpy(px + ((size_t)(t / p * g->n[2] + z) * (size_t)w + (size_t)(t % p * g->n[0])) * 4, g->texel + (size_t)(t * g->n[2] + z) * line, line);
+            RenderImage img = Render_MakeImage(w, h, px);
+            free(px);
+            float k[10][4] = { { PASS_GRID } };
+            pass_rect(E.atlas, atlas_w(), atlas_h(), 0, y, w, h, 1, 1, img, k);
+            Render_FreeImage(img);
+            for (int j = i + 1; j < LIGHT_VOLUMES; j++) E.grid_stamp[j] = 0;        // (they may lie elsewhere now)
+            E.grid_stamp[i] = b->stamp;
+        }
+        int o = kept++ * 4;
+        float *row[3] = { E.grid_x + o, E.grid_y + o, E.grid_z + o };
+        for (int a = 0; a < 3; a++) memcpy(row[a], (float[4]){ b->axis[a].x, b->axis[a].y, b->axis[a].z, -Vector3DotProduct(b->axis[a], b->pos) }, 16);
+        memcpy(E.grid_half + o, (float[4]){ fmaxf(b->half.x, 1e-4f), fmaxf(b->half.y, 1e-4f), fmaxf(b->half.z, 1e-4f), b->v->blend }, 16);
+        memcpy(E.grid_size + o, (float[4]){ (float)g->n[0], (float)g->n[1], (float)g->n[2], (float)y }, 16);
+        memcpy(E.grid_info + o, (float[4]){ (float)p, b->v->intensity, g->offset, 0 }, 16);
+        y += h;
+    }
+    E.strength[3] = (float)kept;
+}
+
 void Environment_Update(const World *world, ModelCache *c, const char *root, Terrain *terrain, Vector3 eye) {
     memset(E.strength, 0, sizeof E.strength);
     E.probe_n = 0;
@@ -495,14 +554,20 @@ void Environment_Update(const World *world, ModelCache *c, const char *root, Ter
         E.job = -1;
     }
     assign(probes, n);
-    if (!lit && !n) return;
+    E.grid_n = LightVolume_Gather(world, c, eye, E.grid);
+    if (!lit && !n && !E.grid_n) return;
     if (!shader_ready()) return;
+    int cols = E.cols, grid_h = 0;
+    E.cols = n > 0 || cols > 1 ? COLS : 1;                         // (rows_of counts with it)
+    for (int i = 0; i < E.grid_n; i++) grid_h += rows_of(E.grid[i].grid);
+    E.cols = cols;
     PROFILE_ZONE(zone, "Sky and probes");
     Profiler_Begin(zone);
     RenderImage target = Render_Target();
     Matrix view = Render_View(), proj = Render_Projection();
     RenderState state = Render_GetState();
-    if (images_ready(n > 0)) {
+    if (images_ready(n > 0, grid_h)) {
+        update_grids();
         if (lit) {
             update_sky(sky, root, world);
             E.strength[0] = sky->light;
@@ -540,6 +605,12 @@ void Environment_Locate(RenderShader s, EnvironmentLocs *l) {
     l->half = Render_ShaderLocation(s, "ebProbeHalf");
     l->info = Render_ShaderLocation(s, "ebProbeInfo");
     l->map = Render_ShaderLocation(s, "envMap");
+    l->grid_x = Render_ShaderLocation(s, "ebGridX");
+    l->grid_y = Render_ShaderLocation(s, "ebGridY");
+    l->grid_z = Render_ShaderLocation(s, "ebGridZ");
+    l->grid_half = Render_ShaderLocation(s, "ebGridHalf");
+    l->grid_size = Render_ShaderLocation(s, "ebGridSize");
+    l->grid_info = Render_ShaderLocation(s, "ebGridInfo");
 }
 
 void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
@@ -547,8 +618,8 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
     memcpy(strength, E.strength, 16);
     if (E.capturing) strength[2] = 0;                              // a probe's picture has no other probes' light in it
     Render_SetUniform(s, l->strength, strength, 16);
-    if (strength[0] <= 0 && strength[2] <= 0) return;
-    float size[4] = { 1.0f / (float)(E.cols * ENV_SLOT_W), 1.0f / (float)(E.rows * ENV_SLOT_H), (float)E.cols, 0 };
+    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0) return;
+    float size[4] = { 1.0f / (float)atlas_w(), 1.0f / (float)atlas_h(), (float)E.cols, 0 };
     Render_SetUniform(s, l->atlas_size, size, 16);
     if (E.probe_n) {
         Render_SetUniform(s, l->pos, E.pos, (int)sizeof E.pos);
@@ -557,6 +628,14 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
         Render_SetUniform(s, l->row_z, E.z, (int)sizeof E.z);
         Render_SetUniform(s, l->half, E.half, (int)sizeof E.half);
         Render_SetUniform(s, l->info, E.info, (int)sizeof E.info);
+    }
+    if (strength[3] > 0) {
+        Render_SetUniform(s, l->grid_x, E.grid_x, (int)sizeof E.grid_x);
+        Render_SetUniform(s, l->grid_y, E.grid_y, (int)sizeof E.grid_y);
+        Render_SetUniform(s, l->grid_z, E.grid_z, (int)sizeof E.grid_z);
+        Render_SetUniform(s, l->grid_half, E.grid_half, (int)sizeof E.grid_half);
+        Render_SetUniform(s, l->grid_size, E.grid_size, (int)sizeof E.grid_size);
+        Render_SetUniform(s, l->grid_info, E.grid_info, (int)sizeof E.grid_info);
     }
     if (l->map >= 0) Render_SetUniformImage(s, l->map, E.atlas);
 }
@@ -577,5 +656,6 @@ void Environment_Unload(void) {
     Environment_Swap();
     unload();
     Environment_Swap();
+    LightVolume_Unload();
     MaterialPreview_Unload();
 }

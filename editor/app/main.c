@@ -502,6 +502,7 @@ static void project_frame(float dt) {
     if (select_name && ++frames == 5) Viewport_FrameSelection();     // once the view has a size
     Viewport_Frame(ed.terrain);
     SceneEdit_Frame();
+    LightBakeEdit_Frame();
     TimelineEdit_Frame(dt);                              // the timeline preview follows its playhead
     Editor_SyncTerrain();                                // the Terrain entity may have changed
     if (ed.tool == TOOL_TERRAIN) TerrainTool_Frame(ed.terrain, dt);

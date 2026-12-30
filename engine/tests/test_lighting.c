@@ -31,6 +31,28 @@ TEST(material_files) {
     CHECK(b.opacity == 1);                                   // defaults when missing
 }
 
+#include "graphics/light_volume.h"
+TEST(light_volume) {
+    CLightVolume v;
+    Reflect_SetDefaults(&CLightVolumeType, &v);
+    v.size = (Vector3){ 4, 2, 6 }; v.spacing = 1;
+    Matrix m = MatrixIdentity();
+    int n[3];
+    CHECK(LightVolume_Points(&v, &m, n) == 5 * 3 * 7 && n[0] == 5 && n[1] == 3 && n[2] == 7);
+    v.size = (Vector3){ 1000, 300, 1000 }; v.spacing = 0.1f;
+    CHECK(LightVolume_Points(&v, &m, n) <= LIGHT_VOLUME_POINTS && n[0] <= 256 && n[1] >= 2);      // made coarser
+    v.size = (Vector3){ 0 };
+    CHECK(LightVolume_Points(&v, &m, n) == 8);
+    static const Vector3 c[] = { { 0, 0, 0 }, { 1, 0.5f, 0.25f }, { 90, 3, 0 }, { 0.001f, 0.002f, 0.0005f } };
+    for (int i = 0; i < 4; i++) {
+        uint8_t t[4];
+        LightVolume_Encode(c[i], t);
+        Vector3 d = LightVolume_Decode(t);
+        float top = fmaxf(c[i].x, fmaxf(c[i].y, c[i].z));
+        CHECK(t[3] > 0 && t[3] < 160 && Vector3Distance(c[i], d) <= top * 0.01f);
+    }
+}
+
 static Entity light(World *world, int type, Vector3 at, float range) {
     Entity entity = Scene_Create(world, "L", ENTITY_NULL);
     Scene_SetWorldPosition(world, entity, at);
@@ -90,6 +112,7 @@ TEST(sky_defaults) {
 }
 
 int main(void) {
+    RUN(light_volume);
     RUN(octahedral_map);
     RUN(sky_defaults);
     RUN(material_files);

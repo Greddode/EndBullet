@@ -6,6 +6,7 @@
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
 #include "graphics/local_shadows.h"
+#include "graphics/light_volume.h"
 #include <raymath.h>
 #include <math.h>
 #include <stdlib.h>
@@ -41,6 +42,8 @@ static const FieldInfo fields[] = {
                   .tooltip = "Realtime shadows in this many maps, each for a longer stretch from the camera: sharp near and far, at this many depth passes"),
     REFLECT_FIELD(CLight, shadow_distance, FIELD_F32, .min = 10, .max = 2000, .step = 1, .visible_if = "type==Directional",
                   .tooltip = "Realtime shadows reach this far from the camera"),
+    REFLECT_FIELD(CLight, baked, FIELD_BOOL, .visible_if = "type!=Directional",
+                  .tooltip = "Its light and shadows are baked into the LightVolumes, and it costs nothing afterwards. For lamps that never move or change"),
 };
 
 static const CLight defaults = {
@@ -96,6 +99,7 @@ void Lighting_Collect(const World *world, Vector3 eye) {
     static GpuLight all[GATHER_MAX];
     int n = 0;
     light_total = 0;
+    bool in_volumes = LightVolume_Any(world);
     ComponentId ids[] = { lid, wid };
     for (Query q = World_Query((World *)world, ids, 2); Query_Next(&q);) {
         const CLight *l = q.data[0];
@@ -106,7 +110,7 @@ void Lighting_Collect(const World *world, Vector3 eye) {
             if (!has_sun) { has_sun = true; sun_dir_now = fwd; sun_light = *l; sun_entity = q.entity; }
             continue;
         }
-        if (l->intensity <= 0) continue;
+        if (l->intensity <= 0 || (l->baked && in_volumes)) continue;
         light_total++;
         if (n == GATHER_MAX) continue;
         GpuLight *g = &all[n++];

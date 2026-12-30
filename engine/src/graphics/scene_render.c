@@ -24,6 +24,7 @@
 #include "engine/frustum.h"
 #include "engine/scatter.h"
 #include "assets/material_cache.h"
+#include "graphics/light_volume.h"
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
 #include "graphics/local_shadows.h"
@@ -1269,6 +1270,51 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
     s->map[MAP_ALBEDO] = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
     s->custom = 0;
+}
+
+// What a bake sees of the models that stay where they are (light_volume.h)
+void Scene_BakeModels(const World *w, ModelCache *c, BoundingBox reach, BakeScene *out) {
+    ComponentId ids[] = { World_FindComponent(w, "Model"), World_FindComponent(w, "WorldTransform") };
+    if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE || !c || !c->gpu) return;
+    static const char *const moving[] = { "Animator", "RigidBody", "ViewModel" };
+    for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
+        const CModel *cm = q.data[0];
+        if (cm->hidden || !cm->path[0]) continue;
+        bool moves = false;
+        for (int i = 0; i < 3; i++) {
+            ComponentId id = World_FindComponent(w, moving[i]);
+            if (id != COMPONENT_NONE && World_GetRaw((World *)w, q.entity, id)) moves = true;
+        }
+        if (moves || !CheckCollisionBoxes(Scene_EntityBounds(w, c, q.entity), reach)) continue;
+        CacheEntry *e = entry_of(c, cm->path);
+        if (!e || !e->loaded) continue;
+        const Model *model = &e->model;
+        Matrix m = MatrixMultiply(model->transform, ((const CWorldTransform *)q.data[1])->matrix);
+        bool mirrored = MatrixDeterminant(m) < 0;
+        for (int i = 0; i < model->meshCount; i++) {
+            const Mesh *mesh = &model->meshes[i];
+            if (!mesh->vertices) continue;
+            Shade s;
+            shade_of(c, e, model, cm, i, &s);
+            if (s.blend == MATERIAL_TRANSPARENT) continue;
+            int surface = BakeScene_Surface(out, (BakeSurface){ .color = { s.color[0], s.color[1], s.color[2], s.color[3] }, .emission = { s.emission[0], s.emission[1], s.emission[2] },
+                                                                .cut = s.params[2], .color_map = (int)s.map[MAP_ALBEDO], .emission_map = (int)s.map[MAP_EMISSION], .two_sided = s.tiling[2] > 0.5f });
+            int count = mesh->indices ? mesh->triangleCount : mesh->vertexCount / 3;
+            for (int t = 0; t < count; t++) {
+                BakeTriangle tri = { .surface = surface, .tint = WHITE };
+                int sum[3] = { 0 };
+                for (int k = 0; k < 3; k++) {
+                    int v = mesh->indices ? mesh->indices[3 * t + k] : 3 * t + k, to = mirrored ? 2 - k : k;
+                    if (v >= mesh->vertexCount) v = 0;
+                    tri.p[to] = Vector3Transform((Vector3){ mesh->vertices[3 * v], mesh->vertices[3 * v + 1], mesh->vertices[3 * v + 2] }, m);
+                    if (mesh->texcoords) { tri.uv[to][0] = mesh->texcoords[2 * v] * s.tiling[0]; tri.uv[to][1] = mesh->texcoords[2 * v + 1] * s.tiling[1]; }
+                    for (int j = 0; j < 3; j++) sum[j] += mesh->colors ? mesh->colors[4 * v + j] : 255;
+                }
+                tri.tint = (Color){ (unsigned char)(sum[0] / 3), (unsigned char)(sum[1] / 3), (unsigned char)(sum[2] / 3), 255 };
+                if (!BakeScene_Add(out, tri)) return;
+            }
+        }
+    }
 }
 
 static int mesh_draw_calls;       // meshes sent to the GPU since Scene_Draw began (a batch of copies is one)

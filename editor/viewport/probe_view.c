@@ -1,6 +1,7 @@
 #include "app/editor.h"
 #include "engine/draw3d.h"
 #include "engine/reflection_probe.h"
+#include "engine/light_volume.h"
 #include <raymath.h>
 #include <math.h>
 
@@ -15,7 +16,31 @@ static void box(Matrix m, Vector3 half, Color c) {
         for (int b = 1; b < 8; b <<= 1) if (!(i & b)) Draw3D_Line(p[i], p[i | b], c);
 }
 
+// Boxes of baked light: a small cube in the middle; a selected one shows its box and, if they are not too many, its points
+static void volumes(void) {
+    ComponentId ids[] = { World_FindComponent(ed.world, "LightVolume"), ed.ids.world_transform };
+    if (ids[0] == COMPONENT_NONE) return;
+    for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
+        const CLightVolume *v = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        bool selected = Selection_Has(q.entity);
+        Color c = selected ? (Color){ 255, 214, 120, 255 } : (Color){ 210, 170, 90, 200 };
+        box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.15f, 0.15f, 0.15f }, c);
+        if (!selected) continue;
+        Vector3 half = Vector3Scale(v->size, 0.5f);
+        box(m, half, c);
+        int n[3], all = LightVolume_Points(v, &m, n);
+        for (int i = 0; i < all && all <= 8000; i++) {
+            Vector3 p = { ((float)(i % n[0]) / (float)(n[0] - 1) * 2 - 1) * half.x, ((float)(i / n[0] / n[2]) / (float)(n[1] - 1) * 2 - 1) * half.y,
+                          ((float)(i / n[0] % n[2]) / (float)(n[2] - 1) * 2 - 1) * half.z };
+            p = Vector3Transform(p, m);
+            Draw3D_Line((Vector3){ p.x, p.y - 0.02f, p.z }, (Vector3){ p.x, p.y + 0.02f, p.z }, (Color){ c.r, c.g, c.b, 150 });
+        }
+    }
+}
+
 void ProbeView_Draw(void) {
+    volumes();
     ComponentId id = World_FindComponent(ed.world, "ReflectionProbe");
     if (id == COMPONENT_NONE) return;
     ComponentId ids[] = { id, ed.ids.world_transform };

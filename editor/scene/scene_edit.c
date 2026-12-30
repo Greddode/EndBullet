@@ -6,6 +6,7 @@
 #include "engine/lighting.h"
 #include "engine/sky.h"
 #include "engine/reflection_probe.h"
+#include "engine/light_volume.h"
 #include "engine/postfx.h"
 #include "engine/particles.h"
 #include "undo/scene_cmd.h"
@@ -57,6 +58,7 @@ bool SceneEdit_Load(const char *path) {
 }
 
 void SceneEdit_Close(void) {
+    LightBakeEdit_Cancel();
     Selection_Clear();
     if (ed.world) World_Destroy(ed.world);
     ed.world = NULL;
@@ -189,6 +191,24 @@ Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos) {
     Scene_SetWorldPosition(ed.world, entity, world_pos);
     Scene_UpdateTransforms(ed.world);
     begin("Create reflection probe");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateLightVolume(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Light volume", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CLightVolume *v = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CLightVolumeType));
+    if (v) {
+        Reflect_SetDefaults(&CLightVolumeType, v);
+        world_pos.y += v->size.y * 0.5f - 0.5f;                            // what was clicked lies in the box
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create light volume");
     SceneCmd_Created(&ed.world, entity);
     Selection_Set(entity);
     end();
