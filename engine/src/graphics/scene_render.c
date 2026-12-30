@@ -21,6 +21,7 @@
 #include "engine/editmesh.h"
 #include "assets/fbx_model.h"
 #include "assets/model_cook.h"
+#include "assets/mesh_weld.h"
 #include "cJSON.h"
 #include <raymath.h>
 #include "graphics/model_draw.h"
@@ -350,10 +351,28 @@ static Model load_model(ModelCache *c, CacheEntry *e, const char *full) {
     }
     if (e->cooked) return m;
     m = VirtualFiles_LoadModel(full);
+    MeshWeld_Model(&m);
     e->clips = VirtualFiles_LoadModelAnimations(full, &e->clip_count);
     if (!e->clips) e->clip_count = 0;
-    if (cook[0] && IsModelValid(m) && m.meshCount > 0 && !ModelCook_Write(cook, stamp, &m, e->clips, e->clip_count))
+    if (cook[0] && IsModelValid(m) && m.meshCount > 0 && !ModelCook_Write(cook, stamp, &m, e->clips, e->clip_count)) {
         Log_Error("ModelCache: cannot write %s", cook);
+        return m;
+    }
+    bool big = false;
+    for (int i = 0; cook[0] && i < m.materialCount; i++)
+        for (int k = 0; m.materials[i].maps && k <= MATERIAL_MAP_EMISSION; k++) big |= m.materials[i].maps[k].texture.width > 256 || m.materials[i].maps[k].texture.height > 256;
+    Model again = { 0 };
+    ModelAnimation *clips = NULL;
+    int clip_count = 0;
+    if (big && ModelCook_Read(cook, stamp, &again, &clips, &clip_count)) {      // its large pictures get compressed from there
+        for (int i = 0; i < m.materialCount; i++)
+            for (int k = 0; m.materials[i].maps && k <= MATERIAL_MAP_EMISSION; k++) UnloadTexture(m.materials[i].maps[k].texture);
+        UnloadModel(m);
+        if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+        e->clips = clips;
+        e->clip_count = clip_count;
+        return again;
+    }
     return m;
 }
 
@@ -938,7 +957,7 @@ static const char *MODEL_FS_MAIN =
     "    DISCARD_BELOW(c.a, matParams.z);\n"
     "    " V2 " fine = at * matDetail.xy + (st - at * matTiling.xy) * matDetail.xy / max(abs(matTiling.xy), " V2 "(1e-4, 1e-4)); " V3 " bump = " V3 "(0.0, 0.0, 1.0);\n"
     "    if (matDetail.z > 0.5) c.rgb *= max(1.0 + (SAMPLE_PLAIN(detailMap, fine).rgb * 2.0 - 1.0) * matCoat.w, " V3 "(0.0, 0.0, 0.0));\n"
-    "    if (matEmission.w > 0.0) { bump = SAMPLE(texture2, st).xyz * 2.0 - 1.0; bump.xy *= matEmission.w; }\n"
+    "    if (matEmission.w > 0.0) { bump.xy = SAMPLE(texture2, st).xy * 2.0 - 1.0; bump.z = sqrt(max(1.0 - dot(bump.xy, bump.xy), 0.0)); bump.xy *= matEmission.w; }\n"
     "    if (matDetail.w > 0.5) bump.xy += (SAMPLE_PLAIN(detailNormalMap, fine).xy * 2.0 - 1.0) * matCoat.w;\n"
     "    float m = max(dot(T, T), dot(B, B));\n"
     "    if (matEmission.w + matDetail.w > 0.0 && m > 1e-20) { float k = rsqrt(m) * (det < 0.0 ? -1.0 : 1.0); N = normalize(T * (k * bump.x) - B * (k * bump.y) + N * bump.z); }\n"      // -B: v runs down the picture
@@ -1179,11 +1198,12 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
     PROFILE_ZONE(z_light, "Lights");
     PROFILE_ZONE(z_shadow, "Shadow passes");
     Profiler_Begin(z_light);
+    if (c && c->gpu) MatCache_Frame();
     Lighting_Collect(world, eye);
     Profiler_End(z_light);
     for (int i = 0; terrain && c && c->gpu && i < TERRAIN_LAYERS; i++) {     // layer textures (cached)
         const char *tex = Terrain_LayerTexture(terrain, i);
-        if (tex[0]) Terrain_SetLayer(terrain, i, MatCache_Texture(c->root, tex), Terrain_LayerTint(terrain, i), Terrain_LayerTiling(terrain, i));
+        if (tex[0]) Terrain_SetLayer(terrain, i, MatCache_Surface(c->root, tex, TEX_COLOR), Terrain_LayerTint(terrain, i), Terrain_LayerTiling(terrain, i));
     }
     if (terrain && c && c->gpu) {                                            // the ground's own shader, if the Terrain component names one
         ComponentId tid = World_FindComponent(world, "Terrain");
@@ -1194,7 +1214,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
         if (tc && tc->surface[0]) {
             memcpy(pr, &tc->param0, 16); memcpy(pr + 4, &tc->param1, 16); memcpy(pr + 8, &tc->param2, 16); memcpy(pr + 12, &tc->param3, 16);
             const char *mpath[4] = { tc->map0, tc->map1, tc->map2, tc->map3 };
-            for (int k = 0; k < 4; k++) mp[k] = MatCache_Texture(c->root, mpath[k]).id;
+            for (int k = 0; k < 4; k++) mp[k] = MatCache_Surface(c->root, mpath[k], TEX_DATA).id;
         }
         Terrain_SetSurfaceShader(c->root, tc ? tc->surface : "", pr, mp);
     }
@@ -1321,7 +1341,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         }
     }
     const char *tex = e && mi >= 0 && mi < e->slot_n ? e->slot_tex[mi] : "";
-    Texture2D slot = tex[0] ? MatCache_Texture(c->root, tex) : (Texture2D){ 0 };
+    Texture2D slot = tex[0] ? MatCache_Surface(c->root, tex, TEX_COLOR) : (Texture2D){ 0 };
     s->map[MAP_ALBEDO] = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
     s->custom = 0;

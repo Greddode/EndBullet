@@ -1,6 +1,7 @@
 // Images: textures, cubemaps and render targets (render.h), ids naming slots in a table.
 // A new 2D image keeps its pixels on the CPU until first drawn, so mipmaps and readback right
-// after loading need no GPU round trip. Every 2D image is RGBA8 on the GPU.
+// after loading need no GPU round trip. Every 2D image is RGBA8 on the GPU,
+// except pictures (Render_MakePicture), which can be compressed.
 #include "render_internal.h"
 #include "raymath.h"
 #include <stdlib.h>
@@ -10,6 +11,7 @@ static struct {
     RImage *slots;
     int count, cap;
     uint32_t white, white_cube;
+    unsigned serial;
 } T;
 
 RImage *r_image(uint32_t id) {
@@ -18,7 +20,7 @@ RImage *r_image(uint32_t id) {
 }
 
 static uint32_t new_slot(void) {
-    for (int i = 0; i < T.count; i++) if (!T.slots[i].used) { memset(&T.slots[i], 0, sizeof T.slots[i]); T.slots[i].used = true; return (uint32_t)i + 1; }
+    for (int i = 0; i < T.count; i++) if (!T.slots[i].used) { memset(&T.slots[i], 0, sizeof T.slots[i]); T.slots[i].used = true; T.slots[i].serial = ++T.serial; return (uint32_t)i + 1; }
     if (T.count == T.cap) {
         int cap = T.cap ? T.cap * 2 : 64;
         RImage *s = realloc(T.slots, (size_t)cap * sizeof *s);
@@ -28,6 +30,7 @@ static uint32_t new_slot(void) {
     }
     memset(&T.slots[T.count], 0, sizeof T.slots[T.count]);
     T.slots[T.count].used = true;
+    T.slots[T.count].serial = ++T.serial;
     return (uint32_t)++T.count;
 }
 
@@ -123,7 +126,7 @@ bool r_image_ready(uint32_t id) {
 
 // The image's pixels as RGBA8 (the caller frees them), from the CPU copy or the GPU
 static unsigned char *read_pixels(const RImage *t) {
-    if (t->cube || t->data || (t->target && t->format != SG_PIXELFORMAT_RGBA8)) return NULL;   // only 2D RGBA8 reads back
+    if (t->cube || t->data || ((t->target || t->picture) && t->format != SG_PIXELFORMAT_RGBA8)) return NULL;   // only 2D RGBA8 reads back
     size_t size = (size_t)t->width * (size_t)t->height * 4;
     unsigned char *px = malloc(size);
     if (!px) return NULL;
@@ -170,6 +173,56 @@ RenderImage Render_MakeImage(int width, int height, const void *rgba) {
     t->mipmaps = 1;
     t->pending = px;
     t->sampling = (RenderSampling){ .wrap_u = RENDER_WRAP_REPEAT, .wrap_v = RENDER_WRAP_REPEAT, .anisotropy = 1 };
+    return (RenderImage){ id };
+}
+
+static sg_pixel_format picture_format(RenderFormat f) {
+    switch (f) {
+    case RENDER_FORMAT_RGBA8: return SG_PIXELFORMAT_RGBA8;
+    case RENDER_FORMAT_BC1: return SG_PIXELFORMAT_BC1_RGBA;
+    case RENDER_FORMAT_BC3: return SG_PIXELFORMAT_BC3_RGBA;
+    case RENDER_FORMAT_BC4: return SG_PIXELFORMAT_BC4_R;
+    case RENDER_FORMAT_BC5: return SG_PIXELFORMAT_BC5_RG;
+    case RENDER_FORMAT_BC7: return SG_PIXELFORMAT_BC7_RGBA;
+    default: return _SG_PIXELFORMAT_DEFAULT;
+    }
+}
+
+bool Render_PictureFormatOk(RenderFormat f) {
+    sg_pixel_format fmt = picture_format(f);
+    return fmt != _SG_PIXELFORMAT_DEFAULT && sg_isvalid() && sg_query_pixelformat(fmt).filter;
+}
+
+bool Render_ReplacePicture(RenderImage image, int width, int height, int levels, RenderFormat format, const void *data, size_t size) {
+    RImage *t = r_image(image.id);
+    if (!t || !t->picture || !data || width <= 0 || height <= 0 || levels < 1 || levels > mip_count(width, height)) return false;
+    if (width > sg_query_limits().max_image_size_2d || height > sg_query_limits().max_image_size_2d) {
+        R_LOG(RENDER_LOG_WARNING, "RENDER: %d x %d is larger than this graphics card takes", width, height);
+        return false;
+    }
+    sg_pixel_format fmt = picture_format(format);
+    if (!Render_PictureFormatOk(format) || (fmt != SG_PIXELFORMAT_RGBA8 && (width % 4 || height % 4))) return false;
+    size_t want = 0;
+    for (int i = 0, w = width, h = height; i < levels; i++, w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1) want += (size_t)sg_query_surface_pitch(fmt, w, h, 1);
+    if (size < want) return false;
+    r_batch_flush();                            // what is batched keeps the old picture
+    release_gpu(t);
+    t->image = sg_make_image(&(sg_image_desc){ .width = width, .height = height, .num_mipmaps = levels, .pixel_format = fmt, .data = { data, want } });
+    t->view = sg_make_view(&(sg_view_desc){ .texture.image = t->image });
+    t->width = width;
+    t->height = height;
+    t->mipmaps = levels;
+    t->format = fmt;
+    return true;
+}
+
+RenderImage Render_MakePicture(int width, int height, int levels, RenderFormat format, const void *data, size_t size) {
+    uint32_t id = new_slot();
+    if (!id) return (RenderImage){ 0 };
+    RImage *t = r_image(id);
+    t->picture = true;
+    t->sampling = (RenderSampling){ RENDER_FILTER_LINEAR, RENDER_FILTER_LINEAR, RENDER_FILTER_LINEAR, RENDER_WRAP_REPEAT, RENDER_WRAP_REPEAT, 1 };
+    if (!Render_ReplacePicture((RenderImage){ id }, width, height, levels, format, data, size)) { memset(t, 0, sizeof *t); return (RenderImage){ 0 }; }
     return (RenderImage){ id };
 }
 
@@ -294,6 +347,7 @@ void Render_FreeImage(RenderImage image) {
     memset(t, 0, sizeof *t);
 }
 
+unsigned Render_ImageSerial(RenderImage image) { RImage *t = r_image(image.id); return t ? t->serial : 0; }
 bool Render_ImageValid(RenderImage image) { return r_image(image.id) != NULL; }
 
 RenderImageInfo Render_ImageInfo(RenderImage image) {
@@ -319,7 +373,7 @@ void Render_SetSampling(RenderImage image, RenderSampling s) {
 
 bool Render_GenMipmaps(RenderImage image) {
     RImage *t = r_image(image.id);
-    if (!t || t->target || t->cube) return false;
+    if (!t || t->target || t->cube || t->picture) return false;
     if (!t->pending) {
         r_batch_flush();
         t->pending = read_pixels(t);
@@ -335,7 +389,7 @@ bool Render_GenMipmaps(RenderImage image) {
 bool Render_UpdateImage(RenderImage image, int x0, int y0, int w, int h, const void *rgba) {
     RImage *t = r_image(image.id);
     if (!t || !rgba) return false;
-    if (t->target || t->cube) { R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] A render target's or cubemap's pixels cannot be updated", image.id); return false; }
+    if (t->target || t->cube || t->picture) { R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] A render target's, picture's or cubemap's pixels cannot be updated", image.id); return false; }
     if (x0 < 0 || y0 < 0 || w <= 0 || h <= 0 || x0 + w > t->width || y0 + h > t->height) {
         R_LOG(RENDER_LOG_WARNING, "RENDER: [ID %u] Update rectangle is out of bounds", image.id);
         return false;

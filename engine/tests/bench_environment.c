@@ -1,7 +1,7 @@
 // Checks the sky's light, reflection probes, materials and their preview, and the effects that read depth, by their pixels (needs a display; under Xvfb it runs on software
 // GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
 //
-//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time [--repeat n]] [--from scene]      --shots: a PNG of each scene; --time: frame times;
+//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time [--repeat n]] [--from scene] [--only scene,scene]      --shots: a PNG of each scene; --time: frame times;
 //   --repeat: draws each frame n times and divides, to see past a screen's 60 a second
 #include "engine/app.h"
 #include "engine/graph.h"
@@ -37,6 +37,7 @@
 static char dir[512] = "bench_environment_tmp";
 static const char *shots;
 static bool timing;
+static const char *only;           // --only: scene names with commas
 static int repeat = 1;
 static ModelCache *models;
 static int frame, scene_at, failed;
@@ -298,6 +299,48 @@ static void bumps_check(void) {
         float x = i ? 1.2f : -1.2f;
         float left = at((Vector3){ x - 0.5f, 0.5f, 0 }).x, right = at((Vector3){ x + 0.5f, 0.5f, 0 }).x, up = at((Vector3){ x - 0.5f, -0.5f, 0 }).x, down = at((Vector3){ x + 0.5f, -0.5f, 0 }).x;
         CHECK(right > left + 60 && up > down + 30, "%s: %.0f leaning to the light, %.0f away from it; %.0f up, %.0f down", i ? "detail bumps" : "normal map", right, left, up, down);
+    }
+}
+
+// The same surface out of three kinds of pack, with pictures large enough to be compressed: plain, Unreal's, Unity's
+static void packs_picture(const char *name, Color a, Color b, Color c, Color d) {
+    Image i = GenImageColor(512, 512, a);
+    ImageDrawRectangle(&i, 256, 0, 256, 256, b);
+    ImageDrawRectangle(&i, 0, 256, 256, 256, c);
+    ImageDrawRectangle(&i, 256, 256, 256, 256, d);
+    ExportImage(i, TextFormat("%s/%s.png", dir, name));
+    UnloadImage(i);
+}
+static void packs_build(void) {
+    sky(SKY_COLOR, 0.4f)->color = GREY(160);
+    sun(1, (Vector3){ -1, -0.5f, -1 })->ambient = BLACK;
+    packs_picture("pack_n", (Color){ 38, 128, 218, 255 }, (Color){ 218, 128, 218, 255 }, (Color){ 128, 218, 218, 255 }, (Color){ 128, 38, 218, 255 });
+    packs_picture("pack_n_dx", (Color){ 38, 127, 218, 255 }, (Color){ 218, 127, 218, 255 }, (Color){ 128, 37, 218, 255 }, (Color){ 128, 217, 218, 255 });
+    packs_picture("pack_orm", (Color){ 255, 255, 0, 255 }, (Color){ 255, 90, 0, 255 }, (Color){ 120, 200, 255, 255 }, (Color){ 255, 60, 255, 255 });
+    packs_picture("pack_mask", (Color){ 0, 255, 0, 0 }, (Color){ 0, 255, 0, 165 }, (Color){ 255, 120, 0, 55 }, (Color){ 255, 255, 0, 195 });
+    packs_picture("pack_gloss", GREY(0), GREY(165), GREY(55), GREY(195));
+    packs_picture("pack_metal", GREY(0), GREY(0), WHITE, WHITE);
+    packs_picture("pack_ao", WHITE, WHITE, GREY(120), WHITE);
+    for (int i = 0; i < 3; i++) {
+        SurfaceMaterial m = matte();
+        m.metallic = 1;
+        SET(normal_map, i ? "pack_n_dx" : "pack_n");
+        m.normal_directx = i > 0;
+        if (i < 2) SET(packed_map, i ? "pack_mask" : "pack_orm");
+        else { SET(roughness_map, "pack_gloss"); m.roughness_inverted = true; SET(metallic_map, "pack_metal"); SET(occlusion_map, "pack_ao"); }
+        if (i == 1) m.packed_layout = PACKED_UNITY_MASK;
+        card(TextFormat("pack_%d", i), &m, (Vector3){ (float)(i - 1) * 2.2f, 0, 0 });
+    }
+    look((Vector3){ 0, 0, 60 }, (Vector3){ 0 }, 6);        // from far, so that all three are seen from the same side
+}
+static void packs_check(void) {
+    CHECK(Material_PicturesLeft() == 0, "%d pictures are not ready", Material_PicturesLeft());
+    for (int k = 0; k < 4; k++) {
+        float x = k & 1 ? 0.5f : -0.5f, y = k & 2 ? -0.5f : 0.5f;
+        Vector3 c[3];
+        for (int i = 0; i < 3; i++) c[i] = at((Vector3){ (float)(i - 1) * 2.2f + x, y, 0 });
+        CHECK(c[0].x > 8, "square %d is black", k);
+        for (int i = 1; i < 3; i++) CHECK(Vector3Distance(c[0], c[i]) < 14, "square %d: %.0f %.0f %.0f, but %.0f %.0f %.0f from pack %d", k, RGB(c[0]), RGB(c[i]), i);
     }
 }
 
@@ -1323,7 +1366,7 @@ static void gallery_build(void) {                 // nothing to check: the pictu
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
-    { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
+    { "packs", packs_build, packs_check }, { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
@@ -1339,6 +1382,11 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
+static bool listed(const char *list, const char *name) {
+    size_t n = strlen(name);
+    for (const char *s = list; (s = strstr(s, name)); s += n) if ((s == list || s[-1] == ',') && (!s[n] || s[n] == ',')) return true;
+    return false;
+}
 #define FRAMES 4
 
 // ---------- Running ----------
@@ -1439,6 +1487,7 @@ static void on_draw(World *world) {
     if (passes) PostFx_End();
     Render_Flush();
     }
+    Material_WaitForPictures();
     int frames = timing ? 60 : FRAMES;
     if (++frame < frames) return;
     W = GetScreenWidth(); H = GetScreenHeight();
@@ -1453,7 +1502,9 @@ static void on_draw(World *world) {
     free(px);
     World_Destroy(w);
     frame = 0;
-    if (++scene_at == SCENES) App_RequestQuit(), scene_at = 0;
+    scene_at++;
+    while (only && scene_at < SCENES && !listed(only, scenes[scene_at].name)) scene_at++;
+    if (scene_at == SCENES) App_RequestQuit(), scene_at = 0;
 }
 
 static void on_shutdown(World *world) {
@@ -1470,6 +1521,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--time") == 0) timing = true;
         else if (strcmp(argv[i], "--repeat") == 0 && i + 1 < argc) { repeat = atoi(argv[++i]); if (repeat < 1) repeat = 1; }
         else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) { i++; while (scene_at < SCENES - 1 && strcmp(scenes[scene_at].name, argv[i]) != 0) scene_at++; }
+        else if (strcmp(argv[i], "--only") == 0 && i + 1 < argc) { only = argv[++i]; while (scene_at < SCENES - 1 && !listed(only, scenes[scene_at].name)) scene_at++; }
         else { printf("Unknown option %s (see the top of bench_environment.c)\n", argv[i]); return 1; }
     }
     AppConfig cfg = { .title = "EndBullet environment checks", .width = 1280, .height = 720,

@@ -25,19 +25,21 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(GraphicsQuality, mist, FIELD_BOOL, .tooltip = "Volumetric fog"),
     REFLECT_FIELD(GraphicsQuality, flares, FIELD_BOOL, .tooltip = "Lens flares"),
     REFLECT_FIELD(GraphicsQuality, antialiasing, FIELD_I32, .min = 0, .max = 2, .tooltip = "Smooth edges. 0: none, 1: at most Edges, 2: Temporal too"),
+    REFLECT_FIELD(GraphicsQuality, texture_size, FIELD_I32, .min = 0, .max = 8192, .step = 256, .tooltip = "Materials' pictures are at most this many pixels wide and high: for graphics cards with little memory. 0: as large as they are"),
+    REFLECT_FIELD(GraphicsQuality, texture_filter, FIELD_I32, .min = 1, .max = 16, .tooltip = "Keeps floors and roads sharp in the distance: 1, 2, 4, 8 or 16 reads"),
 };
 #define FIELDS (int)(sizeof fields / sizeof *fields)
 
-#define EVERYTHING { 1, 2048, 3, 1, 16, 1, true, true, true, true, true, true, true, true, true, 2 }
+#define EVERYTHING { 1, 2048, 3, 1, 16, 1, true, true, true, true, true, true, true, true, true, 2, 0, 8 }
 static const GraphicsQuality everything = EVERYTHING;
 const TypeInfo GraphicsQualityType = REFLECT_NAMED_TYPE(GraphicsQuality, "GraphicsQuality", fields, &everything);
 
 static const char *const names[QUALITY_LEVELS] = { "Low", "Medium", "High", "Ultra" };
 static const QualityLevels defaults = {
     .level = {
-        { 0.6f, 1024, 1, 0.5f, 0, 0.5f, false, false, false, false, false, false, false, false, false, 1 },
-        { 0.8f, 1024, 2, 0.75f, 6, 0.75f, false, true, false, false, true, true, false, true, true, 1 },
-        { 1, 2048, 3, 1, 12, 1, true, true, true, false, true, true, true, true, true, 2 },
+        { 0.6f, 1024, 1, 0.5f, 0, 0.5f, false, false, false, false, false, false, false, false, false, 1, 1024, 2 },
+        { 0.8f, 1024, 2, 0.75f, 6, 0.75f, false, true, false, false, true, true, false, true, true, 1, 2048, 4 },
+        { 1, 2048, 3, 1, 12, 1, true, true, true, false, true, true, true, true, true, 2, 4096, 8 },
         EVERYTHING,
     },
     .windows = QUALITY_ULTRA, .linux_ = QUALITY_ULTRA,

@@ -181,6 +181,7 @@ static const int COLS = 4, ROWS = 3;            // slots in the atlas once there
 typedef struct {
     Entity  entity;                             // ENTITY_NULL: free
     bool    done, asked, wanted;                // it has a picture; another is asked for; in use this frame
+    unsigned textures;                          // MatCache_Ready() when it was taken
     Vector3 taken, seen;                        // where the picture was taken, and the probe stood last frame
     int     still;                              // frames it has not moved
 } Slot;
@@ -481,7 +482,8 @@ static const Probe *next_probe(const Probe *p, int n) {
         s->seen = p[i].pos;
         if (!s->done) return &p[i];
         bool moved = Vector3Distance(s->taken, p[i].pos) > 1e-3f && s->still > 10;       // not on every frame of a drag
-        if (p[i].p->mode == PROBE_ONCE && (s->asked || moved) && !stale) stale = &p[i];
+        bool late = !MatCache_Busy() && s->textures != MatCache_Ready();                    // pictures came in after it was taken
+        if (p[i].p->mode == PROBE_ONCE && (s->asked || moved || late) && !stale) stale = &p[i];
     }
     if (stale) return stale;
     for (int i = 0; i < n; i++) {
@@ -515,7 +517,7 @@ static bool update_probes(const World *world, ModelCache *c, Terrain *terrain, c
     if (whole) {
         E.job_face = 0;
     }
-    if (E.job_face == 0) s->taken = now->pos;
+    if (E.job_face == 0) { s->taken = now->pos; s->textures = MatCache_Ready(); }
     do take_side(now, E.job_face++, world, c, terrain); while (whole && E.job_face < 6);
     E.capturing = false;
     if (E.job_face >= 6) {

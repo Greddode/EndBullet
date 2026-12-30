@@ -22,6 +22,7 @@ const RenderState *r_state(void);
 // --- render_image.c ---
 typedef struct {
     bool used;
+    unsigned serial;                    // no other image had it
     int width, height, mipmaps;
     sg_image image;
     sg_view view;                       // for sampling
@@ -32,7 +33,8 @@ typedef struct {
     bool cube;
     bool data;                          // RGBA32F numbers (Render_MakeDataImage)
     bool target;
-    sg_pixel_format format;             // a target's colour format
+    bool picture;                       // Render_MakePicture: made once, maybe compressed
+    sg_pixel_format format;             // a target's colour format, or a picture's
     sg_image depth;
     sg_view color_att, depth_att;
     uint32_t depth_image;               // the image that Render_TargetDepth gave out for it, or 0

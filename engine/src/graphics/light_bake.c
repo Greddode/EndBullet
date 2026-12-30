@@ -354,7 +354,8 @@ static int map_of(LightBake *b, int id) {
     Map *m = &b->map[b->map_n++];
     *m = (Map){ .id = id };
     RenderImageInfo info = Render_ImageInfo((RenderImage){ (unsigned)id });
-    unsigned char *px = info.width > 0 && info.height > 0 ? Render_ReadImage((RenderImage){ (unsigned)id }) : NULL;
+    unsigned char *px = MatCache_Pixels((unsigned)id, &info.width, &info.height);
+    if (!px && (info = Render_ImageInfo((RenderImage){ (unsigned)id })).width > 0 && info.height > 0) px = Render_ReadImage((RenderImage){ (unsigned)id });
     if (!px) return -1;
     m->w = info.width < 256 ? info.width : 256;                                        // averaged down: a ray has no use for more
     m->h = info.height < 256 ? info.height : 256;
@@ -379,9 +380,11 @@ static Vector3 mean(const Map *m) {
 static void take_ground(LightBake *b, const char *root, const Terrain *t, BoundingBox reach) {
     Vector3 c = Terrain_Center(t), layer[TERRAIN_LAYERS];
     float half = Terrain_Size(t) * 0.5f, step = Terrain_Spacing(t);
+    for (int i = 0; i < TERRAIN_LAYERS; i++) MatCache_Surface(root, Terrain_LayerTexture(t, i), TEX_COLOR);
+    MatCache_Wait();
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         layer[i] = rgb(Terrain_LayerTint(t, i), 1);
-        int m = map_of(b, (int)MatCache_Texture(root, Terrain_LayerTexture(t, i)).id);
+        int m = map_of(b, (int)MatCache_Surface(root, Terrain_LayerTexture(t, i), TEX_COLOR).id);
         if (m >= 0) layer[i] = Vector3Multiply(layer[i], mean(&b->map[m]));
     }
     float x0 = fmaxf(c.x - half, reach.min.x), x1 = fminf(c.x + half, reach.max.x), z0 = fmaxf(c.z - half, reach.min.z), z1 = fminf(c.z + half, reach.max.z);
@@ -471,6 +474,7 @@ LightBake *LightBake_Start(const World *world, ModelCache *c, Terrain *terrain, 
     size_t len = strlen(root);
     if (len >= 2 && strcmp(root + len - 2, "/.") == 0) root[len - 2] = '\0';
     Scene_BakeModels(world, c, reach, &b->scene);
+    MatCache_Wait();                                                                    // (their pictures may still be on the way)
     for (int i = 0; i < b->scene.surface_n; i++) {
         b->scene.surface[i].color_map = map_of(b, b->scene.surface[i].color_map);
         b->scene.surface[i].emission_map = map_of(b, b->scene.surface[i].emission_map);

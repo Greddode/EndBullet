@@ -8,6 +8,7 @@
 #include <string.h>
 
 static const char *const blend_names[] = { "Opaque", "Cutout", "Transparent", "Additive" };
+static const char *const layout_names[] = { "Occlusion, roughness, metallic", "Unity mask map", "Unity metallic + smoothness", "Roughness, metallic, occlusion", "Metallic, roughness, occlusion" };
 
 static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, albedo, FIELD_COLOR, .tooltip = "Base colour (times the albedo map)"),
@@ -19,7 +20,9 @@ static const FieldInfo fields[] = {
                   .tooltip = "0 = mirror smooth, 1 = chalk (times the roughness map)"),
     REFLECT_FIELD(SurfaceMaterial, albedo_map, FIELD_ASSET, .tooltip = "Colour texture"),
     REFLECT_FIELD(SurfaceMaterial, roughness_map, FIELD_ASSET, .tooltip = "Greyscale texture: white = rough, black = smooth"),
+    REFLECT_FIELD(SurfaceMaterial, roughness_inverted, FIELD_BOOL, .visible_if = "roughness_map", .tooltip = "The map holds smoothness (gloss): white = smooth"),
     REFLECT_FIELD(SurfaceMaterial, normal_map, FIELD_ASSET, .tooltip = "Normal map: bumps and grooves lit without extra triangles (green = up, as glTF and Blender export it)"),
+    REFLECT_FIELD(SurfaceMaterial, normal_directx, FIELD_BOOL, .visible_if = "normal_map", .tooltip = "The normal map's green is down, as in Unreal and DirectX packs. If bumps look like dents, switch this"),
     REFLECT_FIELD(SurfaceMaterial, normal_strength, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .drawer = "slider",
                   .tooltip = "0 = flat, 1 = as painted"),
     REFLECT_FIELD(SurfaceMaterial, tiling, FIELD_VEC2, .step = 0.05f, .tooltip = "Texture repeats"),
@@ -35,6 +38,7 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, occlusion_map, FIELD_ASSET, .tooltip = "Greyscale texture: black = creases that light from around does not reach"),
     REFLECT_FIELD(SurfaceMaterial, occlusion_strength, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider"),
     REFLECT_FIELD(SurfaceMaterial, packed_map, FIELD_ASSET, .tooltip = "Occlusion (red), roughness (green) and metallic (blue) in one picture, as glTF has them; used instead of those three maps"),
+    REFLECT_FIELD(SurfaceMaterial, packed_layout, FIELD_ENUM, .enum_names = layout_names, .enum_count = PACKED_LAYOUTS, .visible_if = "packed_map", .tooltip = "What is in the packed map's red, green, blue and alpha"),
     REFLECT_FIELD(SurfaceMaterial, height_map, FIELD_ASSET, .tooltip = "Greyscale texture: black parts lie deeper, so bricks and cobbles stand out in relief"),
     REFLECT_FIELD(SurfaceMaterial, height_depth, FIELD_F32, .min = 0, .max = 1, .step = 0.005f, .tooltip = "How deep black is, metres"),
     REFLECT_FIELD(SurfaceMaterial, clear_coat, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider",
