@@ -14,6 +14,8 @@
 #include "engine/anim_pose.h"
 #include "engine/render.h"
 #include "engine/water.h"
+#include "engine/extra_pass.h"
+#include "graphics/decals_internal.h"
 #include "engine/log.h"
 #include "engine/vfs.h"
 #include "engine/editmesh.h"
@@ -248,6 +250,8 @@ typedef struct {
     int         anim_count;    // animated copies seen this frame (Scene_SetGpuSkinning)
     // Import settings (its .meta "settings": { "slots": [ { "material", "texture" } ] })
     long        meta_mtime;
+    Vector3    *middle;        // each mesh's middle (mesh_middle), when it was loaded for the middle_loads'th time
+    unsigned    middle_loads;
     int         slot_n;
     char        (*slot_mat)[128];
     char        (*slot_tex)[128];
@@ -586,6 +590,7 @@ void ModelCache_Destroy(ModelCache *c) {
         free(e->tris_old);
         if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
         free(e->slot_mat);
+        free(e->middle);
         free(e->slot_tex);
         free(e->path);
         free(e);
@@ -804,28 +809,30 @@ bool ModelCache_PhysicsMesh(const char *path, const Vector3 **tris, int *count, 
 // Transparent materials are drawn after the rest, farthest first, without writing depth.
 #if defined(RLC_HLSL)
 static const char *MODEL_VS =
-    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matModel; float4x4 matNormal; };\n"
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 matModel; float4x4 matNormal; float4 matGrow; };\n"
     "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; };\n"
     "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) {\n"
     "    vs_out o;\n"
     "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
     "    o.normal = mul(matNormal, float4(i.vertexNormal, 0.0)).xyz;\n"
-    "    o.world = mul(matModel, float4(i.vertexPosition, 1.0)).xyz;\n"
-    "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
+    "    float3 p = i.vertexPosition; if (matGrow.x > 0.0) p += i.vertexNormal * (matGrow.x / max(length(i.vertexNormal), 1e-6));\n"      // (ExtraPass)
+    "    o.world = mul(matModel, float4(p, 1.0)).xyz;\n"
+    "    o.pos = mul(mvp, float4(p, 1.0));\n"
     "    return o;\n"
     "}\n";
 #else
 static const char *MODEL_VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor;\n"
-    "uniform mat4 mvp; uniform mat4 matModel; uniform mat4 matNormal;\n"
+    "uniform mat4 mvp; uniform mat4 matModel; uniform mat4 matNormal; uniform vec4 matGrow;\n"
     "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
     "void main() {\n"
     "    uv = vertexTexCoord; color = vertexColor;\n"
     "    normal = (matNormal * vec4(vertexNormal, 0.0)).xyz;\n"
-    "    world = (matModel * vec4(vertexPosition, 1.0)).xyz;\n"
-    "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
+    "    vec3 p = vertexPosition; if (matGrow.x > 0.0) p += vertexNormal * (matGrow.x / max(length(vertexNormal), 1e-6));\n"
+    "    world = (matModel * vec4(p, 1.0)).xyz;\n"
+    "    gl_Position = mvp * vec4(p, 1.0);\n"
     "}\n";
 #endif
 
@@ -833,7 +840,7 @@ static const char *MODEL_VS =
 // jumps from pixel to pixel, so it gives the slopes of the uv the relief started from.
 #if defined(RLC_HLSL)
 static const char *MODEL_FS_HEAD =
-    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; float4 matMaps; float4 matCoat; float4 matDetail; };\n"
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; float4 matMaps; float4 matCoat; float4 matDetail; float4 matSee[4]; };\n"
     "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
     "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
     "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
@@ -851,6 +858,8 @@ static const char *MODEL_FS_HEAD =
     "#define SAMPLE(map, at) eb_sample(map, map##_smp, at)\n"
     "#define SAMPLE_GRAD(map, at) map.SampleGrad(map##_smp, at, eb_gx, eb_gy)\n"
     "#define SAMPLE_PLAIN(map, at) map.Sample(map##_smp, at)\n"
+    "#define SAMPLE_TOP(map, at) map.SampleLevel(map##_smp, at, 0)\n"
+    "#define SPECKLE frac(sin(dot(here.xy, float2(1271.3, 3117.7))) * 43758.5)\n"
     "#define DISCARD_BELOW(a, b) clip((a) - (b))\n";
 #else
 static const char *MODEL_FS_HEAD =
@@ -872,11 +881,14 @@ static const char *MODEL_FS_HEAD =
     "uniform vec4 matMaps;\n"
     "uniform vec4 matCoat;\n"
     "uniform vec4 matDetail;\n"
+    "uniform vec4 matSee[4];\n"
     "out vec4 finalColor;\n"
     "vec2 eb_gx, eb_gy;\n"
     "#define SAMPLE(map, at) (matMaps.w > 0.0 ? textureGrad(map, at, eb_gx, eb_gy) : texture(map, at))\n"
     "#define SAMPLE_GRAD(map, at) textureGrad(map, at, eb_gx, eb_gy)\n"
     "#define SAMPLE_PLAIN(map, at) texture(map, at)\n"
+    "#define SAMPLE_TOP(map, at) textureLod(map, at, 0.0)\n"
+    "#define SPECKLE fract(sin(dot(here.xy, vec2(1271.3, 3117.7))) * 43758.5)\n"
     "#define DISCARD_BELOW(a, b) if ((a) < (b)) discard\n"
     "#define ddx dFdx\n"
     "#define ddy dFdy\n"
@@ -885,7 +897,22 @@ static const char *MODEL_FS_HEAD =
 // matParams: metallic, roughness, the opacity that is cut away, has a roughness map.  matTiling: x, y, two-sided, one packed map
 // matEmission: colour, normal strength (0: no map).  matMaps: has metallic, occlusion strength (0: none), has emission, height in metres (0: none)
 // matCoat: clear coat, its roughness, translucency, detail strength (0: none).  matDetail: tiling, has a detail map, a detail normal map
+// Glass: matMaps.w is below 0 (minus how much it refracts), heightMap holds the picture of what is behind it (PostFx_Behind);
+// matSee: the camera's x, y and w rows, and the thickness.  matParams.z -1: the light is added to what is there
 static const char *MODEL_FS_MAIN =
+    V3 " eb_seen_at(" V3 " p) { " V4 " h = " V4 "(p, 1.0); float w = dot(matSee[2], h); return " V3 "(" V2 "(dot(matSee[0], h), dot(matSee[1], h)) / max(w, 1e-4) * 0.5 + 0.5, w); }\n"
+    V3 " eb_behind(" V3 " P, " V3 " V, " V3 " N, float rough) {\n"
+    "    " V3 " here = eb_seen_at(P), there = eb_seen_at(P + refract(-V, N, 1.0 / (1.0 - 0.6 * matMaps.w)) * matSee[3].x);\n"
+    "    " V4 " c = SAMPLE_TOP(heightMap, there.xy); if (c.a < here.z) { there = here; c = SAMPLE_TOP(heightMap, here.xy); }\n"      // what is nearer than the glass is not seen through it
+    "    float wide = rough * rough * 0.35 * clamp((c.a - here.z) / max(c.a, 0.01), 0.0, 1.0);\n"
+    "    if (wide < 0.0005) return c.rgb;\n"
+    "    " V3 " sum = c.rgb; float all = 1.0, turn = 6.2831853 * SPECKLE;\n"
+    "    for (int i = 0; i < 24; i++) {\n"
+    "        float a = float(i) * 2.39996323 + turn, r = sqrt((float(i) + 0.5) / 24.0) * wide;\n"
+    "        " V4 " s = SAMPLE_TOP(heightMap, there.xy + " V2 "(cos(a) * matSee[3].y, sin(a)) * r); if (s.a < here.z) continue; sum += s.rgb; all += 1.0;\n"
+    "    }\n"
+    "    return sum / all;\n"
+    "}\n"
     V4 " eb_surface(" V2 " at, " V3 " n, " V4 " tint, " V3 " P) {\n"
     "    " V2 " st = at * matTiling.xy; bool lit_ = dot(n, n) > 1e-6; " V3 " N = lit_ ? normalize(n) : " V3 "(0.0, 1.0, 0.0), V = ebView.xyz - P;\n"
     "    if (matTiling.z > 0.5 && dot(N, V) < 0.0) N = -N;\n"
@@ -919,8 +946,11 @@ static const char *MODEL_FS_MAIN =
     "    if (matMaps.y > 0.0) open_ = 1.0 - matMaps.y * (1.0 - SAMPLE(occlusionMap, st).r);\n"
     "    if (matMaps.z > 0.5) glow *= SAMPLE(emissionMap, st).rgb;\n"
     "    " V3 " o = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
-    "    if (lit_) o = eb_lit_full(c.rgb, metal, rough, N, P, open_, matCoat.xyz, Ng);\n"
-    "    return " V4 "(eb_fog(o + glow, P), c.a);\n"
+    "    if (lit_ && matParams.y >= 0.0) o = eb_lit_full(matMaps.w < 0.0 ? c.rgb * c.a : c.rgb, metal, rough, N, P, open_, matCoat.xyz, Ng);\n"
+    "    " V3 " none = " V3 "(0.0, 0.0, 0.0);\n"
+    "    if (matMaps.w < 0.0) return " V4 "(eb_fog(o + glow, P) - eb_fog(none, P) * (1.0 - c.a) + eb_behind(P, V, N, rough) * c.rgb * (1.0 - c.a), 1.0);\n"
+    "    if (matParams.z < -0.5) return " V4 "(eb_fog(o + glow, P) - eb_fog(none, P), c.a);\n"
+    "    return " V4 "(eb_fog(o + glow, P), matParams.z >= 0.5 ? 1.0 : c.a);\n"
     "}\n"
 #if defined(RLC_HLSL)
     "float4 main(ps_in i) : SV_Target0 { return eb_surface(i.uv, i.normal, i.color, i.world); }\n";
@@ -975,10 +1005,11 @@ char *scene_model_fs_source(void) {
 static RenderShader model_shader;
 static bool         model_shader_failed;
 static LightingLocs model_locs;
+static int          model_grow;
 
 // The maps a surface can have, and where a lit shader takes them and its numbers
 enum { MAP_ALBEDO, MAP_ROUGH, MAP_NORMAL, MAP_METALLIC, MAP_OCCLUSION, MAP_EMISSION, MAP_HEIGHT, MAP_DETAIL, MAP_DETAIL_NORMAL, MAPS };
-typedef struct { int params, tiling, emission, maps, coat, detail, tex[MAPS]; } SurfaceLocs;
+typedef struct { int see, params, tiling, emission, maps, coat, detail, tex[MAPS]; } SurfaceLocs;
 static SurfaceLocs model_surface, inst_surface, skin_surface;
 
 static void locate_surface(RenderShader s, SurfaceLocs *l) {
@@ -989,6 +1020,7 @@ static void locate_surface(RenderShader s, SurfaceLocs *l) {
     l->maps = Render_ShaderLocation(s, "matMaps");
     l->coat = Render_ShaderLocation(s, "matCoat");
     l->detail = Render_ShaderLocation(s, "matDetail");
+    l->see = Render_ShaderLocation(s, "matSee");
     for (int i = 0; i < MAPS; i++) l->tex[i] = Render_ShaderLocation(s, names[i]) - RENDER_IMAGE_LOC;
 }
 static bool         lighting_ready;          // Scene_Lighting ran for this frame
@@ -1006,6 +1038,7 @@ static bool model_shader_ready(void) {
         model_shader_failed = !model_shader.id;
         Lighting_Locate(model_shader, &model_locs);
         locate_surface(model_shader, &model_surface);
+        model_grow = Render_ShaderLocation(model_shader, "matGrow");
     }
     return Render_ShaderValid(model_shader);
 }
@@ -1178,9 +1211,12 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
 typedef struct {
     float color[4], params[4], tiling[4], emission[4], maps[4], coat[4], detail[4];     // as the shader has them (MODEL_FS_MAIN)
     unsigned map[MAPS];
+    float thick;                        // of glass (maps[3] below 0)
     int blend;
     int custom;                         // 1 + the CustomRef of a material with a shader of its own (0: none)
 } Shade;
+
+static bool see_through(const Shade *s) { return s->blend == MATERIAL_TRANSPARENT || s->blend == MATERIAL_ADDITIVE; }
 
 // What a material with its own shader draws with: kept for the frame (the material cache may move its entries meanwhile)
 typedef struct { char shader[MATERIAL_PATH_MAX]; Vector4 param[4]; unsigned map[4]; } CustomRef;
@@ -1209,6 +1245,11 @@ static void bind_surface(RenderDraw *d, RenderShader sh, const SurfaceLocs *l, c
     Render_SetUniform(sh, l->maps, s->maps, 16);
     Render_SetUniform(sh, l->coat, s->coat, 16);
     Render_SetUniform(sh, l->detail, s->detail, 16);
+    if (s->maps[3] < 0 && l->see >= 0) {
+        Matrix m = MatrixMultiply(Render_View(), Render_Projection());
+        float see[16] = { m.m0, m.m4, m.m8, m.m12, m.m1, m.m5, m.m9, m.m13, m.m3, m.m7, m.m11, m.m15, s->thick, Render_Projection().m0 / Render_Projection().m5, 0, 0 };
+        Render_SetUniform(sh, l->see, see, 64);
+    }
 }
 
 static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
@@ -1224,7 +1265,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         s->color[2] = tint[2] * m->albedo.b / 255.0f; s->color[3] = tint[3] * Clamp(m->opacity, 0, 1);
         s->params[0] = Clamp(m->metallic, 0, 1);
         s->params[1] = Clamp(m->roughness, 0.02f, 1);
-        s->params[2] = m->blend == MATERIAL_CUTOUT ? 0.5f : m->blend == MATERIAL_TRANSPARENT ? 0.0f : 0.02f;
+        s->params[2] = m->blend == MATERIAL_CUTOUT ? 0.5f : m->blend == MATERIAL_TRANSPARENT ? 0.0f : m->blend == MATERIAL_ADDITIVE ? -1.0f : 0.02f;
         s->params[3] = lm->rough.id ? 1.0f : 0.0f;
         s->tiling[0] = m->tiling.x; s->tiling[1] = m->tiling.y; s->tiling[2] = m->double_sided ? 1.0f : 0.0f; s->tiling[3] = m->packed_map[0] ? 1.0f : 0.0f;
         float k = m->emission_strength / 255.0f;
@@ -1233,6 +1274,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         s->maps[1] = lm->occlusion.id ? Clamp(m->occlusion_strength, 0, 1) : 0;
         s->maps[2] = lm->emission.id ? 1.0f : 0.0f;
         s->maps[3] = lm->height.id && Quality_Now()->relief ? fmaxf(m->height_depth, 0) : 0;
+        if (m->blend == MATERIAL_TRANSPARENT && m->refraction > 0 && !m->shader[0]) { s->maps[3] = -fminf(m->refraction, 1); s->thick = fmaxf(m->thickness, 0); }
         s->coat[0] = Clamp(m->clear_coat, 0, 1); s->coat[1] = Clamp(m->clear_coat_roughness, 0.02f, 1);
         s->coat[2] = Clamp(m->translucency, 0, 1); s->coat[3] = Clamp(m->detail_strength, 0, 2);
         s->detail[0] = m->detail_tiling.x; s->detail[1] = m->detail_tiling.y;
@@ -1297,7 +1339,7 @@ void Scene_BakeModels(const World *w, ModelCache *c, BoundingBox reach, BakeScen
             if (!mesh->vertices) continue;
             Shade s;
             shade_of(c, e, model, cm, i, &s);
-            if (s.blend == MATERIAL_TRANSPARENT) continue;
+            if (see_through(&s)) continue;
             int surface = BakeScene_Surface(out, (BakeSurface){ .color = { s.color[0], s.color[1], s.color[2], s.color[3] }, .emission = { s.emission[0], s.emission[1], s.emission[2] },
                                                                 .cut = s.params[2], .color_map = (int)s.map[MAP_ALBEDO], .emission_map = (int)s.map[MAP_EMISSION], .two_sided = s.tiling[2] > 0.5f });
             int count = mesh->indices ? mesh->triangleCount : mesh->vertexCount / 3;
@@ -1333,8 +1375,26 @@ static void custom_bind(RenderDraw *d, const MaterialShader *ms, const CustomRef
     for (int k = 0; k < 4; k++)
         if (ms->tex_map[k] >= 0 && ms->tex_map[k] < RENDER_MAX_IMAGES) d->images[ms->tex_map[k]].id = m->map[k];
     for (int k = 0; k < 4; k++) if (ms->param[k] >= 0) Render_SetUniform(ms->sh, ms->param[k], &m->param[k], 16);
+    if (ms->tex_scene >= 0 && ms->tex_scene < RENDER_MAX_IMAGES) d->images[ms->tex_scene] = PostFx_Behind();
     if (ms->time >= 0) { float t = (float)GetTime(); Render_SetUniform(ms->sh, ms->time, &t, 4); }
     Lighting_Apply(ms->sh, &ms->locs, view_eye());
+}
+
+static float grow_by;             // ExtraPass: how far the next meshes stand out along their normals, in the model's own units
+
+// Two-sided things: both sides; see-through ones the far side first, so that the near one lies over it
+static void draw_sided(const RenderDraw *d, const Shade *s) {
+    if (s->tiling[2] <= 0.5f) { Render_Draw(d); return; }
+    RenderState saved = Render_GetState(), st = saved;
+    if (see_through(s)) {
+        st.cull = RENDER_CULL_FRONT;
+        Render_SetState(st);
+        Render_Draw(d);
+        st.cull = RENDER_CULL_BACK;
+    } else st.cull = RENDER_CULL_NONE;
+    Render_SetState(st);
+    Render_Draw(d);
+    Render_SetState(saved);
 }
 
 // A mesh with its material's own shader (material_shader.h); false if the shader is not usable: the normal one draws it
@@ -1349,10 +1409,7 @@ static bool draw_custom(const Model *model, int i, Matrix world, const Shade *s)
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
     custom_bind(&d, ms, m, s);
     mesh_draw_calls++;
-    RenderState saved = Render_GetState();
-    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
-    Render_Draw(&d);
-    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+    draw_sided(&d, s);
     return true;
 }
 
@@ -1389,10 +1446,9 @@ static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
     bind_surface(&d, model_shader, &model_surface, s);
-    RenderState saved = Render_GetState();
-    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
-    Render_Draw(&d);
-    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+    float grow[4] = { grow_by };
+    Render_SetUniform(model_shader, model_grow, grow, 16);
+    draw_sided(&d, s);
 }
 
 // n copies of a mesh at once; mats are their full model matrices (the model's own node transform included)
@@ -1608,7 +1664,9 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
     }
 }
 
-typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; float dist; } Later;
+// Something see-through. rank: which sheets of water it lies behind (draw_later)
+typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; Vector3 at; float dist; int rank; } Later;
+typedef struct { Later *at; int n, cap; } LaterList;
 
 // Opaque meshes that are the same model, mesh and material are drawn together, up to INSTANCES copies a call
 typedef struct { const Model *model; int mesh; Matrix world; Shade shade; } Batched;
@@ -1635,24 +1693,47 @@ static void draw_batched(Batched *list, int n, Vector3 eye) {
 }
 
 static int farthest_first(const void *a, const void *b) {
-    float x = ((const Later *)a)->dist, y = ((const Later *)b)->dist;
-    return (x < y) - (x > y);
+    const Later *x = a, *y = b;
+    if (x->rank != y->rank) return x->rank < y->rank ? -1 : 1;
+    if (x->dist != y->dist) return x->dist > y->dist ? -1 : 1;
+    if (x->e != y->e) return x->e < y->e ? -1 : 1;               // (equally far: always the same order, or they flicker)
+    return x->mesh - y->mesh;
 }
 
-// Water: every sheet drawn see-through after the solid things
-static void draw_water(const World *world, ModelCache *c, bool lit) {
-    if (!lit) return;
+static void add_later(LaterList *l, Later it) {
+    if (l->n == l->cap) {
+        int cap = l->cap ? l->cap * 2 : 32;
+        Later *grown = realloc(l->at, sizeof *l->at * (size_t)cap);
+        if (!grown) return;
+        l->at = grown; l->cap = cap;
+    }
+    l->at[l->n++] = it;
+}
+
+// Where the middle of one of a model's meshes is, in the model (worked out once): a car's windows are sorted each by itself
+static Vector3 mesh_middle(CacheEntry *e, const Model *model, int mesh) {
+    if (!e || !e->loaded || mesh >= model->meshCount) return (Vector3){ 0 };
+    if (!e->middle || e->middle_loads != e->loads) {
+        Vector3 *grown = realloc(e->middle, sizeof *e->middle * (size_t)model->meshCount);
+        if (!grown) return (Vector3){ 0 };
+        e->middle = grown;
+        e->middle_loads = e->loads;
+        for (int i = 0; i < model->meshCount; i++) {
+            BoundingBox b = model->meshes[i].vertices ? GetMeshBoundingBox(model->meshes[i]) : (BoundingBox){ 0 };
+            grown[i] = Vector3Transform(Vector3Scale(Vector3Add(b.min, b.max), 0.5f), model->transform);
+        }
+    }
+    return e->middle[mesh];
+}
+
+// Water: every sheet is one of the see-through things
+static void add_water(const World *world, ModelCache *c, LaterList *later) {
     ComponentId ids[] = { World_FindComponent(world, "Water"), World_FindComponent(world, "WorldTransform") };
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return;
     if (!c->has_sheet) {
         c->sheet = LoadModelFromMesh(GenMeshPlane(1, 1, 1, 1));
         c->has_sheet = true;
     }
-    Lighting_Apply(model_shader, &model_locs, view_eye());
-    RenderState saved = Render_GetState(), st = saved;
-    st.depth_write = false;
-    st.cull = RENDER_CULL_NONE;                 // seen from underneath too
-    Render_SetState(st);
     for (Query q = World_Query((World *)world, ids, 2); Query_Next(&q);) {
         const CWater *wt = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
@@ -1662,7 +1743,50 @@ static void draw_water(const World *world, ModelCache *c, bool lit) {
         s.color[3] = Clamp(wt->opacity, 0, 1) * wt->color.a / 255.0f;
         s.params[0] = 0.0f; s.params[1] = 0.04f; s.params[2] = 0.0f;        // smooth, see-through
         s.tiling[0] = s.tiling[1] = 1.0f; s.tiling[2] = 1.0f;               // (double sided)
-        draw_mesh(&c->sheet, 0, at, &s);
+        s.blend = MATERIAL_TRANSPARENT;
+        add_later(later, (Later){ .e = q.entity, .model = &c->sheet, .world = at, .shade = s, .at = { m.m12, m.m13, m.m14 }, .rank = -1 });
+    }
+}
+
+// Everything see-through, the farthest first, without writing depth. A sheet of water is too big to have a distance: it goes
+// after what lies on its other side and before what lies on the eye's. (That is exact: along a line of sight, what is beyond the
+// sheet's height is behind the sheet.)
+static void draw_later(LaterList *l, Vector3 eye) {
+    float level[64];                            // the sheets' heights, the one farthest above or below the eye first
+    int sheets = 0;
+    for (int i = 0; i < l->n; i++) {
+        if (l->at[i].rank >= 0 || sheets == 64) continue;
+        float y = l->at[i].at.y;
+        int k = sheets++;
+        while (k > 0 && fabsf(level[k - 1] - eye.y) < fabsf(y - eye.y)) { level[k] = level[k - 1]; k--; }
+        level[k] = y;
+    }
+    for (int i = 0; i < l->n; i++) {
+        Later *it = &l->at[i];
+        int k = 0;
+        if (it->rank < 0) {
+            while (k < sheets - 1 && level[k] != it->at.y) k++;
+            it->rank = k * 2 + 1;
+            it->dist = 0;
+        } else {
+            while (k < sheets && (it->at.y < level[k]) == (eye.y < level[k])) k++;       // the first it is behind
+            it->rank = k * 2;
+            it->dist = Vector3DistanceSqr(it->at, eye);
+        }
+        if (it->shade.maps[3] < 0 && !it->shade.custom) {        // glass: with no picture of what is behind it, plain see-through
+            RenderImage behind = PostFx_Behind();
+            if (behind.id) it->shade.map[MAP_HEIGHT] = behind.id;
+            else it->shade.maps[3] = 0;
+        }
+    }
+    qsort(l->at, (size_t)l->n, sizeof *l->at, farthest_first);
+    RenderState saved = Render_GetState(), st = saved;
+    st.depth_write = false;
+    uint8_t add = Render_Blend((RenderBlend){ true, RENDER_SRC_ALPHA, RENDER_ONE, RENDER_ADD, RENDER_ZERO, RENDER_ONE, RENDER_ADD });
+    for (int i = 0; i < l->n; i++) {
+        st.blend = l->at[i].shade.blend == MATERIAL_ADDITIVE ? add : saved.blend;
+        Render_SetState(st);
+        draw_mesh(l->at[i].model, l->at[i].mesh, l->at[i].world, &l->at[i].shade);
     }
     Render_SetState(saved);
 }
@@ -1887,6 +2011,69 @@ static void draw_skinned(SkinQueued *list, int n, Vector3 eye) {
     }
 }
 
+// ---------- ExtraPass (extra_pass.h) ----------
+
+typedef struct { const Candidate *seen; const CExtraPass *pass; } Extra;
+typedef struct { Extra *at; int n; bool hidden; } ExtraList;      // those in view; hidden: some show what is hidden
+
+static void find_extra(const World *w, ComponentId id, const Candidate *seen, int seen_n, ExtraList *out) {
+    int cap = 0;
+    for (int k = 0; k < seen_n; k++) {
+        const CExtraPass *p = seen[k].state == CULL_SEEN ? World_GetRaw(w, seen[k].entity, id) : NULL;
+        if (!p || !p->enabled) continue;
+        if (out->n == cap) {
+            cap = cap ? cap * 2 : 16;
+            Extra *grown = realloc(out->at, sizeof *out->at * (size_t)cap);
+            if (!grown) return;
+            out->at = grown;
+        }
+        out->at[out->n++] = (Extra){ &seen[k], p };
+        if (p->mode == EXTRA_PASS_HIDDEN) out->hidden = true;
+    }
+}
+
+static void draw_extra(const World *w, ModelCache *c, const ExtraList *list, int mode, ComponentId anim_id) {
+    RenderState saved = Render_GetState(), st = saved;
+    Lighting_Apply(model_shader, &model_locs, view_eye());
+    for (int k = 0; k < list->n; k++) {
+        const CExtraPass *p = list->at[k].pass;
+        const Candidate *it = list->at[k].seen;
+        CacheEntry *e = it->entry;
+        if (p->mode != mode || !e || !e->loaded) continue;
+        const Model *model = &e->model;
+        Matrix world = it->wt->matrix, whole = MatrixMultiply(model->transform, world);
+        float scale = cbrtf(fabsf(MatrixDeterminant(whole)));
+        if (scale < 1e-6f) continue;
+        pose(e, anim_id != COMPONENT_NONE ? World_GetRaw(w, it->entity, anim_id) : NULL);
+        CModel look = *it->m;
+        look.tint = p->color;
+        memcpy(look.material, p->material, sizeof look.material);
+        for (int i = 0; i < model->meshCount; i++) {
+            Shade s = { 0 };
+            if (p->material[0]) shade_of(c, e, model, &look, i, &s);
+            else {                                                  // the colour alone: it glows, no light falls on it
+                s.color[3] = (float)p->color.a / 255.0f;
+                s.emission[0] = (float)p->color.r / 255.0f; s.emission[1] = (float)p->color.g / 255.0f; s.emission[2] = (float)p->color.b / 255.0f;
+                s.params[1] = -1;
+                s.tiling[0] = s.tiling[1] = 1;
+                s.blend = p->color.a < 255 ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
+            }
+            if (s.maps[3] < 0) s.maps[3] = 0;                       // (not glass)
+            st = saved;
+            st.depth_write = mode == EXTRA_PASS_OUTLINE && !see_through(&s);
+            st.depth_beyond = mode == EXTRA_PASS_HIDDEN;
+            if (mode == EXTRA_PASS_ALWAYS) st.depth_test = false;
+            if (mode == EXTRA_PASS_OUTLINE) { st.cull = RENDER_CULL_FRONT; s.tiling[2] = 0; }      // the far side of a bigger one: the model hides all but the rim
+            if (s.blend == MATERIAL_ADDITIVE) st.blend = Render_Blend((RenderBlend){ true, RENDER_SRC_ALPHA, RENDER_ONE, RENDER_ADD, RENDER_ZERO, RENDER_ONE, RENDER_ADD });
+            Render_SetState(st);
+            grow_by = fmaxf(p->width, 0) / scale;
+            draw_mesh(model, i, world, &s);
+            grow_by = 0;
+        }
+    }
+    Render_SetState(saved);
+}
+
 // view_models: draws only what is in first person (and counts it), else only what is not
 static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (!c || !c->gpu) return 0;
@@ -1906,8 +2093,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     ComponentId anim_id = World_FindComponent(w, "Animator");
     Frustum view = Frustum_Current();
     if (!view_models) stats.drawn = stats.culled = 0;
-    Later *later = NULL;
-    int later_n = 0, later_cap = 0;
+    LaterList later = { 0 };
     Batched *batch = NULL;
     int batch_n = 0, batch_cap = 0;
     bool batch_ok = batching && !view_models && inst_shader_ready();      // first-person models are drawn as they are
@@ -1928,10 +2114,23 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         for (int k = 0; k < seen_n; k++)
             if (seen[k].state == CULL_SEEN && seen[k].entry && seen[k].entry->loaded && World_GetRaw(w, seen[k].entity, anim_id)) seen[k].entry->anim_count++;
     }
+    // Decals go on what is drawn first; then come the models that do not take them, and those with a pass that shows what is hidden
+    ComponentId pass_id = view_models ? COMPONENT_NONE : World_FindComponent(w, "ExtraPass");
+    struct DecalList decals = { 0 };
+    if (!view_models && lit) Decals_Collect(w, eye, &decals);
+    ExtraList extra = { 0 };
+    if (pass_id != COMPONENT_NONE && lit) find_extra(w, pass_id, seen, seen_n, &extra);
+    int parts = decals.n || extra.hidden ? 2 : 1;
+    for (int part = 0; part < parts; part++) {
     for (int k = 0; k < seen_n; k++) {
         if (seen[k].state == CULL_SKIP) continue;
         Entity entity = seen[k].entity;
         const CModel *m = seen[k].m;
+        const CExtraPass *xp = extra.n ? World_GetRaw(w, entity, pass_id) : NULL;
+        if (parts == 2) {
+            bool last = m->no_decals || (anim_id != COMPONENT_NONE && World_GetRaw(w, entity, anim_id)) || (xp && xp->enabled && xp->mode == EXTRA_PASS_HIDDEN);
+            if (last != (part == 1)) continue;
+        }
         CacheEntry *e = seen[k].entry;
         const Model *model = e && e->loaded ? &e->model : ModelCache_Get(c, seen[k].path ? seen[k].path : m->path);
         if (!model) continue;
@@ -1944,12 +2143,12 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
             if (a) Profiler_Begin(z_anim);
             SkinCopy sc;
             bool gpu = false;
-            if (skin_ok && a && lit && e->anim_count >= skin_min && skin_ready(e) && skin_pose(e, a, sc.a, sc.b)) {
+            if (skin_ok && a && lit && !xp && e->anim_count >= skin_min && skin_ready(e) && skin_pose(e, a, sc.a, sc.b)) {
                 gpu = true;                                // opaque only: see-through copies are sorted and drawn one by one
                 for (int i = 0; i < model->meshCount && gpu; i++) {
                     Shade probe;
                     shade_of(c, e, model, m, i, &probe);
-                    if (probe.blend == MATERIAL_TRANSPARENT || probe.custom) gpu = false;
+                    if (see_through(&probe) || probe.custom) gpu = false;
                 }
             }
             if (gpu) {
@@ -1991,8 +2190,8 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         for (int i = 0; i < model->meshCount; i++) {
             Shade s;
             shade_of(c, e && e->loaded ? e : NULL, model, m, i, &s);
-            if (s.blend != MATERIAL_TRANSPARENT) {
-                if (batch_ok && !s.custom && !(anim_id != COMPONENT_NONE && World_GetRaw(w, entity, anim_id))) {      // an animated copy has a pose of its own
+            if (!see_through(&s)) {
+                if (batch_ok && !s.custom && !xp && !(anim_id != COMPONENT_NONE && World_GetRaw(w, entity, anim_id))) {      // an animated copy has a pose of its own
                     if (batch_n == batch_cap) {
                         int cap = batch_cap ? batch_cap * 2 : 256;
                         Batched *grown = realloc(batch, sizeof *batch * (size_t)cap);
@@ -2003,52 +2202,47 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                 } else draw_mesh(model, i, world, &s);
                 continue;
             }
-            if (later_n == later_cap) {
-                int cap = later_cap ? later_cap * 2 : 32;
-                Later *grown = realloc(later, sizeof *later * (size_t)cap);
-                if (!grown) continue;
-                later = grown; later_cap = cap;
-            }
-            Vector3 at = { world.m12, world.m13, world.m14 };
-            later[later_n++] = (Later){ entity, model, i, world, s, Vector3DistanceSqr(at, eye) };
+            add_later(&later, (Later){ .e = entity, .model = model, .mesh = i, .world = world, .shade = s, .at = Vector3Transform(mesh_middle(e, model, i), world) });
         }
     }
     if (batch_n) draw_batched(batch, batch_n, eye);
-    free(batch);
     if (skin_n) draw_skinned(skinq, skin_n, eye);
-    free(skinq);
-    if (!view_models) {
+    batch_n = skin_n = 0;
+    if (part == 0 && !view_models) {
         scatter_stats = (SceneCullStats){ 0, 0 };
         if (lit) draw_scatter(w, c, &view, eye, NULL);
         stats.drawn += scatter_stats.drawn;
         stats.culled += scatter_stats.culled;
+        if (decals.n) Decals_Draw(&decals, c->root, postfx_distance_now(w), eye);
+        if (extra.hidden) draw_extra(w, c, &extra, EXTRA_PASS_HIDDEN, anim_id);
+    }
+    }
+    Decals_Free(&decals);
+    free(batch);
+    free(skinq);
+    if (!view_models) {
         PostFx_Solids(w, c);                       // ambient occlusion goes under what is see-through
+        if (extra.n) { draw_extra(w, c, &extra, EXTRA_PASS_OVER, anim_id); draw_extra(w, c, &extra, EXTRA_PASS_OUTLINE, anim_id); }
+        Hooks_RunDrawNow(DRAW_AFTER_SOLIDS);
+        if (lit) add_water(w, c, &later);
     }
-    if (later_n) {
-        qsort(later, (size_t)later_n, sizeof *later, farthest_first);
-        RenderState saved = Render_GetState(), st = saved;
-        st.depth_write = false;
-        Render_SetState(st);
-        for (int i = 0; i < later_n; i++) draw_mesh(later[i].model, later[i].mesh, later[i].world, &later[i].shade);
-        Render_SetState(saved);
-    }
-    free(later);
+    if (later.n) draw_later(&later, eye);
+    free(later.at);
+    if (extra.n) draw_extra(w, c, &extra, EXTRA_PASS_ALWAYS, anim_id);
+    free(extra.at);
     return drawn;
 }
 
 void Scene_Draw(const World *world, ModelCache *c) {
     if (!c || !c->gpu) return;
     PROFILE_ZONE(z_models, "Models");
-    PROFILE_ZONE(z_water, "Water");
     mesh_draw_calls = 0;
+    VoxelWorlds_SetRoot(c->root);
+    VoxelWorlds_DrawSolids(world);
     Profiler_Begin(z_models);
-    draw_models(world, c, false);
+    draw_models(world, c, false);                        // and water, among the see-through things
     Profiler_End(z_models);
-    Profiler_Begin(z_water);
-    draw_water(world, c, model_shader_ready());
-    Profiler_End(z_water);
-    VoxelWorlds_SetRoot(c ? c->root : "");
-    VoxelWorlds_Draw(world);
+    VoxelWorlds_DrawLiquids(world);
     Sprites_Draw(world, c->root);
     Hooks_RunDrawNow(DRAW_AFTER_MODELS);
 }

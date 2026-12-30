@@ -6,6 +6,7 @@
 #include "engine/lighting.h"
 #include "engine/sky.h"
 #include "engine/reflection_probe.h"
+#include "engine/decal.h"
 #include "engine/light_volume.h"
 #include "engine/postfx.h"
 #include "engine/particles.h"
@@ -191,6 +192,17 @@ Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos) {
     Scene_SetWorldPosition(ed.world, entity, world_pos);
     Scene_UpdateTransforms(ed.world);
     begin("Create reflection probe");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateDecal(Vector3 at, Vector3 normal) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Decal_Place(ed.world, "", at, normal, 1, 0, 0);
+    if (!entity) return ENTITY_NULL;
+    begin("Create decal");
     SceneCmd_Created(&ed.world, entity);
     Selection_Set(entity);
     end();

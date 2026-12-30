@@ -2,6 +2,7 @@
 #include "engine/draw3d.h"
 #include "engine/reflection_probe.h"
 #include "engine/light_volume.h"
+#include "engine/decal.h"
 #include <raymath.h>
 #include <math.h>
 
@@ -39,8 +40,28 @@ static void volumes(void) {
     }
 }
 
+// Decals: a small square where one is; a selected one shows its box, and an arrow the way it is laid on
+static void decals(void) {
+    ComponentId ids[] = { World_FindComponent(ed.world, "Decal"), ed.ids.world_transform };
+    if (ids[0] == COMPONENT_NONE) return;
+    for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
+        const CDecal *d = q.data[0];
+        Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
+        if (!Selection_Has(q.entity)) { box(m, (Vector3){ 0.06f, 0, 0.06f }, (Color){ 220, 130, 200, 160 }); continue; }
+        Color c = { 255, 150, 230, 255 };
+        Vector3 half = Vector3Scale(d->size, 0.5f), tip = { 0, -half.y, 0 };
+        box(m, half, c);
+        Vector3 end = Vector3Transform(tip, m);
+        float head = fminf(half.x, half.y) * 0.3f;
+        Draw3D_Line(Vector3Transform((Vector3){ 0, half.y, 0 }, m), end, c);
+        Draw3D_Line(Vector3Transform((Vector3){ head, head - half.y, 0 }, m), end, c);
+        Draw3D_Line(Vector3Transform((Vector3){ -head, head - half.y, 0 }, m), end, c);
+    }
+}
+
 void ProbeView_Draw(void) {
     volumes();
+    decals();
     ComponentId id = World_FindComponent(ed.world, "ReflectionProbe");
     if (id == COMPONENT_NONE) return;
     ComponentId ids[] = { id, ed.ids.world_transform };

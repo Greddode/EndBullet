@@ -103,6 +103,8 @@ static void locate(MaterialShader *s) {
     }
     s->time = Render_ShaderLocation(sh, "userTime");
     int a = Render_ShaderLocation(sh, "texture0"), r = Render_ShaderLocation(sh, "texture1");
+    int behind = Render_ShaderLocation(sh, "sceneMap");
+    s->tex_scene = behind >= RENDER_IMAGE_LOC ? behind - RENDER_IMAGE_LOC : -1;
     s->tex_albedo = a >= RENDER_IMAGE_LOC ? a - RENDER_IMAGE_LOC : -1;
     s->tex_rough = r >= RENDER_IMAGE_LOC ? r - RENDER_IMAGE_LOC : -1;
     Lighting_Locate(sh, &s->locs);

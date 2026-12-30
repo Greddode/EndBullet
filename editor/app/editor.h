@@ -130,6 +130,7 @@ void Viewport_Status(char *out, size_t size);     // FPS, tiles, fly speed
 const char *Viewport_Hint(void);                  // the mouse and key help line (NULL while flying)
 void Viewport_SetTool(EditorTool tool);
 bool Viewport_TakeMenuClick(Vector3 *at);        // a right click (no drag) on the view: once, with where it hit
+void Viewport_MenuSurface(Vector3 *at, Vector3 *normal);          // the surface that click was on, for laying things on it
 bool Viewport_DropFile(const char *path);         // a file dropped at the mouse: placed if over the view
 bool Viewport_Is2D(void);                         // the straight-on 2D view (viewport.c)
 void Viewport_Set2D(bool on);
@@ -272,6 +273,7 @@ Entity SceneEdit_CreateParticles(bool fog, Vector3 world_pos);
 Entity SceneEdit_CreatePostEffect(void);                         // a PostEffect: one pass of the post-processing chain
 Entity SceneEdit_CreatePostFx(void);                             // a PostFx: exposure, tone mapping, bloom, vignette, fog
 Entity SceneEdit_CreateSpline(int preset, Vector3 world_pos);   // 0 a curve, 1 wall, 2 road, 3 pipe: a Spline (and a SplineMesh), laid over the ground there
+Entity SceneEdit_CreateDecal(Vector3 at, Vector3 normal);        // lying on a surface that faces normal
 Entity SceneEdit_CreateLightVolume(Vector3 world_pos);           // a LightVolume standing there
 Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos);       // a ReflectionProbe standing there
 Entity SceneEdit_CreateSky(void);                                 // a Sky: the background   // a particle emitter, or the fog preset

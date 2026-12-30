@@ -87,7 +87,7 @@ static void *grow(void *p, int *cap, int need, size_t item) {
 }
 
 static bool same_state(const RenderState *a, const RenderState *b) {
-    return a->depth_test == b->depth_test && a->depth_write == b->depth_write && a->cull == b->cull && a->blend == b->blend &&
+    return a->depth_test == b->depth_test && a->depth_write == b->depth_write && a->depth_beyond == b->depth_beyond && a->cull == b->cull && a->blend == b->blend &&
            a->scissor == b->scissor && (!a->scissor || (a->sx == b->sx && a->sy == b->sy && a->sw == b->sw && a->sh == b->sh));
 }
 

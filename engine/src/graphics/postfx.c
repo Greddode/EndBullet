@@ -4,6 +4,7 @@
 // batch with one shader, `mode` choosing the pass.
 #include "engine/quality.h"
 #include "postfx_internal.h"
+#include "decals_internal.h"
 #include "engine/hooks.h"
 #include "engine/lighting.h"
 #include "environment.h"
@@ -487,6 +488,9 @@ static struct {
     ModelCache *models;
     DepthFrame depth;
     RenderImage distance;
+    int behind_wanted;                  // frames the picture of the solid things is still kept for (PostFx_Behind)
+    bool have_behind;
+    RenderImage behind;
 } P;
 
 static bool ready(void) {
@@ -620,7 +624,9 @@ bool PostFx_Begin(const World *world) {
     P.chain_n = PostFx_Chain(world, P.chain, CHAIN_MAX);
     bool passes = PostFx_NeedsPasses(p);
     bool smaller = q->render_scale < 0.999f;
-    if (!passes && !P.chain_n && !smaller) return false;
+    bool behind = P.behind_wanted > 0;                 // glass, or someone's shader, reads the picture of the solid things
+    if (behind) P.behind_wanted--;
+    if (!passes && !P.chain_n && !smaller && !behind && !Decals_Any(world)) return false;
     if (!ready()) return false;
     P.dest = Render_Target();
     int tw, th;
@@ -636,7 +642,7 @@ bool PostFx_Begin(const World *world) {
     P.projection = Render_Projection();
     P.state = Render_GetState();
     P.world = world;
-    P.have_camera = P.have_distance = false;
+    P.have_camera = P.have_distance = P.have_behind = false;
     P.depth = (DepthFrame){ .scene = P.scene, .w = P.w, .h = P.h, .format = P.scene_hdr ? RENDER_FORMAT_RGBA16F : RENDER_FORMAT_RGBA8 };
     P.want_distance = P.fx.focus || P.fx.screen_reflections || P.fx.sun_rays || P.fx.motion_blur;
     if (P.fx.screen_reflections) Environment_WantScreen(sw, sh, P.fx.reflection_reach);
@@ -666,6 +672,35 @@ void PostFx_Solids(const World *world, ModelCache *models) {
     Render_SetView(P.cam_view);
     Render_SetProjection(P.depth.projection);
     Render_SetState(st);
+}
+
+// What reads the scene's depth in the middle of drawing it: the target, the camera and the state are as they were afterwards
+#define ASIDE(work) do { \
+        RenderState st_ = Render_GetState(); \
+        Matrix view_ = Render_View(), projection_ = Render_Projection(); \
+        P.depth.projection = projection_; \
+        work; \
+        Render_SetTarget(P.scene); \
+        Render_SetView(view_); \
+        Render_SetProjection(projection_); \
+        Render_SetState(st_); \
+    } while (0)
+
+RenderImage postfx_distance_now(const World *world) {
+    RenderImage d = { 0 };
+    if (!P.active || world != P.world || Render_Target().id != P.scene.id) return d;
+    ASIDE(d = DepthFx_Distance(&P.depth));
+    return d;
+}
+
+RenderImage PostFx_Behind(void) {
+    P.behind_wanted = 120;                             // frames: it is there from the next one, and does not come and go with every look away
+    if (!P.active || !P.have_camera || Render_Target().id != P.scene.id) return (RenderImage){ 0 };
+    if (!P.have_behind) {
+        P.have_behind = true;
+        ASIDE(P.behind = DepthFx_Behind(&P.depth));
+    }
+    return P.behind;
 }
 
 void PostFx_ViewModels(void) {
@@ -753,7 +788,7 @@ static void effect_pass(RenderImage src, const CPostEffect *e) {
 
 void PostFx_End(void) {
     Hooks_RunDrawNow(DRAW_BEFORE_POST);                 // (also with no post-processing: the same place in the frame)
-    if (!P.active) return;
+    if (!P.active) { Hooks_RunDrawNow(DRAW_AFTER_POST); return; }
     P.active = false;
     Render_Flush();
     RenderImage scene = P.scene;
@@ -797,9 +832,17 @@ void PostFx_End(void) {
     Render_SetView(P.view);
     Render_SetProjection(P.projection);
     Render_SetState(P.state);
+    if (P.have_camera) {                               // hooks draw with the scene's camera
+        Render_SetView(P.cam_view);
+        Render_SetProjection(P.depth.projection);
+    }
+    Hooks_RunDrawNow(DRAW_AFTER_POST);
+    Render_SetView(P.view);
+    Render_SetProjection(P.projection);
 }
 
 void PostFx_Unload(void) {
+    Decals_Unload();
     P.active = false;
     P.last_world = NULL;
     free_images();

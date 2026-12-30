@@ -8,7 +8,8 @@ sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch,
     uint64_t key = (uint64_t)batch | (uint64_t)lines << 1 | (uint64_t)(missing & 63) << 2 | (uint64_t)((missing >> 6) & 3) << 38 | (uint64_t)indexed << 8 |
                    (uint64_t)st->depth_test << 9 | (uint64_t)st->depth_write << 10 | (uint64_t)(st->cull & 3) << 11 |
                    (uint64_t)(st->blend & 15) << 13 | (uint64_t)(t.color & 127) << 17 | (uint64_t)(t.depth & 127) << 24 |
-                   (uint64_t)(t.sample_count & 31) << 31 | (uint64_t)t.flipped << 36 | (uint64_t)(per_instance & 255) << 40;
+                   (uint64_t)(t.sample_count & 31) << 31 | (uint64_t)t.flipped << 36 | (uint64_t)(per_instance & 255) << 40 |
+                   (uint64_t)st->depth_beyond << 48;
     for (int i = 0; i < s->npipes; i++) if (s->pipes[i].key == key) return s->pipes[i].pip;
     sg_pipeline_desc d = {
         .shader = s->shd,
@@ -16,7 +17,7 @@ sg_pipeline r_pipeline(RShader *s, const RenderState *st, RTarget t, bool batch,
         .index_type = indexed ? SG_INDEXTYPE_UINT16 : SG_INDEXTYPE_NONE,
         .cull_mode = st->cull == RENDER_CULL_FRONT ? SG_CULLMODE_FRONT : st->cull == RENDER_CULL_BACK ? SG_CULLMODE_BACK : SG_CULLMODE_NONE,
         .face_winding = t.flipped ? SG_FACEWINDING_CW : SG_FACEWINDING_CCW,
-        .depth = { .pixel_format = t.depth, .compare = st->depth_test ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS,
+        .depth = { .pixel_format = t.depth, .compare = !st->depth_test ? SG_COMPAREFUNC_ALWAYS : st->depth_beyond ? SG_COMPAREFUNC_GREATER : SG_COMPAREFUNC_LESS_EQUAL,
                    .write_enabled = st->depth_test && st->depth_write },
         .colors[0] = { .pixel_format = t.color, .blend = r_blend(st->blend) },
         .sample_count = t.sample_count,

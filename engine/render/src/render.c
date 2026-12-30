@@ -207,7 +207,7 @@ const RenderState *r_state(void) { return &R.state; }
 void Render_SetState(RenderState s) {
     if (!s.scissor) s.sx = s.sy = s.sw = s.sh = 0;
     const RenderState *o = &R.state;
-    if (s.depth_test == o->depth_test && s.depth_write == o->depth_write && s.wire == o->wire && s.scissor == o->scissor &&
+    if (s.depth_test == o->depth_test && s.depth_write == o->depth_write && s.wire == o->wire && s.depth_beyond == o->depth_beyond && s.scissor == o->scissor &&
         s.cull == o->cull && s.blend == o->blend && s.sx == o->sx && s.sy == o->sy && s.sw == o->sw && s.sh == o->sh) return;
     R.state = s;
     r_batch_dirty();

@@ -96,7 +96,7 @@ static void draw(void *state, GameHost *host) {
     Camera3D cam = { { 0, 2, 6 }, { 0, 0, 0 }, { 0, 1, 0 }, 60.0f, CAMERA_PERSPECTIVE };
     Scene_MainCamera(host->world, &cam);
     PostFx_SetRoot(host->project->root);
-    bool post = PostFx_Begin(host->world);                 // a PostFx component: tone mapping, bloom, vignette (postfx.h)
+    PostFx_Begin(host->world);                             // a PostFx component: tone mapping, bloom, vignette (postfx.h)
     ClearBackground((Color){ 150, 185, 220, 255 });
     BeginMode3D(cam);
     Scene_Lighting(host->world, s->models, host->terrain, cam.position);   // lights and shadows
@@ -116,7 +116,7 @@ static void draw(void *state, GameHost *host) {
     Particles_Draw(host->world, cam, host->project->root);   // after the solid things
     Scene_DrawViewModels(host->world, s->models);            // first-person arms and weapons, over everything
     EndMode3D();
-    if (post) PostFx_End();
+    PostFx_End();                                          // (also with no PostFx: draw hooks run here)
     // 2D on top goes here (DrawText, DrawRectangle ...). The scene's UI (the help text, menus:
     // the editor's UI workspace, engine/gui.h) is drawn over this by the engine afterwards.
 }

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const blend_names[] = { "Opaque", "Cutout", "Transparent" };
+static const char *const blend_names[] = { "Opaque", "Cutout", "Transparent", "Additive" };
 
 static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, albedo, FIELD_COLOR, .tooltip = "Base colour (times the albedo map)"),
@@ -23,8 +23,11 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(SurfaceMaterial, normal_strength, FIELD_F32, .min = 0, .max = 4, .step = 0.05f, .drawer = "slider",
                   .tooltip = "0 = flat, 1 = as painted"),
     REFLECT_FIELD(SurfaceMaterial, tiling, FIELD_VEC2, .step = 0.05f, .tooltip = "Texture repeats"),
-    REFLECT_FIELD(SurfaceMaterial, blend, FIELD_ENUM, .enum_names = blend_names, .enum_count = 3,
-                  .tooltip = "Opaque; Cutout (holes where opacity < 0.5); Transparent (see-through)"),
+    REFLECT_FIELD(SurfaceMaterial, blend, FIELD_ENUM, .enum_names = blend_names, .enum_count = 4,
+                  .tooltip = "Opaque; Cutout (holes where opacity < 0.5); Transparent (see-through); Additive (adds its light: holograms, beams)"),
+    REFLECT_FIELD(SurfaceMaterial, refraction, FIELD_F32, .min = 0, .max = 1, .step = 0.01f, .drawer = "slider", .visible_if = "blend==2",
+                  .tooltip = "Glass, ice, lenses: bends what is seen through it, and Roughness frosts it. 0 = plain see-through"),
+    REFLECT_FIELD(SurfaceMaterial, thickness, FIELD_F32, .min = 0, .max = 10, .step = 0.01f, .visible_if = "refraction!=0", .tooltip = "Metres of it the light goes through: more shifts what is behind further"),
     REFLECT_FIELD(SurfaceMaterial, emission, FIELD_COLOR, .tooltip = "Glow colour"),
     REFLECT_FIELD(SurfaceMaterial, emission_strength, FIELD_F32, .min = 0, .max = 20, .step = 0.05f),
     REFLECT_FIELD(SurfaceMaterial, emission_map, FIELD_ASSET, .tooltip = "Which parts glow, in colour (times Emission: make that white, and Emission strength above 0)"),
@@ -58,7 +61,7 @@ static const FieldInfo fields[] = {
 static const SurfaceMaterial defaults = {
     .albedo = { 255, 255, 255, 255 }, .opacity = 1, .metallic = 0, .roughness = 0.6f, .normal_strength = 1,
     .tiling = { 1, 1 }, .blend = MATERIAL_OPAQUE, .emission = { 0, 0, 0, 255 },
-    .occlusion_strength = 1, .height_depth = 0.05f, .clear_coat_roughness = 0.05f, .detail_tiling = { 8, 8 }, .detail_strength = 1,
+    .occlusion_strength = 1, .height_depth = 0.05f, .clear_coat_roughness = 0.05f, .detail_tiling = { 8, 8 }, .detail_strength = 1, .thickness = 0.1f,
 };
 
 const TypeInfo SurfaceMaterialType = REFLECT_NAMED_TYPE(SurfaceMaterial, "Material", fields, &defaults,

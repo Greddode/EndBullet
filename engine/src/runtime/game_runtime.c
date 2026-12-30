@@ -7,6 +7,7 @@
 #include "engine/input.h"
 #include "engine/game_runtime.h"
 #include "engine/hooks.h"
+#include "engine/decal.h"
 #include "engine/editmesh.h"
 #include "engine/splinemesh.h"
 #include "engine/audio.h"
@@ -1294,6 +1295,7 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
     dt *= GameSpeed_FrameScale();                          // the game's time, as PreUpdate worked it out
     PROFILE_ZONE(z_net, "Network");
     step_world(h, dt);
+    Decals_Update(h->world, dt);
     Hooks_RunSystems(HOOK_FRAME_END, h->world, dt);
     Profiler_Begin(z_net);
     Network_EndFrame();                                    // what changed, to the other players

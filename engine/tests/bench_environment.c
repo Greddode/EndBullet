@@ -1,7 +1,7 @@
 // Checks the sky's light, reflection probes, materials and their preview, and the effects that read depth, by their pixels (needs a display; under Xvfb it runs on software
 // GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
 //
-//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time]      --shots: a PNG of each scene; --time: frame times
+//   ./bench_environment [--dir tmp_folder] [--shots folder] [--time] [--from scene]      --shots: a PNG of each scene; --time: frame times
 #include "engine/app.h"
 #include "engine/graph.h"
 #include "engine/jobs.h"
@@ -16,6 +16,9 @@
 #include "engine/scene_render.h"
 #include "engine/shadows.h"
 #include "engine/sky.h"
+#include "engine/decal.h"
+#include "engine/extra_pass.h"
+#include "engine/water.h"
 #include <raylib.h>
 #include "rlcompat.h"
 #include <raymath.h>
@@ -800,6 +803,199 @@ static void bare_check(void) {
     Quality_Use(NULL);
 }
 
+// Decals: a floor, a wall and a box in flat light, painted on
+static CDecal *decal(Vector3 at_, Color c, Vector3 size, int order) {
+    Entity e = Scene_Create(w, "Decal", ENTITY_NULL);
+    ((CTransform *)World_GetRaw(w, e, World_FindComponent(w, "Transform")))->position = at_;
+    CDecal *d = add(e, "Decal", &CDecalType);
+    d->color = c; d->size = size; d->order = order;
+    return d;
+}
+static void four_colors(void) {                   // red, green over blue, and a hole; and a material of it
+    static unsigned char p[32 * 32 * 4];
+    for (int i = 0; i < 32 * 32; i++) {
+        bool right = i % 32 >= 16, low = i / 32 >= 16;
+        p[i * 4] = !right && !low ? 255 : 0; p[i * 4 + 1] = right && !low ? 255 : 0; p[i * 4 + 2] = !right && low ? 255 : 0; p[i * 4 + 3] = right && low ? 0 : 255;
+    }
+    char path[640];
+    snprintf(path, sizeof path, "%s/four.png", dir);
+    ExportImage((Image){ p, 32, 32, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }, path);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 1;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "four.png");
+    snprintf(path, sizeof path, "%s/four.mat", dir);
+    Material_Save(&m, path);
+}
+static void decals_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    const char *white = material("white_matte", WHITE, 0, 1);
+    four_colors();
+    thing("gen:box", white, (Vector3){ 0, -0.5f, 0 }, (Vector3){ 40, 1, 12 });
+    thing("gen:box", white, (Vector3){ 0, 3, -6 }, (Vector3){ 40, 8, 1 });
+    thing("gen:box", white, (Vector3){ 2, 0.5f, 1 }, (Vector3){ 1, 1, 1 })->no_decals = true;
+    thing("gen:box", white, (Vector3){ 4, 0.5f, 1 }, (Vector3){ 1, 1, 1 });
+    decal((Vector3){ -2, 0, 1 }, RED, (Vector3){ 1, 0.5f, 1 }, 1);
+    decal((Vector3){ -1.6f, 0, 1 }, BLUE, (Vector3){ 1, 0.5f, 1 }, 0);
+    decal((Vector3){ 2, 0.5f, 1 }, YELLOW, (Vector3){ 1.6f, 1.5f, 1.6f }, 0);
+    decal((Vector3){ 4, 0.5f, 1 }, YELLOW, (Vector3){ 1.6f, 1.5f, 1.6f }, 0);
+    decal((Vector3){ -4, 0.5f, -5.5f }, GREEN, (Vector3){ 1, 2, 1 }, 0);          // on the floor by the wall
+    Decal_Place(w, "four.mat", (Vector3){ 0, 2, -5.5f }, (Vector3){ 0, 0, 1 }, 2, 0, 0);
+    look((Vector3){ 0, 2.5f, 7 }, (Vector3){ 0, 0.5f, -2 }, 60);
+}
+static void decals_check(void) {
+    Vector3 red = at((Vector3){ -2.2f, 0, 1 }), over = at((Vector3){ -1.6f, 0, 1 }), blue = at((Vector3){ -1.25f, 0, 1 }), none = at((Vector3){ -2.7f, 0, 1 });
+    CHECK(red.x > 170 && red.y < 60, "a red decal on the floor: %.0f %.0f %.0f", RGB(red));
+    CHECK(over.x > 170 && over.z < 80 && blue.z > 180 && blue.x < 20, "the higher order lies on top: %.0f %.0f %.0f, beside it %.0f %.0f %.0f", RGB(over), RGB(blue));
+    CHECK(none.x > 193 && none.y > 193, "the floor beside it: %.0f %.0f %.0f, wanted 200", RGB(none));
+    Vector3 box = at((Vector3){ 2, 1, 1 }), foot = at((Vector3){ 2, 0, 1.65f }), top = at((Vector3){ 4, 1, 1 }), side = at((Vector3){ 4, 0.5f, 1.5f });
+    CHECK(box.z > 190 && foot.z < 30, "a model without decals: %.0f %.0f %.0f, the floor by it %.0f %.0f %.0f", RGB(box), RGB(foot));
+    CHECK(top.z < 30 && side.z > 190, "a box's top %.0f %.0f %.0f takes it, its side %.0f %.0f %.0f does not", RGB(top), RGB(side));
+    Vector3 low = at((Vector3){ -4, 0, -5.2f }), wall = at((Vector3){ -4, 0.6f, -5.5f });
+    CHECK(low.x < 60 && wall.x > 193, "by the wall: floor %.0f %.0f %.0f, wall %.0f %.0f %.0f", RGB(low), RGB(wall));
+    Vector3 a = at((Vector3){ -0.5f, 2.5f, -5.5f }), b = at((Vector3){ 0.5f, 2.5f, -5.5f }), c = at((Vector3){ -0.5f, 1.5f, -5.5f }), d = at((Vector3){ 0.5f, 1.5f, -5.5f });
+    CHECK(a.x > 190 && a.y < 10 && b.y > 190 && b.x < 10 && c.z > 190 && c.x < 10 && d.x > 193 && d.z > 193, "a picture on the wall: %.0f %.0f %.0f, %.0f %.0f %.0f over %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(a), RGB(b), RGB(c), RGB(d));
+}
+
+static const char *surface(const char *name, Color albedo, Color glow, int blend, float opacity, float roughness, float refraction, float thickness) {
+    static char file[16][64];
+    static int k;
+    char path[640], *f = file[k++ & 15];
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.albedo = albedo; m.emission = glow; m.emission_strength = 1; m.blend = blend; m.opacity = opacity; m.roughness = roughness; m.refraction = refraction; m.thickness = thickness;
+    snprintf(f, sizeof file[0], "%s.mat", name);
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    Material_Save(&m, path);
+    return f;
+}
+static void turn(CModel *m, Vector3 axis, float degrees) {
+    ComponentId id = World_FindComponent(w, "Model"), t = World_FindComponent(w, "Transform");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);)
+        if (q.data[0] == m) ((CTransform *)World_GetRaw(w, q.entity, t))->rotation = QuaternionFromAxisAngle(axis, degrees * DEG2RAD);
+}
+
+// Glass, with no light but the glow of what is behind it: the left half red, the right half green
+static void glass_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:card", surface("behind_red", BLACK, (Color){ 200, 0, 0, 255 }, MATERIAL_OPAQUE, 1, 1, 0, 0), (Vector3){ -5, 0, -4 }, (Vector3){ 10, 10, 1 });
+    thing("gen:card", surface("behind_green", BLACK, (Color){ 0, 200, 0, 255 }, MATERIAL_OPAQUE, 1, 1, 0, 0), (Vector3){ 5, 0, -4 }, (Vector3){ 10, 10, 1 });
+    thing("gen:card", surface("tinted", (Color){ 128, 128, 128, 255 }, BLACK, MATERIAL_TRANSPARENT, 0, 0.05f, 0.01f, 0.01f), (Vector3){ -2, 1, 0 }, (Vector3){ 1, 1, 1 });
+    CModel *thick = thing("gen:card", surface("thick", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 0.05f, 1, 1), (Vector3){ 0, 1.3f, 0 }, (Vector3){ 1.4f, 1, 1 });
+    thing("gen:card", surface("frosted", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 1, 0.01f, 0.01f), (Vector3){ 0, -0.5f, 0 }, (Vector3){ 1, 1, 1 });
+    thing("gen:card", surface("beam", BLACK, (Color){ 0, 0, 150, 255 }, MATERIAL_ADDITIVE, 1, 1, 0, 0), (Vector3){ 2, 1, 0 }, (Vector3){ 1, 1, 1 });
+    turn(thick, (Vector3){ 0, 1, 0 }, 45);
+    int o, a, b, c;                                             // a graph that shows how far away what is behind it is
+    Graph *g = graph(&o);
+    a = Graph_AddNode(g, "scene.behind", 0, 0); b = Graph_AddNode(g, "vec.make", 0, 0); c = Graph_AddNode(g, "math.mul", 0, 0);
+    CHECK(Graph_Connect(g, a, "distance", b, "x") && Graph_Connect(g, a, "gap", b, "y") && Graph_Connect(g, b, "xyz", c, "a") && Graph_Connect(g, c, "r", o, "albedo"), "a graph's links");
+    prop(g, c, "b", "0.1"); prop(g, o, "lit", "no");
+    const char *far_ = graph_material("far", g, (Vector4){ 0 });
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s", dir, far_);
+    SurfaceMaterial m;
+    Material_Load(&m, path);
+    m.blend = MATERIAL_TRANSPARENT;
+    Material_Save(&m, path);
+    thing("gen:card", far_, (Vector3){ 2, -1, 0 }, (Vector3){ 1, 1, 1 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0, 0, 0 }, 50);
+}
+static void glass_check(void) {
+    Vector3 t = at((Vector3){ -2, 1, 0 }), thick = at((Vector3){ 0.08f, 1.3f, -0.08f }), plain = at((Vector3){ 0.08f, 0.4f, 0 }), beam = at((Vector3){ 2, 1, 0 });
+    CHECK(fabsf(t.x - 100) < 6 && t.y < 6, "through grey glass: %.0f %.0f %.0f, wanted 100 0 0", RGB(t));
+    CHECK(plain.y > 190 && thick.x > 190 && thick.y < 10, "thick glass shows what is further left: %.0f %.0f %.0f, beside it %.0f %.0f %.0f", RGB(thick), RGB(plain));
+    Vector3 l = at((Vector3){ -0.1f, -0.5f, 0 }), r = at((Vector3){ 0.1f, -0.5f, 0 }), far = at((Vector3){ 0.45f, -0.5f, 0 });
+    CHECK(l.y > 15 && r.x > 15 && l.x > l.y && r.y > r.x && far.y > 120, "frosted glass blurs: %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(l), RGB(r));
+    Vector3 far_ = at((Vector3){ 2, -1, 0 });
+    CHECK(fabsf(far_.x - 229.5f) < 4 && fabsf(far_.y - 102) < 4, "a graph reads 9 m, and 4 m behind itself: %.0f %.0f, wanted 230 102", far_.x, far_.y);
+    CHECK(beam.y > 190 && fabsf(beam.z - 150) < 8, "light added: %.0f %.0f %.0f, wanted 0 200 150", RGB(beam));
+}
+
+// What is under water, on it and over it, seen from above
+static void layers_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    Entity e = Scene_Create(w, "Water", ENTITY_NULL);
+    CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+    t->position = (Vector3){ 60, 0, 0 };
+    CWater *water = add(e, "Water", &CWaterType);
+    water->size = (Vector2){ 200, 200 }; water->color = BLUE; water->opacity = 1;
+    Vector3 x = { 1, 0, 0 };
+    turn(thing("gen:card", surface("below", GREEN, BLACK, MATERIAL_TRANSPARENT, 1, 1, 0, 0), (Vector3){ -1, -0.5f, 0 }, (Vector3){ 1, 1, 1 }), x, -90);
+    turn(thing("gen:card", surface("above", RED, BLACK, MATERIAL_TRANSPARENT, 1, 1, 0, 0), (Vector3){ 1, 0.5f, 0 }, (Vector3){ 1, 1, 1 }), x, -90);
+    look((Vector3){ 0, 5, 3 }, (Vector3){ 0, 0, 0 }, 50);
+}
+static void layers_check(void) {
+    Vector3 below = at((Vector3){ -1, -0.5f, 0 }), above = at((Vector3){ 1, 0.5f, 0 });
+    CHECK(below.z > 200 && below.y < 180, "under opaque water: %.0f %.0f %.0f, wanted the water", RGB(below));
+    CHECK(above.x > 200 && above.z < 80, "over water: %.0f %.0f %.0f, wanted red", RGB(above));
+}
+
+static CExtraPass *pass_on(CModel *m, int mode, Color c) {
+    ComponentId id = World_FindComponent(w, "Model");
+    Entity e = ENTITY_NULL;
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) if (q.data[0] == m) e = q.entity;
+    CExtraPass *p = add(e, "ExtraPass", &CExtraPassType);
+    p->mode = mode; p->color = c;
+    return p;
+}
+static void again_build(void) {                   // models drawn once more
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = (Color){ 200, 200, 200, 255 };
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:box", white, (Vector3){ -2, -0.5f, 0 }, (Vector3){ 3, 1, 0.2f });
+    pass_on(thing("gen:ball", white, (Vector3){ -2.6f, 0, -1 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_HIDDEN, GREEN);
+    pass_on(thing("gen:ball", white, (Vector3){ -1.4f, 0, -1 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_ALWAYS, BLUE);
+    pass_on(thing("gen:ball", white, (Vector3){ 0.6f, 0, 0 }, (Vector3){ 2, 2, 2 }), EXTRA_PASS_OUTLINE, YELLOW)->width = 0.1f;
+    pass_on(thing("gen:ball", white, (Vector3){ 2.6f, 0, 0 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_OVER, (Color){ 255, 0, 0, 128 })->width = 0.01f;
+    look((Vector3){ 0, 0, 7 }, (Vector3){ 0 }, 45);
+}
+static void again_check(void) {
+    Vector3 hid = at((Vector3){ -2.6f, -0.2f, -1 }), seen = at((Vector3){ -2.6f, 0.3f, -1 }), all = at((Vector3){ -1.4f, 0.3f, -1 }), all2 = at((Vector3){ -1.4f, -0.2f, -1 });
+    CHECK(hid.x < 30 && hid.y > 200 && seen.x > 190, "behind a wall: %.0f %.0f %.0f, over it %.0f %.0f %.0f", RGB(hid), RGB(seen));
+    CHECK(all.z > 220 && all.x < 20 && all2.z > 220, "over everything: %.0f %.0f %.0f", RGB(all));
+    Vector3 rim = at((Vector3){ 0.6f, 1.06f, 0 }), ball = at((Vector3){ 0.6f, 0.8f, 0 }), out = at((Vector3){ 0.6f, 1.2f, 0 }), over = at((Vector3){ 2.6f, 0, 0 });
+    CHECK(rim.x > 220 && rim.z < 60 && ball.z > 190 && out.x < 40, "an outline: rim %.0f %.0f %.0f, inside %.0f, outside %.0f", RGB(rim), ball.z, out.x);
+    CHECK(over.x > 210 && fabsf(over.y - 100) < 12, "over its surface: %.0f %.0f %.0f, wanted 228 100 100", RGB(over));
+}
+
+static void gallery_build(void) {                 // nothing to check: the picture
+    sky(SKY_GRADIENT, 1)->color = (Color){ 186, 204, 222, 255 };
+    sun(1.0f, (Vector3){ -0.5f, -0.6f, -0.55f })->shadow_distance = 40;
+    static unsigned char p[128 * 128 * 4];        // a splash
+    for (int i = 0; i < 128 * 128; i++) {
+        float x = (float)(i % 128) / 64.0f - 1, y = (float)(i / 128) / 64.0f - 1, a = atan2f(y, x), r = sqrtf(x * x + y * y);
+        float edge = 0.62f + 0.16f * sinf(a * 5 + 1) + 0.1f * sinf(a * 11) + 0.07f * sinf(a * 23 + 2);
+        p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = 255;
+        p[i * 4 + 3] = (unsigned char)(255 * Clamp((edge - r) * 20, 0, 1));
+    }
+    char path[640];
+    snprintf(path, sizeof path, "%s/splash.png", dir);
+    ExportImage((Image){ p, 128, 128, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 }, path);
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 0.12f;
+    snprintf(m.albedo_map, sizeof m.albedo_map, "splash.png");
+    snprintf(path, sizeof path, "%s/splash.mat", dir);
+    Material_Save(&m, path);
+    const char *stone = material("stone", (Color){ 150, 146, 138, 255 }, 0, 0.8f), *red = material("brick", (Color){ 170, 90, 70, 255 }, 0, 0.8f);
+    thing("gen:box", stone, (Vector3){ 0, -0.1f, 0 }, (Vector3){ 40, 0.2f, 40 });
+    thing("gen:box", red, (Vector3){ -3.2f, 1.25f, -1.6f }, (Vector3){ 3.6f, 2.5f, 0.3f });
+    for (int i = 0; i < 5; i++) thing("gen:box", red, (Vector3){ 0.6f + (float)i * 0.75f, 1.0f, -3 }, (Vector3){ 0.3f, 2, 0.3f });
+    const Color paint[] = { { 230, 60, 60, 255 }, { 60, 130, 230, 255 }, { 250, 200, 50, 255 } };
+    for (int i = 0; i < 3; i++) {
+        Decal_Place(w, "splash.mat", (Vector3){ -4.4f + (float)i * 1.1f, 1.4f, -1.45f }, (Vector3){ 0, 0, 1 }, 1.1f, (float)i * 80, 0);
+        Entity e = Decal_Place(w, "splash.mat", (Vector3){ -1.6f + (float)i * 1.3f, 0, 1.6f + 0.2f * (float)(i & 1) }, (Vector3){ 0, 1, 0 }, 1.5f, (float)i * 50, 0);
+        ((CDecal *)World_GetRaw(w, e, World_FindComponent(w, "Decal")))->color = paint[i];
+    }
+    ComponentId id = World_FindComponent(w, "Decal");
+    int k = 0;
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q); k++) ((CDecal *)q.data[0])->color = paint[k / 2 % 3];
+    thing("gen:ball", surface("lens", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 0.02f, 0.8f, 1.2f), (Vector3){ 1.2f, 0.9f, -0.6f }, (Vector3){ 1.5f, 1.5f, 1.5f });
+    thing("gen:box", surface("frost", (Color){ 215, 240, 245, 255 }, BLACK, MATERIAL_TRANSPARENT, 0.1f, 0.5f, 0.2f, 0.1f), (Vector3){ 3.1f, 0.9f, -1 }, (Vector3){ 1.3f, 1.8f, 0.1f });
+    pass_on(thing("gen:ball", stone, (Vector3){ -2.3f, 1.9f, -3.2f }, (Vector3){ 1.8f, 1.8f, 1.8f }), EXTRA_PASS_HIDDEN, (Color){ 80, 220, 255, 170 });
+    pass_on(thing("gen:ball", material("teal", (Color){ 60, 140, 130, 255 }, 0, 0.4f), (Vector3){ -0.6f, 0.5f, 0 }, (Vector3){ 1, 1, 1 }), EXTRA_PASS_OUTLINE, (Color){ 255, 200, 60, 255 })->width = 0.04f;
+    look((Vector3){ -0.4f, 1.9f, 6 }, (Vector3){ -0.4f, 0.9f, 0 }, 50);
+}
+
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
@@ -807,7 +1003,9 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
-    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, { "show", show_build, show_check },
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
+    { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
+    { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4
@@ -890,6 +1088,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) snprintf(dir, sizeof dir, "%s", argv[++i]);
         else if (strcmp(argv[i], "--shots") == 0 && i + 1 < argc) shots = argv[++i];
         else if (strcmp(argv[i], "--time") == 0) timing = true;
+        else if (strcmp(argv[i], "--from") == 0 && i + 1 < argc) { i++; while (scene_at < SCENES - 1 && strcmp(scenes[scene_at].name, argv[i]) != 0) scene_at++; }
         else { printf("Unknown option %s (see the top of bench_environment.c)\n", argv[i]); return 1; }
     }
     AppConfig cfg = { .title = "EndBullet environment checks", .width = 1280, .height = 720,

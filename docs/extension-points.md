@@ -24,7 +24,9 @@ Hooks_AddDraw(DRAW_AFTER_MODELS, "rings", Rings, NULL);
 |---|---|
 | `DRAW_AFTER_TERRAIN` | `Terrain_Draw` has drawn the ground |
 | `DRAW_AFTER_MODELS` | `Scene_Draw` has drawn models, water, voxel worlds and sprites |
-| `DRAW_BEFORE_POST` | `PostFx_End` is called, so what you draw goes through the post-processing (it runs also when there is none) |
+| `DRAW_AFTER_SOLIDS` | the solid models are drawn, water and see-through things are not. `PostFx_Behind()` is the picture so far, with distances in its alpha |
+| `DRAW_BEFORE_POST` | `PostFx_End` is called, so what you draw goes through the post-processing (it runs also when there is none, if your `game.c` calls `PostFx_End` every frame, as new projects do) |
+| `DRAW_AFTER_POST` | the finished picture is on the target and its depth is clear: what you draw lies over it, untouched by the effects |
 | `DRAW_SHADOW_PASS` | inside every real-time shadow map: the sun's cascades and the point and spot lights' tiles |
 
 `info` has the view and projection being drawn with, the eye, and for shadow passes `shadow = true` and `depth_shader`, the id of the shader that writes the shadow map: draw your casters with a `RenderShader` whose `.id` is that, with the mesh's positions, so they cast shadows too. Draw hooks run on the render thread, inside the frame's pass, and should leave the render state as they found it.

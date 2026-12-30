@@ -16,6 +16,8 @@ void postfx_quad_in(RenderShader sh, RenderImage src, uint8_t blend, Rectangle p
 // Both do nothing outside PostFx_Begin/End.
 void PostFx_Solids(const World *world, ModelCache *models);
 void PostFx_ViewModels(void);
+// The distance of what is drawn so far (id 0: this is not the frame's scene); the target and camera stay
+RenderImage postfx_distance_now(const World *world);
 
 typedef struct { RenderImage scene; int w, h; RenderFormat format; Matrix projection; } DepthFrame;
 
@@ -23,6 +25,8 @@ typedef struct { RenderImage scene; int w, h; RenderFormat format; Matrix projec
 RenderImage DepthFx_Distance(const DepthFrame *f);
 // Marks what is in the depth now as first-person arms: distance -1, which no effect touches
 void DepthFx_MaskViewModels(const DepthFrame *f);
+// A copy of the scene image with the distance in its alpha
+RenderImage DepthFx_Behind(const DepthFrame *f);
 // Darkens the scene image's creases. Leaves another target set.
 void DepthFx_Occlusion(const DepthFrame *f, const CPostFx *fx);
 // The scene image with what is out of focus blurred (id 0: could not); focus: metres

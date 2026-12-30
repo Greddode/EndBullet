@@ -14,6 +14,7 @@ A material is a `.mat` file (right-click in the Files panel > New material). Put
 | `height_map`, `height_depth` | Relief: black lies `height_depth` metres below white, so bricks and cobbles hide what is behind them as you walk past. The outline of the model stays as it is |
 | `clear_coat`, `clear_coat_roughness` | A clear glossy layer on top: car paint, varnish, wet stone. It is smooth even where the normal map is not |
 | `translucency` | Light from behind shines through: leaves, cloth, paper. Usually with `double_sided` |
+| `blend`, `refraction`, `thickness` | Opaque, Cutout, Transparent or Additive; glass that bends what is behind it. See `docs/decals-and-glass.md` |
 | `detail_map`, `detail_normal_map`, `detail_tiling`, `detail_strength` | A fine pattern and fine bumps on top, seen up close. Mid grey in `detail_map` changes nothing |
 
 Greyscale maps are read from their red channel.

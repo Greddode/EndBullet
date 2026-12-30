@@ -110,7 +110,9 @@ void VoxelWorlds_SetRoot(const char *root);
 
 // Draws every VoxelWorld in the scene (inside the 3D pass, where Scene_Draw runs). Loads and meshes
 // chunks around the current view first. Called by Scene_Draw.
-void VoxelWorlds_Draw(const World *world);
+void VoxelWorlds_Draw(const World *world);          // both of these:
+void VoxelWorlds_DrawSolids(const World *world);    // the ground
+void VoxelWorlds_DrawLiquids(const World *world);   // see-through: after everything solid
 // Once a frame before the physics step: follows each world's entity and carries what stands on the
 // world (bodies and characters on its ground) along when it moves or turns.
 void VoxelWorlds_Carry(World *world, struct PhysicsWorld *physics);

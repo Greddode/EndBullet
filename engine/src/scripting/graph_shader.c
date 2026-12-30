@@ -192,7 +192,7 @@ static void write_node(Compiler *c, int index) {
     GraphNodeDef d;
     const char *t = GraphNode_ShaderTemplate(n->type);
     if (!t || !Graph_FindDef(GRAPH_SHADER, n->type, &d)) { fail(c, "node %d: unknown node type '%s'", n->id, n->type); return; }
-    if (c->vertex && (strstr(t, "SG_TEX") || strstr(t, "sg_eye"))) {
+    if (c->vertex && (strstr(t, "SG_TEX") || strstr(t, "sg_eye") || strstr(t, "sg_behind"))) {
         fail(c, "node %d: %s cannot be used to move the surface (offset)", n->id, d.title);
         return;
     }
@@ -290,11 +290,12 @@ static const char VERTEX_GL_MAIN[] =
 static const char VERTEX_HL[] =
     "//@instance\n"
     "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float4 vertexTangent : TANGENT; uint iid : SV_InstanceID; };\n"
-    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float3 origin : TEXCOORD3; float3 local : TEXCOORD4; float4 pos : SV_Position; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float3 origin : TEXCOORD3; float3 local : TEXCOORD4; float deep : TEXCOORD5; float4 pos : SV_Position; };\n"
     "#define sg_angle(y, x) atan2(y, (x) == 0.0 ? 0.000001 : (x))\n";
 static const char VERTEX_HL_MAIN[] =
     "vs_out main(vs_in i) {\n"
     "    vs_out o; sg_vertex(eb_instance(i.iid, i.vertexTangent), eb_viewproj(), i.vertexPosition, i.vertexTexCoord, i.vertexNormal, i.vertexColor, o.uv, o.normal, o.color, o.world, o.origin, o.local, o.pos);\n"
+    "    o.deep = o.pos.w;\n"
     "    return o;\n"
     "}\n";
 static const char VERTEX_HEAD[] =
@@ -321,12 +322,23 @@ static const char FRAGMENT_HL[] =
     "Texture2D userMap1 : register(t3); SamplerState userMap1_smp : register(s3);\n"
     "Texture2D userMap2 : register(t4); SamplerState userMap2_smp : register(s4);\n"
     "Texture2D userMap3 : register(t5); SamplerState userMap3_smp : register(s5);\n"
-    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float3 origin : TEXCOORD3; float3 local : TEXCOORD4; };\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float3 origin : TEXCOORD3; float3 local : TEXCOORD4; float deep : TEXCOORD5; float4 pos : SV_Position; };\n"
     "#define sg_angle(y, x) atan2(y, (x) == 0.0 ? 0.000001 : (x))\n";
 static const char TEXTURES_HL[] =
     "#define SG_TEX_albedo(at) texture0.Sample(texture0_smp, at)\n#define SG_TEX_roughness(at) texture1.Sample(texture1_smp, at)\n"
     "#define SG_TEX_1(at) userMap0.Sample(userMap0_smp, at)\n#define SG_TEX_2(at) userMap1.Sample(userMap1_smp, at)\n"
     "#define SG_TEX_3(at) userMap2.Sample(userMap2_smp, at)\n#define SG_TEX_4(at) userMap3.Sample(userMap3_smp, at)\n";
+
+// What is behind a see-through thing (only for graphs that ask): sg_at is this pixel in the picture, sg_deep how far the surface is
+static const char BEHIND_GL[] =
+    "uniform sampler2D sceneMap; vec2 sg_at; float sg_deep;\n"
+    "vec4 sg_behind(vec2 at) { vec4 c = textureLod(sceneMap, at, 0.0); if (c.a < sg_deep) c = textureLod(sceneMap, sg_at, 0.0); return c; }\n"
+    "#define SG_HERE sg_at = gl_FragCoord.xy / vec2(textureSize(sceneMap, 0)); sg_deep = 1.0 / gl_FragCoord.w;\n";
+static const char BEHIND_HL[] =
+    "Texture2D sceneMap : register(t6); SamplerState sceneMap_smp : register(s6); static float2 sg_at; static float sg_deep;\n"
+    "float4 sg_behind(float2 at) { float4 c = sceneMap.SampleLevel(sceneMap_smp, at, 0); if (c.a < sg_deep) c = sceneMap.SampleLevel(sceneMap_smp, sg_at, 0); return c; }\n"
+    "float2 sg_scene_size() { float w, h; sceneMap.GetDimensions(w, h); return float2(w, h); }\n"
+    "#define SG_HERE sg_at = i.pos.xy / sg_scene_size(); sg_deep = i.deep;\n";
 
 static const char SURFACE_HEAD[] =
     "float4 sg_surface(float2 sg_uv, float3 sg_N, float4 sg_color, float3 sg_P, float3 sg_origin, float3 sg_local) {\n"
@@ -381,6 +393,9 @@ char *Graph_CompileShader(const Graph *g, bool hlsl, char *err, size_t err_size)
     puts_(&fs, hlsl ? TEXTURES_HL : TEXTURES_GL);
     puts_(&fs, SLOTS);
     puts_(&fs, LIBRARY);
+    bool behind = false;
+    for (int i = 0; i < g->node_count; i++) if (strcmp(g->nodes[i].type, "scene.behind") == 0) behind = true;
+    if (behind) puts_(&fs, hlsl ? BEHIND_HL : BEHIND_GL);
     puts_(&fs, SURFACE_HEAD);
     c.vertex = false;
     c.body.n = 0;
@@ -403,8 +418,8 @@ char *Graph_CompileShader(const Graph *g, bool hlsl, char *err, size_t err_size)
     puts_(&fs, lit ? "    float3 o = eb_lit_full(c.rgb, saturate(metallic), clamp(roughness, 0.02, 1.0), N, sg_P, saturate(occlusion), float3(coat, coat_roughness, translucency), sg_N);\n"
                    : "    float3 o = c.rgb;\n");
     puts_(&fs, "    return float4(eb_fog(o + emission, sg_P), cutoff > 0.0 ? 1.0 : c.a);\n}\n");
-    puts_(&fs, hlsl ? "float4 main(ps_in i) : SV_Target0 { return sg_surface(i.uv, i.normal, i.color, i.world, i.origin, i.local); }\n"
-                    : "void main() { finalColor = sg_surface(uv, normal, color, world, origin, local); }\n");
+    putf(&fs, hlsl ? "float4 main(ps_in i) : SV_Target0 { %s return sg_surface(i.uv, i.normal, i.color, i.world, i.origin, i.local); }\n"
+                   : "void main() { %s finalColor = sg_surface(uv, normal, color, world, origin, local); }\n", behind ? "SG_HERE" : "");
     free(c.body.s);
     if (vs.s && fs.s) puts_(&vs, fs.s);
     free(fs.s);

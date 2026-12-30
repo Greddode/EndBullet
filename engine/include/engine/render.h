@@ -61,6 +61,7 @@ typedef enum { RENDER_CULL_NONE, RENDER_CULL_BACK, RENDER_CULL_FRONT } RenderCul
 typedef struct {
     bool depth_test, depth_write;    // test: less-or-equal
     bool wire;                       // meshes as lines (Render_Draw only)
+    bool depth_beyond;               // with depth_test: only where something nearer is already drawn (what is hidden)
     bool scissor;                    // clip to sx, sy, sw, sh: target pixels, top left
     uint8_t cull;                    // RenderCull
     uint8_t blend;                   // from Render_Blend; 0 is alpha blending

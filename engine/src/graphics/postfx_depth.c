@@ -258,7 +258,7 @@ static struct {
     bool failed;
     int texel, halfp, lens, a, b, mat, blur, depth, move, moved_info, moved_depth;
     uint8_t off, multiply, add;
-    RenderImage velocity, tiles;
+    RenderImage velocity, tiles, behind;
     int w, h, hw, hh;
     RenderImage distance, shade[2], soft[2], out[2];      // full: distance, out; half: shade (occlusion), soft (focus)
 } X;
@@ -347,6 +347,14 @@ RenderImage DepthFx_Distance(const DepthFrame *f) {
     const Matrix *m = &f->projection;
     run(f, M_DISTANCE, X.distance, none, depth, none, (Vector4){ m->m10, m->m14, m->m11, m->m15 }, (Vector4){ 0 }, X.off);
     return X.distance;
+}
+
+RenderImage DepthFx_Behind(const DepthFrame *f) {
+    if (!DepthFx_Distance(f).id) return none;
+    if (!X.behind.id) X.behind = smooth_target(X.w, X.h, RENDER_FORMAT_RGBA16F);
+    if (!X.behind.id) return none;
+    run(f, M_KEEP, X.behind, f->scene, X.distance, none, (Vector4){ 0 }, (Vector4){ 0 }, X.off);
+    return X.behind;
 }
 
 void DepthFx_MaskViewModels(const DepthFrame *f) {
@@ -444,7 +452,7 @@ RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage i
 }
 
 void DepthFx_FreeImages(void) {
-    RenderImage *all[] = { &X.distance, &X.shade[0], &X.shade[1], &X.soft[0], &X.soft[1], &X.out[0], &X.out[1], &X.velocity, &X.tiles };
+    RenderImage *all[] = { &X.distance, &X.shade[0], &X.shade[1], &X.soft[0], &X.soft[1], &X.out[0], &X.out[1], &X.velocity, &X.tiles, &X.behind };
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) { Render_FreeImage(*all[i]); *all[i] = none; }
     X.w = X.h = 0;
 }

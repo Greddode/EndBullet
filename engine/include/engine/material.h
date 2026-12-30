@@ -11,7 +11,8 @@
 // albedo times albedo_map gives the colour; roughness times roughness_map's red channel
 // (a greyscale picture: white = rough) gives the roughness. normal_map bends the surface normal per pixel (strength
 // normal_strength), so lighting shows fine detail without more triangles; it needs no tangents in the model. opacity matters for Cutout
-// (pixels below 0.5 are cut) and Transparent (blended, drawn after the opaque things).
+// (pixels below 0.5 are cut), Transparent (blended, drawn after the opaque things) and Additive (its light is added: holograms, beams).
+// refraction (Transparent only) bends what is seen through it, and roughness then frosts it: glass, ice, lenses.
 // packed_map holds occlusion, roughness and metallic in one picture. height_map with height_depth makes the texture stand out in
 // relief as the eye moves (the outline of the model stays as it is). clear_coat, translucency and the detail maps: see the fields.
 // Texture paths are project-relative or asset references ("guid:...").
@@ -27,7 +28,7 @@
 #define MATERIAL_EXT      ".mat"
 #define MATERIAL_PATH_MAX 128
 
-typedef enum { MATERIAL_OPAQUE, MATERIAL_CUTOUT, MATERIAL_TRANSPARENT } MaterialBlend;
+typedef enum { MATERIAL_OPAQUE, MATERIAL_CUTOUT, MATERIAL_TRANSPARENT, MATERIAL_ADDITIVE } MaterialBlend;
 
 typedef struct SurfaceMaterial {
     Color   albedo;
@@ -58,6 +59,8 @@ typedef struct SurfaceMaterial {
     char    detail_normal_map[MATERIAL_PATH_MAX];
     Vector2 detail_tiling;                    // its repeats per UV unit (not multiplied by tiling)
     float   detail_strength;                  // 0..2
+    float   refraction;                       // 0..1, Transparent: how strongly it bends what is behind it (0: plain blending)
+    float   thickness;                        // metres of it the light goes through: more shifts the picture further
     // A shader of the material's own (see docs/extension-points.md). Empty: the engine's lit shader.
     char    shader[MATERIAL_PATH_MAX];        // a .shadergraph file, or a project path without the extension: .glsl on OpenGL, .hlsl on Direct3D 11
     Vector4 param0, param1, param2, param3;   // the shader's userParam0..3

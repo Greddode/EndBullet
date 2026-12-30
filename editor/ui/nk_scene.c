@@ -146,6 +146,7 @@ static void menu(struct nk_context *ctx) {
         if (nk_contextual_item_label(ctx, "Create particles", NK_TEXT_LEFT)) SceneEdit_CreateParticles(false, Vector3Add(at, (Vector3){ 0, 1, 0 }));
         if (nk_contextual_item_label(ctx, "Create fog", NK_TEXT_LEFT)) SceneEdit_CreateParticles(true, Vector3Add(at, (Vector3){ 0, 2, 0 }));
         if (nk_contextual_item_label(ctx, "Create sky", NK_TEXT_LEFT)) SceneEdit_CreateSky();
+        if (nk_contextual_item_label(ctx, "Create decal", NK_TEXT_LEFT)) SceneEdit_CreateDecal(at, (Vector3){ 0, 1, 0 });
         if (nk_contextual_item_label(ctx, "Create reflection probe", NK_TEXT_LEFT)) SceneEdit_CreateReflectionProbe(at);
         if (nk_contextual_item_label(ctx, "Create baked light volume", NK_TEXT_LEFT)) SceneEdit_CreateLightVolume(at);
         if (nk_contextual_item_label(ctx, "Create post-processing", NK_TEXT_LEFT)) SceneEdit_CreatePostFx();

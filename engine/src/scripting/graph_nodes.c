@@ -124,6 +124,8 @@ static const NodeSrc shader_nodes[] = {
     { "in.view",     "Direction to the camera", "Input", "", "direction:3 distance:n", "", "normalize(sg_eye - sg_P)|length(sg_eye - sg_P)" },
     { "in.color",    "Vertex colour", "Input", "", "rgb:3 a:n", "", "sg_color.rgb|sg_color.a" },
     { "in.time",     "Time (seconds)", "Input", "", "time:n sine:n", "", "userTime|sin(userTime)" },
+    { "scene.behind", "What is behind it", "Input", "shift:2=0,0", "rgb:3 distance:n gap:n", "",
+      "float4 s_%# = sg_behind(sg_at + %shift);~s_%#.rgb|s_%#.a|s_%#.a - sg_deep" },
     { "in.fresnel",  "Edge glow (fresnel)", "Input", "power:n=3", "amount:n", "", "pow(1.0 - saturate(dot(normalize(sg_N), normalize(sg_eye - sg_P))), max(%power, 0.01))" },
     // Values
     { "const.number", "Number", "Values", "", "value:n", "value=0.5", "#value" },

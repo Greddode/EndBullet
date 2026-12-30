@@ -23,6 +23,7 @@
 // extra image and works the same with every backend.
 #include "engine/ecs.h"
 #include "engine/reflect.h"
+#include "engine/render.h"
 #include <raylib.h>
 
 typedef enum { TONEMAP_NONE, TONEMAP_REINHARD, TONEMAP_ACES, TONEMAP_FILMIC } Tonemap;
@@ -117,6 +118,10 @@ void PostFx_ApplyFog(const World *world);
 // clear: what is drawn after (tool gizmos, a HUD) lands over the processed picture.
 bool PostFx_Begin(const World *world);
 void PostFx_End(void);
+// The picture of the solid things, before water and anything see-through, with each pixel's distance in metres in its alpha (the
+// sky: 60000). For draw hooks (hooks.h) from DRAW_AFTER_SOLIDS on. Asking makes the next frames keep it: id 0 until then, and
+// where there is no such picture (a reflection probe, a preview). Its texture rows lie as the target's do.
+RenderImage PostFx_Behind(void);
 // Off: no depth of field and motion blur, whatever the component says (the editor's own camera is not the game's)
 void PostFx_AllowLens(bool allow);
 // Frees the images and shaders (the GPU is about to go)

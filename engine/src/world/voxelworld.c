@@ -478,7 +478,7 @@ void VoxelWorlds_Carry(World *world, PhysicsWorld *physics) {
     }
 }
 
-void VoxelWorlds_Draw(const World *world) {
+void VoxelWorlds_DrawSolids(const World *world) {
     Camera3D cam = camera_from_view();
     VoxelWorlds_Update(world, cam.position);
     if (!running_count) return;
@@ -491,8 +491,19 @@ void VoxelWorlds_Draw(const World *world) {
         Voxel_SetLiquid(VOXELWORLD_MAT_WATER, true);
         ChunkMap_Draw(&r->map, cam);
     }
-    for (int i = 0; i < running_count; i++) ChunkMap_DrawLiquids(&running[i]->map, cam);
     (void)renderer_ok;
+}
+
+void VoxelWorlds_DrawLiquids(const World *world) {
+    (void)world;
+    if (!running_count) return;
+    Camera3D cam = camera_from_view();
+    for (int i = 0; i < running_count; i++) ChunkMap_DrawLiquids(&running[i]->map, cam);
+}
+
+void VoxelWorlds_Draw(const World *world) {
+    VoxelWorlds_DrawSolids(world);
+    VoxelWorlds_DrawLiquids(world);
 }
 
 unsigned char *VoxelWorld_EditBytes(Entity entity, int *size) {
