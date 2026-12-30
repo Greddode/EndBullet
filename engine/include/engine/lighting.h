@@ -10,8 +10,9 @@
 //   Area         a glowing rectangle (area_size metres) facing the entity's forward:
 //                softer light than a point, for windows, panels and screens.
 //
-// The nearest LIGHT_MAX (64) point, spot and area lights to the camera are used each frame; a light beyond its
-// range costs nothing per pixel. Dark interiors: a few dozen torches around the player all count.
+// The nearest LIGHT_MAX (1024) point, spot and area lights to the camera are used each frame. A pixel only pays for
+// those whose range reaches its surroundings, so a street or a cave can have hundreds: what counts is how many overlap.
+// Keep ranges as short as they look right.
 // Without a Directional light the scene keeps the default sun (Terrain_SetLighting).
 // Shadows (shadows.h) come from the Directional light.
 #include "engine/ecs.h"
@@ -19,7 +20,7 @@
 #include <raylib.h>
 #include <stdbool.h>
 
-#define LIGHT_MAX 64
+#define LIGHT_MAX 1024
 
 typedef enum { LIGHT_DIRECTIONAL, LIGHT_POINT, LIGHT_SPOT, LIGHT_AREA } LightType;
 typedef enum { SHADOWS_OFF, SHADOWS_HARD, SHADOWS_SOFT } LightShadows;

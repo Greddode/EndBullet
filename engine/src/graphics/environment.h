@@ -35,6 +35,11 @@ void Environment_WantScreen(int width, int height, float reach);
 bool Environment_ScreenPlace(RenderImage *atlas, int *atlas_width, int *atlas_height, int *y, int *w, int *h);
 void Environment_ScreenTaken(Matrix view_projection);
 
+// The table of lamps (lamp_grid.h), which the lit shaders read from the atlas too. Want: before Environment_Update, whether there are
+// any. Put: rows of LAMP_WIDTH x 4 numbers; first: where they start (false: they could not be put there).
+void Environment_WantLamps(bool any);
+bool Environment_PutLamps(const float *table, int rows, int *first);
+
 struct CSky;
 bool environment_draw_sky(const struct CSky *sky, const char *root);   // the background, where the picture is worked out (Gradient); false: no shader
 
@@ -60,7 +65,8 @@ Vector3 Environment_Decode(Vector2 at);
     #define ENV_TAP \
         "Texture2D envMap : register(t15); SamplerState envMap_smp : register(s10);\n" \
         "float4 eb_env_tap4(float2 at) { return envMap.SampleLevel(envMap_smp, at, 0); }\n" \
-        "float3 eb_env_tap(float2 at) { return eb_env_tap4(at).rgb; }\n"
+        "float3 eb_env_tap(float2 at) { return eb_env_tap4(at).rgb; }\n" \
+        "float4 eb_env_texel(int x, int y) { return envMap.Load(int3(x, y, 0)); }\n"
 #else
     #define V2 "vec2"
     #define V3 "vec3"
@@ -73,7 +79,8 @@ Vector3 Environment_Decode(Vector2 at);
     #define ENV_TAP \
         "uniform sampler2D envMap;\n" \
         "vec4 eb_env_tap4(vec2 at) { return textureLod(envMap, at, 0.0); }\n" \
-        "vec3 eb_env_tap(vec2 at) { return eb_env_tap4(at).rgb; }\n"
+        "vec3 eb_env_tap(vec2 at) { return eb_env_tap4(at).rgb; }\n" \
+        "vec4 eb_env_texel(int x, int y) { return texelFetch(envMap, ivec2(x, y), 0); }\n"
 #endif
 
 // A direction to the unit square

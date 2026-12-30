@@ -14,15 +14,16 @@
 
 extern const char *const LIGHTING_FS;
 
-// A point or spot light as the shadow renderer needs it (the Lighting_Count lights in use, nearest first)
-typedef struct { Vector3 pos, dir; float range, spot_angle; bool point, wanted; } LocalLight;
+// A point or spot light as the shadow renderer needs it (the Lighting_Count lights in use; dist: from the eye to where it reaches)
+typedef struct { Vector3 pos, dir; float range, spot_angle; bool point, wanted; float dist; } LocalLight;
 bool Lighting_Local(int i, LocalLight *out);
 void Lighting_SetShadowTile(int i, int first_tile);   // -1: no shadow
+void Lighting_Upload(void);                           // the lamps to the GPU, once they and their shadow maps are known, before anything lit is drawn
 
 typedef struct {
     EnvironmentLocs env;
-    int light_shadow, local_vp, local_map;
-    int sun_dir, sun_color, ambient, fog, view, count, pos, color, dir, right, up, shadow_vp, shadow, shadow_map, shadow_map1, shadow_map2, cascade, cascade_b;
+    int local_vp, local_map;
+    int sun_dir, sun_color, ambient, fog, view, count, lamp_base, lamp_grid, shadow_vp, shadow, shadow_map, shadow_map1, shadow_map2, cascade, cascade_b;
 } LightingLocs;
 
 void Lighting_Locate(RenderShader s, LightingLocs *l);

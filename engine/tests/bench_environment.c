@@ -487,6 +487,86 @@ static void lamp_check(void) {
     CHECK(ball.x > ball.y * 1.15f && ball.y > 5, "a white ball by the red wall: %.0f %.0f %.0f", RGB(ball));
 }
 
+static CLight *lamp(int type, Vector3 at, Color c, float intensity, float range) {
+    Entity e = Scene_Create(w, "Lamp", ENTITY_NULL);
+    Scene_SetWorldPosition(w, e, at);
+    CLight *l = add(e, "Light", &CLightType);
+    l->type = type; l->color = c; l->intensity = intensity; l->range = range;
+    return l;
+}
+static void down(void) {                          // the lamp made last looks at the floor
+    ComponentId id = World_FindComponent(w, "Light");
+    Entity last = ENTITY_NULL;
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) if (((const CLight *)q.data[0])->type != LIGHT_DIRECTIONAL && q.entity > last) last = q.entity;
+    CTransform *t = World_GetRaw(w, last, World_FindComponent(w, "Transform"));
+    t->rotation = QuaternionFromAxisAngle((Vector3){ 1, 0, 0 }, -PI / 2);
+}
+
+// 900 lamps over a floor far from the world's middle: each lights its own spot in its own colour
+#define MANY_AT(x, z) ((Vector3){ 4003.0f + (float)(x) * 3, 0, -2997.0f - (float)(z) * 3 })
+static Color many_color(int x, int z) { return (Color){ (x + z) % 3 == 0 ? 255 : 0, (x + z) % 3 == 1 ? 255 : 0, (x + z) % 3 == 2 ? 255 : 0, 255 }; }
+static void many_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    thing("gen:box", material("white_matte", WHITE, 0, 1), Vector3Add(MANY_AT(0, 15), (Vector3){ 0, -0.1f, 0 }), (Vector3){ 200, 0.2f, 200 });
+    for (int z = 0; z < 30; z++)
+        for (int x = -15; x < 15; x++) lamp(LIGHT_POINT, Vector3Add(MANY_AT(x, z), (Vector3){ 0, 1, 0 }), many_color(x + 15, z), 1, 1.8f);
+    look(Vector3Add(MANY_AT(0, 0), (Vector3){ 0, 9, 9 }), Vector3Add(MANY_AT(0, 4), (Vector3){ 0, 0, 0 }), 60);
+}
+static void many_check(void) {
+    CHECK(Lighting_Count() == 900, "%d lamps, wanted 900", Lighting_Count());
+    int bad = 0, seen = 0;
+    for (int z = 0; z < 12; z++)
+        for (int x = -4; x <= 4; x++) {
+            Vector3 c = at(MANY_AT(x, z)), dark = at(Vector3Add(MANY_AT(x, z), (Vector3){ 1.5f, 0, 1.5f }));
+            Color k = many_color(x + 15, z);
+            float on = k.r ? c.x : k.g ? c.y : c.z, off = c.x + c.y + c.z - on;
+            seen++;
+            if (on < 90 || on > 112 || off > 3 || dark.x + dark.y + dark.z > 3) { if (!bad++) printf("  %d %d: %.0f, others %.0f, between %.0f %.0f %.0f\n", x, z, on, off, RGB(dark)); }    // 255 * 0.96 * (1 - (1 / 1.8)^4)^2 / 2 = 100
+        }
+    CHECK(bad == 0, "%d of %d lamps do not light their spot", bad, seen);
+}
+
+// Each kind of lamp, and a shadow
+static void kinds_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    const char *white = material("white_matte", WHITE, 0, 1);
+    thing("gen:box", white, (Vector3){ 0, -0.1f, 0 }, (Vector3){ 30, 0.2f, 30 });
+    lamp(LIGHT_SPOT, (Vector3){ -4, 2, 0 }, (Color){ 255, 0, 0, 255 }, 3, 6)->spot_angle = 60;
+    down();
+    lamp(LIGHT_AREA, (Vector3){ 0, 1, 0 }, (Color){ 0, 255, 0, 255 }, 1, 3)->area_size = (Vector2){ 3, 1 };
+    down();
+    CLight *l = lamp(LIGHT_POINT, (Vector3){ 6, 2, 0 }, WHITE, 3, 8);
+    l->cast_shadows = true;
+    l->shadow_strength = 1;
+    l->range = 4;
+    thing("gen:box", white, (Vector3){ 6, 1, 0 }, (Vector3){ 1, 0.1f, 1 });
+    look((Vector3){ 1, 9, 7 }, (Vector3){ 1, 0, 0 }, 60);
+}
+static void kinds_check(void) {
+    Vector3 spot = at((Vector3){ -4, 0, 0 }), rim = at((Vector3){ -4, 0, 1.5f });
+    CHECK(spot.x > 135 && spot.x < 155 && spot.y < 8 && rim.x < 3, "a spot light: %.0f %.0f %.0f in it, %.0f beside it", RGB(spot), rim.x);
+    Vector3 mid = at((Vector3){ 0, 0, 0 }), end = at((Vector3){ 1.3f, 0, 0 }), off = at((Vector3){ 0, 0, 3.6f });
+    CHECK(mid.y > 100 && fabsf(end.y - mid.y) < 8 && off.y < 3, "a panel: %.0f under it, %.0f at its end, %.0f far off", mid.y, end.y, off.y);
+    Vector3 lit = at((Vector3){ 7.6f, 0, 0 }), dark = at((Vector3){ 6, 0, 0.8f });
+    CHECK(lit.x > 50 && dark.x < 6, "a lamp's shadow: %.0f beside it, %.0f in it", lit.x, dark.x);
+}
+
+static void town_build(void) {                    // nothing to check: the picture. A town at night, a lamp at every corner
+    CSky *s = sky(SKY_GRADIENT, 0.25f);
+    s->color = (Color){ 34, 40, 66, 255 }; s->top = (Color){ 6, 8, 20, 255 }; s->ground = (Color){ 8, 8, 12, 255 };
+    sun(0.05f, (Vector3){ -0.5f, -0.6f, -0.6f });
+    thing("gen:box", material("wet_street", (Color){ 70, 70, 76, 255 }, 0, 0.3f), (Vector3){ 0, -0.1f, -45 }, (Vector3){ 130, 0.2f, 130 });
+    const char *wall = material("plaster", (Color){ 170, 160, 148, 255 }, 0, 0.9f);
+    static const Color tone[4] = { { 255, 170, 90, 255 }, { 255, 205, 140, 255 }, { 110, 170, 255, 255 }, { 255, 90, 130, 255 } };
+    for (int z = 0; z < 14; z++)
+        for (int x = -7; x < 7; x++) {
+            Vector3 c = { (float)x * 8 + 4, 0, -(float)z * 8 };
+            float high = 2.5f + (float)((x * 7 + z * 5 + 70) % 5) * 1.1f;
+            thing("gen:box", wall, Vector3Add(c, (Vector3){ 0, high / 2, 0 }), (Vector3){ 4.5f, high, 4.5f });
+            for (int k = 0; k < 4; k++) lamp(LIGHT_POINT, Vector3Add(c, (Vector3){ k & 1 ? 2.8f : -2.8f, 1.6f, k & 2 ? 2.8f : -2.8f }), tone[(x * 3 + z + k / 2 + 21) % 4], 7, 6);
+        }
+    look((Vector3){ 0, 13, 17 }, (Vector3){ 1, 0, -14 }, 55);
+}
 static void show_build(void) {                    // nothing to check: the picture
     CSky *s = sky(SKY_GRADIENT, 1);
     s->color = (Color){ 186, 204, 222, 255 };
@@ -1005,7 +1085,8 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
     { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
     { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
-    { "show", show_build, show_check },
+    { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
+    { "town", town_build, show_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4

@@ -1,5 +1,6 @@
 // The sky's light and the reflection probes (environment.h, reflection_probe.h)
 #include "graphics/environment.h"
+#include "graphics/lamp_grid.h"
 #include "graphics/light_volume.h"
 #include "graphics/lighting_internal.h"
 #include "graphics/shadows_internal.h"
@@ -139,6 +140,10 @@ static const char *FS =
     MAPS_FS
     "struct ps_in { float2 uv : TEXCOORD0; };\n"
     "float4 main(ps_in i) : SV_Target0 { return frag(i.uv); }\n";
+static const char *LAMPS_FS =                   // numbers as they are, texel for texel
+    "Texture2D dataLamps : register(t0);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { return dataLamps.Load(int3(int2(i.uv), 0)); }\n";
 #else
 static const char *VS =
     "#version 330\n"
@@ -155,6 +160,10 @@ static const char *FS =
     "float atan2_(float y, float x) { return atan(y, x); }\n"
     MAPS_FS
     "void main() { finalColor = frag(fragTexCoord); }\n";
+static const char *LAMPS_FS =                   // numbers as they are, texel for texel
+    "#version 330\n"
+    "in vec2 fragTexCoord; out vec4 finalColor; uniform sampler2D dataLamps;\n"
+    "void main() { finalColor = texelFetch(dataLamps, ivec2(fragTexCoord), 0); }\n";
 #endif
 
 const char *environment_vs_source(void) { return VS; }      // for tests that compile them without a GPU
@@ -204,6 +213,8 @@ typedef struct {
     int screen_w, screen_h, screen_room;        // the last frame's picture (0: not wanted), below the grids; rows of pixels there is room for
     float screen_reach, screen_row[16];
     bool screen_taken;
+    int lamp_room, lamp_had, lamp_rows;                   // the lamps' rows at the very end; how many of them hold lamp_now
+    float *lamp_now;                            // what is there (NULL: nothing)
 } Around;
 static Around E = { .job = -1 }, other = { .job = -1 };     // the scene's, and a material preview's (Environment_Swap)
 
@@ -238,18 +249,20 @@ static RenderImage make_target(int w, int h) {
 }
 
 static int atlas_w(void) { return E.cols * ENV_SLOT_W; }
-static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h + E.screen_room; }
+static int atlas_h(void) { return E.rows * ENV_SLOT_H + E.grid_h + E.screen_room + E.lamp_room; }
 
 static bool images_ready(bool probes, int grid_h) {
     int cols = probes || E.cols > 1 ? COLS : 1, rows = probes || E.cols > 1 ? ROWS : 1;
     int screen = (E.screen_h + 127) / 128 * 128;        // (so that dragging a window larger does not make it new every frame)
-    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h || screen > E.screen_room) {
+    if (!E.atlas.id || cols != E.cols || grid_h > E.grid_h || screen > E.screen_room || E.lamp_room > E.lamp_had) {
         Render_FreeImage(E.atlas);
         E.cols = cols;
         E.rows = rows;
         if (grid_h > E.grid_h) E.grid_h = grid_h;
         if (screen > E.screen_room) E.screen_room = screen;
         E.screen_taken = false;
+        E.lamp_had = E.lamp_room;
+        E.lamp_rows = 0;
         E.atlas = make_target(atlas_w(), atlas_h());
         memset(E.grid_stamp, 0, sizeof E.grid_stamp);
         E.sky_done = false;
@@ -265,7 +278,7 @@ static bool images_ready(bool probes, int grid_h) {
 // ---------- Passes ----------
 
 // Fills the square of 'size' pixels at x, y (from the corner clip space calls -1, -1) of a w x h target
-static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, int tall, float su, float sv, RenderImage source, float k[10][4]) {
+static void rect(RenderShader shader, RenderImage target, int w, int h, int x, int y, int wide, int tall, float su, float sv, RenderImage source) {
     Render_SetTarget(target);
     Render_SetView(MatrixIdentity());
     Render_SetProjection(MatrixIdentity());
@@ -274,8 +287,7 @@ static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, 
     st.cull = RENDER_CULL_NONE;
     st.blend = E.opaque;
     Render_SetState(st);
-    Render_SetUniform(E.shader, E.loc, k, 160);
-    Render_SetBatchShader(E.shader);
+    Render_SetBatchShader(shader);
     float x0 = 2.0f * (float)x / (float)w - 1, x1 = 2.0f * (float)(x + wide) / (float)w - 1;
     float y0 = 2.0f * (float)y / (float)h - 1, y1 = 2.0f * (float)(y + tall) / (float)h - 1;
     RenderVertex v[6] = {
@@ -285,6 +297,11 @@ static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, 
     Render_Vertices(RENDER_TRIANGLES, source, v, 6);
     Render_Flush();
     Render_SetBatchShader((RenderShader){ 0 });
+}
+
+static void pass_rect(RenderImage target, int w, int h, int x, int y, int wide, int tall, float su, float sv, RenderImage source, float k[10][4]) {
+    Render_SetUniform(E.shader, E.loc, k, 160);
+    rect(E.shader, target, w, h, x, y, wide, tall, su, sv, source);
 }
 
 static void pass(RenderImage target, int w, int h, int x, int y, int size, RenderImage source, int source_size, int kind, float param, float k[10][4]) {
@@ -493,6 +510,9 @@ static bool update_probes(const World *world, ModelCache *c, Terrain *terrain, c
     if (whole) {                                                   // (a realtime one uses the sun's shadows of the last frame)
         Shadows_Render(world, c, terrain, now->pos);
         LocalShadows_Render(world, c, terrain, now->pos);
+    }
+    Lighting_Upload();
+    if (whole) {
         E.job_face = 0;
     }
     if (E.job_face == 0) s->taken = now->pos;
@@ -632,7 +652,7 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
     float screen[4] = { (float)(E.rows * ENV_SLOT_H + E.grid_h), (float)E.screen_w, (float)E.screen_h, on ? E.screen_reach : 0 };
     Render_SetUniform(s, l->screen, screen, 16);
     if (on) Render_SetUniform(s, l->screen_row, E.screen_row, 64);
-    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0 && !on) return;
+    if (strength[0] <= 0 && strength[2] <= 0 && strength[3] <= 0 && !on && !E.lamp_rows) return;
     float size[4] = { 1.0f / (float)atlas_w(), 1.0f / (float)atlas_h(), (float)E.cols, 0 };
     Render_SetUniform(s, l->atlas_size, size, 16);
     if (E.probe_n) {
@@ -652,6 +672,45 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
         Render_SetUniform(s, l->grid_info, E.grid_info, (int)sizeof E.grid_info);
     }
     if (l->map >= 0) Render_SetUniformImage(s, l->map, E.atlas);
+}
+
+void Environment_WantLamps(bool any) { if (any) E.lamp_room = LAMP_ROWS; }      // (kept: making the atlas new takes every probe again)
+
+bool Environment_PutLamps(const float *table, int rows, int *first) {
+    static RenderShader copy;
+    static bool failed;
+    static int loc;
+    Environment_WantLamps(true);
+    if (failed || rows > LAMP_ROWS || !shader_ready()) return false;
+    if (!copy.id) {
+        copy = Render_LoadShader(VS, LAMPS_FS);
+        failed = !copy.id || !Render_TargetFormatOk(RENDER_FORMAT_RGBA16F);
+        if (failed) { Log_Error("Lights: this graphics card cannot keep the list of lamps; point, spot and area lights are off"); return false; }
+        loc = Render_ShaderLocation(copy, "dataLamps");
+    }
+    RenderImage target = Render_Target();
+    Matrix view = Render_View(), proj = Render_Projection();
+    RenderState state = Render_GetState();
+    size_t size = (size_t)rows * LAMP_WIDTH * 16;
+    bool ok = images_ready(E.cols > 1, E.grid_h);
+    if (ok && !(E.lamp_now && E.lamp_rows == rows && memcmp(E.lamp_now, table, size) == 0)) {
+        RenderImage img = Render_MakeDataImage(LAMP_WIDTH, rows, table);
+        if (!E.lamp_now) E.lamp_now = malloc((size_t)LAMP_ROWS * LAMP_WIDTH * 16);
+        if (E.lamp_now) memcpy(E.lamp_now, table, size);
+        E.lamp_rows = rows;
+        ok = img.id != 0;
+        if (ok) {
+            Render_SetUniformImage(copy, loc, img);
+            rect(copy, E.atlas, atlas_w(), atlas_h(), 0, atlas_h() - E.lamp_room, LAMP_WIDTH, rows, LAMP_WIDTH, (float)rows, img);
+        }
+        Render_FreeImage(img);
+    }
+    Render_SetTarget(target);
+    Render_SetView(view);
+    Render_SetProjection(proj);
+    Render_SetState(state);
+    *first = atlas_h() - E.lamp_room;
+    return ok;
 }
 
 void Environment_WantScreen(int width, int height, float reach) {
@@ -683,6 +742,7 @@ static void unload(void) {
     Render_FreeImage(E.face);
     for (int i = 0; i < 3; i++) Render_FreeImage(E.work[i]);
     if (E.shader.id) Render_FreeShader(E.shader);
+    free(E.lamp_now);
     int captures = E.captures;
     memset(&E, 0, sizeof E);
     E.job = -1;

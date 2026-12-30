@@ -90,6 +90,13 @@ void LocalShadows_Render(const World *world, ModelCache *c, Terrain *terrain, Ve
         LocalLight l;
         if (Lighting_Local(i, &l) && l.wanted) want[n_want++] = i;
     }
+    for (int i = 1; i < n_want; i++) {                             // the nearest first
+        LocalLight a, b;
+        int k = want[i], j = i;
+        Lighting_Local(k, &a);
+        for (; j > 0 && Lighting_Local(want[j - 1], &b) && b.dist > a.dist; j--) want[j] = want[j - 1];
+        want[j] = k;
+    }
     int tiles = Quality_Now()->lamp_shadows < LOCAL_SHADOW_TILES ? Quality_Now()->lamp_shadows : LOCAL_SHADOW_TILES;
     if (n_want == 0 || tiles < 1 || !ready()) return;
 

@@ -2,11 +2,13 @@
 #include "test.h"
 #include "engine/material.h"
 #include "engine/lighting.h"
+#include "graphics/lamp_grid.h"
 #include "engine/scene.h"
 #include "engine/sky.h"
 #include "graphics/environment.h"
 #include <raymath.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 TEST(material_files) {
@@ -75,13 +77,48 @@ TEST(gathering) {
     Lighting_Collect(world, (Vector3){ 0 });
     CHECK_EQ_INT(Lighting_Count(), LIGHT_MAX);              // the nearest ones
     CHECK_EQ_INT(Lighting_Total(), LIGHT_MAX + 4);
-    CHECK(LIGHT_MAX >= 64);                                  // dark interiors: dozens of torches
+    CHECK(LIGHT_MAX >= 512);
     Vector3 dir;
     Entity got;
     CHECK(Lighting_Sun(&dir, NULL, &got));
     CHECK(got == sun);
     CHECK(fabsf(dir.z + 1.0f) < 1e-4f);                      // an unrotated entity looks down -Z
     World_Destroy(world);
+}
+
+// A lamp is on the list of every place it reaches, near and far, and lists stay short
+static float table[LAMP_ROWS * LAMP_WIDTH * 4];
+static bool listed(const LampGrid *g, Vector3 p, int lamp, int *many) {
+    const float *c = table + LampGrid_Cell(g, p) * 4;
+    int at = ((int)c[1] * LAMP_WIDTH + (int)c[0]) * 4;
+    *many = (int)c[2];
+    for (int i = 0; i < *many; i++) if ((int)table[at + i] == lamp) return true;
+    return false;
+}
+static float rnd(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float)RAND_MAX; }
+
+TEST(lamp_lists) {
+    static LampReach lamps[LIGHT_MAX];
+    struct { float spread, near_, far_; Vector3 eye; int most; } round[] = {
+        { 200, 2, 10, { 0, 0, 0 }, 40 }, { 3000, 5, 50, { 5000, -300, 777 }, 200 }, { 300, 100, 900, { 10, 20, 30 }, LIGHT_MAX }, { 0, 1000, 1000, { 0, 0, 0 }, LIGHT_MAX },
+    };
+    srand(7);
+    for (int r = 0; r < 4; r++) {
+        for (int i = 0; i < LIGHT_MAX; i++)
+            lamps[i] = (LampReach){ Vector3Add(round[r].eye, (Vector3){ rnd(-1, 1) * round[r].spread, rnd(-0.2f, 0.2f) * round[r].spread, rnd(-1, 1) * round[r].spread }), rnd(round[r].near_, round[r].far_) };
+        LampGrid g;
+        LampGrid_Build(lamps, LIGHT_MAX, round[r].eye, table, &g);
+        CHECK(g.rows <= LAMP_ROWS);
+        int missing = 0, most = 0;
+        for (int i = 0; i < 20000; i++) {                       // places inside lamps, up to their rims
+            int k = rand() % LIGHT_MAX, many;
+            Vector3 dir = Vector3Normalize((Vector3){ rnd(-1, 1), rnd(-1, 1), rnd(-1, 1) });
+            if (!listed(&g, Vector3Add(lamps[k].at, Vector3Scale(dir, lamps[k].reach * rnd(0, 0.9999f))), k, &many)) missing++;
+        }
+        for (int i = 0; i < LAMP_CELLS / LAMP_LEVELS; i++) if ((int)table[i * 4 + 2] > most) most = (int)table[i * 4 + 2];
+        CHECK_EQ_INT(missing, 0);
+        CHECK(most <= round[r].most);
+    }
 }
 
 // Every direction has its place on the map, and a point past an edge is the one across it
@@ -117,5 +154,6 @@ int main(void) {
     RUN(sky_defaults);
     RUN(material_files);
     RUN(gathering);
+    RUN(lamp_lists);
     return TEST_RESULT();
 }

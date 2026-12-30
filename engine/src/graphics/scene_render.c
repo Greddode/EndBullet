@@ -1194,6 +1194,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
         }
         Terrain_SetSurfaceShader(c->root, tc ? tc->surface : "", pr, mp);
     }
+    Environment_WantLamps(Lighting_Count() > 0);
     if (c && c->gpu) Environment_Update(world, c, c->root, terrain, eye);    // the sky's light, and the reflection probes that are due
     if (c && c->gpu) {
         Profiler_Begin(z_shadow);
@@ -1202,6 +1203,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
         Profiler_End(z_shadow);
     }
     else { Shadows_Off(); LocalShadows_Off(); }
+    if (c && c->gpu) Lighting_Upload();
     Sky_Draw(world, c ? c->root : NULL, eye);                             // the background, first
     PostFx_ApplyFog(world);                                               // (a PostFx's fog, over the sky's colour)
     lighting_ready = true;
@@ -2081,7 +2083,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     model_root = c->root;
     if (!view_models) custom_n = 0;
     if (!view_models) {       // (the first-person pass keeps the lights the world was drawn with)
-        if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); }
+        if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); Lighting_Upload(); }
         lighting_ready = false;
     }
     ComponentId vm_id = World_FindComponent(w, "ViewModel");
