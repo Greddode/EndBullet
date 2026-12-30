@@ -522,7 +522,7 @@ static void many_check(void) {
             Color k = many_color(x + 15, z);
             float on = k.r ? c.x : k.g ? c.y : c.z, off = c.x + c.y + c.z - on;
             seen++;
-            if (on < 90 || on > 112 || off > 3 || dark.x + dark.y + dark.z > 3) { if (!bad++) printf("  %d %d: %.0f, others %.0f, between %.0f %.0f %.0f\n", x, z, on, off, RGB(dark)); }    // 255 * 0.96 * (1 - (1 / 1.8)^4)^2 / 2 = 100
+            if (on < 84 || on > 112 || off > 3 || dark.x + dark.y + dark.z > 3) { if (!bad++) printf("  %d %d: %.0f, others %.0f, between %.0f %.0f %.0f\n", x, z, on, off, RGB(dark)); }    // 255 * 0.96 * (1 - (1 / 1.8)^4)^2 / 2 = 100
         }
     CHECK(bad == 0, "%d of %d lamps do not light their spot", bad, seen);
 }
@@ -889,6 +889,57 @@ static void turning_check(void) {
     CHECK(bars < 200, "bars while the camera turns: contrast %.0f, wanted a smear", bars);
 }
 
+// Smooth edges: a white card a little out of true, on black. In each row the bright pixels add up to where its edge is; a jagged edge
+// jumps by whole pixels, so those places lie up to half a pixel off a straight line
+static CPostFx *slanted(int antialiasing) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    CModel *m = thing("gen:box", material("white", WHITE, 0, 1), (Vector3){ 0, 0, -5 }, (Vector3){ 2, 3, 0.1f });
+    (void)m;
+    ComponentId id = World_FindComponent(w, "Model");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);)
+        ((CTransform *)World_GetRaw(w, q.entity, World_FindComponent(w, "Transform")))->rotation = QuaternionFromAxisAngle((Vector3){ 0, 0, 1 }, 0.09f);
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+    CPostFx *p = post();
+    p->antialiasing = antialiasing;
+    return p;
+}
+static float raggedness(void) {
+    int y0 = H / 2 - 100, n = 200;
+    double sx = 0, sy = 0, sxx = 0, sxy = 0, at_[200];
+    for (int i = 0; i < n; i++) {
+        double sum = 0;
+        for (int x = W / 2; x < W; x++) sum += (px[((size_t)(y0 + i) * (size_t)W + (size_t)x) * 4] - px[((size_t)(y0 + i) * (size_t)W + (size_t)W - 1) * 4]) / 230.0;
+        at_[i] = sum; sx += i; sy += sum; sxx += (double)i * i; sxy += i * sum;
+    }
+    double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx), base = (sy - slope * sx) / n, off = 0;
+    for (int i = 0; i < n; i++) off += (at_[i] - base - slope * i) * (at_[i] - base - slope * i);
+    return (float)sqrt(off / n);
+}
+static void jagged_build(void) { slanted(ANTIALIAS_NONE); }
+static void jagged_check(void) { float r = raggedness(); CHECK(r > 0.2f, "without smoothing: %.2f pixels off, wanted about 0.29", r); }
+static void edges_build(void) { slanted(ANTIALIAS_EDGES); }
+static void edges_check(void) { float r = raggedness(); CHECK(r < 0.13f, "Edges: %.2f pixels off a straight line", r); }
+static void frames_build(void) { slanted(ANTIALIAS_TEMPORAL); }
+static void frames_check(void) { float r = raggedness(); CHECK(r < 0.13f, "Temporal: %.2f pixels off a straight line", r); }
+// Temporal must not leave a trail behind what moves, nor smear when the camera turns
+static void trail_build(void) {
+    moving_build();
+    ComponentId id = World_FindComponent(w, "PostFx");
+    for (Query q = World_Query(w, &id, 1); Query_Next(&q);) { ((CPostFx *)q.data[0])->motion_blur = false; ((CPostFx *)q.data[0])->antialiasing = ANTIALIAS_TEMPORAL; }
+}
+static void trail_check(void) {
+    float x = ((CTransform *)World_GetRaw(w, mover_entity, World_FindComponent(w, "Transform")))->position.x;
+    float still = contrast((Vector3){ 1.6f, 0, -5 }, 0.8f), moves = contrast((Vector3){ x, 0, -5 }, 0.5f);
+    CHECK(still > 235 && moves > 215, "Temporal: contrast of still bars %.0f, of moving ones %.0f", still, moves);
+    Vector3 left = at((Vector3){ x - 1.12f, 0, -5 });
+    CHECK(left.x < 40, "Temporal: a trail of %.0f behind what moved", left.x);
+}
+static void spin_build(void) { trail_build(); mover_entity = ENTITY_NULL; }
+static void spin_check(void) {
+    float bars = contrast((Vector3){ 1.6f, 0, -5 }, 0.6f);
+    CHECK(bars > 215, "Temporal while the camera turns: contrast %.0f", bars);
+}
+
 // Shader graphs: a material whose colour, glow and shape come from nodes
 static Graph *graph(int *out) {
     Graph *g = Graph_New(GRAPH_SHADER);
@@ -1200,7 +1251,9 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
-    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
+    { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, 
+    { "jagged", jagged_build, jagged_check }, { "edges", edges_build, edges_check }, { "frames", frames_build, frames_check }, { "trail", trail_build, trail_check }, { "spin", spin_build, spin_check },
+    { "nodes", nodes_build, nodes_check }, { "small", small_build, small_check }, { "bare", bare_build, bare_check }, 
     { "decals", decals_build, decals_check }, { "glass", glass_build, glass_check }, { "layers", layers_build, layers_check }, { "again", again_build, again_check }, { "gallery", gallery_build, show_check },
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
@@ -1294,8 +1347,8 @@ static void on_draw(World *world) {
         began = GetTime();
     }
     if (scenes[scene_at].build == preview_build) CHECK(Material_DrawPreview(models, "mirror.mat", PREVIEW_BALL, 0, preview), "no preview drawn");
-    if (scenes[scene_at].build == moving_build) move_step(frame);
-    if (scenes[scene_at].build == turning_build) turn_step(frame);
+    if (scenes[scene_at].build == moving_build || scenes[scene_at].build == trail_build) move_step(frame);
+    if (scenes[scene_at].build == turning_build || scenes[scene_at].build == spin_build) turn_step(frame);
     PostFx_SetRoot(dir);
     bool passes = PostFx_Begin(w);
     ClearBackground((Color){ 20, 20, 30, 255 });

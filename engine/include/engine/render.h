@@ -53,6 +53,9 @@ void   Render_SetView(Matrix view);
 void   Render_SetProjection(Matrix projection);
 Matrix Render_View(void);
 Matrix Render_Projection(void);
+// Moves everything drawn into that target by a part of a pixel (x, y: -1..1 is the whole target), for anti-aliasing over several
+// frames. Render_Projection does not show it. ({0}, 0, 0): off
+void   Render_SetShift(RenderImage target, float x, float y);
 
 // ---------- State ----------
 

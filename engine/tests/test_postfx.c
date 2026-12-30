@@ -45,6 +45,10 @@ TEST(defaults_and_registration) {
     CHECK(PostFx_NeedsPasses(p));
     p->mist = false; p->motion_blur = true;
     CHECK(PostFx_NeedsPasses(p));
+    p->motion_blur = false; p->antialiasing = ANTIALIAS_NONE;
+    CHECK(!PostFx_NeedsPasses(p));                  // (the window's own smoothing does)
+    p->antialiasing = ANTIALIAS_TEMPORAL;
+    CHECK(PostFx_NeedsPasses(p));
     p->enabled = false;
     CHECK(PostFx_Find(world) == NULL);
     CHECK(!PostFx_NeedsPasses(NULL));

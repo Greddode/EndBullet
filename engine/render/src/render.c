@@ -18,6 +18,8 @@ static struct {
     bool in_pass, clear_next, clear_depth_next;        // clear_next: the next pass clears (else it keeps the contents)
     sg_color clear;
     Matrix view, projection;
+    uint32_t shift_target;              // Render_SetShift
+    float shift_x, shift_y;
     RenderState state;
 } R;
 
@@ -96,6 +98,12 @@ RTarget r_target(void) {
 // target there is drawn upside down, so its rows lie as GL leaves them and code that draws
 // one flipped (as raylib's examples do) shows it the right way up on both.
 Matrix r_clip(Matrix m, RTarget t) {
+    if (R.shift_target && R.shift_target == R.target) {
+        Matrix by = MatrixIdentity();           // clip x += shift * w
+        by.m12 = R.shift_x;
+        by.m13 = R.shift_y;
+        m = MatrixMultiply(m, by);
+    }
 #if defined(SOKOL_D3D11)
     Matrix fix = MatrixIdentity();
     fix.m10 = 0.5f;                             // z' = (z + w) / 2
@@ -198,6 +206,12 @@ void Render_BeginNative(void) {
 
 void   Render_SetView(Matrix m) { R.view = m; r_batch_dirty(); }
 void   Render_SetProjection(Matrix m) { R.projection = m; r_batch_dirty(); }
+void   Render_SetShift(RenderImage target, float x, float y) {
+    r_batch_dirty();
+    R.shift_target = target.id;
+    R.shift_x = x;
+    R.shift_y = y;
+}
 Matrix Render_View(void) { return R.view; }
 Matrix Render_Projection(void) { return R.projection; }
 

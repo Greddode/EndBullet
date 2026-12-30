@@ -27,11 +27,17 @@
 #include <raylib.h>
 
 typedef enum { TONEMAP_NONE, TONEMAP_REINHARD, TONEMAP_ACES, TONEMAP_FILMIC } Tonemap;
+// Smooth edges. The scene's own image has no multisampling, so this takes its place.
+//   Auto      Edges, or None with a flat (orthographic) camera, whose sprites should stay crisp
+//   Edges     finds edges in the finished picture and softens them: cheap
+//   Temporal  puts together several frames, each drawn a part of a pixel further: also calms fine detail that flickers
+typedef enum { ANTIALIAS_AUTO, ANTIALIAS_NONE, ANTIALIAS_EDGES, ANTIALIAS_TEMPORAL } Antialiasing;
 
 typedef struct {
     bool    enabled;              // off: as if the component were not there
     float   exposure;             // multiplies the picture before bloom and tone mapping
     int32_t tonemap;              // Tonemap
+    int32_t antialiasing;         // Antialiasing
     bool    bloom;
     float   bloom_threshold;      // how bright (0..) a pixel must be to glow
     float   bloom_softness;       // 0..1: how gently the threshold fades in
