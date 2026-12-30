@@ -23,6 +23,9 @@ enum {
     TEX_LAYOUT = 16,             // times a PackedLayout (material.h): to occlusion, roughness, metallic
 };
 
+// Pictures no larger than this are shown as they are: they need no other thread and no file of their own
+#define TEXTURE_COOK_SMALL 256
+
 typedef struct { int width, height, levels; RenderFormat format; unsigned char *data; size_t size; } Picture;   // free data
 typedef struct { int max_size; bool plain; } TextureSettings;      // the picture's .meta file: 0: no cap; plain: not compressed
 

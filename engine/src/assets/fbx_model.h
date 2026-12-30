@@ -19,6 +19,7 @@ Model FbxModel_Load(const char *path);
 // same order). NULL (count 0) when it has none or no skinned mesh.
 ModelAnimation *FbxModel_LoadAnimations(const char *path, int *count);
 #define FBX_FRAME_TIME (1.0f / 60.0f)
+int   FbxModel_MaterialNames(const char *path, char (*out)[64], int max);     // as ObjModel_MaterialNames
 // The bounds of every mesh in the file, with no GPU work. False if it is not a valid FBX.
 bool  FbxModel_Bounds(const unsigned char *data, size_t size, BoundingBox *out);
 #endif

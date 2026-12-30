@@ -167,11 +167,45 @@ TEST(runtimes_of_used_languages_only) {
     remove_tree(DIR);
 }
 
+// Pictures of materials go in compressed; on request, without the files they were made from
+TEST(surfaces_are_compressed) {
+    make_project();
+    Image img = GenImageChecked(512, 512, 32, 32, RED, BLUE);
+    CHECK(ExportImage(img, DIR "/proj/assets/wall.png"));
+    CHECK(ExportImage(img, DIR "/proj/assets/sign.png"));
+    UnloadImage(img);
+    img = GenImageColor(64, 64, GRAY);
+    CHECK(ExportImage(img, DIR "/proj/assets/small.png"));
+    UnloadImage(img);
+    put_text(DIR "/proj/assets/wall.mat", "{\"albedo_map\": \"assets/wall.png\", \"roughness_map\": \"assets/small.png\"}");
+    put_text(DIR "/proj/assets/sign.mat", "{\"albedo_map\": \"assets/sign.png\"}");
+    put_text(DIR "/proj/assets/show.lua", "UI.picture('assets/sign.png')");
+    for (int lean = 0; lean < 2; lean++) {
+        if (lean) put_text(DIR "/proj/project.json", "{\"format\": 1, \"name\": \"Demo\", \"game_program\": \"bin/demo\", \"export_texture_sources\": false}");
+        Project project;
+        CHECK(Project_Open(&project, DIR "/proj"));
+        ExportOptions opt = ExportOptions_Default();
+        CHECK(Export_Project(&project, DIR "/out", NULL, &opt));
+        Pack *pk = Pack_Open(opt.pak_path);
+        CHECK(pk != NULL);
+        if (pk) {
+            CHECK(Pack_Find(pk, "assets/wall.png.00.dds") >= 0 && Pack_Find(pk, "assets/sign.png.00.dds") >= 0);
+            CHECK(Pack_Find(pk, "assets/small.png.02.dds") < 0 && Pack_Find(pk, "assets/small.png") >= 0);
+            CHECK((Pack_Find(pk, "assets/wall.png") < 0) == (lean == 1));
+            CHECK(Pack_Find(pk, "assets/sign.png") >= 0);              // a script names it too
+            Pack_Close(pk);
+        }
+        Project_Close(&project);
+    }
+    remove_tree(DIR);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(exports_a_project);
     RUN(missing_program_fails_cleanly);
     RUN(program_name_renames_program_and_pack);
+    RUN(surfaces_are_compressed);
     RUN(runtimes_of_used_languages_only);
     return TEST_RESULT();
 }

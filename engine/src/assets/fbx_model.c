@@ -314,3 +314,21 @@ Model FbxModel_Load(const char *path) {
     model.transform = MatrixIdentity();
     return model;
 }
+
+int FbxModel_MaterialNames(const char *path, char (*out)[64], int max) {
+    size_t size = 0;
+    unsigned char *data = VirtualFiles_ReadFile(path, &size);
+    if (!data) return 0;
+    ufbx_load_opts opt;
+    memset(&opt, 0, sizeof opt);
+    opt.ignore_geometry = true;
+    opt.ignore_animation = true;
+    ufbx_scene *s = ufbx_load_memory(data, size, &opt, NULL);
+    VirtualFiles_Free(data);
+    if (!s) return 0;
+    int n = (int)s->materials.count + 1;
+    if (max > 0) out[0][0] = '\0';
+    for (int i = 1; i < n && i < max; i++) snprintf(out[i], 64, "%s", s->materials.data[i - 1]->name.data);
+    ufbx_free_scene(s);
+    return n;
+}

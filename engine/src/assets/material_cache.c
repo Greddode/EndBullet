@@ -231,8 +231,7 @@ void MatCache_Compress(unsigned char *rgba, int w, int h, int use, const char *p
 
 // ---------- Textures ----------
 
-// Pictures no larger than this are shown as they are: they need no other thread and no file of their own
-#define SMALL 256
+#define SMALL TEXTURE_COOK_SMALL
 
 static long meta_time(const char *full) {
     char meta[1100];

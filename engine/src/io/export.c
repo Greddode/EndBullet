@@ -1,5 +1,9 @@
 #include "engine/export.h"
 #include "assets/model_cook.h"
+#include "assets/material_cache.h"
+#include "assets/texture_cook.h"
+#include "engine/asset_deps.h"
+#include "engine/jobs.h"
 #include "engine/version.h"
 #include "engine/assets.h"
 #include "engine/pack.h"
@@ -221,6 +225,114 @@ static bool add_scene_models(Job *j, int index) {
     return ok;
 }
 
+// ---------- Pictures of surfaces, compressed (texture_cook.h) ----------
+
+typedef struct { char rel[PACK_PATH_MAX], file[PATH_UTIL_MAX * 2]; int use; uint64_t stamp; bool ok; } Surface;
+typedef struct { Job *j; Surface *at; int count, cap; } Surfaces;
+
+static bool add_surface(Surfaces *s, const char *path, int use, bool only_ready) {
+    char rel[PACK_PATH_MAX];
+    if (Asset_IsRef(path)) {
+        const AssetInfo *a = AssetDatabase_FindGuid(s->j->assets, path);
+        path = a ? a->path : "";
+    }
+    if (!path[0] || !Path_PackName(path, rel, sizeof rel)) return true;
+    for (int i = 0; i < s->count; i++) if (s->at[i].use == use && strcmp(s->at[i].rel, rel) == 0) return true;
+    char full[PATH_UTIL_MAX * 2];
+    snprintf(full, sizeof full, "%s/%s", s->j->root, rel);
+    if (!FileExists(full)) return true;
+    Surface it = { .use = use, .stamp = TextureCook_Stamp(full, use) };
+    snprintf(it.rel, sizeof it.rel, "%s", rel);
+    TextureCook_CachePath(s->j->root, rel, use, it.file, sizeof it.file);
+    it.ok = TextureCook_Fresh(it.file, it.stamp);
+    if (!it.ok && only_ready) return true;
+    if (s->count == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 64;
+        Surface *more = realloc(s->at, sizeof *more * (size_t)cap);
+        if (!more) { fail(s->j, "out of memory"); return false; }
+        s->at = more;
+        s->cap = cap;
+    }
+    s->at[s->count++] = it;
+    return true;
+}
+
+static void make_surfaces(void *data, int begin, int end, int thread) {
+    Surfaces *s = data;
+    (void)thread;
+    for (int i = begin; i < end; i++) {
+        Surface *it = &s->at[i];
+        if (it->ok) continue;
+        char full[PATH_UTIL_MAX * 2];
+        snprintf(full, sizeof full, "%s/%s", s->j->root, it->rel);
+        int n = 0, w = 0, h = 0;
+        unsigned char *file = LoadFileData(full, &n);
+        Picture p = { 0 };
+        if (file && n > 0 && TextureCook_Size(file, (size_t)n, &w, &h) && (w > TEXTURE_COOK_SMALL || h > TEXTURE_COOK_SMALL))
+            it->ok = TextureCook_Make(file, (size_t)n, it->use, TextureCook_Settings(full), NULL, &p) && TextureCook_Write(it->file, it->stamp, &p);
+        free(p.data);
+        UnloadFileData(file);
+    }
+}
+
+// Is the picture read by materials only? (A terrain or a script may name it without the graph knowing: see docs/materials.md)
+static bool only_materials(const AssetDependencies *deps, const char *rel) {
+    const char *users[64];
+    int n = AssetDependencies_UsedBy(deps, rel, users, 64);
+    if (n < 1 || n > 64) return false;
+    for (int i = 0; i < n; i++) if (!ends_with(users[i], MATERIAL_EXT)) return false;
+    return true;
+}
+
+// The pictures materials use, made ready for the graphics card, as "<picture>.<use>.dds" next to them, and any other that the
+// project had ready already (a terrain's layers). With "export_texture_sources": false in the project, pictures
+// that only materials use are then left out themselves.
+static bool add_surfaces(Job *j) {
+    Surfaces s = { .j = j };
+    bool ok = true;
+    for (int i = 0; i < j->count && ok; i++) {
+        SurfaceMaterial m;
+        if (!ends_with(j->items[i].rel, MATERIAL_EXT) || !Material_Load(&m, j->items[i].disk)) continue;
+        for (int k = 0; k < MATMAPS && ok; k++) {
+            int use;
+            const char *path = MatCache_MapOf(&m, k, &use);
+            ok = add_surface(&s, path, use, false);
+        }
+    }
+    const int wanted = s.count;
+    for (int i = 0; i < AssetDatabase_Count(j->assets) && ok; i++) {
+        const AssetInfo *a = AssetDatabase_At(j->assets, i);
+        if (a->type != ASSET_TEXTURE) continue;
+        for (int use = 0; use < TEX_LAYOUT * PACKED_LAYOUTS && ok; use++) {
+            char file[PATH_UTIL_MAX * 2];
+            TextureCook_CachePath(j->root, a->path, use, file, sizeof file);
+            if (FileExists(file)) ok = add_surface(&s, a->path, use, true);
+        }
+    }
+    TextureCook_Init();
+    if (ok && wanted) Jobs_ParallelFor(wanted, 1, make_surfaces, &s);
+    AssetDependencies *deps = ok && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive((const cJSON *)j->p->doc, "export_texture_sources")) ? AssetDependencies_Build(j->root, j->assets) : NULL;
+    for (int i = 0; i < s.count && ok; i++) {
+        if (!s.at[i].ok) continue;
+        char name[PACK_PATH_MAX * 2];
+        TextureCook_PackName(s.at[i].rel, s.at[i].use, name, sizeof name);
+        ok = add_named(j, name, s.at[i].file);
+        bool whole = deps != NULL;                       // every use of it is ready
+        for (int k = 0; k < s.count && whole; k++) whole = s.at[k].ok || strcmp(s.at[k].rel, s.at[i].rel) != 0;
+        if (!whole || !only_materials(deps, s.at[i].rel)) continue;
+        for (int k = 0; k < j->count; k++)
+            if (strcmp(j->items[k].rel, s.at[i].rel) == 0) {
+                free(j->items[k].rel);
+                free(j->items[k].disk);
+                j->items[k] = j->items[--j->count];
+                break;
+            }
+    }
+    AssetDependencies_Free(deps);
+    free(s.at);
+    return ok;
+}
+
 static int cmp_item(const void *a, const void *b) {
     return strcmp(((const Item *)a)->rel, ((const Item *)b)->rel);
 }
@@ -255,6 +367,7 @@ static bool collect(Job *j) {
         }
     }
 
+    if (!add_surfaces(j)) return false;
     if (j->p->main_terrain[0] && !FileExists(Project_Path(j->p, j->p->main_terrain)))
         warn(j, "the main terrain %s does not exist", j->p->main_terrain);
     const char *scene = Project_GetString(j->p, "main_scene", "");

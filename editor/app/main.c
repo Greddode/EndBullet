@@ -23,6 +23,7 @@
 #include "script/graph_edit.h"
 #include "script/timeline_edit.h"
 #include "viewport/tile_paint.h"
+#include "engine/material.h"
 #include "engine/sprite2d.h"
 #include "engine/gui.h"
 #include "engine/crash.h"
@@ -534,6 +535,7 @@ static void on_update(World *world, float dt) {
     if (ed.has_project) project_frame(dt);
     update_title();
     static int frames;
+    if (shot_file && frames + 3 == shot_frame) Material_WaitForPictures();      // not a picture of plain colours
     if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
 }
 
