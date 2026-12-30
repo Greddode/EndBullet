@@ -167,7 +167,6 @@ const char *const LIGHTING_FS =
     "Texture2D shadowMap1 : register(t9);\n"
     "Texture2D shadowMap2 : register(t10);\n"
     "Texture2D localShadowMap : register(t8);\n"
-    ENVIRONMENT_FS
     "float3 eb_brdf(float3 albedo, float metallic, float rough, float3 N, float3 V, float3 L, float3 radiance) {\n"
     "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return float3(0.0, 0.0, 0.0);\n"
     "    float3 H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n"
@@ -177,6 +176,7 @@ const char *const LIGHTING_FS =
     "    float3 spec = D * G * F / (4.0 * NdV * NdL + 1e-4); float3 kd = (1.0 - F) * (1.0 - metallic);\n"
     "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n"
     "}\n"
+    ENVIRONMENT_FS
     "float eb_shadow(float3 P, float3 N) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
     "    float dist = length(P - ebView.xyz); int c = 0;\n"
@@ -213,10 +213,12 @@ const char *const LIGHTING_FS =
     "    }\n"
     "    return lerp(1.0, lit / 9.0, sh.y);\n"
     "}\n"
-    "float3 eb_lit(float3 albedo, float metallic, float rough, float3 N, float3 P) {\n"
+    // The same with occlusion (1: open), a clear layer (coat: strength, roughness, on the normal Ng) and thin things light comes through (coat.z)
+    "float3 eb_lit_full(float3 albedo, float metallic, float rough, float3 N, float3 P, float occlusion, float3 coat, float3 Ng) {\n"
     "    float3 V = normalize(ebView.xyz - P);\n"
-    "    float3 c = eb_ambient(albedo, metallic, rough, N, P, V);\n"
-    "    c += eb_brdf(albedo, metallic, rough, N, V, -normalize(ebSunDir.xyz), ebSunColor.rgb) * eb_shadow(P, N);\n"
+    "    float3 c = eb_ambient(albedo, metallic, rough, N, P, V, occlusion, coat.xy, Ng);\n"
+    "    float3 toSun = -normalize(ebSunDir.xyz); float3 Ns = coat.z > 0.0 && dot(N, toSun) < 0.0 ? -N : N;\n"
+    "    c += eb_direct(albedo, metallic, rough, N, V, toSun, ebSunColor.rgb, coat, Ng) * eb_shadow(P, Ns);\n"
     "    for (int i = 0; i < " LIGHT_STR "; i++) {\n"
     "        if (i >= (int)ebCount.x) break;\n"
     "        float3 Lp = ebLightPos[i].xyz; float type = ebLightColor[i].w; float f = 1.0;\n"
@@ -230,11 +232,12 @@ const char *const LIGHTING_FS =
     "        float3 L = Lp - P; float d = length(L); if (d >= ebLightPos[i].w) continue; L /= max(d, 1e-4);\n"
     "        float x = d / ebLightPos[i].w; float w = saturate(1.0 - x * x * x * x); float att = w * w / (d * d + 1.0);\n"
     "        if (type > 1.5 && type < 2.5) f = smoothstep(ebLightDir[i].w, max(ebLightRight[i].w, ebLightDir[i].w + 1e-3), dot(-L, ebLightDir[i].xyz));\n"
-    "        float sh = (type < 2.5 && ebLightShadow[i].x > -0.5) ? eb_local_shadow(i, P, N) : 1.0;\n"
-    "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f * sh);\n"
+    "        float sh = (type < 2.5 && ebLightShadow[i].x > -0.5) ? eb_local_shadow(i, P, coat.z > 0.0 && dot(N, L) < 0.0 ? -N : N) : 1.0;\n"
+    "        c += eb_direct(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f * sh, coat, Ng);\n"
     "    }\n"
     "    return c;\n"
     "}\n"
+    "float3 eb_lit(float3 albedo, float metallic, float rough, float3 N, float3 P) { return eb_lit_full(albedo, metallic, rough, N, P, 1.0, float3(0.0, 0.1, 0.0), N); }\n"
     "float3 eb_fog(float3 c, float3 P) { float f = 1.0 - exp(-ebFog.w * max(length(ebView.xyz - P) - ebView.w, 0.0)); return lerp(c, ebFog.rgb, saturate(f)); }\n";
 #else
 const char *const LIGHTING_FS =
@@ -260,7 +263,6 @@ const char *const LIGHTING_FS =
     "uniform mat4 ebLocalVP[" LOCAL_TILES_STR "];\n"
     "uniform sampler2D localShadowMap;\n"
     ENV_UNIFORMS
-    ENVIRONMENT_FS
     "vec3 eb_brdf(vec3 albedo, float metallic, float rough, vec3 N, vec3 V, vec3 L, vec3 radiance) {\n"
     "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return vec3(0.0);\n"
     "    vec3 H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n"
@@ -270,6 +272,7 @@ const char *const LIGHTING_FS =
     "    vec3 spec = D * G * F / (4.0 * NdV * NdL + 1e-4); vec3 kd = (1.0 - F) * (1.0 - metallic);\n"
     "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n"
     "}\n"
+    ENVIRONMENT_FS
     "float eb_shadow(vec3 P, vec3 N) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
     "    float dist = length(P - ebView.xyz); int c = 0;\n"
@@ -306,10 +309,12 @@ const char *const LIGHTING_FS =
     "    }\n"
     "    return mix(1.0, lit / 9.0, sh.y);\n"
     "}\n"
-    "vec3 eb_lit(vec3 albedo, float metallic, float rough, vec3 N, vec3 P) {\n"
+    // The same with occlusion (1: open), a clear layer (coat: strength, roughness, on the normal Ng) and thin things light comes through (coat.z)
+    "vec3 eb_lit_full(vec3 albedo, float metallic, float rough, vec3 N, vec3 P, float occlusion, vec3 coat, vec3 Ng) {\n"
     "    vec3 V = normalize(ebView.xyz - P);\n"
-    "    vec3 c = eb_ambient(albedo, metallic, rough, N, P, V);\n"
-    "    c += eb_brdf(albedo, metallic, rough, N, V, -normalize(ebSunDir.xyz), ebSunColor.rgb) * eb_shadow(P, N);\n"
+    "    vec3 c = eb_ambient(albedo, metallic, rough, N, P, V, occlusion, coat.xy, Ng);\n"
+    "    vec3 toSun = -normalize(ebSunDir.xyz); vec3 Ns = coat.z > 0.0 && dot(N, toSun) < 0.0 ? -N : N;\n"
+    "    c += eb_direct(albedo, metallic, rough, N, V, toSun, ebSunColor.rgb, coat, Ng) * eb_shadow(P, Ns);\n"
     "    for (int i = 0; i < " LIGHT_STR "; i++) {\n"
     "        if (i >= int(ebCount.x)) break;\n"
     "        vec3 Lp = ebLightPos[i].xyz; float type = ebLightColor[i].w; float f = 1.0;\n"
@@ -323,11 +328,12 @@ const char *const LIGHTING_FS =
     "        vec3 L = Lp - P; float d = length(L); if (d >= ebLightPos[i].w) continue; L /= max(d, 1e-4);\n"
     "        float x = d / ebLightPos[i].w; float w = clamp(1.0 - x * x * x * x, 0.0, 1.0); float att = w * w / (d * d + 1.0);\n"
     "        if (type > 1.5 && type < 2.5) f = smoothstep(ebLightDir[i].w, max(ebLightRight[i].w, ebLightDir[i].w + 1e-3), dot(-L, ebLightDir[i].xyz));\n"
-    "        float sh = (type < 2.5 && ebLightShadow[i].x > -0.5) ? eb_local_shadow(i, P, N) : 1.0;\n"
-    "        c += eb_brdf(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f * sh);\n"
+    "        float sh = (type < 2.5 && ebLightShadow[i].x > -0.5) ? eb_local_shadow(i, P, coat.z > 0.0 && dot(N, L) < 0.0 ? -N : N) : 1.0;\n"
+    "        c += eb_direct(albedo, metallic, rough, N, V, L, ebLightColor[i].rgb * att * f * sh, coat, Ng);\n"
     "    }\n"
     "    return c;\n"
     "}\n"
+    "vec3 eb_lit(vec3 albedo, float metallic, float rough, vec3 N, vec3 P) { return eb_lit_full(albedo, metallic, rough, N, P, 1.0, vec3(0.0, 0.1, 0.0), N); }\n"
     "vec3 eb_fog(vec3 c, vec3 P) { float f = 1.0 - exp(-ebFog.w * max(length(ebView.xyz - P) - ebView.w, 0.0)); return mix(c, ebFog.rgb, clamp(f, 0.0, 1.0)); }\n";
 #endif
 

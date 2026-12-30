@@ -7,6 +7,7 @@
 #include "scene/inspector.h"
 #include "app/editor.h"
 #include "assets/files.h"
+#include "assets/material_preview.h"
 #include "engine/material.h"
 #include "engine/gui_theme.h"
 #include "engine/vfs.h"
@@ -59,7 +60,12 @@ static void material(struct nk_context *ctx, const char *rel) {
     }
     nk_layout_row_dynamic(ctx, 24, 1);
     nk_label(ctx, GetFileName(rel), NK_TEXT_LEFT);
-    if (NkInspector_Fields(ctx, &SurfaceMaterialType, &mat)) mat_dirty = true;
+    MaterialPreview_Draw(ctx, rel);
+    if (NkInspector_Fields(ctx, &SurfaceMaterialType, &mat)) {
+        mat_dirty = true;
+        Material_Show(ed.project.root, rel, &mat);       // the preview and the scene follow a drag
+        MaterialPreview_Changed();
+    }
     bool held = ctx->input.mouse.buttons[NK_BUTTON_LEFT].down;
     if (mat_dirty && !held) {                       // a drag ends: write it once
         if (Material_Save(&mat, full)) mat_mtime = GetFileModTime(full);

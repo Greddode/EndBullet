@@ -4,6 +4,8 @@
 // LIGHTING_FS goes into a fragment shader after its own inputs and before main(); it gives
 //     vec3 eb_lit(vec3 albedo, float metallic, float roughness, vec3 N, vec3 P)
 // (float3 in HLSL): every light, ambient and the sun's shadow, for a point P with normal N,
+//     vec3 eb_lit_full(albedo, metallic, roughness, N, P, float occlusion, vec3 coat, vec3 Ng)
+// the same with occlusion, a clear coat and light through thin things (coat: strength, roughness, how much),
 // and   vec3 eb_fog(vec3 color, vec3 P).
 // The HLSL version keeps its uniforms in cbuffer register(b1) and the shadow map at t7.
 #include "engine/render.h"

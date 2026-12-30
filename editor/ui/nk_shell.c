@@ -2,6 +2,7 @@
 #include "ui/nk_dock.h"
 #include "ui/nk_panels.h"
 #include "assets/thumbs.h"
+#include "assets/material_preview.h"
 #include "engine/config.h"
 #include "app/editor.h"
 #include "app/prefs.h"
@@ -540,6 +541,7 @@ void NkShell_Shutdown(Config *settings) {
     Config_SetInt(settings, LAYOUT_VER_KEY, LAYOUT_VERSION);
     NkViewport_Shutdown();
     Thumbs_Clear();
+    MaterialPreview_Clear();
     free_font();
     font_px = 0;
     snk_shutdown();

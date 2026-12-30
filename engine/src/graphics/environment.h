@@ -24,6 +24,8 @@ struct Terrain;
 // that are due (drawing the scene, with lights and shadows of its own).
 void Environment_Update(const World *world, ModelCache *c, const char *root, struct Terrain *terrain, Vector3 eye);   // root: the project's folder
 void Environment_Unload(void);
+void Environment_Swap(void);             // a second set of everything, for a small scene drawn beside the real one: swap, draw it, swap back
+void MaterialPreview_Unload(void);       // (material_preview.c)
 bool Environment_Capturing(void);        // the scene is being drawn for a probe
 
 struct CSky;
@@ -86,7 +88,7 @@ Vector3 Environment_Decode(Vector2 at);
     "    return " V3 "(640.0, 384.0, 64.0);\n" \
     "}\n"
 
-// eb_ambient: the light from all around on a point P with normal N, seen from V. ebEnv: x the sky's light, y its reflections
+// eb_ambient: the light from all around on a point P with normal N, seen from V; eb_direct: a lamp's. ebEnv: x the sky's light, y its reflections
 // (both 0: the flat ambient colour), z how many probes. ebEnvAtlas: 1 / size, slots per row.
 #define ENVIRONMENT_FS \
     ENV_TAP OCT_FS ENV_PLACE_FS \
@@ -99,12 +101,12 @@ Vector3 Environment_Decode(Vector2 at);
     "    float x = clamp(rough, 0.0, 1.0) * 5.0; int a = int(min(floor(x), 4.0)); float k = x - float(a);\n" \
     "    return eb_env_read(slot, dir, a) * (1.0 - k) + eb_env_read(slot, dir, a + 1) * k;\n" \
     "}\n" \
-    V3 " eb_ambient(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " P, " V3 " V) {\n" \
-    "    " V3 " F0 = " V3 "(0.04, 0.04, 0.04) * (1.0 - metallic) + albedo * metallic;\n" \
-    "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + F0 * ebAmbient.rgb * (1.2 - rough);\n" \
-    "    int probes = int(ebEnv.z);\n" \
-    "    if (ebEnv.x <= 0.0 && probes == 0) return flat_;\n" \
-    "    " V3 " R = reflect(-V, N); " V3 " matte = " V3 "(0.0, 0.0, 0.0); " V3 " mirror = matte; float rest = 1.0;\n" \
+    /* What is around P: the light on a matte surface facing N, and what a mirror of this roughness facing N shows. Returns \
+       how much of the flat ambient colour is still wanted (1: nothing else is here) */ \
+    "float eb_around(" V3 " N, " V3 " P, " V3 " V, float rough, out " V3 " matte, out " V3 " mirror) {\n" \
+    "    matte = " V3 "(0.0, 0.0, 0.0); mirror = matte; float rest = 1.0; int probes = int(ebEnv.z);\n" \
+    "    if (ebEnv.x <= 0.0 && probes == 0) return rest;\n" \
+    "    " V3 " R = reflect(-V, N);\n" \
     "    for (int i = 0; i < " ENV_XSTR(ENV_PROBES) "; i++) {\n" \
     "        if (i >= probes || rest < 0.004) break;\n" \
     "        " V4 " h = " V4 "(P, 1.0); " V3 " l = " V3 "(dot(ebProbeX[i], h), dot(ebProbeY[i], h), dot(ebProbeZ[i], h));\n" \
@@ -122,10 +124,36 @@ Vector3 Environment_Decode(Vector2 at);
     "    if (ebEnv.x > 0.0) {\n" \
     "        matte += eb_env_read(0.0, N, 6) * (rest * ebEnv.x); mirror += eb_env_mirror(0.0, R, rough) * (rest * ebEnv.y); rest = 0.0;\n" \
     "    }\n" \
-    /* how much of the surroundings a surface of this roughness gives back at this angle (Karis' fit) */ \
-    "    float NdV = clamp(dot(N, V), 0.0, 1.0); " V4 " q = " V4 "(-1.0, -0.0275, -0.572, 0.022) * rough + " V4 "(1.0, 0.0425, 1.04, -0.04);\n" \
+    "    return rest;\n" \
+    "}\n" \
+    /* How much of the surroundings a surface of this roughness gives back at this angle (Karis' fit) */ \
+    V3 " eb_give_back(" V3 " F0, float rough, float NdV) {\n" \
+    "    " V4 " q = " V4 "(-1.0, -0.0275, -0.572, 0.022) * rough + " V4 "(1.0, 0.0425, 1.04, -0.04);\n" \
     "    float e = min(q.x * q.x, exp2(-9.28 * NdV)) * q.x + q.y; float whole = q.z + q.w; " V3 " F = F0 * (-1.04 * e + q.z) + (1.04 * e + q.w);\n" \
-    "    F *= 1.0 + F0 * (1.0 / max(whole, 0.05) - 1.0);\n"      /* and the light that bounces between the bumps first */ \
-    "    return flat_ * rest + matte * albedo * (1.0 - F) * (1.0 - metallic) + mirror * F;\n" \
+    "    return F * (1.0 + F0 * (1.0 / max(whole, 0.05) - 1.0));\n"      /* and the light that bounces between the bumps first */ \
+    "}\n" \
+    /* occlusion: 1 = open, 0 = no light from around gets there. coat: a clear layer's strength and roughness, on the normal Ng */ \
+    V3 " eb_ambient(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " P, " V3 " V, float occlusion, " V2 " coat, " V3 " Ng) {\n" \
+    "    " V3 " F0 = " V3 "(0.04, 0.04, 0.04) * (1.0 - metallic) + albedo * metallic; float NdV = clamp(dot(N, V), 0.0, 1.0);\n" \
+    "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic) + F0 * ebAmbient.rgb * (1.2 - rough);\n" \
+    "    " V3 " matte; " V3 " mirror; float rest = eb_around(N, P, V, rough, matte, mirror); " V3 " F = eb_give_back(F0, rough, NdV);\n" \
+    /* (a crease hides less of a sharp reflection than of soft light: Lagarde's fit) */ \
+    "    float hidden = clamp(pow(NdV + occlusion, exp2(-16.0 * rough - 1.0)) - 1.0 + occlusion, 0.0, 1.0);\n" \
+    "    " V3 " c = (flat_ * rest + matte * albedo * (1.0 - F) * (1.0 - metallic)) * occlusion + mirror * F * hidden;\n" \
+    "    if (coat.x > 0.0) {\n" \
+    "        float Fc = eb_give_back(" V3 "(0.04, 0.04, 0.04), coat.y, clamp(dot(Ng, V), 0.0, 1.0)).x * coat.x;\n" \
+    "        rest = eb_around(Ng, P, V, coat.y, matte, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
+    "    }\n" \
+    "    return c;\n" \
+    "}\n" \
+    /* The light one lamp gives: eb_brdf, a clear layer over it, and light that comes through a thin thing from behind */ \
+    V3 " eb_direct(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " V, " V3 " L, " V3 " radiance, " V3 " coat, " V3 " Ng) {\n" \
+    "    " V3 " c = eb_brdf(albedo, metallic, rough, N, V, L, radiance);\n" \
+    "    if (coat.x > 0.0) {\n" \
+    "        " V3 " black = " V3 "(0.0, 0.0, 0.0); float Fc = coat.x * (0.04 + 0.96 * pow(1.0 - max(dot(V, normalize(V + L)), 0.0), 5.0));\n" \
+    "        c = c * (1.0 - Fc) + eb_brdf(black, 0.0, coat.y, Ng, V, L, radiance) * coat.x;\n" \
+    "    }\n" \
+    "    if (coat.z > 0.0) c += albedo * radiance * (coat.z * (1.0 - metallic) * max(-dot(N, L), 0.0));\n" \
+    "    return c;\n" \
     "}\n"
 #endif

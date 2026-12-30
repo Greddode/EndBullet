@@ -266,6 +266,7 @@ static bool parse_hlsl(RShader *s, const char *text, sg_shader_stage stage) {
             int j = i + 1;
             if (tok_is(&k, j, "<")) { while (j < k.n && !tok_is(&k, j, ">")) j++; j++; }
             if (j >= k.n) break;
+            if (tok_is(&k, j + 1, ",") || tok_is(&k, j + 1, ")")) continue;      // a function's parameter
             int reg = read_register(&k, j + 1, 't');
             if (reg < 0) { R_LOG(RENDER_LOG_WARNING, "SHADER: Texture %s needs a register(tN)", k.t[j]); ok = false; break; }
             add_image(s, k.t[j], stage, reg, cube);

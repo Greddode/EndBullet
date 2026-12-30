@@ -1,4 +1,4 @@
-// Checks the sky's light, reflection probes and materials by their pixels (needs a display; under Xvfb it runs on software
+// Checks the sky's light, reflection probes, materials and their preview by their pixels (needs a display; under Xvfb it runs on software
 // GL). It draws a set of small scenes into the window and looks at what comes out. Exits 1 when a check fails.
 //
 //   ./bench_environment [--dir tmp_folder] [--shots folder] [--time]      --shots: a PNG of each scene; --time: frame times
@@ -150,6 +150,24 @@ static void gradient_check(void) {
     CHECK(b_top.z > 120 && b_low.x > 200, "background: %.0f %.0f %.0f high, %.0f %.0f %.0f low", RGB(b_top), RGB(b_low));
 }
 
+// A material's preview, drawn between the frames of a scene, which must not show it
+static RenderImage preview;
+static void preview_build(void) {
+    gradient_build();
+    material("mirror", WHITE, 1, 0);
+    if (!preview.id) preview = Render_MakeTarget(64, 64, RENDER_FORMAT_RGBA8);
+}
+static void preview_check(void) {
+    gradient_check();
+    unsigned char *p = Render_ReadImage(preview);
+    CHECK(p != NULL, "no preview");
+    if (!p) return;
+    const unsigned char *high = p + (2 * 64 + 2) * 4, *low = p + (61 * 64 + 2) * 4, *ball_high = p + (18 * 64 + 32) * 4, *ball_low = p + (48 * 64 + 32) * 4;
+    CHECK(high[2] > high[0] + 30 && low[0] > low[2], "the preview's sky is not above its ground: %d %d, %d %d", high[0], high[2], low[0], low[2]);
+    CHECK(ball_high[2] > ball_high[0] + 30 && ball_low[0] > ball_low[2], "the preview's mirror ball: %d %d above, %d %d below", ball_high[0], ball_high[2], ball_low[0], ball_low[2]);
+    free(p);
+}
+
 static Entity probe_entity;
 static void room_build(void) {                    // red wall left, green right, blue behind the camera, under a white sky
     sky(SKY_COLOR, 1)->color = WHITE;
@@ -218,6 +236,163 @@ static void shadow_check(void) {
     CHECK(at((Vector3){ 2.5f, 0, 2.6f }).z > 60 && at((Vector3){ -2.5f, 0, 2.6f }).z > 60, "the lamp's shadow is not where the box is");
 }
 
+// Pictures for the maps: four squares, a b over c d (32 pixels each, so that filtering leaves their middles alone)
+static void picture(const char *name, Color a, Color b, Color c, Color d) {
+    char path[640];
+    Image i = GenImageColor(64, 64, a);
+    ImageDrawRectangle(&i, 32, 0, 32, 32, b);
+    ImageDrawRectangle(&i, 0, 32, 32, 32, c);
+    ImageDrawRectangle(&i, 32, 32, 32, 32, d);
+    snprintf(path, sizeof path, "%s/%s.png", dir, name);
+    ExportImage(i, path);
+    UnloadImage(i);
+}
+#define GREY(v) ((Color){ v, v, v, 255 })
+#define SET(field, name) snprintf(m.field, sizeof m.field, "%s.png", name)
+
+// A 2 m card facing +z, its picture upright, with a material the caller fills in
+static void card(const char *name, const SurfaceMaterial *m, Vector3 at) {
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s.mat", dir, name);
+    Material_Save(m, path);
+    thing("gen:card", TextFormat("%s.mat", name), at, (Vector3){ 2, 2, 2 });
+}
+static SurfaceMaterial matte(void) {
+    SurfaceMaterial m;
+    Material_Defaults(&m);
+    m.roughness = 1;
+    return m;
+}
+
+static void bumps_build(void) {                   // squares leaning left, right, up and down; the sun from the right, then from above
+    sun(1, (Vector3){ -1, -0.5f, -1 })->ambient = BLACK;
+    picture("lean", (Color){ 38, 128, 218, 255 }, (Color){ 218, 128, 218, 255 }, (Color){ 128, 218, 218, 255 }, (Color){ 128, 38, 218, 255 });
+    SurfaceMaterial m = matte();
+    SET(normal_map, "lean");
+    card("bump", &m, (Vector3){ -1.2f, 0, 0 });
+    m = matte();
+    SET(detail_normal_map, "lean");
+    m.detail_tiling = (Vector2){ 1, 1 };
+    card("fine_bump", &m, (Vector3){ 1.2f, 0, 0 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void bumps_check(void) {
+    for (int i = 0; i < 2; i++) {
+        float x = i ? 1.2f : -1.2f;
+        float left = at((Vector3){ x - 0.5f, 0.5f, 0 }).x, right = at((Vector3){ x + 0.5f, 0.5f, 0 }).x, up = at((Vector3){ x - 0.5f, -0.5f, 0 }).x, down = at((Vector3){ x + 0.5f, -0.5f, 0 }).x;
+        CHECK(right > left + 60 && up > down + 30, "%s: %.0f leaning to the light, %.0f away from it; %.0f up, %.0f down", i ? "detail bumps" : "normal map", right, left, up, down);
+    }
+}
+
+static void maps_build(void) {
+    sky(SKY_COLOR, 1)->color = GREY(128);
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    picture("dark_left", BLACK, WHITE, BLACK, WHITE);
+    picture("colours", (Color){ 255, 0, 0, 255 }, (Color){ 0, 255, 0, 255 }, (Color){ 0, 0, 255, 255 }, WHITE);
+    picture("packed", (Color){ 0, 255, 0, 255 }, (Color){ 255, 255, 0, 255 }, (Color){ 255, 255, 255, 255 }, (Color){ 255, 0, 255, 255 });
+    SurfaceMaterial m = matte();
+    SET(occlusion_map, "dark_left");
+    card("occlusion", &m, (Vector3){ -3.3f, 0, 0 });
+    m = matte();
+    m.albedo = BLACK; m.emission = WHITE; m.emission_strength = 1;
+    SET(emission_map, "colours");
+    card("emission", &m, (Vector3){ -1.1f, 0, 0 });
+    m = matte();
+    m.albedo = GREY(100);
+    m.detail_tiling = (Vector2){ 1, 1 };
+    SET(detail_map, "dark_left");
+    card("detail", &m, (Vector3){ 1.1f, 0, 0 });
+    m = matte();
+    SET(packed_map, "packed");
+    m.metallic = 1;
+    card("packed", &m, (Vector3){ 3.3f, 0, 0 });
+    look((Vector3){ 0, 0, 7 }, (Vector3){ 0 }, 45);
+}
+static void maps_check(void) {
+    float dark = at((Vector3){ -3.8f, 0, 0 }).x, open = at((Vector3){ -2.8f, 0, 0 }).x;
+    CHECK(dark < 12 && open > 115, "occlusion map: %.0f in the crease, %.0f outside", dark, open);
+    Vector3 r = at((Vector3){ -1.6f, 0.5f, 0 }), g = at((Vector3){ -0.6f, 0.5f, 0 }), b = at((Vector3){ -1.6f, -0.5f, 0 });
+    CHECK(r.x > 240 && r.y < 20 && g.y > 240 && g.x < 20 && b.z > 240 && b.x < 20, "emission map: %.0f %.0f %.0f, %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(r), RGB(g), RGB(b));
+    float low = at((Vector3){ 0.6f, 0, 0 }).x, high = at((Vector3){ 1.6f, 0, 0 }).x;
+    CHECK(low < 12 && high > 90, "detail map: %.0f under black, %.0f under white", low, high);
+    float hid = at((Vector3){ 2.8f, 0.5f, 0 }).x, seen = at((Vector3){ 3.8f, 0.5f, 0 }).x;
+    CHECK(hid < 12 && seen > 115, "packed map's occlusion: %.0f and %.0f", hid, seen);
+}
+
+static void metal_build(void) {                   // lit by the sun alone: metal has no colour of its own to show, matte things do
+    sun(1, (Vector3){ -1, 0, -1 })->ambient = BLACK;
+    picture("dark_left", BLACK, WHITE, BLACK, WHITE);
+    picture("packed", (Color){ 0, 255, 0, 255 }, (Color){ 255, 255, 0, 255 }, (Color){ 255, 255, 255, 255 }, (Color){ 255, 0, 255, 255 });
+    SurfaceMaterial m = matte();
+    m.metallic = 1; m.roughness = 0.3f;
+    SET(metallic_map, "dark_left");
+    card("metal", &m, (Vector3){ -1.2f, 0, 0 });
+    m = matte();
+    m.metallic = 1;
+    SET(packed_map, "packed");
+    card("packed", &m, (Vector3){ 1.2f, 0, 0 });
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void metal_check(void) {
+    float plain = at((Vector3){ -1.7f, 0, 0 }).x, metal = at((Vector3){ -0.7f, 0, 0 }).x;
+    CHECK(plain > 130 && metal < 60, "metallic map: %.0f where black, %.0f where white", plain, metal);
+    plain = at((Vector3){ 1.7f, 0.5f, 0 }).x; metal = at((Vector3){ 1.7f, -0.5f, 0 }).x;
+    CHECK(plain > 130 && metal < 60, "packed map's metal: %.0f where black, %.0f where white and smooth", plain, metal);
+}
+
+static void relief_build(void) {                  // a height map that is black all over: the picture lies 0.2 m below the card
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = BLACK;
+    picture("colours", (Color){ 255, 0, 0, 255 }, (Color){ 0, 255, 0, 255 }, (Color){ 0, 0, 255, 255 }, WHITE);
+    picture("deep", BLACK, BLACK, BLACK, BLACK);
+    SurfaceMaterial m = matte();
+    m.albedo = BLACK; m.emission = WHITE; m.emission_strength = 1; m.height_depth = 0.2f;
+    SET(emission_map, "colours");
+    SET(height_map, "deep");
+    card("relief", &m, (Vector3){ 0 });
+    look((Vector3){ 40, 40, 40 }, (Vector3){ 0 }, 3);
+}
+static void relief_check(void) {                  // seen along (-1, -1, -1), its middle shows 0.2 m up and to the right
+    Vector3 a = at((Vector3){ 0.12f, 0.28f, 0 }), b = at((Vector3){ 0.28f, 0.28f, 0 }), c = at((Vector3){ 0.12f, 0.12f, 0 }), d = at((Vector3){ 0.28f, 0.12f, 0 });
+    CHECK(a.x > 200 && a.y < 50 && b.y > 200 && b.x < 50 && c.z > 200 && c.x < 50 && d.x > 200 && d.y > 200 && d.z > 200,
+          "relief: %.0f %.0f %.0f, %.0f %.0f %.0f, %.0f %.0f %.0f, %.0f %.0f %.0f around the middle, wanted red, green, blue, white", RGB(a), RGB(b), RGB(c), RGB(d));
+}
+
+static void coat_build(void) {                    // black and rough, with and without a clear layer; the sun from the camera
+    sun(1, (Vector3){ 0, 0, -1 })->ambient = BLACK;
+    SurfaceMaterial m = matte();
+    m.albedo = BLACK; m.clear_coat_roughness = 0.2f;
+    for (int i = 0; i < 2; i++) {
+        char path[640];
+        m.clear_coat = (float)i;
+        snprintf(path, sizeof path, "%s/coat_%d.mat", dir, i);
+        Material_Save(&m, path);
+        thing("gen:ball", TextFormat("coat_%d.mat", i), (Vector3){ (float)i * 2.2f - 1.1f, 0, 0 }, (Vector3){ 2, 2, 2 });
+    }
+    look((Vector3){ 0, 0, 20 }, (Vector3){ 0 }, 12);
+}
+static void coat_check(void) {
+    float plain = at((Vector3){ -1.1f, 0, 1 }).x, coat = at((Vector3){ 1.1f, 0, 1 }).x, beside = at((Vector3){ 1.6f, 0, 0.866f }).x;
+    CHECK(plain < 15 && coat > 180 && beside < 15, "clear coat: highlight %.0f, %.0f without the coat, %.0f beside it", coat, plain, beside);
+}
+
+static void leaf_build(void) {                    // the sun behind two cards, shadows on
+    CLight *l = sun(1, (Vector3){ 0, 0, 1 });
+    l->ambient = BLACK;
+    l->shadows = SHADOWS_HARD;
+    l->shadow_strength = 1;
+    for (int i = 0; i < 2; i++) {
+        SurfaceMaterial m = matte();
+        m.double_sided = true;
+        m.translucency = (float)i;
+        card(i ? "leaf" : "board", &m, (Vector3){ (float)i * 2.2f - 1.1f, 0, 0 });
+    }
+    look((Vector3){ 0, 0, 5 }, (Vector3){ 0 }, 45);
+}
+static void leaf_check(void) {
+    float board = at((Vector3){ -1.1f, 0, 0 }).x, leaf = at((Vector3){ 1.1f, 0, 0 }).x;
+    CHECK(board < 10 && leaf > 200, "lit from behind: %.0f with translucency, %.0f without", leaf, board);
+}
+
 static void show_build(void) {                    // nothing to check: the picture
     CSky *s = sky(SKY_GRADIENT, 1);
     s->color = (Color){ 186, 204, 222, 255 };
@@ -236,14 +411,27 @@ static void show_build(void) {                    // nothing to check: the pictu
 static void show_check(void) {}
 
 static const struct { const char *name; void (*build)(void), (*check)(void); } scenes[] = {
-    { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check },
-    { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "show", show_build, show_check },
+    { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
+    { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
+    { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
+    { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "show", show_build, show_check },
 };
 #define SCENES (int)(sizeof scenes / sizeof *scenes)
 #define FRAMES 4
 
 // ---------- Running ----------
 
+static Mesh card_mesh(void) {                     // 1 x 1 m facing +z, v down
+    Mesh m = { .vertexCount = 4, .triangleCount = 2 };
+    static const float p[] = { -0.5f, 0.5f, 0, -0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0 }, n[] = { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 }, t[] = { 0, 0, 0, 1, 1, 1, 1, 0 };
+    static const unsigned short i[] = { 0, 1, 2, 0, 2, 3 };
+    m.vertices = memcpy(MemAlloc(sizeof p), p, sizeof p);
+    m.normals = memcpy(MemAlloc(sizeof n), n, sizeof n);
+    m.texcoords = memcpy(MemAlloc(sizeof t), t, sizeof t);
+    m.indices = memcpy(MemAlloc(sizeof i), i, sizeof i);
+    UploadMesh(&m, false);
+    return m;
+}
 static Model model_of(Mesh mesh) { return LoadModelFromMesh(mesh); }
 
 static void on_init(World *world) {
@@ -251,9 +439,10 @@ static void on_init(World *world) {
     MakeDirectory(dir);
     if (shots) MakeDirectory(shots);
     models = ModelCache_Create(dir, true);
-    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1));
+    Model ball = model_of(GenMeshSphere(0.5f, 48, 48)), box = model_of(GenMeshCube(1, 1, 1)), flat = model_of(card_mesh());
     ModelCache_SetGenerated(models, "gen:ball", &ball);
     ModelCache_SetGenerated(models, "gen:box", &box);
+    ModelCache_SetGenerated(models, "gen:card", &flat);
 }
 static void on_update(World *world, float dt) { (void)world; (void)dt; }
 
@@ -267,6 +456,7 @@ static void on_draw(World *world) {
         Scene_UpdateTransforms(w);
         began = GetTime();
     }
+    if (scenes[scene_at].build == preview_build) CHECK(Material_DrawPreview(models, "mirror.mat", PREVIEW_BALL, 0, preview), "no preview drawn");
     ClearBackground((Color){ 20, 20, 30, 255 });
     BeginMode3D(cam);
     Scene_Lighting(w, models, NULL, cam.position);

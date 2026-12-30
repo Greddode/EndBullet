@@ -172,7 +172,7 @@ typedef struct { Entity entity; const CReflectionProbe *p; Vector3 pos, axis[3],
 
 typedef struct { float v[24]; uint32_t tex; const World *world; } SkyKey;
 
-static struct {
+typedef struct {
     RenderShader shader;
     bool failed;
     int loc;
@@ -189,7 +189,10 @@ static struct {
     float strength[4];
     int probe_n;
     float pos[ENV_PROBES * 4], x[ENV_PROBES * 4], y[ENV_PROBES * 4], z[ENV_PROBES * 4], half[ENV_PROBES * 4], info[ENV_PROBES * 4];
-} E = { .job = -1 };
+} Around;
+static Around E = { .job = -1 }, other = { .job = -1 };     // the scene's, and a material preview's (Environment_Swap)
+
+void Environment_Swap(void) { Around t = E; E = other; other = t; }
 
 bool Environment_Capturing(void) { return E.capturing; }
 int  ReflectionProbe_Captures(void) { return E.captures; }
@@ -558,7 +561,7 @@ void Environment_Apply(RenderShader s, const EnvironmentLocs *l) {
     if (l->map >= 0) Render_SetUniformImage(s, l->map, E.atlas);
 }
 
-void Environment_Unload(void) {
+static void unload(void) {
     Render_FreeImage(E.atlas);
     Render_FreeImage(E.face);
     for (int i = 0; i < 3; i++) Render_FreeImage(E.work[i]);
@@ -567,4 +570,12 @@ void Environment_Unload(void) {
     memset(&E, 0, sizeof E);
     E.job = -1;
     E.captures = captures;
+}
+
+void Environment_Unload(void) {
+    unload();
+    Environment_Swap();
+    unload();
+    Environment_Swap();
+    MaterialPreview_Unload();
 }

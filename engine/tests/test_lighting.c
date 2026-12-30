@@ -15,11 +15,17 @@ TEST(material_files) {
     CHECK(a.opacity == 1 && a.tiling.x == 1 && a.blend == MATERIAL_OPAQUE);
     a.metallic = 0.75f; a.roughness = 0.25f; a.blend = MATERIAL_CUTOUT; a.albedo = (Color){ 10, 20, 30, 255 };
     strcpy(a.albedo_map, "assets/rock.png");
+    CHECK(a.clear_coat == 0 && a.translucency == 0 && a.occlusion_strength == 1 && !a.height_map[0]);      // the defaults change nothing
+    a.clear_coat = 0.5f; a.translucency = 0.25f; a.height_depth = 0.125f; a.detail_tiling = (Vector2){ 3, 4 };
+    strcpy(a.packed_map, "assets/orm.png");
+    strcpy(a.detail_normal_map, "assets/fine.png");
     const char *path = "test_lighting.mat";
     CHECK(Material_Save(&a, path));
     CHECK(Material_Load(&b, path));
     CHECK(b.metallic == 0.75f && b.roughness == 0.25f && b.blend == MATERIAL_CUTOUT);
     CHECK(b.albedo.g == 20 && strcmp(b.albedo_map, "assets/rock.png") == 0);
+    CHECK(b.clear_coat == 0.5f && b.translucency == 0.25f && b.height_depth == 0.125f && b.detail_tiling.y == 4);
+    CHECK(strcmp(b.packed_map, "assets/orm.png") == 0 && strcmp(b.detail_normal_map, "assets/fine.png") == 0);
     remove(path);
     CHECK(!Material_Load(&b, "no_such.mat"));
     CHECK(b.opacity == 1);                                   // defaults when missing

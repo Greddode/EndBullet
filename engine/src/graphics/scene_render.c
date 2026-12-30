@@ -813,39 +813,6 @@ static const char *MODEL_VS =
     "    o.pos = mul(mvp, float4(i.vertexPosition, 1.0));\n"
     "    return o;\n"
     "}\n";
-static const char *MODEL_FS_HEAD =
-    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; };\n"
-    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
-    "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
-    "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
-    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; };\n"
-    // The normal map bends N. The tangent frame comes from screen-space derivatives of position and uv, so models need no tangents
-    "float3 eb_bump(float3 N, float3 P, float2 uv, float strength) {\n"
-    "    float3 t = texture2.Sample(texture2_smp, uv).xyz * 2.0 - 1.0;\n"
-    "    t.xy *= strength;\n"
-    "    float3 dp1 = ddx(P), dp2 = ddy(P); float2 du1 = ddx(uv), du2 = ddy(uv);\n"
-    "    float3 p2 = cross(dp2, N), p1 = cross(N, dp1);\n"
-    "    float3 T = p2 * du1.x + p1 * du2.x, B = p2 * du1.y + p1 * du2.y;\n"
-    "    float m = max(dot(T, T), dot(B, B));\n"
-    "    if (m < 1e-20) return N;\n"
-    "    float k = rsqrt(m);\n"
-    "    return normalize(T * k * t.x - B * k * t.y + N * t.z);\n"      // -B: uv v runs down the picture
-    "}\n";
-static const char *MODEL_FS_MAIN =
-    "float4 main(ps_in i) : SV_Target0 {\n"
-    "    float2 uv = i.uv * matTiling.xy;\n"
-    "    float4 c = texture0.Sample(texture0_smp, uv) * colDiffuse * i.color;\n"
-    "    if (c.a < matParams.z) discard;\n"
-    "    float rough = matParams.y * (matParams.w > 0.5 ? texture1.Sample(texture1_smp, uv).r : 1.0);\n"
-    "    float3 lit;\n"
-    "    if (dot(i.normal, i.normal) > 1e-6) {\n"
-    "        float3 N = normalize(i.normal);\n"
-    "        if (matTiling.z > 0.5 && dot(N, ebView.xyz - i.world) < 0.0) N = -N;\n"
-    "        if (matEmission.w > 0.0) N = eb_bump(N, i.world, uv, matEmission.w);\n"
-    "        lit = eb_lit(c.rgb, matParams.x, rough, N, i.world);\n"
-    "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
-    "    return float4(eb_fog(lit + matEmission.rgb, i.world), c.a);\n"
-    "}\n";
 #else
 static const char *MODEL_VS =
     "#version 330\n"
@@ -858,45 +825,106 @@ static const char *MODEL_VS =
     "    world = (matModel * vec4(vertexPosition, 1.0)).xyz;\n"
     "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
     "}\n";
+#endif
+
+// The fragment shader, one text for both languages (V2, V3, V4: environment.h). SAMPLE(map, uv) reads a map; with relief the uv
+// jumps from pixel to pixel, so it gives the slopes of the uv the relief started from.
+#if defined(RLC_HLSL)
+static const char *MODEL_FS_HEAD =
+    "cbuffer fs_params : register(b0) { float4 colDiffuse; float4 matParams; float4 matTiling; float4 matEmission; float4 matMaps; float4 matCoat; float4 matDetail; };\n"
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
+    "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
+    "Texture2D metallicMap : register(t3); SamplerState metallicMap_smp : register(s3);\n"
+    "Texture2D occlusionMap : register(t4); SamplerState occlusionMap_smp : register(s4);\n"
+    "Texture2D emissionMap : register(t5); SamplerState emissionMap_smp : register(s5);\n"
+    "Texture2D heightMap : register(t6); SamplerState heightMap_smp : register(s6);\n"
+    "Texture2D detailMap : register(t11); SamplerState detailMap_smp : register(s11);\n"
+    "Texture2D detailNormalMap : register(t12); SamplerState detailNormalMap_smp : register(s12);\n"
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; };\n"
+    "static float2 eb_gx, eb_gy;\n"
+    "float4 eb_sample(Texture2D map, SamplerState smp, float2 at) {\n"
+    "    float4 c; if (matMaps.w > 0.0) c = map.SampleGrad(smp, at, eb_gx, eb_gy); else c = map.Sample(smp, at); return c;\n"
+    "}\n"
+    "#define SAMPLE(map, at) eb_sample(map, map##_smp, at)\n"
+    "#define SAMPLE_GRAD(map, at) map.SampleGrad(map##_smp, at, eb_gx, eb_gy)\n"
+    "#define SAMPLE_PLAIN(map, at) map.Sample(map##_smp, at)\n"
+    "#define DISCARD_BELOW(a, b) clip((a) - (b))\n";
+#else
 static const char *MODEL_FS_HEAD =
     "#version 330\n"
     "in vec2 uv; in vec3 normal; in vec4 color; in vec3 world;\n"
     "uniform sampler2D texture0;\n"
     "uniform sampler2D texture1;\n"
     "uniform sampler2D texture2;\n"
+    "uniform sampler2D metallicMap;\n"
+    "uniform sampler2D occlusionMap;\n"
+    "uniform sampler2D emissionMap;\n"
+    "uniform sampler2D heightMap;\n"
+    "uniform sampler2D detailMap;\n"
+    "uniform sampler2D detailNormalMap;\n"
     "uniform vec4 colDiffuse;\n"
     "uniform vec4 matParams;\n"
     "uniform vec4 matTiling;\n"
     "uniform vec4 matEmission;\n"
+    "uniform vec4 matMaps;\n"
+    "uniform vec4 matCoat;\n"
+    "uniform vec4 matDetail;\n"
     "out vec4 finalColor;\n"
-    "vec3 eb_bump(vec3 N, vec3 P, vec2 st, float strength) {\n"
-    "    vec3 t = texture(texture2, st).xyz * 2.0 - 1.0;\n"
-    "    t.xy *= strength;\n"
-    "    vec3 dp1 = dFdx(P), dp2 = dFdy(P); vec2 du1 = dFdx(st), du2 = dFdy(st);\n"
-    "    vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);\n"
-    "    vec3 T = p2 * du1.x + p1 * du2.x, B = p2 * du1.y + p1 * du2.y;\n"
-    "    float m = max(dot(T, T), dot(B, B));\n"
-    "    if (m < 1e-20) return N;\n"
-    "    float k = inversesqrt(m);\n"
-    "    return normalize(T * k * t.x - B * k * t.y + N * t.z);\n"
-    "}\n";
-static const char *MODEL_FS_MAIN =
-    "void main() {\n"
-    "    vec2 t = uv * matTiling.xy;\n"
-    "    vec4 c = texture(texture0, t) * colDiffuse * color;\n"
-    "    if (c.a < matParams.z) discard;\n"
-    "    float rough = matParams.y * (matParams.w > 0.5 ? texture(texture1, t).r : 1.0);\n"
-    "    vec3 lit;\n"
-    "    if (dot(normal, normal) > 1e-6) {\n"
-    "        vec3 N = normalize(normal);\n"
-    "        if (matTiling.z > 0.5 && dot(N, ebView.xyz - world) < 0.0) N = -N;\n"
-    "        if (matEmission.w > 0.0) N = eb_bump(N, world, t, matEmission.w);\n"
-    "        lit = eb_lit(c.rgb, matParams.x, rough, N, world);\n"
-    "    } else lit = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
-    "    finalColor = vec4(eb_fog(lit + matEmission.rgb, world), c.a);\n"
-    "}\n";
+    "vec2 eb_gx, eb_gy;\n"
+    "#define SAMPLE(map, at) (matMaps.w > 0.0 ? textureGrad(map, at, eb_gx, eb_gy) : texture(map, at))\n"
+    "#define SAMPLE_GRAD(map, at) textureGrad(map, at, eb_gx, eb_gy)\n"
+    "#define SAMPLE_PLAIN(map, at) texture(map, at)\n"
+    "#define DISCARD_BELOW(a, b) if ((a) < (b)) discard\n"
+    "#define ddx dFdx\n"
+    "#define ddy dFdy\n"
+    "#define rsqrt inversesqrt\n";
 #endif
-
+// matParams: metallic, roughness, the opacity that is cut away, has a roughness map.  matTiling: x, y, two-sided, one packed map
+// matEmission: colour, normal strength (0: no map).  matMaps: has metallic, occlusion strength (0: none), has emission, height in metres (0: none)
+// matCoat: clear coat, its roughness, translucency, detail strength (0: none).  matDetail: tiling, has a detail map, a detail normal map
+static const char *MODEL_FS_MAIN =
+    V4 " eb_surface(" V2 " at, " V3 " n, " V4 " tint, " V3 " P) {\n"
+    "    " V2 " st = at * matTiling.xy; bool lit_ = dot(n, n) > 1e-6; " V3 " N = lit_ ? normalize(n) : " V3 "(0.0, 1.0, 0.0), V = ebView.xyz - P;\n"
+    "    if (matTiling.z > 0.5 && dot(N, V) < 0.0) N = -N;\n"
+    "    " V3 " Ng = N; float away = max(length(V), 1e-4); V /= away;\n"
+    // Which way u and v run over the surface, from how position and uv change across the screen: models need no tangents.
+    // (det is below 0 where the screen's y runs down: Direct3D's back buffer)
+    "    " V3 " dp1 = ddx(P), dp2 = ddy(P); " V2 " du1 = ddx(st), du2 = ddy(st); eb_gx = du1; eb_gy = du2;\n"
+    "    " V3 " p2 = cross(dp2, N), p1 = cross(N, dp1); float det = dot(dp1, p2);\n"
+    "    " V3 " T = p2 * du1.x + p1 * du2.x, B = p2 * du1.y + p1 * du2.y;\n"
+    "    if (matMaps.w > 0.0 && abs(det) > 1e-20 && matMaps.w > 0.5 * length(dp1)) {\n"       // relief: walk along the ray below the surface until it meets the height map (left out where it is under half a pixel deep)
+    "        float NdV = max(dot(N, V), 0.08); " V3 " slide = (N * dot(N, V) - V) * (matMaps.w / NdV);\n"
+    "        " V2 " way = " V2 "(dot(slide, T), dot(slide, B)) / det; float steps = floor(32.0 - 22.0 * NdV);\n"
+    "        " V2 " move = way / steps, p = st; float depth = 0.0, below = 1.0 - SAMPLE_GRAD(heightMap, p).r, before = 0.0;\n"
+    "        for (int i = 0; i < 32; i++) {\n"
+    "            if (depth >= below) break;\n"
+    "            before = below - depth; p += move; depth += 1.0 / steps; below = 1.0 - SAMPLE_GRAD(heightMap, p).r;\n"
+    "        }\n"
+    "        float past = depth - below; st = p - move * (past + before > 1e-5 ? past / (past + before) : 0.0);\n"
+    "    }\n"
+    "    " V4 " c = SAMPLE(texture0, st) * colDiffuse * tint;\n"
+    "    DISCARD_BELOW(c.a, matParams.z);\n"
+    "    " V2 " fine = at * matDetail.xy + (st - at * matTiling.xy) * matDetail.xy / max(abs(matTiling.xy), " V2 "(1e-4, 1e-4)); " V3 " bump = " V3 "(0.0, 0.0, 1.0);\n"
+    "    if (matDetail.z > 0.5) c.rgb *= max(1.0 + (SAMPLE_PLAIN(detailMap, fine).rgb * 2.0 - 1.0) * matCoat.w, " V3 "(0.0, 0.0, 0.0));\n"
+    "    if (matEmission.w > 0.0) { bump = SAMPLE(texture2, st).xyz * 2.0 - 1.0; bump.xy *= matEmission.w; }\n"
+    "    if (matDetail.w > 0.5) bump.xy += (SAMPLE_PLAIN(detailNormalMap, fine).xy * 2.0 - 1.0) * matCoat.w;\n"
+    "    float m = max(dot(T, T), dot(B, B));\n"
+    "    if (matEmission.w + matDetail.w > 0.0 && m > 1e-20) { float k = rsqrt(m) * (det < 0.0 ? -1.0 : 1.0); N = normalize(T * (k * bump.x) - B * (k * bump.y) + N * bump.z); }\n"      // -B: v runs down the picture
+    "    float rough = matParams.y, metal = matParams.x, open_ = 1.0; " V3 " glow = matEmission.rgb;\n"
+    "    if (matParams.w > 0.5) { " V4 " r = SAMPLE(texture1, st); rough *= matTiling.w > 0.5 ? r.g : r.r; }\n"
+    "    if (matMaps.x > 0.5) { " V4 " r = SAMPLE(metallicMap, st); metal *= matTiling.w > 0.5 ? r.b : r.r; }\n"
+    "    if (matMaps.y > 0.0) open_ = 1.0 - matMaps.y * (1.0 - SAMPLE(occlusionMap, st).r);\n"
+    "    if (matMaps.z > 0.5) glow *= SAMPLE(emissionMap, st).rgb;\n"
+    "    " V3 " o = c.rgb * (ebAmbient.rgb + ebSunColor.rgb);\n"
+    "    if (lit_) o = eb_lit_full(c.rgb, metal, rough, N, P, open_, matCoat.xyz, Ng);\n"
+    "    return " V4 "(eb_fog(o + glow, P), c.a);\n"
+    "}\n"
+#if defined(RLC_HLSL)
+    "float4 main(ps_in i) : SV_Target0 { return eb_surface(i.uv, i.normal, i.color, i.world); }\n";
+#else
+    "void main() { finalColor = eb_surface(uv, normal, color, world); }\n";
+#endif
 
 // The same lit shader for many copies of a mesh (Scatter): each copy's matrix comes from an array,
 // picked by the instance number. Draws are made with an identity model matrix, so 'mvp' is the
@@ -945,7 +973,22 @@ char *scene_model_fs_source(void) {
 static RenderShader model_shader;
 static bool         model_shader_failed;
 static LightingLocs model_locs;
-static int          loc_params, loc_tiling, loc_emission, tex_albedo, tex_rough, tex_normal;
+
+// The maps a surface can have, and where a lit shader takes them and its numbers
+enum { MAP_ALBEDO, MAP_ROUGH, MAP_NORMAL, MAP_METALLIC, MAP_OCCLUSION, MAP_EMISSION, MAP_HEIGHT, MAP_DETAIL, MAP_DETAIL_NORMAL, MAPS };
+typedef struct { int params, tiling, emission, maps, coat, detail, tex[MAPS]; } SurfaceLocs;
+static SurfaceLocs model_surface, inst_surface, skin_surface;
+
+static void locate_surface(RenderShader s, SurfaceLocs *l) {
+    static const char *const names[MAPS] = { "texture0", "texture1", "texture2", "metallicMap", "occlusionMap", "emissionMap", "heightMap", "detailMap", "detailNormalMap" };
+    l->params = Render_ShaderLocation(s, "matParams");
+    l->tiling = Render_ShaderLocation(s, "matTiling");
+    l->emission = Render_ShaderLocation(s, "matEmission");
+    l->maps = Render_ShaderLocation(s, "matMaps");
+    l->coat = Render_ShaderLocation(s, "matCoat");
+    l->detail = Render_ShaderLocation(s, "matDetail");
+    for (int i = 0; i < MAPS; i++) l->tex[i] = Render_ShaderLocation(s, names[i]) - RENDER_IMAGE_LOC;
+}
 static bool         lighting_ready;          // Scene_Lighting ran for this frame
 static bool         still_models_only;       // leave out animated models (scene_draw_surroundings)
 
@@ -960,12 +1003,7 @@ static bool model_shader_ready(void) {
         }
         model_shader_failed = !model_shader.id;
         Lighting_Locate(model_shader, &model_locs);
-        loc_params = Render_ShaderLocation(model_shader, "matParams");
-        loc_tiling = Render_ShaderLocation(model_shader, "matTiling");
-        loc_emission = Render_ShaderLocation(model_shader, "matEmission");
-        tex_albedo = Render_ShaderLocation(model_shader, "texture0") - RENDER_IMAGE_LOC;
-        tex_rough = Render_ShaderLocation(model_shader, "texture1") - RENDER_IMAGE_LOC;
-        tex_normal = Render_ShaderLocation(model_shader, "texture2") - RENDER_IMAGE_LOC;
+        locate_surface(model_shader, &model_surface);
     }
     return Render_ShaderValid(model_shader);
 }
@@ -973,7 +1011,7 @@ static bool model_shader_ready(void) {
 static RenderShader inst_shader;
 static bool         inst_shader_failed;
 static LightingLocs inst_locs;
-static int          inst_loc_params, inst_loc_tiling, inst_loc_emission, inst_loc_models, inst_tex_albedo, inst_tex_rough, inst_tex_normal;
+static int          inst_loc_models;
 
 static bool inst_shader_ready(void) {
     if (!inst_shader.id && !inst_shader_failed) {
@@ -986,13 +1024,8 @@ static bool inst_shader_ready(void) {
         }
         inst_shader_failed = !inst_shader.id;
         Lighting_Locate(inst_shader, &inst_locs);
-        inst_loc_params = Render_ShaderLocation(inst_shader, "matParams");
-        inst_loc_tiling = Render_ShaderLocation(inst_shader, "matTiling");
-        inst_loc_emission = Render_ShaderLocation(inst_shader, "matEmission");
+        locate_surface(inst_shader, &inst_surface);
         inst_loc_models = Render_ShaderLocation(inst_shader, "instModel");
-        inst_tex_albedo = Render_ShaderLocation(inst_shader, "texture0") - RENDER_IMAGE_LOC;
-        inst_tex_rough = Render_ShaderLocation(inst_shader, "texture1") - RENDER_IMAGE_LOC;
-        inst_tex_normal = Render_ShaderLocation(inst_shader, "texture2") - RENDER_IMAGE_LOC;
     }
     return Render_ShaderValid(inst_shader);
 }
@@ -1075,8 +1108,7 @@ static const char *SKIN_VS =
 static RenderShader skin_shader;
 static bool         skin_shader_failed;
 static LightingLocs skin_locs;
-static int          skin_loc_params, skin_loc_tiling, skin_loc_emission, skin_loc_models, skin_loc_a, skin_loc_b, skin_loc_tint,
-                    skin_loc_bones, skin_tex_albedo, skin_tex_rough, skin_tex_normal;
+static int          skin_loc_models, skin_loc_a, skin_loc_b, skin_loc_tint, skin_loc_bones;
 
 static bool skin_shader_ready(void) {
     if (!skin_shader.id && !skin_shader_failed) {
@@ -1089,17 +1121,12 @@ static bool skin_shader_ready(void) {
         }
         skin_shader_failed = !skin_shader.id;
         Lighting_Locate(skin_shader, &skin_locs);
-        skin_loc_params = Render_ShaderLocation(skin_shader, "matParams");
-        skin_loc_tiling = Render_ShaderLocation(skin_shader, "matTiling");
-        skin_loc_emission = Render_ShaderLocation(skin_shader, "matEmission");
+        locate_surface(skin_shader, &skin_surface);
         skin_loc_models = Render_ShaderLocation(skin_shader, "instModel");
         skin_loc_a = Render_ShaderLocation(skin_shader, "instAnimA");
         skin_loc_b = Render_ShaderLocation(skin_shader, "instAnimB");
         skin_loc_tint = Render_ShaderLocation(skin_shader, "instTint");
         skin_loc_bones = Render_ShaderLocation(skin_shader, "dataBones") - RENDER_IMAGE_LOC;
-        skin_tex_albedo = Render_ShaderLocation(skin_shader, "texture0") - RENDER_IMAGE_LOC;
-        skin_tex_rough = Render_ShaderLocation(skin_shader, "texture1") - RENDER_IMAGE_LOC;
-        skin_tex_normal = Render_ShaderLocation(skin_shader, "texture2") - RENDER_IMAGE_LOC;
     }
     return Render_ShaderValid(skin_shader);
 }
@@ -1147,8 +1174,8 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
 
 // What one mesh is drawn with
 typedef struct {
-    float color[4], params[4], tiling[4], emission[4];
-    unsigned albedo, rough, normal;
+    float color[4], params[4], tiling[4], emission[4], maps[4], coat[4], detail[4];     // as the shader has them (MODEL_FS_MAIN)
+    unsigned map[MAPS];
     int blend;
     int custom;                         // 1 + the CustomRef of a material with a shader of its own (0: none)
 } Shade;
@@ -1170,11 +1197,24 @@ static int custom_of(const LoadedMaterial *lm) {
     return ++custom_n;
 }
 
+// The shader's numbers and maps for a surface
+static void bind_surface(RenderDraw *d, RenderShader sh, const SurfaceLocs *l, const Shade *s) {
+    d->diffuse = s->color;
+    for (int i = 0; i < MAPS; i++) if (l->tex[i] >= 0 && l->tex[i] < RENDER_MAX_IMAGES) d->images[l->tex[i]].id = s->map[i];
+    Render_SetUniform(sh, l->params, s->params, 16);
+    Render_SetUniform(sh, l->tiling, s->tiling, 16);
+    Render_SetUniform(sh, l->emission, s->emission, 16);
+    Render_SetUniform(sh, l->maps, s->maps, 16);
+    Render_SetUniform(sh, l->coat, s->coat, 16);
+    Render_SetUniform(sh, l->detail, s->detail, 16);
+}
+
 static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
     int mi = model->meshMaterial ? model->meshMaterial[mesh] : 0;
     const Material *own = model->materials && mi >= 0 && mi < model->materialCount ? &model->materials[mi] : NULL;
     const char *mat_path = cm->material[0] ? cm->material : (e && mi >= 0 && mi < e->slot_n ? e->slot_mat[mi] : "");
     const LoadedMaterial *lm = mat_path[0] ? MatCache_Material(c->root, mat_path) : NULL;
+    memset(s, 0, sizeof *s);                   // (shades are compared as bytes)
     float tint[4] = { cm->tint.r / 255.0f, cm->tint.g / 255.0f, cm->tint.b / 255.0f, cm->tint.a / 255.0f };
     if (lm) {
         const SurfaceMaterial *m = &lm->m;
@@ -1184,12 +1224,19 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         s->params[1] = Clamp(m->roughness, 0.02f, 1);
         s->params[2] = m->blend == MATERIAL_CUTOUT ? 0.5f : m->blend == MATERIAL_TRANSPARENT ? 0.0f : 0.02f;
         s->params[3] = lm->rough.id ? 1.0f : 0.0f;
-        s->tiling[0] = m->tiling.x; s->tiling[1] = m->tiling.y; s->tiling[2] = m->double_sided ? 1.0f : 0.0f; s->tiling[3] = 0;
+        s->tiling[0] = m->tiling.x; s->tiling[1] = m->tiling.y; s->tiling[2] = m->double_sided ? 1.0f : 0.0f; s->tiling[3] = m->packed_map[0] ? 1.0f : 0.0f;
         float k = m->emission_strength / 255.0f;
         s->emission[0] = m->emission.r * k; s->emission[1] = m->emission.g * k; s->emission[2] = m->emission.b * k; s->emission[3] = lm->normal.id ? Clamp(m->normal_strength, 0, 4) : 0;
-        s->albedo = lm->albedo.id;
-        s->rough = lm->rough.id;
-        s->normal = lm->normal.id;
+        s->maps[0] = lm->metallic.id ? 1.0f : 0.0f;
+        s->maps[1] = lm->occlusion.id ? Clamp(m->occlusion_strength, 0, 1) : 0;
+        s->maps[2] = lm->emission.id ? 1.0f : 0.0f;
+        s->maps[3] = lm->height.id ? fmaxf(m->height_depth, 0) : 0;
+        s->coat[0] = Clamp(m->clear_coat, 0, 1); s->coat[1] = Clamp(m->clear_coat_roughness, 0.02f, 1);
+        s->coat[2] = Clamp(m->translucency, 0, 1); s->coat[3] = Clamp(m->detail_strength, 0, 2);
+        s->detail[0] = m->detail_tiling.x; s->detail[1] = m->detail_tiling.y;
+        s->detail[2] = lm->detail.id && s->coat[3] > 0 ? 1.0f : 0.0f; s->detail[3] = lm->detail_normal.id && s->coat[3] > 0 ? 1.0f : 0.0f;
+        const unsigned map[MAPS] = { lm->albedo.id, lm->rough.id, lm->normal.id, lm->metallic.id, lm->occlusion.id, lm->emission.id, lm->height.id, lm->detail.id, lm->detail_normal.id };
+        memcpy(s->map, map, sizeof map);
         s->blend = m->blend;
         s->custom = m->shader[0] ? custom_of(lm) : 0;
         return;
@@ -1202,14 +1249,24 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
     s->params[0] = Clamp(metal, 0, 1);
     s->params[1] = rough > 0 ? Clamp(rough, 0.02f, 1) : 0.8f;
     s->params[2] = 0.02f;
-    s->params[3] = 0;
-    s->tiling[0] = s->tiling[1] = 1; s->tiling[2] = s->tiling[3] = 0;
-    memset(s->emission, 0, sizeof s->emission);
+    s->tiling[0] = s->tiling[1] = 1;
+    if (own && own->maps) {                    // the maps its file brings (glTF)
+        const MaterialMap *f = own->maps;
+        s->map[MAP_ROUGH] = f[MATERIAL_MAP_ROUGHNESS].texture.id; s->map[MAP_METALLIC] = f[MATERIAL_MAP_METALNESS].texture.id;
+        s->map[MAP_NORMAL] = f[MATERIAL_MAP_NORMAL].texture.id; s->map[MAP_OCCLUSION] = f[MATERIAL_MAP_OCCLUSION].texture.id;
+        s->map[MAP_EMISSION] = f[MATERIAL_MAP_EMISSION].texture.id;
+        s->params[3] = s->map[MAP_ROUGH] ? 1.0f : 0.0f;
+        s->maps[0] = s->map[MAP_METALLIC] ? 1.0f : 0.0f;
+        s->maps[1] = s->map[MAP_OCCLUSION] ? 1.0f : 0.0f;
+        s->emission[3] = s->map[MAP_NORMAL] ? 1.0f : 0.0f;
+        if (s->map[MAP_EMISSION]) {
+            Color g = f[MATERIAL_MAP_EMISSION].color;
+            s->maps[2] = 1; s->emission[0] = g.r / 255.0f; s->emission[1] = g.g / 255.0f; s->emission[2] = g.b / 255.0f;
+        }
+    }
     const char *tex = e && mi >= 0 && mi < e->slot_n ? e->slot_tex[mi] : "";
     Texture2D slot = tex[0] ? MatCache_Texture(c->root, tex) : (Texture2D){ 0 };
-    s->albedo = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
-    s->rough = 0;
-    s->normal = 0;
+    s->map[MAP_ALBEDO] = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
     s->custom = 0;
 }
@@ -1224,8 +1281,8 @@ static const char *model_root;     // the project root the models were loaded fr
 // What a material's own shader is given besides the mesh (images, parameters, time, lights)
 static void custom_bind(RenderDraw *d, const MaterialShader *ms, const CustomRef *m, const Shade *s) {
     d->diffuse = s->color;
-    if (ms->tex_albedo >= 0 && ms->tex_albedo < RENDER_MAX_IMAGES) d->images[ms->tex_albedo].id = s->albedo;
-    if (ms->tex_rough >= 0 && ms->tex_rough < RENDER_MAX_IMAGES) d->images[ms->tex_rough].id = s->rough;
+    if (ms->tex_albedo >= 0 && ms->tex_albedo < RENDER_MAX_IMAGES) d->images[ms->tex_albedo].id = s->map[MAP_ALBEDO];
+    if (ms->tex_rough >= 0 && ms->tex_rough < RENDER_MAX_IMAGES) d->images[ms->tex_rough].id = s->map[MAP_ROUGH];
     for (int k = 0; k < 4; k++)
         if (ms->tex_map[k] >= 0 && ms->tex_map[k] < RENDER_MAX_IMAGES) d->images[ms->tex_map[k]].id = m->map[k];
     for (int k = 0; k < 4; k++) if (ms->param[k] >= 0) Render_SetUniform(ms->sh, ms->param[k], &m->param[k], 16);
@@ -1284,13 +1341,7 @@ static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
     for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
-    d.diffuse = s->color;
-    if (tex_albedo >= 0 && tex_albedo < RENDER_MAX_IMAGES) d.images[tex_albedo].id = s->albedo;
-    if (tex_rough >= 0 && tex_rough < RENDER_MAX_IMAGES) d.images[tex_rough].id = s->rough;
-    if (tex_normal >= 0 && tex_normal < RENDER_MAX_IMAGES) d.images[tex_normal].id = s->normal;
-    Render_SetUniform(model_shader, loc_params, s->params, 16);
-    Render_SetUniform(model_shader, loc_tiling, s->tiling, 16);
-    Render_SetUniform(model_shader, loc_emission, s->emission, 16);
+    bind_surface(&d, model_shader, &model_surface, s);
     RenderState saved = Render_GetState();
     if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
     Render_Draw(&d);
@@ -1306,16 +1357,10 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
-    d.diffuse = s->color;
-    if (inst_tex_albedo >= 0 && inst_tex_albedo < RENDER_MAX_IMAGES) d.images[inst_tex_albedo].id = s->albedo;
-    if (inst_tex_rough >= 0 && inst_tex_rough < RENDER_MAX_IMAGES) d.images[inst_tex_rough].id = s->rough;
-    if (inst_tex_normal >= 0 && inst_tex_normal < RENDER_MAX_IMAGES) d.images[inst_tex_normal].id = s->normal;
+    bind_surface(&d, inst_shader, &inst_surface, s);
     float packed[INSTANCES * 16];
     for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
     Render_SetUniform(inst_shader, inst_loc_models, packed, n * 64);
-    Render_SetUniform(inst_shader, inst_loc_params, s->params, 16);
-    Render_SetUniform(inst_shader, inst_loc_tiling, s->tiling, 16);
-    Render_SetUniform(inst_shader, inst_loc_emission, s->emission, 16);
     RenderState saved = Render_GetState();
     if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
     Render_Draw(&d);
@@ -1336,10 +1381,7 @@ static void draw_mesh_skinned(const Model *model, int i, RenderImage bones, cons
     d.attrs[RENDER_ATTR_WEIGHTS].id = mesh->vboId[8];
     if (mesh->indices) d.indices.id = mesh->vboId[6];
     d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
-    d.diffuse = s->color;
-    if (skin_tex_albedo >= 0 && skin_tex_albedo < RENDER_MAX_IMAGES) d.images[skin_tex_albedo].id = s->albedo;
-    if (skin_tex_rough >= 0 && skin_tex_rough < RENDER_MAX_IMAGES) d.images[skin_tex_rough].id = s->rough;
-    if (skin_tex_normal >= 0 && skin_tex_normal < RENDER_MAX_IMAGES) d.images[skin_tex_normal].id = s->normal;
+    bind_surface(&d, skin_shader, &skin_surface, s);
     if (skin_loc_bones >= 0 && skin_loc_bones < RENDER_MAX_IMAGES) d.images[skin_loc_bones] = bones;
     float mats[SKIN_INSTANCES * 16], a[SKIN_INSTANCES * 4], b[SKIN_INSTANCES * 4], tint[SKIN_INSTANCES * 4];
     for (int k = 0; k < n; k++) {
@@ -1352,9 +1394,6 @@ static void draw_mesh_skinned(const Model *model, int i, RenderImage bones, cons
     Render_SetUniform(skin_shader, skin_loc_a, a, n * 16);
     Render_SetUniform(skin_shader, skin_loc_b, b, n * 16);
     Render_SetUniform(skin_shader, skin_loc_tint, tint, n * 16);
-    Render_SetUniform(skin_shader, skin_loc_params, s->params, 16);
-    Render_SetUniform(skin_shader, skin_loc_tiling, s->tiling, 16);
-    Render_SetUniform(skin_shader, skin_loc_emission, s->emission, 16);
     RenderState saved = Render_GetState();
     if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
     Render_Draw(&d);

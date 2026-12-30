@@ -48,6 +48,7 @@
 #include "ui/nk_shell.h"
 #include "ui/nk_panels.h"
 #include "assets/thumbs.h"
+#include "assets/material_preview.h"
 #include "script/script_docs.h"
 #include "engine/app.h"
 #include "engine/config.h"
@@ -331,6 +332,7 @@ bool Editor_CreateProject(const char *folder, const char *name, const char *temp
 void Editor_CloseProject(void) {
     Editor_PruneRecent();                               // the start page shows the list next
     Thumbs_Clear();
+    MaterialPreview_Clear();
     NkScript_CloseAll();
     GraphEdit_CloseAll();
     TimelineEdit_CloseAll();
@@ -537,6 +539,7 @@ static void on_update(World *world, float dt) {
 static void on_draw(World *world) {
     (void)world;
     if (ed.has_project) {
+        MaterialPreview_Render();
         Viewport_Render(ed.terrain);
         NkViewport_Render();
         PROFILE_ZONE(z_thumb, "Thumbnails");
