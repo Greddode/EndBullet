@@ -13,6 +13,13 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 - **Colliders and navigation while playing.** View > Show colliders while playing and Show navigation while playing draw the colliders and the baked navigation mesh over the game's picture. Not saved with the project; also found through the command palette.
 - **Hook order.** `Hooks_Order("first", "second")` makes one system hook run before another (and `Hooks_OrderDraw` for draw hooks), so add-ons no longer depend on the order they were loaded in. See `docs/extension-points.md`.
 - **More material looks.** `anisotropy` (brushed metal, hair), `sheen` (cloth, velvet, dust), `ior` (how reflective non-metals are), `absorption` (tinted glass) and `specular_aa` (calmer highlights on bumpy surfaces). Highlights from lamps also keep the light a rough surface loses between its bumps, so rough metal is a little brighter. See `docs/materials.md`.
+- **Steadier physics.** Stacks stand still and boxes rest flat on each other, on ground of any fineness and on things narrower than they are. Contacts are remembered from step to step, bodies move in smaller steps, and boxes meet face to face instead of corner by corner. Things slide over the seams of a tiled floor without catching. Heavy things on light ones, and chains with a heavy end, hold much better.
+- **Bodies fall asleep and wake as a group.** A pile that touches rests as one, and costs nothing until something touches it. Bodies asleep now wake when the still thing under them moves or goes away, and when the game puts them somewhere else.
+- **Fast bodies stop at thin walls**, whatever their shape. They are swept along their way.
+- **Big levels cost less physics time.** Still colliders are kept apart from moving ones, so spawning a body or opening a door no longer works through the whole level.
+- A door or lift that a script moves pushes bodies along without them sinking in. (Give it a RigidBody with mass 0 and a velocity to also carry them sideways.)
+- Balls and capsules resist rolling a little, so they come to rest.
+- `bench_physics` measures all of this.
 
 ## 0.5 (unreleased)
 

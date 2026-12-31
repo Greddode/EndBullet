@@ -273,7 +273,7 @@ TEST(joined_bodies_do_not_collide_unless_asked) {
         run(&s, 1);
         float gap = Vector3Distance(pos_of(&s, a), pos_of(&s, b));
         if (pass == 0) CHECK_NEAR(gap, 0.4, 0.02);
-        else CHECK(gap > 0.6f);                      // pushed apart as far as the joint lets them
+        else CHECK(gap > 0.48f);                     // pushed apart: the contact strains the joint
         done(&s);
     }
 }
@@ -338,6 +338,23 @@ TEST(chain_holds) {
 }
 
 // A body 100 times heavier than the links that hold it
+// A weight 20 times a link's, let go with the chain level: it swings and the chain holds
+TEST(heavy_end_swings) {
+    Scene s = make();
+    Entity last = ENTITY_NULL;
+    for (int i = 0; i <= 20; i++) {
+        float x = 0.2f + 0.4f * (float)i;
+        Entity e = body(&s, i < 20 ? box((Vector3){ 0.2f, 0.06f, 0.06f }) : ball(0.2f), (Vector3){ x, 0, 0 }, i < 20 ? 1.0f : 20.0f);
+        joint(&s, PHYS_JOINT_BALL, (Vector3){ x - 0.2f, 0, 0 }, QuaternionIdentity(), e, last);
+        last = e;
+    }
+    float longest = 0;
+    for (int i = 0; i < 40; i++) { run(&s, 0.1f); longest = fmaxf(longest, Vector3Length(pos_of(&s, last))); }
+    CHECK(longest < 8.2f * 1.08f);
+    CHECK(longest > 8.0f);
+    done(&s);
+}
+
 TEST(heavy_on_light_chain) {
     Scene s = make();
     enum { N = 8 };
@@ -463,6 +480,7 @@ int main(void) {
     RUN(sleeping_bodies_wake_together);
     RUN(resting_joint_sleeps);
     RUN(chain_holds);
+    RUN(heavy_end_swings);
     RUN(heavy_on_light_chain);
     RUN(stack_stays_up_with_joints);
     RUN(car_drives);

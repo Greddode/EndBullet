@@ -75,13 +75,13 @@ breaks, or when what it is joined to moves.
 
 ## How it behaves
 
-- Joints are solved with the contacts in the same iterations (24 a step when the scene has any joint, 10 otherwise), with the
-  force of the last step as the first guess. An error is closed by a stiff, damped spring instead of a plain correction speed,
-  and a few iterations after the bodies have moved take that speed out again. This is what keeps long chains from pumping
-  energy in. A hanging chain therefore stretches a little under load.
+- Joints are solved together with the contacts, in four small steps for each physics step, with the force of the last one as the
+  first guess. An error is closed by a stiff, damped spring instead of a plain correction speed, and more rounds after the bodies
+  have moved take that speed out again. This is what keeps long chains from pumping energy in. A hanging chain therefore stretches
+  a little under load.
 - Joined bodies sleep and wake together.
 - A weight on a chain of light links stretches it: with the weight 20 times as heavy as the links, a 4 m chain stretches by under 1%;
-  at 100 times by about 3%, at 300 times by about 9%, and at 1000 times it holds but is a third longer. Hold a heavy body with
+  at 100 times by about 3%, at 300 times by about 10%, and at 1000 times it holds but is a third longer. Hold a heavy body with
   several joints, or make the links heavier.
 - Results are the same on every run and with any number of threads.
 - A body parented to another entity is moved in world space (as for any RigidBody): keep joined bodies as scene roots.

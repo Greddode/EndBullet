@@ -1,16 +1,19 @@
 // The physics world: component descriptions, reading colliders out of the ECS, and the
-// bounding volume tree over them.
+// bounding volume trees over them.
 #include "physics/physics_internal.h"
 #include "engine/profiler.h"
 #include "engine/scene.h"
 #include <float.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define BVH_LEAF      4      // colliders per leaf
 #define BVH_STACK     64
-#define REBUILD_AFTER 120    // refits with movement before the tree is rebuilt for quality
+#define REBUILD_AFTER 120    // refits before the loose tree is built again for quality
+#define SETTLE_AFTER  60     // syncs a still collider has to stay put before it counts as settled
+#define SETTLE_MIN    64     // still colliders the loose tree may hold before they are moved over
 
 // ---------- Components ----------
 
@@ -141,11 +144,15 @@ void Physics_Destroy(PhysicsWorld *physics) {
     if (!physics) return;
     bodies_free(physics);
     free(physics->cols);
-    free(physics->prev_entities);
-    free(physics->mesh_prev);
-    free(physics->mesh_cur);
-    free(physics->bvh.nodes);
-    free(physics->bvh.items);
+    free(physics->free_cols);
+    free(physics->arrived);
+    free(physics->slots);
+    free(physics->lookup);
+    free(physics->disturbed);
+    free(physics->settled.nodes);
+    free(physics->settled.items);
+    free(physics->loose.nodes);
+    free(physics->loose.items);
     free(physics);
 }
 
@@ -172,26 +179,22 @@ void Physics_SetMeshSource(PhysicsWorld *physics, PhysicsMeshFn fn, void *user) 
 
 PhysicsStats Physics_GetStats(const PhysicsWorld *physics) {
     PhysicsStats s = { 0 };
-    s.colliders = physics->col_count;
+    s.colliders = physics->col_live;
+    s.settled = physics->settled_count;
     s.bodies = physics->body_count;
-    s.bvh_nodes = physics->bvh.node_count;
-    s.bvh_depth = physics->bvh.depth;
+    s.bvh_nodes = physics->settled.node_count + physics->loose.node_count;
+    s.bvh_depth = physics->settled.depth > physics->loose.depth ? physics->settled.depth : physics->loose.depth;
     s.rebuilds = physics->rebuilds;
     s.refits = physics->refits;
     s.contacts = physics->last_contacts;
     s.joints = physics->joint_count;
-    World *world = physics->world;
-    for (int i = 0; i < physics->col_count; i++) {
-        if (physics->cols[i].body < 0) continue;
-        CRigidBody *rb = World_GetRaw(world, physics->cols[i].e, physics->body_id);
-        if (rb && !rb->sleeping) s.awake_bodies++;
-    }
+    for (int i = 0; i < physics->body_count; i++) s.awake_bodies += !physics->bodies[i].rb->sleeping;
     return s;
 }
 
 // ---------- Colliders from the ECS ----------
 
-static bool grow(void **ptr, int *cap, int need, size_t elem) {
+bool phys_grow(void **ptr, int *cap, int need, size_t elem) {
     if (need <= *cap) return true;
     int c = *cap ? *cap : 64;
     while (c < need) c *= 2;
@@ -256,7 +259,14 @@ PhysicsShape Physics_ColliderShape(const CCollider *cc, Matrix m) {
     }
 }
 
-// ---------- Bounding volume tree ----------
+// ---------- Bounding volume trees ----------
+//
+// Two of them. SETTLED holds the still colliders: it is built once and then left alone, so a big
+// level costs nothing per step. A collider that starts to move is taken out of it (its leaf just
+// loses one item). LOOSE holds the rest: every body, still colliders that moved lately and ones
+// that have just arrived. It is small, so it can be refitted whenever something moved and built
+// again whenever something came or went. When enough still colliders have gathered in it, they
+// all move to SETTLED in one go.
 
 static float centroid(const PCollider *c, int axis) {
     return axis == 0 ? c->mn.x + c->mx.x : axis == 1 ? c->mn.y + c->mx.y : c->mn.z + c->mx.z;
@@ -279,10 +289,10 @@ static void select_nth(const PCollider *cols, int *items, int lo, int hi, int k,
     }
 }
 
-static void node_bounds(PhysicsWorld *physics, BvhNode *n) {
+static void node_bounds(const PCollider *cols, const Bvh *b, BvhNode *n) {
     Vector3 mn = { FLT_MAX, FLT_MAX, FLT_MAX }, mx = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
     for (int i = 0; i < n->count; i++) {
-        const PCollider *c = &physics->cols[physics->bvh.items[n->first + i]];
+        const PCollider *c = &cols[b->items[n->first + i]];
         mn = Vector3Min(mn, c->mn);
         mx = Vector3Max(mx, c->mx);
     }
@@ -290,18 +300,18 @@ static void node_bounds(PhysicsWorld *physics, BvhNode *n) {
     n->mx = mx;
 }
 
-static void build_node(PhysicsWorld *physics, int node, int begin, int end, int depth) {
-    Bvh *b = &physics->bvh;
+static void build_node(PCollider *cols, Bvh *b, int node, int begin, int end, int depth) {
     if (depth > b->depth) b->depth = depth;
     if (end - begin <= BVH_LEAF) {
         b->nodes[node].first = begin;
         b->nodes[node].count = end - begin;
-        node_bounds(physics, &b->nodes[node]);
+        for (int i = begin; i < end; i++) cols[b->items[i]].leaf = node;
+        node_bounds(cols, b, &b->nodes[node]);
         return;
     }
     Vector3 cmn = { FLT_MAX, FLT_MAX, FLT_MAX }, cmx = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
     for (int i = begin; i < end; i++) {
-        const PCollider *c = &physics->cols[b->items[i]];
+        const PCollider *c = &cols[b->items[i]];
         Vector3 ctr = { c->mn.x + c->mx.x, c->mn.y + c->mx.y, c->mn.z + c->mx.z };
         cmn = Vector3Min(cmn, ctr);
         cmx = Vector3Max(cmx, ctr);
@@ -309,67 +319,65 @@ static void build_node(PhysicsWorld *physics, int node, int begin, int end, int 
     Vector3 ext = Vector3Subtract(cmx, cmn);
     int axis = ext.x >= ext.y && ext.x >= ext.z ? 0 : ext.y >= ext.z ? 1 : 2;
     int mid = begin + (end - begin) / 2;
-    select_nth(physics->cols, b->items, begin, end, mid, axis);
+    select_nth(cols, b->items, begin, end, mid, axis);
     int left = b->node_count;
     b->node_count += 2;
     b->nodes[node].first = left;
-    b->nodes[node].count = 0;
-    build_node(physics, left, begin, mid, depth + 1);
-    build_node(physics, left + 1, mid, end, depth + 1);
+    b->nodes[node].count = BVH_INNER;
+    build_node(cols, b, left, begin, mid, depth + 1);
+    build_node(cols, b, left + 1, mid, end, depth + 1);
     BvhNode *n = &b->nodes[node];
     n->mn = Vector3Min(b->nodes[left].mn, b->nodes[left + 1].mn);
     n->mx = Vector3Max(b->nodes[left].mx, b->nodes[left + 1].mx);
 }
 
-static void bvh_build(PhysicsWorld *physics) {
-    Bvh *b = &physics->bvh;
-    int n = physics->col_count;
+// Builds the tree over b->items[0 .. item_count)
+static void bvh_build(PhysicsWorld *physics, Bvh *b) {
     b->node_count = 0;
     b->depth = 0;
-    if (n == 0) return;
-    if (!grow((void **)&b->items, &b->item_cap, n, sizeof(int)) ||
-        !grow((void **)&b->nodes, &b->node_cap, 2 * n, sizeof(BvhNode))) { physics->col_count = 0; return; }
-    for (int i = 0; i < n; i++) b->items[i] = i;
+    b->refits = 0;
+    if (b->item_count == 0) return;
+    if (!phys_grow((void **)&b->nodes, &b->node_cap, 2 * b->item_count, sizeof(BvhNode))) return;
     b->node_count = 1;
-    build_node(physics, 0, 0, n, 1);
+    build_node(physics->cols, b, 0, 0, b->item_count, 1);
     physics->rebuilds++;
-    physics->moves_since_build = 0;
 }
 
 // Children always come after their parent, so one backwards pass refits everything
-static void bvh_refit(PhysicsWorld *physics) {
-    Bvh *b = &physics->bvh;
+static void bvh_refit(PhysicsWorld *physics, Bvh *b) {
     for (int i = b->node_count - 1; i >= 0; i--) {
         BvhNode *n = &b->nodes[i];
-        if (n->count > 0) { node_bounds(physics, n); continue; }
+        if (n->count != BVH_INNER) { node_bounds(physics->cols, b, n); continue; }
         n->mn = Vector3Min(b->nodes[n->first].mn, b->nodes[n->first + 1].mn);
         n->mx = Vector3Max(b->nodes[n->first].mx, b->nodes[n->first + 1].mx);
     }
+    b->refits++;
     physics->refits++;
 }
 
-static inline bool boxes_touch(Vector3 amn, Vector3 amx, Vector3 bmn, Vector3 bmx) {
-    return amn.x <= bmx.x && amx.x >= bmn.x && amn.y <= bmx.y && amx.y >= bmn.y && amn.z <= bmx.z && amx.z >= bmn.z;
-}
-
-void bvh_query(const PhysicsWorld *physics, Vector3 mn, Vector3 mx, BvhVisit fn, void *user) {
-    const Bvh *b = &physics->bvh;
-    if (b->node_count == 0) return;
+static bool tree_query(const PhysicsWorld *physics, const Bvh *b, Vector3 mn, Vector3 mx, BvhVisit fn, void *user) {
+    if (b->node_count == 0) return true;
     int stack[BVH_STACK], sp = 0;
     stack[sp++] = 0;
     while (sp) {
         const BvhNode *n = &b->nodes[stack[--sp]];
         if (!boxes_touch(mn, mx, n->mn, n->mx)) continue;
-        if (n->count > 0) {
+        if (n->count != BVH_INNER) {
             for (int i = 0; i < n->count; i++) {
                 int c = b->items[n->first + i];
-                if (boxes_touch(mn, mx, physics->cols[c].mn, physics->cols[c].mx) && !fn(physics, c, user)) return;
+                if (boxes_touch(mn, mx, physics->cols[c].mn, physics->cols[c].mx) && !fn(physics, c, user)) return false;
             }
         } else if (sp + 2 <= BVH_STACK) {
             stack[sp++] = n->first;
             stack[sp++] = n->first + 1;
         }
     }
+    return true;
+}
+
+void bvh_query(const PhysicsWorld *physics, unsigned trees, Vector3 mn, Vector3 mx, BvhVisit fn, void *user) {
+    if ((trees & TREE_SETTLED) && !tree_query(physics, &physics->settled, mn, mx, fn, user)) return;
+    if (trees & TREE_LOOSE) tree_query(physics, &physics->loose, mn, mx, fn, user);
 }
 
 static inline float ray_box(Vector3 o, Vector3 inv, Vector3 mn, Vector3 mx, float max_dist) {
@@ -383,20 +391,19 @@ static inline float ray_box(Vector3 o, Vector3 inv, Vector3 mn, Vector3 mx, floa
     return fmaxf(t0, 0.0f);
 }
 
-void bvh_raycast(const PhysicsWorld *physics, Vector3 o, Vector3 d, float max_dist, BvhRayVisit fn, void *user) {
-    const Bvh *b = &physics->bvh;
-    if (b->node_count == 0) return;
-    Vector3 inv = { 1.0f / d.x, 1.0f / d.y, 1.0f / d.z };     // +-inf on a zero axis is what the slabs want
+static float tree_raycast(const PhysicsWorld *physics, const Bvh *b, Vector3 o, Vector3 inv, float max_dist,
+                          BvhRayVisit fn, void *user) {
+    if (b->node_count == 0) return max_dist;
     struct { int node; float t; } stack[BVH_STACK];
     int sp = 0;
     float t = ray_box(o, inv, b->nodes[0].mn, b->nodes[0].mx, max_dist);
-    if (t == FLT_MAX) return;
+    if (t == FLT_MAX) return max_dist;
     stack[sp].node = 0; stack[sp].t = t; sp++;
     while (sp) {
         sp--;
         if (stack[sp].t > max_dist) continue;
         const BvhNode *n = &b->nodes[stack[sp].node];
-        if (n->count > 0) {
+        if (n->count != BVH_INNER) {
             for (int i = 0; i < n->count; i++) {
                 int c = b->items[n->first + i];
                 if (ray_box(o, inv, physics->cols[c].mn, physics->cols[c].mx, max_dist) == FLT_MAX) continue;
@@ -413,6 +420,17 @@ void bvh_raycast(const PhysicsWorld *physics, Vector3 o, Vector3 d, float max_di
         if (tr != FLT_MAX) { stack[sp].node = r; stack[sp].t = tr; sp++; }    // the far one waits
         if (tl != FLT_MAX) { stack[sp].node = l; stack[sp].t = tl; sp++; }
     }
+    return max_dist;
+}
+
+void bvh_raycast(const PhysicsWorld *physics, unsigned trees, Vector3 o, Vector3 d, float max_dist, BvhRayVisit fn, void *user) {
+    Vector3 inv = { 1.0f / d.x, 1.0f / d.y, 1.0f / d.z };     // +-inf on a zero axis is what the slabs want
+    if (trees & TREE_SETTLED) max_dist = tree_raycast(physics, &physics->settled, o, inv, max_dist, fn, user);
+    if (trees & TREE_LOOSE) tree_raycast(physics, &physics->loose, o, inv, max_dist, fn, user);
+}
+
+unsigned filter_trees(const PhysicsFilter *f) {
+    return f->flags & PHYS_QUERY_NO_STATIC ? TREE_LOOSE : TREE_SETTLED | TREE_LOOSE;
 }
 
 bool filter_accepts(const PhysicsWorld *physics, const PhysicsFilter *f, const PCollider *c) {
@@ -425,100 +443,292 @@ bool filter_accepts(const PhysicsWorld *physics, const PhysicsFilter *f, const P
     return true;
 }
 
+// ---------- Slots: what is remembered about an entity from sync to sync ----------
+
+PSlot *slot_find(const PhysicsWorld *physics, Entity e) {
+    uint32_t i = Entity_Index(e);
+    if (e == ENTITY_NULL || i >= (uint32_t)physics->lookup_cap) return NULL;
+    int s = physics->lookup[i] - 1;
+    return s >= 0 && physics->slots[s].e == e ? &physics->slots[s] : NULL;
+}
+
+static PSlot *slot_add(PhysicsWorld *physics, Entity e) {
+    int i = (int)Entity_Index(e), old = physics->lookup_cap;
+    if (!phys_grow((void **)&physics->lookup, &physics->lookup_cap, i + 1, sizeof(int))) return NULL;
+    if (physics->lookup_cap > old) memset(physics->lookup + old, 0, (size_t)(physics->lookup_cap - old) * sizeof(int));
+    if (!phys_grow((void **)&physics->slots, &physics->slot_cap, physics->slot_count + 1, sizeof(PSlot))) return NULL;
+    PSlot *s = &physics->slots[physics->slot_count++];
+    memset(s, 0, sizeof *s);
+    s->e = e;
+    s->first = -1;
+    physics->lookup[i] = physics->slot_count;
+    return s;
+}
+
+// Something still changed here: bodies asleep next to it wake up (after this sync)
+static void disturb(PhysicsWorld *physics, const PSlot *s) {
+    if (physics->asleep == 0 || s->count <= 0 || physics->cols[s->first].trigger) return;
+    Vector3 mn = physics->cols[s->first].mn, mx = physics->cols[s->first].mx;
+    for (int i = 1; i < s->count; i++) {
+        mn = Vector3Min(mn, physics->cols[s->first + i].mn);
+        mx = Vector3Max(mx, physics->cols[s->first + i].mx);
+    }
+    if (!phys_grow((void **)&physics->disturbed, &physics->disturbed_cap, physics->disturbed_count + 1, sizeof(BoundingBox))) return;
+    physics->disturbed[physics->disturbed_count++] = (BoundingBox){ mn, mx };
+}
+
+static void leave_tree(PhysicsWorld *physics, int ci) {
+    PCollider *c = &physics->cols[ci];
+    if (c->tree == TREE_LOOSE) physics->loose_changed = true;    // (update_trees drops it)
+    else if (c->tree == TREE_SETTLED) {
+        Bvh *b = &physics->settled;
+        BvhNode *n = &b->nodes[c->leaf];
+        for (int i = 0; i < n->count; i++)
+            if (b->items[n->first + i] == ci) {
+                b->items[n->first + i] = b->items[n->first + --n->count];
+                break;
+            }
+        node_bounds(physics->cols, b, n);           // (its parents may stay a little too large)
+        physics->settled_count--;
+    }
+    c->tree = 0;
+}
+
+static bool arrive(PhysicsWorld *physics, int ci) {
+    physics->loose_changed = true;
+    if (!phys_grow((void **)&physics->arrived, &physics->arrived_cap, physics->arrived_count + 1, sizeof(int))) return false;
+    physics->arrived[physics->arrived_count++] = ci;
+    return true;
+}
+
+static void slot_free_cols(PhysicsWorld *physics, PSlot *s) {
+    for (int i = 0; i < s->count; i++) {
+        leave_tree(physics, s->first + i);
+        physics->cols[s->first + i].e = ENTITY_NULL;
+    }
+    physics->col_live -= s->count;
+    if (s->count == 1 && phys_grow((void **)&physics->free_cols, &physics->free_cap, physics->free_count + 1, sizeof(int)))
+        physics->free_cols[physics->free_count++] = s->first;       // (ranges come back when cols is packed)
+    s->first = -1;
+    s->count = 0;
+}
+
+static bool slot_take_cols(PhysicsWorld *physics, PSlot *s, int count) {
+    if (count == 1 && physics->free_count > 0) s->first = physics->free_cols[--physics->free_count];
+    else {
+        if (!phys_grow((void **)&physics->cols, &physics->col_cap, physics->col_count + count, sizeof(PCollider))) return false;
+        s->first = physics->col_count;
+        physics->col_count += count;
+    }
+    s->count = count;
+    physics->col_live += count;
+    for (int i = 0; i < count; i++) physics->cols[s->first + i] = (PCollider){ .e = s->e, .body = -1 };
+    for (int i = 0; i < count; i++) if (!arrive(physics, s->first + i)) return false;
+    return true;
+}
+
+// Takes the holes out of cols. Everything that refers to a place in it is made again.
+static void pack_cols(PhysicsWorld *physics) {
+    PCollider *n = malloc((size_t)(physics->col_live ? physics->col_live : 1) * sizeof *n);
+    if (!n) return;
+    int k = 0;
+    for (int i = 0; i < physics->slot_count; i++) {
+        PSlot *s = &physics->slots[i];
+        if (s->count > 0) memcpy(n + k, physics->cols + s->first, (size_t)s->count * sizeof *n);
+        s->first = s->count > 0 ? k : -1;
+        k += s->count;
+    }
+    free(physics->cols);
+    physics->cols = n;
+    physics->col_count = physics->col_live = k;
+    physics->col_cap = k ? k : 1;
+    physics->free_count = physics->loose.item_count = physics->settled.item_count = physics->settled_count = 0;
+    physics->arrived_count = 0;
+    for (int i = 0; i < k; i++) { n[i].tree = 0; arrive(physics, i); }
+}
+
 // ---------- Sync ----------
 
-// One slot in p->cols for the next collider; notes whether its bounds moved since last time
-static PCollider *next_col(PhysicsWorld *physics, int *n, bool *moved, Entity entity, const CCollider *cc, PShape shape) {
-    if (!grow((void **)&physics->cols, &physics->col_cap, *n + 1, sizeof(PCollider))) return NULL;
-    bool had = *n < physics->prev_count;               // this slot held a collider last time
-    PCollider *c = &physics->cols[(*n)++];
-    Vector3 omn = had ? c->mn : (Vector3){ 0 }, omx = had ? c->mx : (Vector3){ 0 };
-    c->e = entity;
+// A collider's shape was worked out again: note what that means for the trees
+static void col_changed(PhysicsWorld *physics, int ci) {
+    PCollider *c = &physics->cols[ci];
+    c->moved_at = physics->tick;
+    if (c->tree == TREE_SETTLED) { leave_tree(physics, ci); arrive(physics, ci); }
+    else physics->loose_moved = true;
+}
+
+static void set_col(PhysicsWorld *physics, int ci, const CCollider *cc, bool has_body, PShape shape) {
+    PCollider *c = &physics->cols[ci];
+    Vector3 was = Vector3Add(c->mn, c->mx);
     c->shape = shape;
     pshape_bounds(&c->shape, &c->mn, &c->mx);
+    c->moved = Vector3Scale(Vector3Subtract(Vector3Add(c->mn, c->mx), was), 0.5f);
     c->layer = cc->layer;
     c->mask = cc->mask;
     c->trigger = cc->is_trigger;
-    c->body = -1;
-    if (had && !*moved && (omn.x != c->mn.x || omn.y != c->mn.y || omn.z != c->mn.z ||
-                           omx.x != c->mx.x || omx.y != c->mx.y || omx.z != c->mx.z)) *moved = true;
-    return c;
+    c->has_body = has_body;
 }
 
-// A Mesh collider: one triangle collider each
-static void add_mesh(PhysicsWorld *physics, int *n, bool *moved, Entity entity, const CCollider *cc, Matrix m) {
-    const char *path = cc->mesh;
-    if (!path[0] && physics->model_id) {
-        const CModel *model = World_GetRaw(physics->world, entity, physics->model_id);
-        path = model ? model->path : "";
-    }
-    const Vector3 *v = NULL;
-    int count = 0;
-    if (!physics->mesh_fn || !path[0] || !physics->mesh_fn(path, &v, &count, physics->mesh_user) || !v) return;
+#define COLLIDER_KEY offsetof(CCollider, mesh)       // the part of CCollider that is compared (not the path)
 
-    MeshSlot s = { .e = entity, .m = m, .tris = v, .count = count, .first = *n,
-                   .layer = cc->layer, .mask = cc->mask, .trigger = cc->is_trigger };
-    if (count > 0) { s.probe[0] = v[0]; s.probe[1] = v[3 * count - 1]; }
-    int k = physics->mesh_cur_n;
-    if (grow((void **)&physics->mesh_cur, &physics->mesh_cur_cap, k + 1, sizeof(MeshSlot))) physics->mesh_cur[physics->mesh_cur_n++] = s;
-    if (k < physics->mesh_prev_n) {
-        const MeshSlot *o = &physics->mesh_prev[k];
-        if (o->e == s.e && o->tris == s.tris && o->count == s.count && o->first == s.first &&
-            o->layer == s.layer && o->mask == s.mask && o->trigger == s.trigger &&
-            !memcmp(&o->m, &s.m, sizeof(Matrix)) && !memcmp(o->probe, s.probe, sizeof s.probe) &&
-            s.first + count <= physics->prev_count) {
-            *n += count;                 // the same triangles are still in cols, in place
-            return;
+// Reads one Collider; does nothing when neither it nor its place changed
+static void sync_one(PhysicsWorld *physics, PSlot *s, const CCollider *cc, CRigidBody *rb) {
+    World *world = physics->world;
+    Matrix m = entity_matrix(physics, s->e);
+    // Triangles only collide as static or kinematic scenery; a dynamic body uses the collider's
+    // fitted box instead
+    bool mesh = cc->shape == PHYS_SHAPE_MESH && (!rb || rb->mass <= 0);
+    const Vector3 *v = NULL;
+    int count = 1;
+    Vector3 probe[2] = { { 0, 0, 0 }, { 0, 0, 0 } };
+    if (mesh) {
+        const char *path = cc->mesh;
+        if (!path[0] && physics->model_id) {
+            const CModel *model = World_GetRaw(world, s->e, physics->model_id);
+            path = model ? model->path : "";
         }
+        if (!physics->mesh_fn || !path[0] || !physics->mesh_fn(path, &v, &count, physics->mesh_user) || !v) count = 0;
+        if (count > 0) { probe[0] = v[0]; probe[1] = v[3 * count - 1]; }
+        else v = NULL;
     }
-    for (int i = 0; i < count; i++) {        // already in the model's own space: no offset
-        Vector3 a = Vector3Transform(v[3 * i], m), b = Vector3Transform(v[3 * i + 1], m),
-                c = Vector3Transform(v[3 * i + 2], m);
-        if (!next_col(physics, n, moved, entity, cc, pshape_triangle_wound(a, b, c))) return;
+    bool body = rb != NULL;
+    if (s->known && s->mesh == mesh && s->body == body && s->count == count && !memcmp(&s->m, &m, sizeof m) &&
+        !memcmp(s->key, cc, COLLIDER_KEY) && (!mesh || (s->tris == v && !memcmp(s->probe, probe, sizeof probe)))) return;
+
+    bool fresh = !s->known || s->count != count || s->mesh != mesh || s->body != body;
+    if (fresh) {
+        disturb(physics, s);
+        slot_free_cols(physics, s);
+        if (count > 0 && !slot_take_cols(physics, s, count)) return;
     }
+    bool scenery = !(rb && rb->mass > 0);
+    if (scenery && !fresh) disturb(physics, s);                 // where it was
+    if (mesh) {
+        for (int i = 0; i < count; i++) {        // already in the model's own space: no offset
+            Vector3 a = Vector3Transform(v[3 * i], m), b = Vector3Transform(v[3 * i + 1], m),
+                    c = Vector3Transform(v[3 * i + 2], m);
+            set_col(physics, s->first + i, cc, body, pshape_triangle_wound(a, b, c));
+            if (!fresh) col_changed(physics, s->first + i);
+        }
+    } else {
+        CCollider box = *cc;
+        if (box.shape == PHYS_SHAPE_MESH) box.shape = PHYS_SHAPE_BOX;
+        set_col(physics, s->first, &box, body, world_shape(&box, m));
+        if (!fresh) col_changed(physics, s->first);
+    }
+    if (scenery) disturb(physics, s);                           // and where it is now
+    s->known = true;
+    s->mesh = mesh;
+    s->body = body;
+    s->m = m;
+    s->tris = v;
+    s->probe[0] = probe[0];
+    s->probe[1] = probe[1];
+    memcpy(s->key, cc, COLLIDER_KEY);
+}
+
+static bool put_item(Bvh *b, int ci) {
+    if (!phys_grow((void **)&b->items, &b->item_cap, b->item_count + 1, sizeof(int))) return false;
+    b->items[b->item_count++] = ci;
+    return true;
+}
+
+// Still long enough to go into the settled tree
+static bool is_still(const PhysicsWorld *physics, const PCollider *c) {
+    return !c->has_body && (c->moved_at == 0 || physics->tick - c->moved_at > SETTLE_AFTER);
+}
+
+static void update_trees(PhysicsWorld *physics) {
+    Bvh *settled = &physics->settled, *loose = &physics->loose;
+    if (physics->loose_changed) {
+        // What is still in the loose tree, then what arrived since
+        int n = 0, waiting = 0;
+        for (int i = 0; i < loose->item_count; i++)
+            if (physics->cols[loose->items[i]].tree == TREE_LOOSE) loose->items[n++] = loose->items[i];
+        loose->item_count = n;
+        for (int i = 0; i < physics->arrived_count; i++) {
+            PCollider *c = &physics->cols[physics->arrived[i]];
+            if (c->e != ENTITY_NULL && c->tree == 0 && put_item(loose, physics->arrived[i])) c->tree = TREE_LOOSE;
+        }
+        for (int i = 0; i < loose->item_count; i++) waiting += is_still(physics, &physics->cols[loose->items[i]]);
+        if (waiting > SETTLE_MIN + physics->settled_count / 16 || physics->settled_count < settled->item_count / 2) {
+            settled->item_count = physics->settled_count = loose->item_count = 0;
+            for (int i = 0; i < physics->col_count; i++) {
+                PCollider *c = &physics->cols[i];
+                if (c->e == ENTITY_NULL) continue;
+                bool still = is_still(physics, c);
+                if (!put_item(still ? settled : loose, i)) continue;
+                c->tree = still ? TREE_SETTLED : TREE_LOOSE;
+                physics->settled_count += still;
+            }
+            bvh_build(physics, settled);
+        }
+        bvh_build(physics, loose);
+    } else if (physics->loose_moved) {
+        if (loose->refits + 1 >= REBUILD_AFTER) bvh_build(physics, loose);
+        else bvh_refit(physics, loose);
+    }
+    physics->arrived_count = 0;
+    physics->loose_changed = physics->loose_moved = false;
+}
+
+// Wakes the bodies asleep where something still moved, came or went
+static bool wake_visit(const PhysicsWorld *physics, int ci, void *user) {
+    PhysicsWorld *w = user;
+    int b = physics->cols[ci].body;
+    if (b >= 0 && physics->bodies[b].rb->sleeping) body_wake(w, &physics->bodies[b]);
+    return true;
 }
 
 static void sync_colliders(PhysicsWorld *physics) {
     World *world = physics->world;
-    int n = 0;
-    bool moved = false;
-    physics->mesh_cur_n = 0;
-    ComponentId ids[1] = { physics->collider_id };
-    for (Query q = World_Query(world, ids, 1); Query_Next(&q);) {
-        const CCollider *cc = q.data[0];
-        Matrix m = entity_matrix(physics, q.entity);
-        CCollider box;
-        if (cc->shape == PHYS_SHAPE_MESH) {
-            // Triangles only collide as static or kinematic scenery; a dynamic body uses
-            // the collider's fitted box instead
-            const CRigidBody *rb = World_GetRaw(world, q.entity, physics->body_id);
-            if (!rb || rb->mass <= 0) { add_mesh(physics, &n, &moved, q.entity, cc, m); continue; }
-            box = *cc;
-            box.shape = PHYS_SHAPE_BOX;
-            cc = &box;
-        }
-        if (!next_col(physics, &n, &moved, q.entity, cc, world_shape(cc, m))) break;
-    }
-    physics->col_count = n;
-    {
-        MeshSlot *t = physics->mesh_prev; physics->mesh_prev = physics->mesh_cur; physics->mesh_cur = t;
-        int tc = physics->mesh_prev_cap; physics->mesh_prev_cap = physics->mesh_cur_cap; physics->mesh_cur_cap = tc;
-        physics->mesh_prev_n = physics->mesh_cur_n;
-    }
-    bodies_gather(physics);
+    physics->tick++;
+    for (int i = 0; i < physics->body_count; i++) physics->cols[physics->bodies[i].col].body = -1;
+    physics->body_count = 0;                                   // (cols may be packed below)
 
-    // Same colliders in the same order: refit. Otherwise (or after a lot of moving) rebuild.
-    bool same = n == physics->prev_count && physics->bvh.node_count > 0;
-    for (int i = 0; same && i < n; i++) same = physics->prev_entities[i] == physics->cols[i].e;
-    if (same && !(moved && ++physics->moves_since_build >= REBUILD_AFTER)) {
-        if (moved) bvh_refit(physics);
-    } else {
-        bvh_build(physics);
+    // Bodies first, so that a collider knows whether it has one without a look-up each
+    for (Query q = World_Query(world, &physics->body_id, 1); Query_Next(&q);) {
+        PSlot *s = slot_find(physics, q.entity);
+        if (s) { s->rb = q.data[0]; s->rb_tick = physics->tick; }
     }
-    if (grow((void **)&physics->prev_entities, &physics->prev_cap, n, sizeof(Entity))) {
-        for (int i = 0; i < n; i++) physics->prev_entities[i] = physics->cols[i].e;
-        physics->prev_count = n;
+    for (Query q = World_Query(world, &physics->collider_id, 1); Query_Next(&q);) {
+        PSlot *s = slot_find(physics, q.entity);
+        if (!s) {
+            s = slot_add(physics, q.entity);
+            if (!s) break;
+            s->rb = World_GetRaw(world, q.entity, physics->body_id);
+            s->rb_tick = s->rb ? physics->tick : 0;
+        }
+        s->seen = physics->tick;
+        if (s->rb_tick != physics->tick) s->rb = NULL;
+        sync_one(physics, s, q.data[0], s->rb);
     }
+
+    // What is gone
+    for (int i = physics->slot_count - 1; i >= 0; i--) {
+        PSlot *s = &physics->slots[i];
+        if (s->seen == physics->tick) continue;
+        if (s->island) wake_island(physics, s->island);
+        disturb(physics, s);
+        slot_free_cols(physics, s);
+        uint32_t li = Entity_Index(s->e);
+        if (physics->lookup[li] == i + 1) physics->lookup[li] = 0;      // (or the entity's place is taken again)
+        int last = --physics->slot_count;
+        if (i != last) {
+            *s = physics->slots[last];
+            uint32_t lm = Entity_Index(s->e);
+            if (physics->lookup[lm] == last + 1) physics->lookup[lm] = i + 1;
+        }
+    }
+    if (physics->col_count - physics->col_live - physics->free_count > 1024 + physics->col_live / 4) pack_cols(physics);
+    update_trees(physics);
+    bodies_gather(physics);
+    Vector3 near = { 0.05f, 0.05f, 0.05f };
+    for (int i = 0; i < physics->disturbed_count; i++)
+        bvh_query(physics, TREE_LOOSE, Vector3Subtract(physics->disturbed[i].min, near),
+                  Vector3Add(physics->disturbed[i].max, near), wake_visit, physics);
+    physics->disturbed_count = 0;
+    bodies_wake_islands(physics);
 }
 
 void Physics_Sync(PhysicsWorld *physics) {

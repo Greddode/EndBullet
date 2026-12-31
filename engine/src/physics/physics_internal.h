@@ -3,6 +3,7 @@
 // Shared by physics*.c only.
 #include "engine/physics.h"
 #include <raymath.h>
+#include <stddef.h>
 
 // ---------- World-space shapes ----------
 
@@ -44,61 +45,87 @@ bool    pshape_sweep(const PShape *s, Vector3 motion, const PShape *t, float *fr
 // triangles have one.
 void    pshape_surface_normals(const PShape *t, Vector3 point, Vector3 contact_normal, Vector3 *up_most, Vector3 *low_most);
 
-// ---------- Bounding volume tree ----------
+// ---------- Bounding volume trees ----------
+
+#define BVH_INNER (-1)
 
 typedef struct {
     Vector3 mn, mx;
     int     first;       // leaf: first item; inner: left child (right = first + 1)
-    int     count;       // > 0: leaf
+    int     count;       // leaf: how many items (0: they have all left); inner: BVH_INNER
 } BvhNode;
 
 typedef struct {
     BvhNode *nodes;
     int      node_count, node_cap;
     int     *items;      // collider indices, leaves point into this
-    int      item_cap;
-    int      depth;
+    int      item_count, item_cap;
+    int      depth, refits;
 } Bvh;
+
+enum { TREE_SETTLED = 1, TREE_LOOSE = 2, TREE_ALL = 3 };     // see physics.c
 
 // ---------- The world ----------
 
 typedef struct {
-    Entity   e;
+    Entity   e;          // ENTITY_NULL: a free place
     PShape   shape;
     Vector3  mn, mx;     // bounds
     uint32_t layer, mask;
-    bool     trigger;
+    bool     trigger, has_body;
+    uint8_t  tree;       // TREE_SETTLED, TREE_LOOSE, or 0 (in neither yet)
+    int      leaf;       // its node there
     int      body;       // index into bodies, or -1
+    uint32_t moved_at;   // the sync that last found it somewhere else (0: never)
+    Vector3  moved;      // and how far it had gone
 } PCollider;
+
+// What is remembered about an entity with a Collider from sync to sync. While nothing about it
+// changes, its colliders keep their place in cols and nothing is worked out again: a 200 000
+// triangle level costs nothing while it stands still.
+typedef struct {
+    Entity          e;
+    int             first, count;   // its colliders in cols (a mesh has one for each triangle)
+    uint32_t        seen, rb_tick;  // the last sync that found it; that found its body
+    CRigidBody     *rb;
+    bool            known, mesh, body;
+    Matrix          m;
+    unsigned char   key[offsetof(CCollider, mesh)];
+    const Vector3  *tris;
+    Vector3         probe[2];       // the first and last vertex (catches a reloaded model)
+    // A body's contacts of the last step it was awake for, and its sleep
+    int             held_first, held_count;
+    uint32_t        held_step;      // the step they are from; 0: they are in the sleepers' store
+    uint32_t        island;         // the group it fell asleep with, 0 = awake
+    Vector3         rest_x;         // where that was
+    Quaternion      rest_q;
+} PSlot;
 
 typedef struct PBody {
     Entity      e;
-    int         col;
+    int         col, slot;
     CRigidBody *rb;
     bool        dynamic;        // simulated this step (mass > 0 and awake)
+    bool        waits;          // over ground that is not loaded: holds still
+    bool        fast;           // moves far for its size this step: swept
     float       inv_mass;
     Vector3     inv_inertia;    // in body axes
+    float       iw[6];          // the same in the world: xx, yy, zz, xy, xz, yz
     Vector3     x;              // centre of mass, world
     Quaternion  q;
     Vector3     off;            // centre of mass from the entity's origin, in body axes
     Vector3     v, w;
+    Vector3     x0;             // where the step began
+    Quaternion  q0;
+    Vector3     dx, turn;       // moved and turned (as a small rotation) so far this step
+    float       inner;          // the largest ball that fits inside, radius
+    float       reach;          // how far contacts are looked for around it this step
+    Vector3     mn, mx;         // the box they are looked for in
+    int         round;          // the pass of this step that gathered its contacts
+    int         island;         // its group this step (an index), -1 = none
 } PBody;
 
-
 typedef struct PJoint PJoint;    // physics_joint.c
-
-// What one Mesh collider put into cols last time. A mesh that is unchanged (same entity,
-// same world matrix, same triangles, same place in cols) keeps its slots and is not
-// transformed again: a 200 000 triangle level costs nothing while it stands still.
-typedef struct {
-    Entity          e;
-    Matrix          m;
-    const Vector3  *tris;
-    int             count, first;
-    Vector3         probe[2];       // the first and last vertex (catches a reloaded model)
-    uint32_t        layer, mask;
-    bool            trigger;
-} MeshSlot;
 
 struct PhysicsWorld {
     World        *world;
@@ -110,15 +137,23 @@ struct PhysicsWorld {
     const ChunkMap *voxels;     // Physics_SetVoxels
     uint32_t      voxel_layer;
 
-    PCollider    *cols;
-    int           col_count, col_cap;
-    Entity       *prev_entities;      // the order last built, to tell a rebuild from a refit
-    int           prev_count, prev_cap;
-    Bvh           bvh;
-    MeshSlot     *mesh_prev, *mesh_cur;     // swapped on every sync
-    int           mesh_prev_n, mesh_cur_n, mesh_prev_cap, mesh_cur_cap;
-    int           moves_since_build;
+    PCollider    *cols;               // may have free places
+    int           col_count, col_cap, col_live;
+    int          *free_cols;          // free places that held a single collider
+    int           free_count, free_cap;
+    PSlot        *slots;              // one per entity with a Collider
+    int           slot_count, slot_cap;
+    int          *lookup;             // entity index to its slot + 1
+    int           lookup_cap;
+    uint32_t      tick;               // syncs so far
+    Bvh           settled, loose;
+    int           settled_count;      // colliders still in the settled tree
+    int          *arrived;            // colliders in neither tree yet
+    int           arrived_count, arrived_cap;
+    bool          loose_changed, loose_moved;
     int           rebuilds, refits;
+    BoundingBox  *disturbed;          // where something still changed: wakes who sleeps there
+    int           disturbed_count, disturbed_cap;
 
     PBody        *bodies;
     ComponentId   joint_id;
@@ -127,20 +162,31 @@ struct PhysicsWorld {
     uint64_t     *pairs;              // sorted entity pairs that do not collide (joined, collide_connected off)
     int           pair_count, pair_cap;
     int           body_count, body_cap;
+    int           asleep;             // bodies asleep at the last sync
+    uint32_t      last_island;        // the last number given to a sleeping group
+    uint32_t     *waking;             // groups to wake
+    int           waking_count, waking_cap;
     Vector3       gravity;
     float         accumulator;
     int           last_contacts;
     void         *solver;             // physics_body.c scratch
 };
 
-// Calls fn for each collider whose bounds overlap [mn, mx]; fn returns false to stop.
+PSlot *slot_find(const PhysicsWorld *physics, Entity e);
+bool   phys_grow(void **ptr, int *cap, int need, size_t elem);
+
+// Calls fn for each collider in these trees whose bounds overlap [mn, mx]; fn returns false to stop.
 typedef bool (*BvhVisit)(const PhysicsWorld *p, int col, void *user);
-void bvh_query(const PhysicsWorld *physics, Vector3 mn, Vector3 mx, BvhVisit fn, void *user);
+void bvh_query(const PhysicsWorld *physics, unsigned trees, Vector3 mn, Vector3 mx, BvhVisit fn, void *user);
 // Visits leaves along a ray, nearest first; fn returns the new max distance (<= the one it got).
 typedef float (*BvhRayVisit)(const PhysicsWorld *p, int col, void *user);
-void bvh_raycast(const PhysicsWorld *physics, Vector3 o, Vector3 dir_unit, float max_dist, BvhRayVisit fn, void *user);
+void bvh_raycast(const PhysicsWorld *physics, unsigned trees, Vector3 o, Vector3 dir_unit, float max_dist, BvhRayVisit fn, void *user);
+static inline bool boxes_touch(Vector3 amn, Vector3 amx, Vector3 bmn, Vector3 bmx) {
+    return amn.x <= bmx.x && amx.x >= bmn.x && amn.y <= bmx.y && amx.y >= bmn.y && amn.z <= bmx.z && amx.z >= bmn.z;
+}
 
-bool filter_accepts(const PhysicsWorld *physics, const PhysicsFilter *f, const PCollider *c);
+bool     filter_accepts(const PhysicsWorld *physics, const PhysicsFilter *f, const PCollider *c);
+unsigned filter_trees(const PhysicsFilter *f);     // the trees that can hold what it accepts
 
 // Terrain triangles under a box (x, z) range, the ones not wholly above it; fn returns false to stop.
 typedef bool (*TriVisit)(const PShape *tri, void *user);
@@ -175,18 +221,37 @@ Vector3    inv_inertia_mul(const PBody *b, Vector3 v);
 Vector3    point_velocity(const PBody *b, Vector3 r);
 float      effective_mass(const PBody *a, const PBody *b, Vector3 ra, Vector3 rb, Vector3 d);
 
-// Joints (physics_joint.c). Called by the step in this order: gather, prepare, solve (each
-// iteration), relax (after the bodies moved), finish.
-#define JOINT_ITERATIONS 24     // contact and joint iterations in a step that has joints
+// Joints (physics_joint.c). gather finds them; then, for the joints of one group of bodies
+// (order[0 .. n)), each small step prepares, solves and relaxes; finish is for all of them.
 void joints_free(PhysicsWorld *physics);
 void joints_gather(PhysicsWorld *physics);
-void joints_prepare(PhysicsWorld *physics, float dt);
-void joints_solve(PhysicsWorld *physics, float dt);
-void joints_relax(PhysicsWorld *physics, float dt);
-void joints_finish(PhysicsWorld *physics, float dt);
+void joints_bodies(const PhysicsWorld *physics, int joint, PBody **a, PBody **b);
+void joints_prepare(PhysicsWorld *physics, const int *order, int n, float h);
+void joints_solve(PhysicsWorld *physics, const int *order, int n, float h);
+void joints_relax(PhysicsWorld *physics, const int *order, int n, float h);
+void joints_finish(PhysicsWorld *physics, float h);
 bool joints_no_collide(const PhysicsWorld *physics, Entity a, Entity b);
+
+// Contacts between a body's shape and another (physics_contact.c)
+#define MANIFOLD_MAX 8
+typedef struct {
+    Vector3 n;           // pushes a out of b
+    Vector3 p;
+    float   depth;       // negative: a gap
+    bool    face;        // n is the normal of a face of b (not of an edge or a corner)
+} ManifoldPoint;
+// ground: b is a terrain or voxel triangle, solid below, so what has sunk in is lifted out
+int  shape_manifold(const PShape *a, const PShape *b, float margin, bool ground, ManifoldPoint out[MANIFOLD_MAX]);
+// Keeps the (up to 4) points that hold best: the deepest and the ones spread out farthest
+int  manifold_reduce(ManifoldPoint *p, int count);
+// Moves a by motion; how far it gets (0..1) before it touches b by more than 'give' (a length it
+// may sink in). False: it does not touch, or it was in deeper from the start.
+bool shape_cast(const PShape *a, Vector3 motion, const PShape *b, float give, float *fraction);
 
 void bodies_free(PhysicsWorld *physics);
 void bodies_gather(PhysicsWorld *physics);    // after colliders: links bodies to their colliders
+void body_wake(PhysicsWorld *physics, PBody *b);      // and, once bodies_wake_islands runs, its group
+void wake_island(PhysicsWorld *physics, uint32_t island);
+int  bodies_wake_islands(PhysicsWorld *physics);      // returns how many woke
 
 #endif

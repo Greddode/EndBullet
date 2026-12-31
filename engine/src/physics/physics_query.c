@@ -128,7 +128,7 @@ bool Physics_Raycast(const PhysicsWorld *physics, Vector3 origin, Vector3 dir, f
         r.best = td; r.normal = tn; r.any = true; terrain = true;
     }
     float before = r.best;
-    bvh_raycast(physics, origin, r.d, r.best, ray_visit, &r);
+    bvh_raycast(physics, filter_trees(f), origin, r.d, r.best, ray_visit, &r);
     if (r.best < before) terrain = false;
     if (!r.any) return false;
     if (hit) {
@@ -166,7 +166,7 @@ int Physics_Overlap(const PhysicsWorld *physics, const PhysicsShape *s, const Ph
     Vector3 mn, mx;
     pshape_bounds(&ps, &mn, &mx);
     OverlapCtx o = { f, &ps, out, max, 0 };
-    bvh_query(physics, mn, mx, overlap_visit, &o);
+    bvh_query(physics, filter_trees(f), mn, mx, overlap_visit, &o);
     return o.count;
 }
 
@@ -238,7 +238,7 @@ bool query_sweep(const PhysicsWorld *physics, const PShape *s, Vector3 motion, c
     mn2 = Vector3Add(mn, motion); mx2 = Vector3Add(mx, motion);
     mn = Vector3Min(mn, mn2); mx = Vector3Max(mx, mx2);
     SweepCtx x = { .f = f, .s = s, .motion = motion };
-    bvh_query(physics, mn, mx, sweep_visit, &x);
+    bvh_query(physics, filter_trees(f), mn, mx, sweep_visit, &x);
     if (use_terrain(physics, f)) terrain_triangles(physics->terrain, mn, mx, sweep_tri_visit, &x);
     if (use_voxels(physics, f)) voxel_triangles(physics->voxels, mn, mx, sweep_tri_visit, &x);
     if (x.any && hit) *hit = x.best;
@@ -297,7 +297,7 @@ static int contacts(const PhysicsWorld *physics, const PShape *s, const PhysicsF
     pshape_bounds(s, &mn, &mx);
     mn = Vector3Subtract(mn, m); mx = Vector3Add(mx, m);
     ContactCtx x = { f, s, margin, out, pub, max, 0 };
-    bvh_query(physics, mn, mx, contact_visit, &x);
+    bvh_query(physics, filter_trees(f), mn, mx, contact_visit, &x);
     if (use_terrain(physics, f)) terrain_triangles(physics->terrain, mn, mx, contact_tri_visit, &x);
     if (use_voxels(physics, f)) voxel_triangles(physics->voxels, mn, mx, contact_tri_visit, &x);
     return x.count;
