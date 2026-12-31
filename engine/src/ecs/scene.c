@@ -25,6 +25,8 @@
 #include "engine/navmesh.h"
 #include "engine/network.h"
 #include "engine/water.h"
+#include "engine/wind.h"
+#include "engine/grass.h"
 #include "engine/decal.h"
 #include "engine/extra_pass.h"
 #include "engine/gui.h"
@@ -34,6 +36,7 @@
 #include "engine/prefab.h"
 #include "engine/physics.h"
 #include "engine/character.h"
+#include "engine/camera_rail.h"
 #include "engine/migrate.h"
 #include "cJSON.h"
 #include "engine/strategy.h"
@@ -153,6 +156,7 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CRigidBodyType);    // everywhere (not Physics_Register: it calls this)
     World_RegisterComponent(world, &CJointType);
     Character_Register(world);
+    CameraRail_Register(world);
     World_RegisterComponent(world, &CLightType);
     World_RegisterComponent(world, &CParticlesType);
     World_RegisterComponent(world, &CStatsType);
@@ -181,6 +185,8 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CAudioSourceType);
     World_RegisterComponent(world, &CAudioListenerType);
     World_RegisterComponent(world, &CWaterType);
+    World_RegisterComponent(world, &CWindType);
+    World_RegisterComponent(world, &CGrassType);
     World_RegisterComponent(world, &CNetworkEntityType);       // shared between players (network.h)
     Navigation_Register(world);                                // NavSurface, NavAgent (navmesh.h)
     World_RegisterComponent(world, &CEditMeshRefType);    // editable meshes (editmesh.h)

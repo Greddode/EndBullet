@@ -237,6 +237,7 @@ bool ProjectTemplate_Write(Project *project, const char *template_id, bool c_cod
         else Log_Error("New project: the template %s has no files folder", found[at].id);
         if (found[at].terrain[0] && !FileExists(Project_Path(project, found[at].terrain))) {   // so the scene's Terrain finds its file
             Terrain *terrain = Terrain_Create(512, 1.0f);
+            if (terrain) Terrain_SetGround(terrain, TERRAIN_GROUND_NEW);
             char dir[PROJECT_PATH_MAX * 2];
             snprintf(dir, sizeof dir, "%s", GetDirectoryPath(Project_Path(project, found[at].terrain)));
             if (!terrain || !SaveFile_MakeFolder(dir) || !Terrain_Save(terrain, Project_Path(project, found[at].terrain))) {

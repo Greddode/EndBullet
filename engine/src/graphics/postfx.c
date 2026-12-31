@@ -205,7 +205,7 @@ void PostFx_ApplyFog(const World *world) {
     if (!p || !p->fog) { Terrain_SetFogStart(0); Voxel_SetFogExp(BLACK, 0, 0); return; }
     Color c = p->fog_color;
     const CSky *sky = Sky_Find(world);
-    if (p->fog_sky_color && sky) c = sky->color;
+    if (p->fog_sky_color && sky) c = Sky_Horizon(sky);
     Terrain_SetFog(c, p->fog_density);
     Terrain_SetFogStart(p->fog_start);
     Voxel_SetFogExp(c, p->fog_density, p->fog_start);

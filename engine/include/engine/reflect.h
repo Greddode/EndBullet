@@ -34,7 +34,8 @@
 //   .tooltip     on a field (and on a type: its component's header)
 //   .visible_if  shown only when another field of the same struct says so:
 //                "flag", "!flag", "shape==Sphere|Capsule", "mode!=0" (enum names,
-//                numbers, true/false; the field must be a bool, number or enum)
+//                numbers, true/false; the field must be a bool, number, enum or text,
+//                which counts as true when it is not empty)
 //   .drawer      the name of an inspector drawer to use instead of the kind's own
 //                (the editor's: "slider" for a number in min..max, "layers" for U32 bits)
 //

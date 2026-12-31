@@ -64,12 +64,13 @@ static RUniform *add_uniform(RShader *s, const char *name, sg_uniform_type type,
     return u;
 }
 
-static void add_image(RShader *s, const char *name, sg_shader_stage stage, int reg, bool cube) {
+static void add_image(RShader *s, const char *name, sg_shader_stage stage, int reg, bool cube, bool array) {
     for (int i = 0; i < s->ni; i++) if (strcmp(s->images[i], name) == 0) return;
     if (s->ni == RENDER_MAX_IMAGES) return;
     snprintf(s->images[s->ni], 64, "%s", name);
     s->image_stage[s->ni] = stage;
     s->image_cube[s->ni] = cube;
+    s->image_array[s->ni] = array;
     s->image_data[s->ni] = strncmp(name, "data", 4) == 0;
     s->image_smp_reg[s->ni] = reg;
     s->image_reg[s->ni++] = reg;
@@ -142,7 +143,10 @@ static void parse_glsl(RShader *s, char *text, bool vertex) {
             bool known = false;
             for (int i = 0; i < s->nu; i++) if (strcmp(s->u[i].name, name) == 0) known = true;
             if (known) continue;
-            if (strcmp(type, "sampler2D") == 0 || strcmp(type, "samplerCube") == 0) { add_image(s, name, vertex ? SG_SHADERSTAGE_VERTEX : SG_SHADERSTAGE_FRAGMENT, 0, type[7] == 'C'); continue; }
+            if (strcmp(type, "sampler2D") == 0 || strcmp(type, "samplerCube") == 0 || strcmp(type, "sampler2DArray") == 0) {
+                add_image(s, name, vertex ? SG_SHADERSTAGE_VERTEX : SG_SHADERSTAGE_FRAGMENT, 0, type[7] == 'C', type[7] == '2' && type[9] == 'A');
+                continue;
+            }
             sg_uniform_type ut;
             int size;
             if (!glsl_type(type, &ut, &size)) { R_LOG(RENDER_LOG_WARNING, "SHADER: uniform %s %s is not supported", type, name); continue; }
@@ -261,15 +265,15 @@ static bool parse_hlsl(RShader *s, const char *text, sg_shader_stage stage) {
             int end = parse_cbuffer(s, &k, i, stage);
             if (end < 0) ok = false;
             else i = end;
-        } else if (tok_is(&k, i, "Texture2D") || tok_is(&k, i, "TextureCube")) {
-            bool cube = tok_is(&k, i, "TextureCube");
+        } else if (tok_is(&k, i, "Texture2D") || tok_is(&k, i, "TextureCube") || tok_is(&k, i, "Texture2DArray")) {
+            bool cube = tok_is(&k, i, "TextureCube"), array = tok_is(&k, i, "Texture2DArray");
             int j = i + 1;
             if (tok_is(&k, j, "<")) { while (j < k.n && !tok_is(&k, j, ">")) j++; j++; }
             if (j >= k.n) break;
             if (tok_is(&k, j + 1, ",") || tok_is(&k, j + 1, ")")) continue;      // a function's parameter
             int reg = read_register(&k, j + 1, 't');
             if (reg < 0) { R_LOG(RENDER_LOG_WARNING, "SHADER: Texture %s needs a register(tN)", k.t[j]); ok = false; break; }
-            add_image(s, k.t[j], stage, reg, cube);
+            add_image(s, k.t[j], stage, reg, cube, array);
         } else if (stage == SG_SHADERSTAGE_VERTEX && tok_is(&k, i + 1, ":") && i + 2 < k.n && attr_of(k.t[i]) >= 0 && s->na < RENDER_ATTR_COUNT) {
             const char *sem = k.t[i + 2];
             size_t len = strlen(sem), d = len;
@@ -350,7 +354,7 @@ static sg_shader_desc describe(const RShader *s, const char *vs, const char *fs)
             (sg_glsl_shader_uniform){ .type = s->u[i].type, .array_count = (uint16_t)s->u[i].count, .glsl_name = s->u[i].name };
 #endif
     for (int i = 0; i < s->ni; i++) {
-        d.views[i].texture = (sg_shader_texture_view){ .stage = s->image_stage[i], .image_type = s->image_cube[i] ? SG_IMAGETYPE_CUBE : SG_IMAGETYPE_2D,
+        d.views[i].texture = (sg_shader_texture_view){ .stage = s->image_stage[i], .image_type = s->image_cube[i] ? SG_IMAGETYPE_CUBE : s->image_array[i] ? SG_IMAGETYPE_ARRAY : SG_IMAGETYPE_2D,
                                                        .sample_type = s->image_data[i] ? SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT : SG_IMAGESAMPLETYPE_FLOAT,
                                                        .hlsl_register_t_n = (uint8_t)s->image_reg[i] };
         int smp = s->image_smp[i];
@@ -422,8 +426,8 @@ void r_shaders_shutdown(void) {
 
 uint32_t r_shader_image(const RShader *s, int k, uint32_t want) {
     RImage *t = r_image(want);
-    if (t && t->cube == s->image_cube[k] && r_image_ready(want)) return want;
-    uint32_t white = s->image_cube[k] ? r_white_cube() : r_white();
+    if (t && t->cube == s->image_cube[k] && t->array == s->image_array[k] && r_image_ready(want)) return want;
+    uint32_t white = s->image_cube[k] ? r_white_cube() : s->image_array[k] ? r_white_array() : r_white();
     r_image_ready(white);
     return white;
 }

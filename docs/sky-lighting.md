@@ -6,14 +6,14 @@ A `Sky` with **Light** above 0 lights everything outdoors, in place of the Direc
 
 | Field | What it does |
 |---|---|
-| Mode | Color, Picture (a panorama), or Gradient |
+| Mode | Color, Picture (a panorama), Gradient, or Realistic (`docs/clouds-and-water.md`) |
 | Color | The sky; the horizon of a gradient. Also the fog's colour |
 | Top, Ground | A gradient's colour straight up, and below the horizon. Ground also lights things from below when the mode is Color |
 | Sun size, Sun glow | A gradient shows the sun where the Directional light comes from |
 | Light | How much the sky lights the scene. 0, the default: not at all, so older scenes look as they did |
 | Reflections | How strong its reflections are |
 
-A sky made with Create > sky, and the project templates, start with a gradient and Light at 0.6. With Light near 1 and a sun, bright colours can go past white: add a `PostFx` with a tone curve, or lower one of them.
+A sky made with Create > sky is Realistic with some clouds and Light at 0.6; the project templates start with a gradient. With Light near 1 and a sun, bright colours can go past white: add a `PostFx` with a tone curve, or lower one of them.
 
 The sky's maps are made again only when the sky changes (or, with a gradient, the sun).
 

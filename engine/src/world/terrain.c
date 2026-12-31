@@ -1,6 +1,7 @@
 #include "engine/profiler.h"
 #include "engine/hooks.h"
 #include "world/terrain_internal.h"
+#include "graphics/ground_layers.h"
 #include "graphics/lighting_internal.h"
 #include "engine/frustum.h"
 #include "graphics/shadows_internal.h"
@@ -26,7 +27,7 @@
 
 static RenderShader shader;
 static bool     shader_ready;
-static int      loc_tint, loc_tiling, loc_morph;
+static int      loc_tint, loc_tiling, loc_how, loc_morph;
 static int      loc_ov_rect, loc_ov_on, loc_decal_a, loc_decal_b, loc_decal_c;
 static int      tex_overlay[2], tex_decal;     // where the overlays' and the decal picture's textures bind
 static LightingLocs locs;
@@ -43,7 +44,7 @@ static bool     surf_failed;
 static float    surf_param[16];
 static unsigned surf_map[4];
 static int      loc_uparam[4], loc_utime, tex_umap[4];
-static int      tex_index[TERRAIN_LAYERS];   // where layer i's texture binds (texture0..3)
+static int      tex_ground[2];                     // where the layers' pictures bind (ground_layers.h)
 static Vector3  sun_dir   = { -0.4f, -1.0f, -0.3f };
 static Vector3  sun_col   = { 1.0f, 0.95f, 0.85f };
 static Vector3  amb_col   = { 0.35f, 0.40f, 0.48f };
@@ -57,38 +58,28 @@ static int      tiles_drawn;
 #if defined(RLC_HLSL)
 static const char *VS =
     "cbuffer vs_params : register(b0) { float4x4 mvp; float morph; };\n"
-    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float2 vertexTexCoord2 : TEXCOORD1; };\n"
-    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; float4 pos : SV_Position; };\n"
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float2 vertexTexCoord2 : TEXCOORD1; float4 vertexTangent : TANGENT; };\n"
+    "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; float4 more : TEXCOORD4; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) {\n"
     "    vs_out o;\n"
     "    float3 p = i.vertexPosition; p.y += i.vertexTexCoord2.x * morph;\n"
-    "    o.uv = i.vertexTexCoord; o.normal = i.vertexNormal; o.splat = i.vertexColor; o.world = p;\n"
+    "    o.uv = i.vertexTexCoord; o.normal = i.vertexNormal; o.splat = i.vertexColor; o.more = i.vertexTangent; o.world = p;\n"
     "    o.pos = mul(mvp, float4(p, 1.0));\n"
     "    return o;\n"
     "}\n";
 
 static const char *FS_HEAD =
-    "cbuffer fs_params : register(b0) { float4 layerTint[4]; float4 layerTiling; };\n"
-    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
-    "Texture2D texture1 : register(t1); SamplerState texture1_smp : register(s1);\n"
-    "Texture2D texture2 : register(t2); SamplerState texture2_smp : register(s2);\n"
-    "Texture2D texture3 : register(t3); SamplerState texture3_smp : register(s3);\n"
+    "cbuffer fs_params : register(b0) { float4 layerTint[8]; float4 layerTiling[2]; float4 layerHow; };\n"
+    "Texture2DArray groundA : register(t0); SamplerState groundA_smp : register(s0);\n"
+    "Texture2DArray groundB : register(t1); SamplerState groundB_smp : register(s1);\n"
     "Texture2D overlayMap0 : register(t4); SamplerState overlayMap0_smp : register(s4);\n"
     "Texture2D overlayMap1 : register(t5); SamplerState overlayMap1_smp : register(s5);\n"
     "Texture2D decalMap : register(t6); SamplerState decalMap_smp : register(s6);\n"
     "cbuffer eb_overlays : register(b2) { float4 overlayRect[2]; float4 overlayOn; float4 decalA[64]; float4 decalB[64]; float4 decalC[64]; };\n"
-    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; };\n";
+    "struct ps_in { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 splat : TEXCOORD2; float3 world : TEXCOORD3; float4 more : TEXCOORD4; };\n";
 static const char *FS_MAIN =
     "float4 main(ps_in i) : SV_Target0 {\n"
-    "    float4 w = i.splat; float s = w.r + w.g + w.b + w.a;\n"
-    "    w = s > 0.0 ? w / s : float4(1.0, 0.0, 0.0, 0.0);\n"
-    "    float3 c = texture0.Sample(texture0_smp, i.uv * layerTiling.x).rgb * layerTint[0].rgb * w.r\n"
-    "             + texture1.Sample(texture1_smp, i.uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
-    "             + texture2.Sample(texture2_smp, i.uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
-    "             + texture3.Sample(texture3_smp, i.uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    float3 Nn = normalize(i.normal); float rough = 0.9;\n"
-    "    terrain_surface(c, Nn, rough, i.world, w, i.uv);\n"
-    "    float3 lit = eb_lit(c, 0.0, rough, Nn, i.world);\n"
+    "    float3 lit = eb_ground(i.splat, i.more, i.world, normalize(i.normal), i.uv);\n"
     "    float2 xz = i.world.xz;\n"
     "    if (overlayOn.x > 0.5) { float2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
     "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { float4 t = overlayMap0.SampleLevel(overlayMap0_smp, uv, 0); lit = lerp(lit, t.rgb, t.a); } }\n"
@@ -115,22 +106,20 @@ static const char *FS_MAIN =
 #else
 static const char *VS =
     "#version 330\n"
-    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor; in vec2 vertexTexCoord2;\n"
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor; in vec2 vertexTexCoord2; in vec4 vertexTangent;\n"
     "uniform mat4 mvp; uniform float morph;\n"
-    "out vec2 uv; out vec3 normal; out vec4 splat; out vec3 world;\n"
+    "out vec2 uv; out vec3 normal; out vec4 splat; out vec4 more; out vec3 world;\n"
     "void main() {\n"
     "    vec3 p = vertexPosition; p.y += vertexTexCoord2.x * morph;\n"      /* toward the next coarser level's surface */
-    "    uv = vertexTexCoord; normal = vertexNormal; splat = vertexColor; world = p;\n"
+    "    uv = vertexTexCoord; normal = vertexNormal; splat = vertexColor; more = vertexTangent; world = p;\n"
     "    gl_Position = mvp * vec4(p, 1.0);\n"
     "}\n";
 
 static const char *FS_HEAD =
     "#version 330\n"
-    "in vec2 uv; in vec3 normal; in vec4 splat; in vec3 world;\n"
-    "uniform sampler2D texture0;\n"
-    "uniform sampler2D texture1;\n"
-    "uniform sampler2D texture2;\n"
-    "uniform sampler2D texture3;\n"
+    "in vec2 uv; in vec3 normal; in vec4 splat; in vec4 more; in vec3 world;\n"
+    "uniform sampler2DArray groundA;\n"
+    "uniform sampler2DArray groundB;\n"
     "uniform sampler2D overlayMap0;\n"
     "uniform sampler2D overlayMap1;\n"
     "uniform sampler2D decalMap;\n"
@@ -139,20 +128,13 @@ static const char *FS_HEAD =
     "uniform vec4 decalA[64];\n"
     "uniform vec4 decalB[64];\n"
     "uniform vec4 decalC[64];\n"
-    "uniform vec4 layerTint[4];\n"
-    "uniform vec4 layerTiling;\n"
+    "uniform vec4 layerTint[8];\n"
+    "uniform vec4 layerTiling[2];\n"
+    "uniform vec4 layerHow;\n"
     "out vec4 finalColor;\n";
 static const char *FS_MAIN =
     "void main() {\n"
-    "    vec4 w = splat; float s = w.r + w.g + w.b + w.a;\n"
-    "    w = s > 0.0 ? w / s : vec4(1.0, 0.0, 0.0, 0.0);\n"
-    "    vec3 c = texture(texture0, uv * layerTiling.x).rgb * layerTint[0].rgb * w.r\n"
-    "           + texture(texture1, uv * layerTiling.y).rgb * layerTint[1].rgb * w.g\n"
-    "           + texture(texture2, uv * layerTiling.z).rgb * layerTint[2].rgb * w.b\n"
-    "           + texture(texture3, uv * layerTiling.w).rgb * layerTint[3].rgb * w.a;\n"
-    "    vec3 Nn = normalize(normal); float rough = 0.9;\n"
-    "    terrain_surface(c, Nn, rough, world, w, uv);\n"
-    "    vec3 lit = eb_lit(c, 0.0, rough, Nn, world);\n"
+    "    vec3 lit = eb_ground(splat, more, world, normalize(normal), uv);\n"
     "    vec2 xz = world.xz;\n"
     "    if (overlayOn.x > 0.5) { vec2 uv = (xz - overlayRect[0].xy) * overlayRect[0].zw;\n"
     "        if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) { vec4 t = textureLod(overlayMap0, uv, 0.0); lit = mix(lit, t.rgb, t.a); } }\n"
@@ -196,13 +178,58 @@ static const char *SURFACE_DECLS =
     "uniform float userTime;\n";
 #endif
 
+// The layers at a place, blended and lit. groundA: colour and height; groundB: normal x and y, roughness, occlusion.
+// layerTint.w: where its pictures are + 1, 0: none.  layerHow: blend, cliffs, variation
+#if defined(RLC_HLSL)
+#define GROUND_READ(MAP, UV, GX, GY) #MAP ".SampleGrad(" #MAP "_smp, float3(" UV ", l), " GX ", " GY ")"
+#define GROUND_WORDS ""
+#else
+#define GROUND_READ(MAP, UV, GX, GY) "textureGrad(" #MAP ", vec3(" UV ", l), " GX ", " GY ")"
+#define GROUND_WORDS "#define ddx dFdx\n#define ddy dFdy\n#define lerp mix\n"
+#endif
+static const char *GROUND =
+    GROUND_WORDS
+    // One layer seen along one axis. st: where on the picture
+    "void eb_layer(float l, " V2 " st, " V2 " gx, " V2 " gy, float vary, out " V4 " a, out " V4 " b) {\n"
+    "    a = " GROUND_READ(groundA, "st", "gx", "gy") "; b = " GROUND_READ(groundB, "st", "gx", "gy") ";\n"
+    "    if (layerHow.z > 0.0) {\n"                       /* the same picture, turned and larger, in patches */
+    "        " V2 " s2 = " V2 "(st.x * 0.31 + st.y * 0.17, st.y * 0.31 - st.x * 0.17) + 0.37, x2 = " V2 "(gx.x * 0.31 + gx.y * 0.17, gx.y * 0.31 - gx.x * 0.17), y2 = " V2 "(gy.x * 0.31 + gy.y * 0.17, gy.y * 0.31 - gy.x * 0.17);\n"
+    "        " V4 " c = " GROUND_READ(groundA, "s2", "x2", "y2") "; a.rgb = lerp(a.rgb, c.rgb, layerHow.z * vary) * (1.0 + layerHow.z * 0.3 * (vary - 0.4));\n"
+    "    }\n"
+    "}\n"
+    V3 " eb_ground(" V4 " first, " V4 " more, " V3 " P, " V3 " Ng, " V2 " uv) {\n"
+    "    float w[8]; w[0] = first.x; w[1] = first.y; w[2] = first.z; w[3] = first.w; w[4] = more.x; w[5] = more.y; w[6] = more.z; w[7] = more.w;\n"
+    "    " V3 " side = " V3 "(0.0, 1.0, 0.0);\n"
+    "    if (layerHow.y > 0.0) { side = max(abs(Ng) - " V3 "(0.2, 0.2, 0.2), " V3 "(0.0, 0.0, 0.0)); side.y *= 1.6; side = side * side * side; side /= side.x + side.y + side.z; side = lerp(" V3 "(0.0, 1.0, 0.0), side, layerHow.y); }\n"
+    "    " V3 " gx = ddx(P), gy = ddy(P), c = " V3 "(0.0, 0.0, 0.0), n = c; float rough = 0.0, open_ = 0.0, all = 0.0;\n"
+    "    float vary = clamp(0.5 + 0.35 * sin(P.x * 0.13 + 1.9 * sin(P.z * 0.071)) + 0.35 * sin(P.z * 0.17 + 2.3 * sin(P.x * 0.053)), 0.0, 1.0);\n"
+    "    for (int l = 0; l < 8; l++) {\n"
+    "        if (w[l] < 0.002) continue;\n"
+    "        float t = layerTiling[l / 4][l - l / 4 * 4], h = 0.5, r = 0.9, o = 1.0; " V3 " k = " V3 "(1.0, 1.0, 1.0), d = " V3 "(0.0, 0.0, 0.0);\n"
+    "        if (layerTint[l].w > 0.5) {\n"
+    "            " V4 " a, b, sa = " V4 "(0.0, 0.0, 0.0, 0.0), sb = sa;\n"
+    "            if (side.y > 0.01) { eb_layer(layerTint[l].w - 1.0, uv * t, gx.xz * t, gy.xz * t, vary, a, b); sa += a * side.y; sb += b * side.y; d += " V3 "(b.x * 2.0 - 1.0, 0.0, 1.0 - b.y * 2.0) * side.y; }\n"
+    "            if (side.x > 0.01) { eb_layer(layerTint[l].w - 1.0, " V2 "(P.z, -P.y) * t, " V2 "(gx.z, -gx.y) * t, " V2 "(gy.z, -gy.y) * t, vary, a, b); sa += a * side.x; sb += b * side.x; d += " V3 "(0.0, b.y * 2.0 - 1.0, b.x * 2.0 - 1.0) * side.x; }\n"
+    "            if (side.z > 0.01) { eb_layer(layerTint[l].w - 1.0, " V2 "(P.x, -P.y) * t, " V2 "(gx.x, -gx.y) * t, " V2 "(gy.x, -gy.y) * t, vary, a, b); sa += a * side.z; sb += b * side.z; d += " V3 "(b.x * 2.0 - 1.0, b.y * 2.0 - 1.0, 0.0) * side.z; }\n"
+    "            k = sa.rgb; h = sa.a; r = sb.z; o = sb.w;\n"
+    "        }\n"
+    "        float part = w[l] * exp2((h - 0.5) * layerHow.x); all += part;\n"
+    "        c += k * layerTint[l].rgb * part; n += d * part; rough += r * part; open_ += o * part;\n"
+    "    }\n"
+    "    if (all <= 0.0) { c = layerTint[0].rgb; rough = 0.9; open_ = 1.0; all = 1.0; }\n"
+    "    c /= all; rough /= all; open_ /= all; n /= all;\n"
+    "    " V3 " N = normalize(Ng + n - Ng * dot(n, Ng));\n"
+    "    terrain_surface(c, N, rough, P, first, uv);\n"
+    "    return eb_lit_full(c, 0.0, rough, N, P, open_, " V3 "(0.0, 0.1, 0.0), Ng);\n"
+    "}\n";
+
 // The terrain's fragment shader with a surface function (the text of a surface file; NULL: the standard look)
 char *terrain_fs_source(const char *surface_code) {
     const char *decls = surface_code ? SURFACE_DECLS : "";
     const char *surface = surface_code ? surface_code : SURFACE_STOCK;
-    size_t n = strlen(FS_HEAD) + strlen(decls) + strlen(LIGHTING_FS) + strlen(surface) + strlen(FS_MAIN) + 2;
+    size_t n = strlen(FS_HEAD) + strlen(decls) + strlen(LIGHTING_FS) + strlen(surface) + strlen(GROUND) + strlen(FS_MAIN) + 2;
     char *fs = malloc(n);
-    if (fs) snprintf(fs, n, "%s%s%s\n%s%s", FS_HEAD, decls, LIGHTING_FS, surface, FS_MAIN);
+    if (fs) snprintf(fs, n, "%s%s%s\n%s%s%s", FS_HEAD, decls, LIGHTING_FS, surface, GROUND, FS_MAIN);
     return fs;
 }
 const char *terrain_vs_source(void) { return VS; }
@@ -228,11 +255,9 @@ static void shader_init(void) {
     }
     loc_utime = Render_ShaderLocation(shader, "userTime");
     Lighting_Locate(shader, &locs);
-    for (int i = 0; i < TERRAIN_LAYERS; i++) {
-        char name[16];
-        snprintf(name, sizeof name, "texture%d", i);
-        tex_index[i] = Render_ShaderLocation(shader, name) - RENDER_IMAGE_LOC;
-    }
+    tex_ground[0] = Render_ShaderLocation(shader, "groundA") - RENDER_IMAGE_LOC;
+    tex_ground[1] = Render_ShaderLocation(shader, "groundB") - RENDER_IMAGE_LOC;
+    loc_how         = Render_ShaderLocation(shader, "layerHow");
     loc_tint        = Render_ShaderLocation(shader, "layerTint");
     loc_tiling      = Render_ShaderLocation(shader, "layerTiling");
     loc_morph       = Render_ShaderLocation(shader, "morph");
@@ -312,11 +337,17 @@ static const Color default_tint[TERRAIN_LAYERS] = {
     { 120, 96, 70, 255 },     // dirt
     { 128, 128, 124, 255 },   // rock
     { 200, 186, 140, 255 },   // sand
+    { 74, 82, 48, 255 },      // forest floor
+    { 150, 142, 130, 255 },   // gravel
+    { 84, 66, 50, 255 },      // mud
+    { 232, 236, 240, 255 },   // snow
 };
 
-static const char *const default_surface[TERRAIN_LAYERS] = { "grass", "dirt", "rock", "sand" };
+static const char *const default_surface[TERRAIN_LAYERS] = { "grass", "dirt", "rock", "sand", "forest", "gravel", "mud", "snow" };
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+unsigned terrain_next_version(void) { static unsigned last; return ++last; }
 
 Terrain *Terrain_Create(int cells, float spacing) {
     cells = clampi(cells, TERRAIN_MIN_CELLS, TERRAIN_MAX_CELLS);
@@ -325,6 +356,7 @@ Terrain *Terrain_Create(int cells, float spacing) {
 
     Terrain *terrain = calloc(1, sizeof *terrain);
     if (!terrain) return NULL;
+    terrain->version = terrain_next_version();
     terrain->cells = cells;
     terrain->n = cells + 1;
     terrain->spacing = spacing;
@@ -335,7 +367,7 @@ Terrain *Terrain_Create(int cells, float spacing) {
     terrain->hole  = calloc(count, 1);
     terrain->tile  = calloc((size_t)terrain->tiles * terrain->tiles, sizeof *terrain->tile);
     if (!terrain->h || !terrain->splat || !terrain->hole || !terrain->tile) { Terrain_Free(terrain); return NULL; }
-    for (size_t i = 0; i < count; i++) terrain->splat[i] = (Color){ 255, 0, 0, 0 };
+    for (size_t i = 0; i < count; i++) terrain->splat[i] = TERRAIN_FIRST_LAYER;
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         terrain->layer_tint[i] = default_tint[i];
         terrain->layer_tiling[i] = 0.25f;
@@ -405,11 +437,7 @@ Terrain *Terrain_Clone(const Terrain *terrain) {
     memcpy(c->splat, terrain->splat, count * sizeof *terrain->splat);
     memcpy(c->hole, terrain->hole, count);
     c->hole_cells = terrain->hole_cells;
-    memcpy(c->layer_tex, terrain->layer_tex, sizeof c->layer_tex);
-    memcpy(c->layer_path, terrain->layer_path, sizeof c->layer_path);
-    memcpy(c->layer_tint, terrain->layer_tint, sizeof c->layer_tint);
-    memcpy(c->layer_tiling, terrain->layer_tiling, sizeof c->layer_tiling);
-    memcpy(c->layer_surface, terrain->layer_surface, sizeof c->layer_surface);
+    terrain_copy_layers(c, terrain);
     c->min_h = terrain->min_h;
     c->max_h = terrain->max_h;
     return c;
@@ -434,7 +462,7 @@ static inline float H(const Terrain *terrain, int ix, int iz) {
 
 float terrain_h(const Terrain *terrain, int ix, int iz) { return H(terrain, ix, iz); }
 
-static void block_read(const Terrain *terrain, UndoBlock *b, float *h, Color *s, uint8_t *k) {
+static void block_read(const Terrain *terrain, UndoBlock *b, float *h, TerrainWeights *s, uint8_t *k) {
     for (int z = 0; z < b->d; z++) {
         size_t src = (size_t)(b->z0 + z) * terrain->n + b->x0;
         memcpy(h + z * UNDO_BLOCK, terrain->h + src, b->w * sizeof *h);
@@ -464,6 +492,7 @@ static void touch(Terrain *terrain, int ix, int iz) {
 
 // Tiles whose meshes use samples in [x0..x1] x [z0..z1] (normals reach one sample further)
 void terrain_mark_rect(Terrain *terrain, int x0, int z0, int x1, int z1) {
+    terrain->version = terrain_next_version();
     if (x1 < 0 || z1 < 0 || x0 > terrain->cells || z0 > terrain->cells) return;
     int a = clampi((x0 - 1) / TERRAIN_TILE, 0, terrain->tiles - 1), b = clampi((x1 + 1) / TERRAIN_TILE, 0, terrain->tiles - 1);
     int c = clampi((z0 - 1) / TERRAIN_TILE, 0, terrain->tiles - 1), d = clampi((z1 + 1) / TERRAIN_TILE, 0, terrain->tiles - 1);
@@ -497,33 +526,59 @@ void Terrain_SetSample(Terrain *terrain, int ix, int iz, float h) {
     dirty_rect(terrain, ix, iz, ix, iz);
 }
 
-Color Terrain_GetSplat(const Terrain *terrain, int ix, int iz) {
+TerrainWeights Terrain_GetWeights(const Terrain *terrain, int ix, int iz) {
     if (terrain->sw) return ts_splat(terrain, ix, iz);
-    if (ix < 0 || iz < 0 || ix > terrain->cells || iz > terrain->cells) return (Color){ 255, 0, 0, 0 };
+    if (ix < 0 || iz < 0 || ix > terrain->cells || iz > terrain->cells) return TERRAIN_FIRST_LAYER;
     return terrain->splat[iz * terrain->n + ix];
 }
+int Terrain_GetWeight(const Terrain *terrain, int ix, int iz, int layer) {
+    if (layer < 0 || layer >= TERRAIN_LAYERS) return 0;
+    const TerrainWeights t = Terrain_GetWeights(terrain, ix, iz);
+    return t.w[layer];
+}
+Color Terrain_GetSplat(const Terrain *terrain, int ix, int iz) {
+    TerrainWeights t = Terrain_GetWeights(terrain, ix, iz);
+    return (Color){ t.w[0], t.w[1], t.w[2], t.w[3] };
+}
 
-// Scale four weights so they add up to exactly 255
-static Color normalize_splat(float w[4]) {
-    float s = w[0] + w[1] + w[2] + w[3];
-    if (s <= 0.0f) return (Color){ 255, 0, 0, 0 };
-    int v[4], total = 0, big = 0;
-    for (int i = 0; i < 4; i++) {
+// Scale the weights so they add up to exactly 255
+static TerrainWeights normalize_splat(const float w[TERRAIN_LAYERS]) {
+    float s = 0;
+    for (int i = 0; i < TERRAIN_LAYERS; i++) s += w[i];
+    if (!(s > 0.0f)) return TERRAIN_FIRST_LAYER;
+    int v[TERRAIN_LAYERS], total = 0, big = 0;
+    for (int i = 0; i < TERRAIN_LAYERS; i++) {
         v[i] = (int)(w[i] / s * 255.0f + 0.5f);
         total += v[i];
         if (w[i] > w[big]) big = i;
     }
     v[big] = clampi(v[big] + (255 - total), 0, 255);     // rounding leftovers go to the strongest
-    return (Color){ (unsigned char)v[0], (unsigned char)v[1], (unsigned char)v[2], (unsigned char)v[3] };
+    TerrainWeights out;
+    for (int i = 0; i < TERRAIN_LAYERS; i++) out.w[i] = (uint8_t)v[i];
+    return out;
 }
 
-void Terrain_SetSplat(Terrain *terrain, int ix, int iz, Color c) {
+void Terrain_SetWeights(Terrain *terrain, int ix, int iz, TerrainWeights c) {
     if (terrain->sw) { ts_set_splat(terrain, ix, iz, c); return; }
     if (ix < 0 || iz < 0 || ix > terrain->cells || iz > terrain->cells) return;
-    float w[4] = { c.r, c.g, c.b, c.a };
+    float w[TERRAIN_LAYERS];
+    for (int i = 0; i < TERRAIN_LAYERS; i++) w[i] = c.w[i];
     touch(terrain, ix, iz);
     terrain->splat[iz * terrain->n + ix] = normalize_splat(w);
     dirty_rect(terrain, ix, iz, ix, iz);
+}
+void Terrain_SetSplat(Terrain *terrain, int ix, int iz, Color c) { Terrain_SetWeights(terrain, ix, iz, (TerrainWeights){ { c.r, c.g, c.b, c.a } }); }
+
+// More of one layer: it gets 'target' of a sample, and the others share what is left as they did
+static TerrainWeights lay(TerrainWeights was, int layer, float target) {
+    float w[TERRAIN_LAYERS], rest = 1.0f - was.w[layer] / 255.0f;
+    for (int i = 0; i < TERRAIN_LAYERS; i++) w[i] = i == layer ? target : (rest > 0.0f ? was.w[i] / 255.0f / rest * (1.0f - target) : 0.0f);
+    return normalize_splat(w);
+}
+
+bool terrain_uses_more(const TerrainWeights *w, size_t count) {
+    for (size_t i = 0; i < count; i++) for (int l = 4; l < TERRAIN_LAYERS; l++) if (w[i].w[l]) return true;
+    return false;
 }
 
 // Stretches a w x h picture (heights 0..1, row by row) over the whole terrain, interpolating
@@ -674,13 +729,12 @@ void Terrain_SplatAt(const Terrain *terrain, float x, float z, float w[TERRAIN_L
     if (ix >= terrain->cells) ix = terrain->cells - 1;
     if (iz >= terrain->cells) iz = terrain->cells - 1;
     float fx = gx - ix, fz = gz - iz;
-    const Color c[4] = { terrain->splat[iz * terrain->n + ix], terrain->splat[iz * terrain->n + ix + 1],
-                         terrain->splat[(iz + 1) * terrain->n + ix], terrain->splat[(iz + 1) * terrain->n + ix + 1] };
+    const TerrainWeights *c[4] = { &terrain->splat[iz * terrain->n + ix], &terrain->splat[iz * terrain->n + ix + 1],
+                                   &terrain->splat[(iz + 1) * terrain->n + ix], &terrain->splat[(iz + 1) * terrain->n + ix + 1] };
     const float k[4] = { (1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz };
-    for (int l = 0; l < TERRAIN_LAYERS; l++) w[l] = 0;
-    for (int i = 0; i < 4; i++) {
-        w[0] += k[i] * c[i].r / 255.0f; w[1] += k[i] * c[i].g / 255.0f;
-        w[2] += k[i] * c[i].b / 255.0f; w[3] += k[i] * c[i].a / 255.0f;
+    for (int l = 0; l < TERRAIN_LAYERS; l++) {
+        w[l] = 0;
+        for (int i = 0; i < 4; i++) w[l] += k[i] * c[i]->w[l] / 255.0f;
     }
 }
 
@@ -812,14 +866,9 @@ void Terrain_ApplyBrush(Terrain *terrain, const TerrainBrush *b, float dt) {
                 break;
             case TERRAIN_BRUSH_PAINT: {
                 int L = clampi(b->layer, 0, TERRAIN_LAYERS - 1);
-                Color c = terrain->splat[iz * terrain->n + ix];
-                float wt[4] = { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f };
-                float add = Clamp(amt * 0.5f, 0.0f, 1.0f);
-                float target = Clamp(wt[L] + add, 0.0f, 1.0f), rest = 1.0f - wt[L];
-                for (int i = 0; i < 4; i++)
-                    wt[i] = (i == L) ? target : (rest > 0.0f ? wt[i] / rest * (1.0f - target) : 0.0f);
+                TerrainWeights *c = &terrain->splat[iz * terrain->n + ix];
                 touch(terrain, ix, iz);
-                terrain->splat[iz * terrain->n + ix] = normalize_splat(wt);
+                *c = lay(*c, L, Clamp(c->w[L] / 255.0f + Clamp(amt * 0.5f, 0.0f, 1.0f), 0.0f, 1.0f));
                 break;
             }
             default: break;
@@ -887,12 +936,9 @@ void Terrain_ApplyRoad(Terrain *terrain, const Vector3 *pts, int n, const Terrai
             if (road->layer >= 0) {
                 float kp = d <= half ? 1.0f : d < half + terrain->spacing ? 1.0f - (d - half) / terrain->spacing : 0.0f;
                 if (kp <= 0.0f) continue;
-                Color c = terrain->splat[iz * terrain->n + ix];
-                float wt[4] = { c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f };
-                float target = fmaxf(wt[L], kp), rest = 1.0f - wt[L];
-                for (int i = 0; i < 4; i++) wt[i] = i == L ? target : (rest > 0.0f ? wt[i] / rest * (1.0f - target) : 0.0f);
+                TerrainWeights *c = &terrain->splat[iz * terrain->n + ix];
                 touch(terrain, ix, iz);
-                terrain->splat[iz * terrain->n + ix] = normalize_splat(wt);
+                *c = lay(*c, L, fmaxf(c->w[L] / 255.0f, kp));
             }
         }
     dirty_rect(terrain, x0, z0, x1, z1);
@@ -915,7 +961,7 @@ static bool block_same(const UndoBlock *b) {
     for (int z = 0; z < b->d; z++) {
         int i = z * UNDO_BLOCK;
         if (memcmp(b->before_h + i, b->after_h + i, b->w * sizeof(float)) ||
-            memcmp(b->before_s + i, b->after_s + i, b->w * sizeof(Color)) ||
+            memcmp(b->before_s + i, b->after_s + i, b->w * sizeof(TerrainWeights)) ||
             memcmp(b->before_k + i, b->after_k + i, b->w)) return false;
     }
     return true;
@@ -952,7 +998,7 @@ static void put_back(Terrain *terrain, const TerrainUndo *u, bool after) {
         const UndoBlock *b = &u->block[i];
         if (b->x0 + b->w > terrain->n || b->z0 + b->d > terrain->n) continue;     // from another terrain
         const float *h = after ? b->after_h : b->before_h;
-        const Color *s = after ? b->after_s : b->before_s;
+        const TerrainWeights *s = after ? b->after_s : b->before_s;
         const uint8_t *k = after ? b->after_k : b->before_k;
         for (int z = 0; z < b->d; z++) {
             size_t dst = (size_t)(b->z0 + z) * terrain->n + b->x0;
@@ -964,7 +1010,7 @@ static void put_back(Terrain *terrain, const TerrainUndo *u, bool after) {
                 if (v > terrain->max_h) terrain->max_h = v;
             }
             memcpy(terrain->h + dst, h + z * UNDO_BLOCK, b->w * sizeof(float));
-            memcpy(terrain->splat + dst, s + z * UNDO_BLOCK, b->w * sizeof(Color));
+            memcpy(terrain->splat + dst, s + z * UNDO_BLOCK, b->w * sizeof(TerrainWeights));
         }
         dirty_rect(terrain, b->x0, b->z0, b->x0 + b->w - 1, b->z0 + b->d - 1);
     }
@@ -1027,6 +1073,8 @@ void  Terrain_SetLayerTint(Terrain *terrain, int layer, Color tint) {
     terrain->layer_tint[layer] = tint;
     terrain->tints_changed = true;
 }
+TerrainGround Terrain_Ground(const Terrain *terrain) { return terrain->ground; }
+void Terrain_SetGround(Terrain *terrain, TerrainGround g) { terrain->ground = (TerrainGround){ Clamp(g.blend, 0, 1), Clamp(g.cliffs, 0, 1), Clamp(g.variation, 0, 1) }; }
 bool Terrain_TintsChanged(const Terrain *terrain) { return terrain && terrain->tints_changed; }
 
 // ---------- Meshes ----------
@@ -1062,6 +1110,12 @@ float terrain_morph_dy(const Terrain *terrain, int bx, int bz, int ix, int iz, i
     return coarse - terrain->h[iz * terrain->n + ix];
 }
 
+// A vertex's layer weights: the first four are its colour, the others take the place of its tangent
+void terrain_put_weights(Mesh *m, int v, TerrainWeights c) {
+    memcpy(m->colors + v * 4, c.w, 4);
+    for (int i = 0; i < 4; i++) m->tangents[v * 4 + i] = c.w[4 + i] / 255.0f;
+}
+
 // One tile at one level of detail: a grid every 'step' samples, plus a skirt around it
 static Mesh build_mesh(const Terrain *terrain, int tx, int tz, int step) {
     int q = TERRAIN_TILE / step, side = q + 1;
@@ -1073,6 +1127,7 @@ static Mesh build_mesh(const Terrain *terrain, int tx, int tz, int step) {
     m.normals   = MemAlloc(m.vertexCount * 3 * sizeof(float));
     m.texcoords = MemAlloc(m.vertexCount * 2 * sizeof(float));
     m.colors    = MemAlloc(m.vertexCount * 4);
+    m.tangents  = MemAlloc(m.vertexCount * 4 * sizeof(float));      // the weights of layers 4 to 7
     m.texcoords2 = MemAlloc(m.vertexCount * 2 * sizeof(float));     // x: height change to the coarser level's surface (geomorphing)
     m.indices   = MemAlloc(m.triangleCount * 3 * sizeof(unsigned short));
 
@@ -1088,12 +1143,11 @@ static Mesh build_mesh(const Terrain *terrain, int tx, int tz, int step) {
         int ix = (ix_), iz = (iz_); \
         float wx = ix * terrain->spacing + terrain->origin_x, wz = iz * terrain->spacing + terrain->origin_z; \
         Vector3 nn = sample_normal(terrain, ix, iz); \
-        Color sc = terrain->splat[iz * terrain->n + ix]; \
         m.vertices[v * 3 + 0] = wx; m.vertices[v * 3 + 1] = terrain->h[iz * terrain->n + ix] - (dy_); m.vertices[v * 3 + 2] = wz; \
         m.normals[v * 3 + 0] = nn.x; m.normals[v * 3 + 1] = nn.y; m.normals[v * 3 + 2] = nn.z; \
         m.texcoords[v * 2 + 0] = wx; m.texcoords[v * 2 + 1] = wz; \
         m.texcoords2[v * 2 + 0] = terrain_morph_dy(terrain, bx, bz, ix, iz, step); m.texcoords2[v * 2 + 1] = 0.0f; \
-        m.colors[v * 4 + 0] = sc.r; m.colors[v * 4 + 1] = sc.g; m.colors[v * 4 + 2] = sc.b; m.colors[v * 4 + 3] = sc.a; \
+        terrain_put_weights(&m, v, terrain->splat[iz * terrain->n + ix]); \
         v++; } while (0)
 
     for (int z = 0; z < side; z++)
@@ -1133,8 +1187,8 @@ static Mesh build_mesh(const Terrain *terrain, int tx, int tz, int step) {
     m.triangleCount = k / 3;
     UploadMesh(&m, false);
     if (m.vaoId) {                       // the graphics card has it now: do not keep a second copy
-        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors); MemFree(m.texcoords2); MemFree(m.indices);
-        m.vertices = NULL; m.normals = NULL; m.texcoords = NULL; m.colors = NULL; m.texcoords2 = NULL; m.indices = NULL;
+        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors); MemFree(m.tangents); MemFree(m.texcoords2); MemFree(m.indices);
+        m.vertices = NULL; m.normals = NULL; m.texcoords = NULL; m.colors = NULL; m.tangents = NULL; m.texcoords2 = NULL; m.indices = NULL;
     }
     return m;
 }
@@ -1176,15 +1230,18 @@ void terrain_reset_drawn(void) { tiles_drawn = 0; }
 void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, RenderShader with) {
     TerrainOverlayDraw overlay_images = { 0 };
     p->own = with.id == shader.id;
+    GroundImages ground = p->own ? GroundLayers_Of(terrain) : (GroundImages){ 0 };
     float tint[TERRAIN_LAYERS * 4], tiling[TERRAIN_LAYERS];
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
         tint[i * 4 + 0] = terrain->layer_tint[i].r / 255.0f; tint[i * 4 + 1] = terrain->layer_tint[i].g / 255.0f;
-        tint[i * 4 + 2] = terrain->layer_tint[i].b / 255.0f; tint[i * 4 + 3] = 1.0f;
+        tint[i * 4 + 2] = terrain->layer_tint[i].b / 255.0f; tint[i * 4 + 3] = (float)ground.slice[i];
         tiling[i] = terrain->layer_tiling[i];
     }
     if (p->own) {
         Render_SetUniform(shader, loc_tint, tint, (int)sizeof tint);
         Render_SetUniform(shader, loc_tiling, tiling, (int)sizeof tiling);
+        const float how[4] = { terrain->ground.blend * 14.0f, terrain->ground.cliffs, terrain->ground.variation };
+        Render_SetUniform(shader, loc_how, how, 16);
         Lighting_Apply(shader, &locs, eye);
         for (int k = 0; k < 4; k++) if (loc_uparam[k] >= 0) Render_SetUniform(shader, loc_uparam[k], surf_param + k * 4, 16);
         if (loc_utime >= 0) { float tm = (float)GetTime(); Render_SetUniform(shader, loc_utime, &tm, 4); }
@@ -1202,8 +1259,8 @@ void terrain_pass_begin(TerrainPass *p, const Terrain *terrain, Vector3 eye, Ren
     memset(&p->d, 0, sizeof p->d);
     p->d.shader = with;
     p->d.model = MatrixIdentity();
-    for (int i = 0; i < TERRAIN_LAYERS && p->own; i++)
-        if (tex_index[i] >= 0 && tex_index[i] < RENDER_MAX_IMAGES) p->d.images[tex_index[i]].id = terrain->layer_tex[i].id;   // 0: white
+    for (int i = 0; i < 2 && p->own; i++)
+        if (tex_ground[i] >= 0 && tex_ground[i] < RENDER_MAX_IMAGES) p->d.images[tex_ground[i]] = ground.image[i];
     for (int i = 0; i < 2 && p->own; i++)
         if (tex_overlay[i] >= 0 && tex_overlay[i] < RENDER_MAX_IMAGES) p->d.images[tex_overlay[i]] = overlay_images.image[i];
     for (int i = 0; i < 4 && p->own; i++)
@@ -1340,11 +1397,13 @@ bool Terrain_Write(const Terrain *terrain, SaveFile *sf) {
     for (size_t i = 0; i < count; i++) Bytes_PutF32(w, terrain->h[i]);
     if (!SaveFile_EndSection(sf)) return false;
 
-    w = SaveFile_BeginSection(sf, "TSPL", (int)(8 + count * 4));
-    if (!w) return false;
-    Bytes_PutU32(w, FILE_VERSION);
-    Bytes_PutBytes(w, terrain->splat, (int)(count * 4));
-    if (!SaveFile_EndSection(sf)) return false;
+    for (int half = 0; half < (terrain_uses_more(terrain->splat, count) ? 2 : 1); half++) {      // layers 0..3, and 4..7 if any is painted
+        w = SaveFile_BeginSection(sf, half ? "TSP2" : "TSPL", (int)(8 + count * 4));
+        if (!w) return false;
+        Bytes_PutU32(w, FILE_VERSION);
+        for (size_t i = 0; i < count; i++) Bytes_PutBytes(w, terrain->splat[i].w + half * 4, 4);
+        if (!SaveFile_EndSection(sf)) return false;
+    }
 
     w = SaveFile_BeginSection(sf, "TLAY", 8 + TERRAIN_LAYERS * 8);
     if (!w) return false;
@@ -1386,9 +1445,10 @@ Terrain *Terrain_Read(const SaveFile *sf) {
     }
     if (!Bytes_Done(&r)) { Log_Error("Terrain: height section is the wrong size"); Terrain_Free(terrain); return NULL; }
 
-    if (SaveFile_Find(sf, "TSPL", &r) && Bytes_U32(&r) == FILE_VERSION) {
-        Bytes_Get(&r, terrain->splat, (int)(count * 4));
-        if (!r.ok) for (size_t i = 0; i < count; i++) terrain->splat[i] = (Color){ 255, 0, 0, 0 };
+    for (int half = 0; half < 2; half++) {
+        if (!SaveFile_Find(sf, half ? "TSP2" : "TSPL", &r) || Bytes_U32(&r) != FILE_VERSION) continue;
+        for (size_t i = 0; i < count && r.ok; i++) Bytes_Get(&r, terrain->splat[i].w + half * 4, 4);
+        if (!r.ok) for (size_t i = 0; i < count; i++) terrain->splat[i] = TERRAIN_FIRST_LAYER;
     }
     if (SaveFile_Find(sf, "THOL", &r) && Bytes_U32(&r) == FILE_VERSION) {
         Bytes_Get(&r, terrain->hole, (int)count);
@@ -1509,17 +1569,55 @@ cJSON *terrain_layers_json(const Terrain *terrain) {
     return layers;
 }
 
+void terrain_ground_json(const Terrain *terrain, cJSON *doc) {
+    const TerrainGround *g = &terrain->ground;
+    cJSON *o = g->blend > 0 || g->cliffs > 0 || g->variation > 0 ? cJSON_AddObjectToObject(doc, "ground") : NULL;
+    if (!o) return;
+    cJSON_AddNumberToObject(o, "blend", roundf(g->blend * 1000) / 1000.0);
+    cJSON_AddNumberToObject(o, "cliffs", roundf(g->cliffs * 1000) / 1000.0);
+    cJSON_AddNumberToObject(o, "variation", roundf(g->variation * 1000) / 1000.0);
+}
+void terrain_json_ground(Terrain *terrain, const cJSON *doc) {
+    const cJSON *o = cJSON_GetObjectItemCaseSensitive(doc, "ground");
+    static const char *const names[3] = { "blend", "cliffs", "variation" };
+    float v[3] = { 0 };
+    for (int i = 0; i < 3; i++) {
+        const cJSON *n = cJSON_GetObjectItemCaseSensitive(o, names[i]);
+        if (cJSON_IsNumber(n)) v[i] = (float)n->valuedouble;
+    }
+    Terrain_SetGround(terrain, (TerrainGround){ v[0], v[1], v[2] });
+}
+
 void terrain_copy_layers(Terrain *dst, const Terrain *src) {
     memcpy(dst->layer_tex, src->layer_tex, sizeof dst->layer_tex);
     memcpy(dst->layer_path, src->layer_path, sizeof dst->layer_path);
     memcpy(dst->layer_tint, src->layer_tint, sizeof dst->layer_tint);
     memcpy(dst->layer_tiling, src->layer_tiling, sizeof dst->layer_tiling);
     memcpy(dst->layer_surface, src->layer_surface, sizeof dst->layer_surface);
+    dst->ground = src->ground;
+    dst->ground_pictures = src->ground_pictures;
 }
 
 void terrain_path_dir(const char *path, char *out, size_t cap) { path_dir(path, out, cap); }
 void terrain_path_stem(const char *path, char *out, size_t cap) { path_stem(path, out, cap); }
 bool terrain_write_file(const char *path, const void *data, size_t len) { return write_file_replace(path, data, len); }
+
+// Four layers' weights, from 'first' on, as a raw file, and back
+static bool write_splat(const char *path, const TerrainWeights *w, size_t count, int first) {
+    uint8_t *buf = malloc(count * 4);
+    if (!buf) return false;
+    for (size_t i = 0; i < count; i++) memcpy(buf + i * 4, w[i].w + first, 4);
+    bool ok = write_file_replace(path, buf, count * 4);
+    free(buf);
+    return ok;
+}
+static bool read_splat(const char *path, TerrainWeights *w, size_t count, int first) {
+    uint8_t *buf = malloc(count * 4);
+    bool ok = buf && read_file_exact(path, buf, count * 4);
+    for (size_t i = 0; ok && i < count; i++) memcpy(w[i].w + first, buf + i * 4, 4);
+    free(buf);
+    return ok;
+}
 
 static bool terrain_save_json(const Terrain *terrain, const char *path) {
     char dir[PATH_MAX_LEN], stem[256], hname[300], sname[300], hpath[PATH_MAX_LEN + 300], spath[PATH_MAX_LEN + 300];
@@ -1545,7 +1643,12 @@ static bool terrain_save_json(const Terrain *terrain, const char *path) {
     bool ok = write_file_replace(hpath, buf, count * 4);
     free(buf);
     if (!ok) return false;
-    if (!write_file_replace(spath, terrain->splat, count * sizeof *terrain->splat)) return false;
+    if (!write_splat(spath, terrain->splat, count, 0)) return false;
+    bool more = terrain_uses_more(terrain->splat, count);
+    char mname[300], mpath[PATH_MAX_LEN + 300];
+    snprintf(mname, sizeof mname, "%s.splat2.raw", stem);
+    snprintf(mpath, sizeof mpath, "%s%s", dir, mname);
+    if (more && !write_splat(mpath, terrain->splat, count, 4)) return false;
 
     cJSON *doc = cJSON_CreateObject();
     if (!doc) return false;
@@ -1553,10 +1656,12 @@ static bool terrain_save_json(const Terrain *terrain, const char *path) {
     cJSON_AddNumberToObject(doc, "cells", terrain->cells);
     cJSON_AddNumberToObject(doc, "spacing", terrain->spacing);
     cJSON_AddItemToObject(doc, "layers", terrain_layers_json(terrain));
+    terrain_ground_json(terrain, doc);
     cJSON_AddStringToObject(doc, "heights", hname);
     cJSON_AddStringToObject(doc, "heights_type", "f32le");
     cJSON_AddStringToObject(doc, "splat", sname);
     cJSON_AddStringToObject(doc, "splat_type", "rgba8");
+    if (more) cJSON_AddStringToObject(doc, "splat2", mname);           // layers 4 to 7
     if (terrain->hole_cells) {
         char kname[300], kpath[PATH_MAX_LEN + 300];
         snprintf(kname, sizeof kname, "%s.holes.raw", stem);
@@ -1679,6 +1784,7 @@ static Terrain *terrain_load_json(cJSON *doc, const char *path) {
     terrain = Terrain_Create(cells, (float)sp->valuedouble);
     if (!terrain) { Log_Error("Terrain: out of memory loading %s", path); goto fail; }
     if (!json_layers(terrain, cJSON_GetObjectItemCaseSensitive(doc, "layers"), path)) goto fail;
+    terrain_json_ground(terrain, doc);
 
     char dir[PATH_MAX_LEN], side[PATH_MAX_LEN + 300];
     path_dir(path, dir, sizeof dir);
@@ -1702,7 +1808,13 @@ static Terrain *terrain_load_json(cJSON *doc, const char *path) {
     }
 
     snprintf(side, sizeof side, "%s%s", dir, sname);
-    if (!read_file_exact(side, terrain->splat, count * sizeof *terrain->splat)) goto fail;
+    if (!read_splat(side, terrain->splat, count, 0)) goto fail;
+    if (cJSON_GetObjectItemCaseSensitive(doc, "splat2")) {          // optional: only terrains with more than four layers painted
+        const char *mname = json_sidecar(doc, "splat2", "splat2_type", "rgba8", path);
+        if (!mname) goto fail;
+        snprintf(side, sizeof side, "%s%s", dir, mname);
+        if (!read_splat(side, terrain->splat, count, 4)) goto fail;
+    }
 
     if (cJSON_GetObjectItemCaseSensitive(doc, "holes")) {           // optional: only terrains with holes
         const char *kname = json_sidecar(doc, "holes", "holes_type", "u8", path);

@@ -21,11 +21,18 @@
 #include "engine/editmesh.h"
 #include "assets/fbx_model.h"
 #include "assets/model_cook.h"
+#include "assets/mesh_weld.h"
 #include "cJSON.h"
 #include <raymath.h>
 #include "graphics/model_draw.h"
 #include "engine/frustum.h"
 #include "engine/scatter.h"
+#include "graphics/grass.h"
+#include "graphics/ground_layers.h"
+#include "graphics/occlusion.h"
+#include "graphics/water_draw.h"
+#include "graphics/wind.h"
+#include "graphics/cards.h"
 #include "assets/material_cache.h"
 #include "graphics/light_volume.h"
 #include "graphics/lighting_internal.h"
@@ -252,6 +259,9 @@ typedef struct {
     long        meta_mtime;
     Vector3    *middle;        // each mesh's middle (mesh_middle), when it was loaded for the middle_loads'th time
     unsigned    middle_loads;
+    struct { int first, n; } *cover;   // each mesh's largest triangles in cover_at, for hiding what is behind them (cover_of)
+    Vector3    *cover_at;
+    unsigned    cover_loads;
     int         slot_n;
     char        (*slot_mat)[128];
     char        (*slot_tex)[128];
@@ -350,10 +360,28 @@ static Model load_model(ModelCache *c, CacheEntry *e, const char *full) {
     }
     if (e->cooked) return m;
     m = VirtualFiles_LoadModel(full);
+    MeshWeld_Model(&m);
     e->clips = VirtualFiles_LoadModelAnimations(full, &e->clip_count);
     if (!e->clips) e->clip_count = 0;
-    if (cook[0] && IsModelValid(m) && m.meshCount > 0 && !ModelCook_Write(cook, stamp, &m, e->clips, e->clip_count))
+    if (cook[0] && IsModelValid(m) && m.meshCount > 0 && !ModelCook_Write(cook, stamp, &m, e->clips, e->clip_count)) {
         Log_Error("ModelCache: cannot write %s", cook);
+        return m;
+    }
+    bool big = false;
+    for (int i = 0; cook[0] && i < m.materialCount; i++)
+        for (int k = 0; m.materials[i].maps && k <= MATERIAL_MAP_EMISSION; k++) big |= m.materials[i].maps[k].texture.width > 256 || m.materials[i].maps[k].texture.height > 256;
+    Model again = { 0 };
+    ModelAnimation *clips = NULL;
+    int clip_count = 0;
+    if (big && ModelCook_Read(cook, stamp, &again, &clips, &clip_count)) {      // its large pictures get compressed from there
+        for (int i = 0; i < m.materialCount; i++)
+            for (int k = 0; m.materials[i].maps && k <= MATERIAL_MAP_EMISSION; k++) UnloadTexture(m.materials[i].maps[k].texture);
+        UnloadModel(m);
+        if (e->clips) UnloadModelAnimations(e->clips, e->clip_count);
+        e->clips = clips;
+        e->clip_count = clip_count;
+        return again;
+    }
     return m;
 }
 
@@ -590,14 +618,14 @@ void ModelCache_Destroy(ModelCache *c) {
         free(e->tris_old);
         if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
         free(e->slot_mat);
-        free(e->middle);
+        free(e->middle); free(e->cover); free(e->cover_at);
         free(e->slot_tex);
         free(e->path);
         free(e);
     }
     if (c->has_placeholder) UnloadModel(c->placeholder);
     if (c->has_sheet) UnloadModel(c->sheet);
-    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); }   // loaded again as they are drawn
+    if (c->gpu) { MatCache_Clear(); MaterialShader_Clear(); Sprites_Clear(); Cards_Clear(); Grass_Clear(); GroundLayers_Clear(); WaterDraw_Unload(); Occlusion_Unload(); }   // loaded again as they are drawn
     free(c->slots);
     free(c->root);
     free(c);
@@ -938,7 +966,7 @@ static const char *MODEL_FS_MAIN =
     "    DISCARD_BELOW(c.a, matParams.z);\n"
     "    " V2 " fine = at * matDetail.xy + (st - at * matTiling.xy) * matDetail.xy / max(abs(matTiling.xy), " V2 "(1e-4, 1e-4)); " V3 " bump = " V3 "(0.0, 0.0, 1.0);\n"
     "    if (matDetail.z > 0.5) c.rgb *= max(1.0 + (SAMPLE_PLAIN(detailMap, fine).rgb * 2.0 - 1.0) * matCoat.w, " V3 "(0.0, 0.0, 0.0));\n"
-    "    if (matEmission.w > 0.0) { bump = SAMPLE(texture2, st).xyz * 2.0 - 1.0; bump.xy *= matEmission.w; }\n"
+    "    if (matEmission.w > 0.0) { bump.xy = SAMPLE(texture2, st).xy * 2.0 - 1.0; bump.z = sqrt(max(1.0 - dot(bump.xy, bump.xy), 0.0)); bump.xy *= matEmission.w; }\n"
     "    if (matDetail.w > 0.5) bump.xy += (SAMPLE_PLAIN(detailNormalMap, fine).xy * 2.0 - 1.0) * matCoat.w;\n"
     "    float m = max(dot(T, T), dot(B, B));\n"
     "    if (matEmission.w + matDetail.w > 0.0 && m > 1e-20) { float k = rsqrt(m) * (det < 0.0 ? -1.0 : 1.0); N = normalize(T * (k * bump.x) - B * (k * bump.y) + N * bump.z); }\n"      // -B: v runs down the picture
@@ -967,32 +995,34 @@ static const char *MODEL_FS_MAIN =
 #define INSTANCES 128
 #if defined(RLC_HLSL)
 static const char *INST_VS =
-    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; };\n"
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; float4 instTint[2]; " WIND_UNIFORMS " };\n" WIND_VS
     "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float3 vertexNormal : NORMAL; float4 vertexColor : COLOR0; float4 vertexTangent : TANGENT; uint iid : SV_InstanceID; };\n"
     "struct vs_out { float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float4 color : COLOR0; float3 world : TEXCOORD2; float4 pos : SV_Position; };\n"
     "vs_out main(vs_in i) {\n"
     "    vs_out o;\n"
-    "    float4x4 m = instModel[i.iid];\n"
-    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor;\n"
-    "    o.normal = mul(m, float4(i.vertexNormal, 0.0)).xyz;\n"
-    "    float4 w = mul(m, float4(i.vertexPosition, 1.0));\n"
-    "    o.world = w.xyz + float3(step(1e30, abs(i.vertexTangent.w)), 0.0, 0.0);\n"
-    "    o.pos = mul(mvp, w);\n"
+    "    float4x4 m = instModel[i.iid]; float3 root = mul(m, float4(0.0, 0.0, 0.0, 1.0)).xyz;\n"
+    "    o.uv = i.vertexTexCoord; o.color = i.vertexColor * lerp(instTint[0], instTint[1], eb_vary(root));\n"
+    "    float3 c0 = float3(m[0][0], m[1][0], m[2][0]), c1 = float3(m[0][1], m[1][1], m[2][1]), c2 = float3(m[0][2], m[1][2], m[2][2]), n0 = cross(c1, c2);\n"
+    "    o.normal = normalize(n0 * i.vertexNormal.x + cross(c2, c0) * i.vertexNormal.y + cross(c0, c1) * i.vertexNormal.z + float3(0.0, 1e-20, 0.0)) * (dot(c0, n0) < 0.0 ? -1.0 : 1.0);\n"
+    "    float3 w = eb_wind(mul(m, float4(i.vertexPosition, 1.0)).xyz, root, length(mul(m, float4(0.0, 1.0, 0.0, 0.0)).xyz));\n"
+    "    o.world = w + float3(step(1e30, abs(i.vertexTangent.w)), 0.0, 0.0);\n"
+    "    o.pos = mul(mvp, float4(w, 1.0));\n"
     "    return o;\n"
     "}\n";
 #else
 static const char *INST_VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal; in vec4 vertexColor; in vec4 vertexTangent;\n"
-    "uniform mat4 mvp; uniform mat4 instModel[128];\n"
+    "uniform mat4 mvp; uniform mat4 instModel[128]; uniform vec4 instTint[2]; " WIND_UNIFORMS "\n" WIND_VS
     "out vec2 uv; out vec3 normal; out vec4 color; out vec3 world;\n"
     "void main() {\n"
-    "    mat4 m = instModel[gl_InstanceID];\n"
-    "    uv = vertexTexCoord; color = vertexColor;\n"
-    "    normal = (m * vec4(vertexNormal, 0.0)).xyz;\n"          /* right for even scaling, which foliage has */
-    "    vec4 w = m * vec4(vertexPosition, 1.0);\n"
-    "    world = w.xyz + vec3(step(1e30, abs(vertexTangent.w)), 0.0, 0.0);\n"       /* uses the tangent, which makes sokol draw instances */
-    "    gl_Position = mvp * w;\n"
+    "    mat4 m = instModel[gl_InstanceID]; vec3 root = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n"
+    "    uv = vertexTexCoord; color = vertexColor * mix(instTint[0], instTint[1], eb_vary(root));\n"
+    "    vec3 c0 = m[0].xyz, c1 = m[1].xyz, c2 = m[2].xyz, n0 = cross(c1, c2);\n"                    /* right for uneven scaling too */
+    "    normal = normalize(n0 * vertexNormal.x + cross(c2, c0) * vertexNormal.y + cross(c0, c1) * vertexNormal.z + vec3(0.0, 1e-20, 0.0)) * (dot(c0, n0) < 0.0 ? -1.0 : 1.0);\n"
+    "    vec3 w = eb_wind((m * vec4(vertexPosition, 1.0)).xyz, root, length((m * vec4(0.0, 1.0, 0.0, 0.0)).xyz));\n"
+    "    world = w + vec3(step(1e30, abs(vertexTangent.w)), 0.0, 0.0);\n"       /* uses the tangent, which makes sokol draw instances */
+    "    gl_Position = mvp * vec4(w, 1.0);\n"
     "}\n";
 #endif
 
@@ -1050,7 +1080,8 @@ static bool model_shader_ready(void) {
 static RenderShader inst_shader;
 static bool         inst_shader_failed;
 static LightingLocs inst_locs;
-static int          inst_loc_models;
+static int          inst_loc_models, inst_loc_tint;
+static WindLocs     inst_wind;
 
 static bool inst_shader_ready(void) {
     if (!inst_shader.id && !inst_shader_failed) {
@@ -1065,6 +1096,8 @@ static bool inst_shader_ready(void) {
         Lighting_Locate(inst_shader, &inst_locs);
         locate_surface(inst_shader, &inst_surface);
         inst_loc_models = Render_ShaderLocation(inst_shader, "instModel");
+        inst_loc_tint = Render_ShaderLocation(inst_shader, "instTint");
+        Wind_Locate(inst_shader, &inst_wind);
     }
     return Render_ShaderValid(inst_shader);
 }
@@ -1175,16 +1208,39 @@ static Vector3 view_eye(void) {
     return (Vector3){ inv.m12, inv.m13, inv.m14 };
 }
 
+static float fog_before = -1;       // the fog before the water's took its place
+static Terrain *ground_now;        // Scene_Lighting's terrain, for the grass of this frame
+
+// With the eye in clear water, the water is the fog
+static void under_water(const World *world, Vector3 eye) {
+    float depth;
+    const CWater *w = Water_Around(world, eye, &depth);
+    if (!w) return;
+    const CSky *sky = Sky_Find(world);
+    const CLight *sun = NULL;
+    float light = 0.15f;
+    if (Lighting_Sun(NULL, &sun, NULL)) light += sun->intensity * (float)(sun->color.r + sun->color.g + sun->color.b) / 765.0f * 0.5f + (sky && sky->light > 0 ? 0 : (float)(sun->ambient.r + sun->ambient.g + sun->ambient.b) / 765.0f);
+    if (sky && sky->light > 0) { const Color h = Sky_Horizon(sky); light += sky->light * (float)(h.r + h.g + h.b) / 765.0f; }
+    light *= expf(-depth / fmaxf(w->clarity, 0.1f) * 0.6f);                  // darker further down
+    const Color c = { (unsigned char)fminf((float)(w->deep_color.r + w->color.r / 4) * light, 255), (unsigned char)fminf((float)(w->deep_color.g + w->color.g / 4) * light, 255), (unsigned char)fminf((float)(w->deep_color.b + w->color.b / 4) * light, 255), 255 };
+    fog_before = -1;
+    Terrain_GetFog(NULL, &fog_before);
+    Terrain_SetFog(c, 1.2f / fmaxf(w->clarity, 0.1f));
+    Terrain_SetFogStart(0);
+    Voxel_SetFogExp(c, 1.2f / fmaxf(w->clarity, 0.1f), 0);
+}
+
 void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3 eye) {
     PROFILE_ZONE(z_light, "Lights");
     PROFILE_ZONE(z_shadow, "Shadow passes");
     Profiler_Begin(z_light);
+    if (c && c->gpu) MatCache_Frame();
+    Wind_Collect(world);
+    ground_now = terrain;
+    if (fog_before >= 0) { Vector3 f; float d; Terrain_GetFog(&f, &d); Terrain_SetFog(ColorFromNormalized((Vector4){ f.x, f.y, f.z, 1 }), fog_before); fog_before = -1; }
     Lighting_Collect(world, eye);
     Profiler_End(z_light);
-    for (int i = 0; terrain && c && c->gpu && i < TERRAIN_LAYERS; i++) {     // layer textures (cached)
-        const char *tex = Terrain_LayerTexture(terrain, i);
-        if (tex[0]) Terrain_SetLayer(terrain, i, MatCache_Texture(c->root, tex), Terrain_LayerTint(terrain, i), Terrain_LayerTiling(terrain, i));
-    }
+    if (terrain && c && c->gpu) GroundLayers_SetRoot(c->root);
     if (terrain && c && c->gpu) {                                            // the ground's own shader, if the Terrain component names one
         ComponentId tid = World_FindComponent(world, "Terrain");
         const CTerrain *tc = NULL;
@@ -1194,7 +1250,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
         if (tc && tc->surface[0]) {
             memcpy(pr, &tc->param0, 16); memcpy(pr + 4, &tc->param1, 16); memcpy(pr + 8, &tc->param2, 16); memcpy(pr + 12, &tc->param3, 16);
             const char *mpath[4] = { tc->map0, tc->map1, tc->map2, tc->map3 };
-            for (int k = 0; k < 4; k++) mp[k] = MatCache_Texture(c->root, mpath[k]).id;
+            for (int k = 0; k < 4; k++) mp[k] = MatCache_Surface(c->root, mpath[k], TEX_DATA).id;
         }
         Terrain_SetSurfaceShader(c->root, tc ? tc->surface : "", pr, mp);
     }
@@ -1210,6 +1266,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
     if (c && c->gpu) Lighting_Upload();
     Sky_Draw(world, c ? c->root : NULL, eye);                             // the background, first
     PostFx_ApplyFog(world);                                               // (a PostFx's fog, over the sky's colour)
+    under_water(world, eye);
     lighting_ready = true;
 }
 
@@ -1217,6 +1274,7 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
 typedef struct {
     float color[4], params[4], tiling[4], emission[4], maps[4], coat[4], detail[4], skin[4];     // as the shader has them (MODEL_FS_MAIN)
     unsigned map[MAPS];
+    float wind[4];                      // matWind (graphics/wind.h)
     float thick;                        // of glass (maps[3] below 0)
     int blend;
     int custom;                         // 1 + the CustomRef of a material with a shader of its own (0: none)
@@ -1293,6 +1351,11 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         s->detail[2] = lm->detail.id && s->coat[3] > 0 ? 1.0f : 0.0f; s->detail[3] = lm->detail_normal.id && s->coat[3] > 0 ? 1.0f : 0.0f;
         const unsigned map[MAPS] = { lm->albedo.id, lm->rough.id, lm->normal.id, lm->metallic.id, lm->occlusion.id, lm->emission.id, lm->height.id, lm->detail.id, lm->detail_normal.id };
         memcpy(s->map, map, sizeof map);
+        if (m->wind > 0 || m->wind_flutter > 0) {
+            BoundingBox b = e ? e->bounds : UNIT_CUBE;
+            float high = fmaxf(b.max.y - b.min.y, 0.01f);
+            s->wind[0] = Clamp(m->wind, 0, 1); s->wind[1] = Clamp(m->wind_flutter, 0, 1); s->wind[2] = high; s->wind[3] = b.min.y / high;
+        }
         s->blend = m->blend;
         s->custom = m->shader[0] ? custom_of(lm) : 0;
         return;
@@ -1321,7 +1384,7 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         }
     }
     const char *tex = e && mi >= 0 && mi < e->slot_n ? e->slot_tex[mi] : "";
-    Texture2D slot = tex[0] ? MatCache_Texture(c->root, tex) : (Texture2D){ 0 };
+    Texture2D slot = tex[0] ? MatCache_Surface(c->root, tex, TEX_COLOR) : (Texture2D){ 0 };
     s->map[MAP_ALBEDO] = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
     s->custom = 0;
@@ -1395,14 +1458,26 @@ static void custom_bind(RenderDraw *d, const MaterialShader *ms, const CustomRef
 static float grow_by;             // ExtraPass: how far the next meshes stand out along their normals, in the model's own units
 
 // Two-sided things: both sides; see-through ones the far side first, so that the near one lies over it
+// A mirrored thing (scaled by less than 0) has its triangles the other way round
+static bool is_mirrored(Matrix m) { return MatrixDeterminant(m) < 0; }
+static RenderCull other_side(RenderCull c) { return c == RENDER_CULL_BACK ? RENDER_CULL_FRONT : c == RENDER_CULL_FRONT ? RENDER_CULL_BACK : c; }
+
 static void draw_sided(const RenderDraw *d, const Shade *s) {
-    if (s->tiling[2] <= 0.5f) { Render_Draw(d); return; }
+    const bool mirrored = is_mirrored(d->model);
+    if (s->tiling[2] <= 0.5f && !mirrored) { Render_Draw(d); return; }
     RenderState saved = Render_GetState(), st = saved;
-    if (see_through(s)) {
-        st.cull = RENDER_CULL_FRONT;
+    if (s->tiling[2] <= 0.5f) {
+        st.cull = other_side(st.cull);
         Render_SetState(st);
         Render_Draw(d);
-        st.cull = RENDER_CULL_BACK;
+        Render_SetState(saved);
+        return;
+    }
+    if (see_through(s)) {
+        st.cull = mirrored ? RENDER_CULL_BACK : RENDER_CULL_FRONT;
+        Render_SetState(st);
+        Render_Draw(d);
+        st.cull = other_side(st.cull);
     } else st.cull = RENDER_CULL_NONE;
     Render_SetState(st);
     Render_Draw(d);
@@ -1464,7 +1539,8 @@ static void draw_mesh(const Model *model, int i, Matrix world, const Shade *s) {
 }
 
 // n copies of a mesh at once; mats are their full model matrices (the model's own node transform included)
-static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, int n, const Shade *s) {
+// tints: two colours (8 numbers) the copies lie between, or NULL
+static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, int n, const Shade *s, const float *tints) {
     const Mesh *mesh = &model->meshes[i];
     if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
     mesh_draw_calls++;
@@ -1476,10 +1552,14 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     float packed[INSTANCES * 16];
     for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
     Render_SetUniform(inst_shader, inst_loc_models, packed, n * 64);
+    static const float plain[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+    Render_SetUniform(inst_shader, inst_loc_tint, tints ? tints : plain, 32);
+    Wind_Apply(inst_shader, &inst_wind, s->wind);
+    const bool mirrored = is_mirrored(mats[0]);                    // (all are, or none: draw_batched)
     RenderState saved = Render_GetState();
-    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    if (s->tiling[2] > 0.5f || mirrored) { RenderState st = saved; st.cull = (uint8_t)(s->tiling[2] > 0.5f ? RENDER_CULL_NONE : other_side(st.cull)); Render_SetState(st); }
     Render_Draw(&d);
-    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+    if (s->tiling[2] > 0.5f || mirrored) Render_SetState(saved);
 }
 
 
@@ -1576,12 +1656,56 @@ static const char *SKIN_DEPTH_LOCAL = SKIN_DEPTH_VS("o.pos.w * 0.01");
 static const char *SKIN_DEPTH_SUN = SKIN_DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 + 0.5");
 static const char *SKIN_DEPTH_LOCAL = SKIN_DEPTH_VS("gl_Position.w * 0.01");
 #endif
+// Copies with holes (leaves, fences) and in the wind: the same depth, where the picture is not cut away
+#if defined(RLC_HLSL)
+#define CUT_DEPTH_VS(DEPTH) \
+    "cbuffer vs_params : register(b0) { float4x4 mvp; float4x4 instModel[128]; " WIND_UNIFORMS " };\n" WIND_VS \
+    "struct vs_in { float3 vertexPosition : POSITION; float2 vertexTexCoord : TEXCOORD0; float4 vertexColor : COLOR0; float4 vertexTangent : TANGENT; uint iid : SV_InstanceID; };\n" \
+    "struct vs_out { float3 uv : TEXCOORD1; float depth : TEXCOORD0; float4 pos : SV_Position; };\n" \
+    "vs_out main(vs_in i) { vs_out o; float4x4 m = instModel[i.iid]; float3 root = mul(m, float4(0.0, 0.0, 0.0, 1.0)).xyz;\n" \
+    "    float3 w = eb_wind(mul(m, float4(i.vertexPosition, 1.0)).xyz, root, length(mul(m, float4(0.0, 1.0, 0.0, 0.0)).xyz));\n" \
+    "    o.uv = float3(i.vertexTexCoord, i.vertexColor.a); o.pos = mul(mvp, float4(w, 1.0 + step(1e30, abs(i.vertexTangent.w)))); o.depth = " DEPTH "; return o; }\n"
+static const char *CUT_DEPTH_FS =
+    "cbuffer fs_params : register(b0) { float4 depthCut; };\n"      // tiling, the opacity that is cut away, the colour's own
+    "Texture2D texture0 : register(t0); SamplerState texture0_smp : register(s0);\n"
+    "struct ps_in { float3 uv : TEXCOORD1; float depth : TEXCOORD0; };\n"
+    "float4 main(ps_in i) : SV_Target0 { clip(texture0.Sample(texture0_smp, i.uv.xy * depthCut.xy).a * i.uv.z * depthCut.w - depthCut.z); return float4(i.depth, 0.0, 0.0, 1.0); }\n";
+static const char *CUT_DEPTH_SUN = CUT_DEPTH_VS("o.pos.z / o.pos.w");
+static const char *CUT_DEPTH_LOCAL = CUT_DEPTH_VS("o.pos.w * 0.01");
+#else
+#define CUT_DEPTH_VS(DEPTH) \
+    "#version 330\n" \
+    "in vec3 vertexPosition; in vec2 vertexTexCoord; in vec4 vertexColor; in vec4 vertexTangent; uniform mat4 mvp; uniform mat4 instModel[128]; " WIND_UNIFORMS " out float depth; out vec3 uv;\n" WIND_VS \
+    "void main() { mat4 m = instModel[gl_InstanceID]; vec3 root = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n" \
+    "    vec3 w = eb_wind((m * vec4(vertexPosition, 1.0)).xyz, root, length((m * vec4(0.0, 1.0, 0.0, 0.0)).xyz));\n" \
+    "    uv = vec3(vertexTexCoord, vertexColor.a); gl_Position = mvp * vec4(w, 1.0 + step(1e30, abs(vertexTangent.w))); depth = " DEPTH "; }\n"
+static const char *CUT_DEPTH_FS =
+    "#version 330\n"
+    "in float depth; in vec3 uv; uniform sampler2D texture0; uniform vec4 depthCut; out vec4 finalColor;\n"
+    "void main() { if (texture(texture0, uv.xy * depthCut.xy).a * uv.z * depthCut.w < depthCut.z) discard; finalColor = vec4(depth, 0.0, 0.0, 1.0); }\n";
+static const char *CUT_DEPTH_SUN = CUT_DEPTH_VS("gl_Position.z / gl_Position.w * 0.5 + 0.5");
+static const char *CUT_DEPTH_LOCAL = CUT_DEPTH_VS("gl_Position.w * 0.01");
+#endif
+const char *scene_copies_vs_source(void) { return INST_VS; }              // for tests, as above
+const char *scene_cut_depth_vs_source(bool local) { return local ? CUT_DEPTH_LOCAL : CUT_DEPTH_SUN; }
+const char *scene_cut_depth_fs_source(void) { return CUT_DEPTH_FS; }
+typedef struct { RenderShader sh; int models, cut, tex; WindLocs wind; } CutDepth;
+static CutDepth depth_cut_sun, depth_cut_local;
+
+static void load_cut_depth(CutDepth *d, const char *vs) {
+    d->sh = Render_LoadShader(vs, CUT_DEPTH_FS);
+    d->models = Render_ShaderLocation(d->sh, "instModel");
+    d->cut = Render_ShaderLocation(d->sh, "depthCut");
+    d->tex = Render_ShaderLocation(d->sh, "texture0") - RENDER_IMAGE_LOC;
+    Wind_Locate(d->sh, &d->wind);
+}
+
 static RenderShader depth_inst_sun, depth_inst_local, depth_skin_sun, depth_skin_local;
 
 RenderShader Scene_LoadDepthInstanced(bool local) {
     RenderShader r = Render_LoadShader(local ? DEPTH_VS_LOCAL : DEPTH_VS_SUN, DEPTH_FS);
-    if (local) { depth_inst_local = r; depth_skin_local = Render_LoadShader(SKIN_DEPTH_LOCAL, DEPTH_FS); }
-    else { depth_inst_sun = r; depth_skin_sun = Render_LoadShader(SKIN_DEPTH_SUN, DEPTH_FS); }
+    if (local) { depth_inst_local = r; depth_skin_local = Render_LoadShader(SKIN_DEPTH_LOCAL, DEPTH_FS); load_cut_depth(&depth_cut_local, CUT_DEPTH_LOCAL); }
+    else { depth_inst_sun = r; depth_skin_sun = Render_LoadShader(SKIN_DEPTH_SUN, DEPTH_FS); load_cut_depth(&depth_cut_sun, CUT_DEPTH_SUN); }
     return r;
 }
 
@@ -1598,20 +1722,60 @@ static void draw_mesh_depth_instanced(const Model *model, int i, const Matrix *m
     Render_Draw(&d);
 }
 
+// What a mesh's shadow needs besides its shape: the holes of its picture, and the wind
+static bool shadow_is_plain(const Shade *s) { return s->params[2] < 0.5f && s->wind[2] <= 0; }
+
+static void draw_mesh_shadow(const Model *model, int i, const Matrix *mats, int n, RenderShader inst, const Shade *s) {
+    const CutDepth *cut = inst.id == depth_inst_sun.id ? &depth_cut_sun : inst.id == depth_inst_local.id ? &depth_cut_local : NULL;
+    if (shadow_is_plain(s) || !cut || !cut->sh.id) { draw_mesh_depth_instanced(model, i, mats, n, inst, Render_ShaderLocation(inst, "instModel")); return; }
+    const Mesh *mesh = &model->meshes[i];
+    if (!mesh->vboId || !mesh->vaoId || n <= 0) return;
+    RenderDraw d = { .shader = cut->sh, .model = MatrixIdentity(), .instances = n };
+    for (int a = 0; a < RENDER_MESH_ATTRS; a++) d.attrs[a].id = mesh->vboId[a];
+    if (mesh->indices) d.indices.id = mesh->vboId[6];
+    d.count = d.indices.id ? mesh->triangleCount * 3 : mesh->vertexCount;
+    if (cut->tex >= 0 && cut->tex < RENDER_MAX_IMAGES) d.images[cut->tex].id = s->map[MAP_ALBEDO];
+    float packed[INSTANCES * 16], hole[4] = { s->tiling[0], s->tiling[1], s->params[2] >= 0.5f ? s->params[2] : -1, s->color[3] };
+    for (int k = 0; k < n; k++) memcpy(packed + k * 16, MatrixToFloatV(mats[k]).v, 64);
+    Render_SetUniform(cut->sh, cut->models, packed, n * 64);
+    Render_SetUniform(cut->sh, cut->cut, hole, 16);
+    Wind_Apply(cut->sh, &cut->wind, s->wind);
+    RenderState saved = Render_GetState();
+    if (s->tiling[2] > 0.5f) { RenderState st = saved; st.cull = RENDER_CULL_NONE; Render_SetState(st); }
+    Render_Draw(&d);
+    if (s->tiling[2] > 0.5f) Render_SetState(saved);
+}
+
 static bool culling = true;
 static SceneCullStats stats, scatter_stats;
 
 // Every Scatter component: its copies, a chunk at a time, the chunks that are in view and in range
 // depth: a shadow pass, drawn with this shader (Scene_LoadDepthInstanced) and no materials
+void Scene_DrawCopies(ModelCache *c, const char *path, const char *material, const Matrix *places, int count) {
+    const Model *model = ModelCache_Get(c, path);
+    if (!model || !inst_shader_ready()) return;
+    Lighting_Apply(inst_shader, &inst_locs, view_eye());
+    CModel cm = { .tint = WHITE };
+    snprintf(cm.path, sizeof cm.path, "%s", path);
+    snprintf(cm.material, sizeof cm.material, "%s", material);
+    CacheEntry *e = entry_of(c, path);
+    for (int m = 0; m < model->meshCount; m++) {
+        Shade sh;
+        shade_of(c, e && e->loaded ? e : NULL, model, &cm, m, &sh);
+        for (int i = 0; i < count; i += INSTANCES) {
+            Matrix mats[INSTANCES];
+            int n = count - i < INSTANCES ? count - i : INSTANCES;
+            for (int k = 0; k < n; k++) mats[k] = MatrixMultiply(model->transform, places[i + k]);
+            draw_mesh_instanced(model, m, mats, n, &sh, NULL);
+        }
+    }
+}
+
 static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vector3 eye, const RenderShader *depth) {
     ComponentId id = World_FindComponent(w, CScatterType.name);
     if (id == COMPONENT_NONE) return;
-    int depth_models = -1;
-    if (depth) depth_models = Render_ShaderLocation(*depth, "instModel");
-    else {
-        if (!inst_shader_ready()) return;
-        Lighting_Apply(inst_shader, &inst_locs, eye);
-    }
+    if (!depth && !inst_shader_ready()) return;
+    const bool near_known = eye.x == eye.x;                               // (a baked shadow map has no eye: everything, whole)
     for (Query q = World_Query((World *)w, &id, 1); Query_Next(&q);) {
         const CScatter *sc = q.data[0];
         if (!sc->model[0]) continue;
@@ -1627,66 +1791,101 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
         float max_scale = 1;
         for (int i = 0; i < ScatterSet_Count(set); i++) if (items[i].scale > max_scale) max_scale = items[i].scale;
         reach *= max_scale;
-        CModel cm = { .tint = WHITE };
-        snprintf(cm.path, sizeof cm.path, "%s", sc->model);
-        snprintf(cm.material, sizeof cm.material, "%s", sc->material);
-        CacheEntry *e = entry_of(c, sc->model);
-        Shade shades[64];
-        int ms = model->meshCount < 64 ? model->meshCount : 64;
-        if (!depth) for (int m = 0; m < ms; m++) shade_of(c, e && e->loaded ? e : NULL, model, &cm, m, &shades[m]);
+        const Model *simple = sc->simpler[0] && sc->simpler_distance > 0 && near_known ? ModelCache_Get(c, sc->simpler) : NULL;
+        const Model *looks[2] = { model, simple };
+        const char *paths[2] = { sc->model, sc->simpler };
+        static Shade shades[2][64];
+        int ms[2] = { 0, 0 };
+        float leafy = 0;
+        for (int l = 0; l < 2; l++) {
+            if (!looks[l]) continue;
+            CModel cm = { .tint = WHITE };
+            snprintf(cm.path, sizeof cm.path, "%s", paths[l]);
+            snprintf(cm.material, sizeof cm.material, "%s", sc->material);
+            CacheEntry *e = entry_of(c, paths[l]);
+            ms[l] = looks[l]->meshCount < 64 ? looks[l]->meshCount : 64;
+            for (int m = 0; m < ms[l]; m++) { shade_of(c, e && e->loaded ? e : NULL, looks[l], &cm, m, &shades[l][m]); if (!l) leafy = fmaxf(leafy, shades[l][m].coat[2]); }
+        }
+        const float tints[8] = { sc->tint_a.r / 255.0f, sc->tint_a.g / 255.0f, sc->tint_a.b / 255.0f, 1, sc->tint_b.r / 255.0f, sc->tint_b.g / 255.0f, sc->tint_b.b / 255.0f, 1 };
+        const Card *card = NULL;                                          // flat pictures of it, for far away
+        if (!depth && sc->card_distance > 0 && near_known && !box_empty(mb)) {
+            CardPart parts[64];
+            for (int m = 0; m < ms[0]; m++) {
+                const Shade *sh = &shades[0][m];
+                parts[m] = (CardPart){ .mesh = &model->meshes[m], .color = { sh->color[0], sh->color[1], sh->color[2], sh->color[3] }, .tiling = { sh->tiling[0], sh->tiling[1] },
+                                       .cut = sh->params[2], .rough = sh->params[1], .two_sided = sh->tiling[2] > 0.5f, .albedo = sh->map[MAP_ALBEDO] };
+            }
+            if (!MatCache_Busy() || Cards_Has(sc->model, sc->material)) card = Cards_Of(sc->model, sc->material, ModelCache_Loads(c, sc->model) + (int)MatCache_Ready(), parts, ms[0], model->transform, mb);
+        }
+        if (!depth) Lighting_Apply(inst_shader, &inst_locs, eye);
         for (int ci = 0; ci < nch; ci++) {
             const ScatterChunk *ch = &chunks[ci];
             BoundingBox box = { { ch->min_x - reach, ch->min_y - reach, ch->min_z - reach }, { ch->max_x + reach, ch->max_y + reach, ch->max_z + reach } };
-            if (sc->cull_distance > 0 && eye.x == eye.x) {                 // the nearest point of the box, flat
+            if (sc->cull_distance > 0 && near_known) {                    // the nearest point of the box, flat
                 float dx = fmaxf(fmaxf(box.min.x - eye.x, eye.x - box.max.x), 0), dz = fmaxf(fmaxf(box.min.z - eye.z, eye.z - box.max.z), 0);
                 if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) { if (!depth) scatter_stats.culled += ch->count; continue; }
             }
             if (culling && !Frustum_SeesBox(view, box)) { if (!depth) scatter_stats.culled += ch->count; continue; }
-            for (int first = 0; first < ch->count; first += INSTANCES) {
-                int n = ch->count - first < INSTANCES ? ch->count - first : INSTANCES;
-                Matrix mats[INSTANCES];
-                int kept = 0;
-                for (int k = 0; k < n; k++) {
-                    const ScatterInstance *in = &items[ch->first + first + k];
-                    if (sc->cull_distance > 0 && eye.x == eye.x) {
-                        float dx = in->x - eye.x, dz = in->z - eye.z;
-                        if (dx * dx + dz * dz > sc->cull_distance * sc->cull_distance) continue;
+            if (!depth && Occlusion_Hides(box)) { scatter_stats.culled += ch->count; scatter_stats.hidden += ch->count; continue; }
+            Matrix mats[2][INSTANCES];
+            int kept[2] = { 0, 0 };
+            for (int k = 0; k <= ch->count; k++) {
+                for (int l = 0; l < 2; l++) {                             // a full batch, or the chunk's end
+                    if (!kept[l] || (kept[l] < INSTANCES && k < ch->count)) continue;
+                    const Model *mo = looks[l];
+                    for (int m = 0; m < ms[l]; m++) {
+                        const Shade *sh = &shades[l][m];
+                        if (depth) { draw_mesh_shadow(mo, m, mats[l], kept[l], *depth, sh); continue; }
+                        if (sh->custom) {                                  // the material's own shader: all at once, or one by one
+                            if (draw_custom_instanced(mo, m, mats[l], kept[l], sh)) continue;
+                            bool all = true;
+                            for (int i = 0; i < kept[l] && all; i++) all = draw_custom(mo, m, MatrixMultiply(MatrixInvert(mo->transform), mats[l][i]), sh);
+                            if (all) continue;
+                        }
+                        draw_mesh_instanced(mo, m, mats[l], kept[l], sh, tints);
                     }
-                    Matrix world = MatrixMultiply(MatrixMultiply(MatrixScale(in->scale, in->scale, in->scale), MatrixRotateY(in->yaw)),
-                                                  MatrixTranslate(in->x, in->y, in->z));
-                    mats[kept++] = MatrixMultiply(model->transform, world);
+                    kept[l] = 0;
                 }
-                if (depth) {
-                    for (int m = 0; m < ms; m++) draw_mesh_depth_instanced(model, m, mats, kept, *depth, depth_models);
-                    continue;
-                }
-                scatter_stats.drawn += kept;
-                scatter_stats.culled += n - kept;
-                for (int m = 0; m < ms; m++) {
-                    if (shades[m].custom) {                                // the material's own shader: all at once, or one by one
-                        if (draw_custom_instanced(model, m, mats, kept, &shades[m])) continue;
-                        bool all = true;
-                        for (int k = 0; k < kept && all; k++) all = draw_custom(model, m, MatrixMultiply(MatrixInvert(model->transform), mats[k]), &shades[m]);
-                        if (all) continue;
+                if (k == ch->count) break;
+                const ScatterInstance *in = &items[ch->first + k];
+                float size = in->scale;
+                int l = 0;
+                if (near_known) {
+                    float dx = in->x - eye.x, dz = in->z - eye.z, d = sqrtf(dx * dx + dz * dz);
+                    if (sc->cull_distance > 0) {
+                        if (d > sc->cull_distance) { if (!depth) scatter_stats.culled++; continue; }
+                        size *= Clamp((sc->cull_distance - d) / (sc->cull_distance * 0.1f), 0.02f, 1);      // the last ones grow out of the ground
                     }
-                    draw_mesh_instanced(model, m, mats, kept, &shades[m]);
+                    // Not all at the same distance, or a ring of changes runs through the forest
+                    float jitter = 0.9f + 0.2f * (float)(((unsigned)(int)(in->x * 73.0f) * 7919u ^ (unsigned)(int)(in->z * 91.0f) * 104729u) % 1000u) / 1000.0f;
+                    if (card && d > sc->card_distance * jitter) {
+                        Cards_Add(card, (Vector3){ in->x, in->y, in->z }, in->yaw, size);
+                        scatter_stats.drawn++;
+                        continue;
+                    }
+                    if (simple && d > sc->simpler_distance * jitter) l = 1;
                 }
+                Matrix world = MatrixMultiply(MatrixMultiply(MatrixScale(size, size, size), MatrixRotateY(in->yaw)), MatrixTranslate(in->x, in->y, in->z));
+                mats[l][kept[l]++] = MatrixMultiply(looks[l]->transform, world);
+                if (!depth) scatter_stats.drawn++;
             }
         }
+        if (card) mesh_draw_calls += Cards_Draw(card, eye, tints, leafy);
     }
 }
 
 // Something see-through. rank: which sheets of water it lies behind (draw_later)
-typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; Vector3 at; float dist; int rank; } Later;
+typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; Vector3 at; float dist; int rank; const CWater *water; } Later;     // water: a sheet that WaterDraw_Sheet draws
 typedef struct { Later *at; int n, cap; } LaterList;
 
 // Opaque meshes that are the same model, mesh and material are drawn together, up to INSTANCES copies a call
-typedef struct { const Model *model; int mesh; Matrix world; Shade shade; } Batched;
+typedef struct { const Model *model; int mesh; Matrix world; Shade shade; bool mirrored; } Batched;
 
 static int by_batch(const void *pa, const void *pb) {
     const Batched *a = pa, *b = pb;
     if (a->model != b->model) return a->model < b->model ? -1 : 1;
     if (a->mesh != b->mesh) return a->mesh - b->mesh;
+    if (a->mirrored != b->mirrored) return (int)a->mirrored - (int)b->mirrored;
     return memcmp(&a->shade, &b->shade, sizeof a->shade);
 }
 
@@ -1697,9 +1896,9 @@ static void draw_batched(Batched *list, int n, Vector3 eye) {
     for (int i = 0; i < n;) {
         int j = i + 1;
         while (j < n && j - i < INSTANCES && by_batch(&list[i], &list[j]) == 0) j++;
-        if (j - i == 1) { draw_mesh(list[i].model, list[i].mesh, list[i].world, &list[i].shade); i = j; continue; }
+        if (j - i == 1 && list[i].shade.wind[2] <= 0) { draw_mesh(list[i].model, list[i].mesh, list[i].world, &list[i].shade); i = j; continue; }
         for (int k = i; k < j; k++) mats[k - i] = MatrixMultiply(list[i].model->transform, list[k].world);
-        draw_mesh_instanced(list[i].model, list[i].mesh, mats, j - i, &list[i].shade);
+        draw_mesh_instanced(list[i].model, list[i].mesh, mats, j - i, &list[i].shade, NULL);
         i = j;
     }
 }
@@ -1756,7 +1955,7 @@ static void add_water(const World *world, ModelCache *c, LaterList *later) {
         s.params[0] = 0.0f; s.params[1] = 0.04f; s.params[2] = 0.0f;        // smooth, see-through
         s.tiling[0] = s.tiling[1] = 1.0f; s.tiling[2] = 1.0f;               // (double sided)
         s.blend = MATERIAL_TRANSPARENT;
-        add_later(later, (Later){ .e = q.entity, .model = &c->sheet, .world = at, .shade = s, .at = { m.m12, m.m13, m.m14 }, .rank = -1 });
+        add_later(later, (Later){ .e = q.entity, .model = &c->sheet, .world = at, .shade = s, .at = { m.m12, m.m13, m.m14 }, .rank = -1, .water = wt->clarity > 0 ? wt : NULL });
     }
 }
 
@@ -1798,6 +1997,7 @@ static void draw_later(LaterList *l, Vector3 eye) {
     for (int i = 0; i < l->n; i++) {
         st.blend = l->at[i].shade.blend == MATERIAL_ADDITIVE ? add : saved.blend;
         Render_SetState(st);
+        if (l->at[i].water && WaterDraw_Sheet(l->at[i].water, l->at[i].at, eye, PostFx_Behind())) { mesh_draw_calls++; continue; }
         draw_mesh(l->at[i].model, l->at[i].mesh, l->at[i].world, &l->at[i].shade);
     }
     Render_SetState(saved);
@@ -1860,9 +2060,9 @@ static bool in_view_model(const World *world, Entity entity, ComponentId vm_id, 
 
 // Every Model is gathered, then tested on the job threads. A thread only reads: a model the cache
 // has not met yet (which means loading it) is left for the main thread.
-enum { CULL_NEW, CULL_SEEN, CULL_OUT, CULL_SKIP };
+enum { CULL_NEW, CULL_SEEN, CULL_OUT, CULL_HIDDEN, CULL_SKIP };
 typedef struct { Entity entity; const CModel *m; const CWorldTransform *wt; CacheEntry *entry; uint8_t state;
-                 const char *path; } Candidate;     // path: the file to draw it from
+                 const char *path; BoundingBox box; } Candidate;     // path: the file to draw it from; box: in the world
 
 typedef struct {
     const World   *world;
@@ -1888,6 +2088,7 @@ static void test_candidate(const CullPass *p, Candidate *it, bool load) {
     Matrix world = it->wt->matrix;
     bool animated = p->anim_id != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->anim_id);
     BoundingBox wb = world_box(base ? base->bounds : UNIT_CUBE, world, animated);
+    it->box = wb;
     if (p->view && !box_empty(wb) && !Frustum_SeesBox(p->view, wb)) { it->state = CULL_OUT; return; }
     if (!p->view_models) {                     // (what is held in first person is never far)
         const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye);
@@ -1932,7 +2133,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
             if (!grown) break;
             items = grown; cap = next;
         }
-        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL };
+        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL, { { 0, 0, 0 }, { 0, 0, 0 } } };
     }
     p->items = items;
     Jobs_ParallelFor(n, 2048, cull_range, p);
@@ -1944,7 +2145,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
 }
 
 SceneCullStats Scene_Cull(const World *w, ModelCache *c, const Frustum *view, Vector3 eye) {
-    SceneCullStats out = { 0, 0 };
+    SceneCullStats out = { 0 };
     if (!c) return out;
     PROFILE_ZONE(z_cull, "Cull");
     Profiler_Begin(z_cull);
@@ -1960,6 +2161,117 @@ SceneCullStats Scene_Cull(const World *w, ModelCache *c, const Frustum *view, Ve
     return out;
 }
 
+
+// ---------- What is behind something big ----------
+
+static bool hiding = true;
+void Scene_SetHiding(bool on) { hiding = on; }
+bool Scene_Hiding(void) { return hiding; }
+
+typedef struct { float area; int tri; } Sized;
+static int largest_first(const void *a, const void *b) { const float x = ((const Sized *)a)->area, y = ((const Sized *)b)->area; return (x < y) - (x > y); }
+
+// The triangles that make up most of each mesh's surface. Leaving small ones out only makes holes, so nothing is hidden by mistake
+#define COVER_MOST 3000
+static bool cover_of(CacheEntry *e) {
+    if (e->cover && e->cover_loads == e->loads) return true;
+    free(e->cover); free(e->cover_at);
+    e->cover = NULL; e->cover_at = NULL;
+    const Model *m = &e->model;
+    e->cover_loads = e->loads;
+    e->cover = calloc((size_t)(m->meshCount > 0 ? m->meshCount : 1), sizeof *e->cover);
+    if (!e->cover) return false;
+    int all = 0;
+    for (int i = 0; i < m->meshCount; i++) {
+        const Mesh *mesh = &m->meshes[i];
+        e->cover[i].first = all;
+        const int count = mesh->indices ? mesh->triangleCount : mesh->vertexCount / 3;
+        if (!mesh->vertices || mesh->boneWeights || count < 1) continue;
+        Sized *by = malloc(sizeof *by * (size_t)count);
+        Vector3 *grown = realloc(e->cover_at, sizeof(Vector3) * 3 * (size_t)(all + (count < COVER_MOST ? count : COVER_MOST)));
+        if (grown) e->cover_at = grown;
+        if (!by || !grown) { free(by); continue; }
+        double sum = 0, got = 0;
+        Vector3 p[3];
+        for (int pass = 0; pass < 2; pass++) {
+            for (int t = 0; t < count && (pass == 0 || (t < COVER_MOST && got < sum * 0.98)); t++) {
+                const int from = pass ? by[t].tri : t;
+                for (int k = 0; k < 3; k++) {
+                    int v = mesh->indices ? mesh->indices[3 * from + k] : 3 * from + k;
+                    if (v >= mesh->vertexCount) v = 0;
+                    p[k] = Vector3Transform((Vector3){ mesh->vertices[3 * v], mesh->vertices[3 * v + 1], mesh->vertices[3 * v + 2] }, m->transform);
+                }
+                if (pass) { memcpy(e->cover_at + (all + t) * 3, p, sizeof p); got += by[t].area; e->cover[i].n = t + 1; continue; }
+                by[t] = (Sized){ Vector3Length(Vector3CrossProduct(Vector3Subtract(p[1], p[0]), Vector3Subtract(p[2], p[0]))), t };
+                sum += by[t].area;
+            }
+            if (!pass) qsort(by, (size_t)count, sizeof *by, largest_first);
+        }
+        free(by);
+        all += e->cover[i].n;
+    }
+    return true;
+}
+
+typedef struct { Candidate *items; const World *world; ComponentId anim, extra; } HidePass;
+static void hide_range(void *data, int begin, int end, int thread) {
+    (void)thread;
+    const HidePass *p = data;
+    for (int i = begin; i < end; i++) {
+        Candidate *it = &p->items[i];
+        if (it->state != CULL_SEEN || !Occlusion_Hides(it->box)) continue;
+        // (an animated one is posed when it is drawn, and its shadow may be in view; an ExtraPass can show what is hidden)
+        if ((p->anim != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->anim)) || (p->extra != COMPONENT_NONE && World_GetRaw(p->world, it->entity, p->extra))) continue;
+        it->state = CULL_HIDDEN;
+    }
+}
+
+#define COVERS 256                       // things that hide others, and their triangles: the largest on the screen
+#define COVER_TRIANGLES 60000
+// Marks the models that lie behind others or behind hills; how many
+static int hide_covered(const World *w, ModelCache *c, Candidate *items, int n, Vector3 eye, ComponentId anim_id) {
+    Occlusion_End();
+    if (!hiding || !culling || (n < 16 && World_FindComponent(w, CScatterType.name) == COMPONENT_NONE)) return 0;
+    int tw, th;
+    Render_TargetSize(&tw, &th);
+    if (!Occlusion_Begin(Render_View(), Render_Projection(), tw, th)) return 0;
+    PROFILE_ZONE(zone, "Hidden");
+    Profiler_Begin(zone);
+    static Sized best[COVERS];
+    int best_n = 0;
+    for (int i = 0; i < n; i++) {
+        const Candidate *it = &items[i];
+        if (it->state != CULL_SEEN || !it->entry || !it->entry->loaded || box_empty(it->box)) continue;
+        const float across = Vector3Distance(it->box.min, it->box.max), size = across / fmaxf(Vector3Distance(eye, Vector3Clamp(eye, it->box.min, it->box.max)) + across * 0.1f, 0.01f);
+        if (size < 0.12f || (best_n == COVERS && size <= best[COVERS - 1].area)) continue;
+        if (anim_id != COMPONENT_NONE && World_GetRaw(w, it->entity, anim_id)) continue;
+        int at = best_n < COVERS ? best_n++ : COVERS - 1;
+        for (; at > 0 && best[at - 1].area < size; at--) best[at] = best[at - 1];
+        best[at] = (Sized){ size, i };
+    }
+    int left = COVER_TRIANGLES;
+    for (int k = 0; k < best_n && left > 0; k++) {
+        const Candidate *it = &items[best[k].tri];
+        if (!cover_of(it->entry)) continue;
+        for (int i = 0; i < it->entry->model.meshCount; i++) {
+            if (!it->entry->cover[i].n) continue;
+            Shade s;
+            shade_of(c, it->entry, &it->entry->model, it->m, i, &s);
+            if (see_through(&s) || s.custom || !shadow_is_plain(&s)) continue;      // not one with holes, or that sways
+            const int take = it->entry->cover[i].n < left ? it->entry->cover[i].n : left;
+            Occlusion_Add(it->entry->cover_at + it->entry->cover[i].first * 3, take, it->wt->matrix, s.tiling[2] > 0.5f);
+            left -= take;
+        }
+    }
+    Occlusion_AddGround(ground_now, eye);
+    Occlusion_Finish();
+    HidePass p = { items, w, anim_id, World_FindComponent(w, "ExtraPass") };
+    Jobs_ParallelFor(n, 256, hide_range, &p);
+    int hidden = 0;
+    for (int i = 0; i < n; i++) hidden += items[i].state == CULL_HIDDEN;
+    Profiler_End(zone);
+    return hidden;
+}
 
 // ---------- Animated copies on the GPU ----------
 
@@ -2104,7 +2416,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (lit) Lighting_Apply(model_shader, &model_locs, eye);
     ComponentId anim_id = World_FindComponent(w, "Animator");
     Frustum view = Frustum_Current();
-    if (!view_models) stats.drawn = stats.culled = 0;
+    if (!view_models) stats = (SceneCullStats){ 0 };
     LaterList later = { 0 };
     Batched *batch = NULL;
     int batch_n = 0, batch_cap = 0;
@@ -2119,8 +2431,9 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     CullPass pass = { w, c, culling ? &view : NULL, anim_id, vm_id, World_FindComponent(w, "ModelLod"),
                       view_models, eye, NULL };
     int seen_n;
-    const Candidate *seen = cull_models(&pass, &seen_n);
+    Candidate *seen = cull_models(&pass, &seen_n);
     Profiler_End(z_cull);
+    if (!view_models) stats.hidden = hide_covered(w, c, seen, seen_n, eye, anim_id);
     if (skin_ok) {                                         // how many animated copies of each model are in view
         for (int k = 0; k < seen_n; k++) if (seen[k].entry) seen[k].entry->anim_count = 0;
         for (int k = 0; k < seen_n; k++)
@@ -2147,7 +2460,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         const Model *model = e && e->loaded ? &e->model : ModelCache_Get(c, seen[k].path ? seen[k].path : m->path);
         if (!model) continue;
         drawn++;
-        if (seen[k].state == CULL_OUT) { stats.culled++; continue; }
+        if (seen[k].state == CULL_OUT || seen[k].state == CULL_HIDDEN) { stats.culled++; continue; }
         stats.drawn++;
         Matrix world = seen[k].wt->matrix;
         if (e && e->loaded) {
@@ -2188,7 +2501,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                             if (!grown) { draw_mesh(model, i, world, &s); continue; }
                             batch = grown; batch_cap = cap;
                         }
-                        batch[batch_n++] = (Batched){ model, i, world, s };
+                        batch[batch_n++] = (Batched){ model, i, world, s, is_mirrored(world) };
                     }
                 }
                 skin_drawn++;
@@ -2210,7 +2523,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
                         if (!grown) { draw_mesh(model, i, world, &s); continue; }
                         batch = grown; batch_cap = cap;
                     }
-                    batch[batch_n++] = (Batched){ model, i, world, s };
+                    batch[batch_n++] = (Batched){ model, i, world, s, is_mirrored(world) };
                 } else draw_mesh(model, i, world, &s);
                 continue;
             }
@@ -2221,10 +2534,15 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (skin_n) draw_skinned(skinq, skin_n, eye);
     batch_n = skin_n = 0;
     if (part == 0 && !view_models) {
-        scatter_stats = (SceneCullStats){ 0, 0 };
-        if (lit) draw_scatter(w, c, &view, eye, NULL);
+        scatter_stats = (SceneCullStats){ 0 };
+        if (lit) {
+            draw_scatter(w, c, &view, eye, NULL);
+            mesh_draw_calls += Grass_Draw(w, c, ground_now, &view, eye);
+        }
         stats.drawn += scatter_stats.drawn;
         stats.culled += scatter_stats.culled;
+        stats.hidden += scatter_stats.hidden;
+        Occlusion_End();
         if (decals.n) Decals_Draw(&decals, c->root, postfx_distance_now(w), eye);
         if (extra.hidden) draw_extra(w, c, &extra, EXTRA_PASS_HIDDEN, anim_id);
     }
@@ -2386,6 +2704,8 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
     }
     SkinQueued *sq = NULL;
     int sq_n = 0, sq_cap = 0;
+    Batched *casters = NULL;                          // what stands still, drawn many at a time
+    int cast_n = 0, cast_cap = 0;
     for (Query q = World_Query((World *)w, ids, 2); Query_Next(&q);) {
         const CModel *m = q.data[0];
         if (m->hidden) continue;                                     // no shadow for what is not drawn
@@ -2418,8 +2738,36 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
                 continue;
             }
         }
-        ModelDraw(model, world, WHITE, s);
+        if (!inst.id || animated) { ModelDraw(model, world, WHITE, s); continue; }
+        CacheEntry *e = entry_of(c, path);
+        for (int i = 0; i < model->meshCount; i++) {
+            if (cast_n == cast_cap) {
+                int cap = cast_cap ? cast_cap * 2 : 256;
+                Batched *grown = realloc(casters, sizeof *casters * (size_t)cap);
+                if (!grown) break;
+                casters = grown; cast_cap = cap;
+            }
+            Shade look;
+            shade_of(c, e && e->loaded ? e : NULL, model, m, i, &look);
+            Shade kept;                               // only what the shadow depends on, so that more are drawn at once
+            memset(&kept, 0, sizeof kept);
+            if (!shadow_is_plain(&look)) {
+                memcpy(kept.wind, look.wind, sizeof kept.wind);
+                kept.params[2] = look.params[2]; kept.tiling[0] = look.tiling[0]; kept.tiling[1] = look.tiling[1]; kept.tiling[2] = look.tiling[2];
+                kept.color[3] = look.color[3]; kept.map[MAP_ALBEDO] = look.map[MAP_ALBEDO];
+            }
+            casters[cast_n++] = (Batched){ model, i, world, kept, false };
+        }
     }
+    if (cast_n) qsort(casters, (size_t)cast_n, sizeof *casters, by_batch);
+    for (int i = 0; i < cast_n;) {
+        Matrix mats[INSTANCES];
+        int j = i;
+        for (; j < cast_n && j - i < INSTANCES && by_batch(&casters[i], &casters[j]) == 0; j++) mats[j - i] = MatrixMultiply(casters[i].model->transform, casters[j].world);
+        draw_mesh_shadow(casters[i].model, casters[i].mesh, mats, j - i, inst, &casters[i].shade);
+        i = j;
+    }
+    free(casters);
     if (sq_n) {
         int loc_m = Render_ShaderLocation(*skin_sh, "instModel"), loc_a = Render_ShaderLocation(*skin_sh, "instAnimA"),
             loc_b = Render_ShaderLocation(*skin_sh, "instAnimB"), loc_t = Render_ShaderLocation(*skin_sh, "dataBones") - RENDER_IMAGE_LOC;

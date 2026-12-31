@@ -9,7 +9,17 @@ typedef struct {
     int      n[3];           // points each way; x is the quickest, then z, then y
     float    offset;         // metres a surface is looked up in front of itself
     uint8_t *texel;          // [6][ny][nz][nx][4], the direction the slowest
+    // Fine light on the surfaces: the box in cells of LIGHT_TILE - 1 steps each way, each with a tile of LIGHT_TILE x LIGHT_TILE points for every
+    // side something in it faces. A point's bytes: by how much the grid's light is multiplied there (LightVolume_FineByte), and where in
+    // the cell the surface lies along that side's axis (LIGHT_MARGIN beyond it too)
+    int       cells[3], tiles;       // 0 tiles: none
+    float     cell;                  // metres
+    uint16_t *index;                 // [3 axes][cells y][z][x][2: facing up it, down it]: a tile from 1, 0 none
+    uint8_t  *tile;                  // [tiles][LIGHT_TILE][LIGHT_TILE][4]
 } LightGrid;
+#define LIGHT_TILE   8
+#define LIGHT_MARGIN (2.0f / (LIGHT_TILE - 1))      // of a cell
+#define LIGHT_FLOOR  0.02f                          // added to both lights before one is divided by the other
 
 typedef struct {
     Entity entity;
@@ -25,6 +35,7 @@ bool LightVolume_Any(const World *world);       // something is baked: 'baked' l
 void LightVolume_Unload(void);
 Vector3 LightVolume_Decode(const uint8_t t[4]);
 void    LightVolume_Encode(Vector3 c, uint8_t t[4]);
+void LightGrid_Free(LightGrid *g);
 bool LightGrid_Save(const LightGrid *g, const char *full);
 
 // What a bake sees of the scene's models (scene_render.c)

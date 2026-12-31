@@ -427,7 +427,7 @@ TEST(visible_if) {
     struct { const char *expr; bool shown; } cases[] = {
         { "flag", false }, { "!flag", true }, { "mode==walk", true }, { "mode==idle|run", false },
         { "mode != idle | run", true }, { "i==7", true }, { "i!=7", false }, { "flag==false", true },
-        { "mode==1", true },
+        { "mode==1", true }, { "name", thing_defaults.name[0] != 0 },
     };
     for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
         f.visible_if = cases[k].expr;
@@ -440,7 +440,7 @@ TEST(visible_if) {
     CHECK(Reflect_FieldVisible(&ThingType, &f, &t));
 
     // Bad ones: shown, and refused by Reflect_Validate
-    const char *bad[] = { "nothing", "name", "mode==jog", "!mode==walk", "mode=walk", "mode==walk|", "v3" };
+    const char *bad[] = { "nothing", "name==x", "mode==jog", "!mode==walk", "mode=walk", "mode==walk|", "v3" };
     FieldInfo fields[19];
     TypeInfo type = ThingType;
     type.fields = fields;

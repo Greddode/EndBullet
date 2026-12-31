@@ -280,6 +280,7 @@ void TerrainTool_Draw3D(Terrain *terrain) {
 void TerrainTool_CreateNew(void) {
     Terrain *terrain = Terrain_Create(sizes[set.size_choice], set.new_spacing);
     if (!terrain) { Log_Error("Could not create the terrain"); return; }
+    Terrain_SetGround(terrain, TERRAIN_GROUND_NEW);
     Editor_ReplaceTerrain(terrain);
     Editor_MarkDirty();
 }
@@ -289,6 +290,7 @@ int TerrainTool_WorldRegions(int choice) { return world_sizes[choice >= 0 && cho
 void TerrainTool_NewWorld(void) {
     Terrain *terrain = Terrain_CreateWorld(TerrainTool_WorldRegions(set.world_choice), REGION_CELLS, set.new_spacing);
     if (!terrain) { Log_Error("Could not create the world"); return; }
+    Terrain_SetGround(terrain, TERRAIN_GROUND_NEW);
     Terrain_StreamSettings(terrain, (int)set.stream_radius, 1, 8, true);
     Editor_ReplaceTerrain(terrain);
     Editor_MarkDirty();

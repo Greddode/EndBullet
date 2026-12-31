@@ -99,10 +99,13 @@ void        Scene_Lighting(const World *world, ModelCache *c, struct Terrain *te
 // Does nothing when gpu = false.
 void        Scene_Draw(const World *world, ModelCache *c);
 // Models outside the view are skipped (in the shadow passes: outside the light's view). On by default.
-typedef struct { int drawn, culled; } SceneCullStats;    // models, in the last Scene_Draw
+typedef struct { int drawn, culled, hidden; } SceneCullStats;    // models, in the last Scene_Draw; hidden: of the culled, how many lay behind something
 void           Scene_SetCulling(bool on);
 bool           Scene_Culling(void);
 SceneCullStats Scene_CullStats(void);
+// So are models, Scatter chunks and grass behind something large: still, solid models and the ground hide what is behind them. On by default.
+EB_SCRIPT void Scene_SetHiding(bool on);
+EB_SCRIPT bool Scene_Hiding(void);
 // Meshes sent to the GPU in the last Scene_Draw. Opaque, still models with the same mesh and material are drawn together,
 // up to 128 copies a call, so a city of 5,000 props takes a few hundred.
 int Scene_DrawCalls(void);

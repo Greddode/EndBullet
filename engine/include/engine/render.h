@@ -13,6 +13,7 @@
 #include <raylib.h>                     // Matrix, Color, Rectangle (math types only)
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 typedef struct { uint32_t id; } RenderImage;    // a texture, cubemap or render target
 typedef struct { uint32_t id; } RenderBuffer;   // vertex or index data
@@ -96,7 +97,9 @@ uint8_t Render_Blend(RenderBlend b);   // the id for RenderState.blend (up to 16
 typedef enum { RENDER_FILTER_NEAREST, RENDER_FILTER_LINEAR } RenderFilter;
 typedef enum { RENDER_WRAP_REPEAT, RENDER_WRAP_CLAMP, RENDER_WRAP_MIRROR } RenderWrap;
 typedef enum { RENDER_FORMAT_RGBA8, RENDER_FORMAT_R8, RENDER_FORMAT_R16F, RENDER_FORMAT_R32F,
-               RENDER_FORMAT_RGBA16F, RENDER_FORMAT_RGBA32F } RenderFormat;
+               RENDER_FORMAT_RGBA16F, RENDER_FORMAT_RGBA32F,
+               // compressed pictures, for Render_MakePicture only: 4 x 4 pixels in 8 bytes (BC1, BC4) or 16
+               RENDER_FORMAT_BC1, RENDER_FORMAT_BC3, RENDER_FORMAT_BC4, RENDER_FORMAT_BC5, RENDER_FORMAT_BC7 } RenderFormat;
 
 typedef struct {
     uint8_t min, mag, mip;           // RenderFilter
@@ -110,6 +113,15 @@ typedef struct {
 } RenderImageInfo;
 
 RenderImage     Render_MakeImage(int width, int height, const void *rgba);   // copies; nearest, repeat
+// A picture with its mipmaps, largest first and one after another: RGBA8, or compressed where Render_PictureFormatOk. Copies; trilinear,
+// repeat. Its pixels cannot be changed. width and height must be multiples of 4 for a compressed one
+RenderImage     Render_MakePicture(int width, int height, int levels, RenderFormat format, const void *data, size_t size);
+// Puts another picture into an image made by Render_MakePicture: whatever shows it shows the new one. False: nothing changed
+bool            Render_ReplacePicture(RenderImage image, int width, int height, int levels, RenderFormat format, const void *data, size_t size);
+bool            Render_PictureFormatOk(RenderFormat format);
+// Pictures of one size and format in one image: a shader's sampler2DArray (HLSL: Texture2DArray), read with the picture's number as
+// third coordinate. data: the first level of all of them, then the second level of all, and so on. Copies; trilinear, repeat
+RenderImage     Render_MakeArray(int width, int height, int count, int levels, RenderFormat format, const void *data, size_t size);
 RenderImage     Render_MakeDataImage(int width, int height, const float *rgba);   // RGBA32F numbers for shaders to read (a shader's sampler2D named data..., read with texelFetch, not filtered, in either stage); nearest, clamp
 void            Render_UpdateDataImage(RenderImage image, const float *rgba);   // a data image's new numbers, all of them (the size stays); changes what later draws read, like a storage buffer written by the CPU
 RenderImage     Render_MakeCube(int size, const void *rgba);   // six faces one after another (+X -X +Y -Y +Z -Z); NULL: blank
@@ -118,6 +130,7 @@ RenderImage     Render_TargetDepth(RenderImage target);        // a target's dep
 bool            Render_TargetFormatOk(RenderFormat format);
 void            Render_FreeImage(RenderImage image);
 bool            Render_ImageValid(RenderImage image);
+unsigned        Render_ImageSerial(RenderImage image);         // a number no other image ever has (ids are used again); 0: no such image
 RenderImageInfo Render_ImageInfo(RenderImage image);
 RenderImage     Render_WhiteImage(void);                       // 1x1 white
 RenderSampling  Render_GetSampling(RenderImage image);

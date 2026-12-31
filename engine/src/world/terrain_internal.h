@@ -16,7 +16,7 @@
 typedef struct {
     int   x0, z0, w, d;
     float before_h[UNDO_BLOCK * UNDO_BLOCK], after_h[UNDO_BLOCK * UNDO_BLOCK];
-    Color before_s[UNDO_BLOCK * UNDO_BLOCK], after_s[UNDO_BLOCK * UNDO_BLOCK];
+    TerrainWeights before_s[UNDO_BLOCK * UNDO_BLOCK], after_s[UNDO_BLOCK * UNDO_BLOCK];
     uint8_t before_k[UNDO_BLOCK * UNDO_BLOCK], after_k[UNDO_BLOCK * UNDO_BLOCK];     // hole flags
 } UndoBlock;
 
@@ -38,16 +38,20 @@ typedef struct {
     float min_y, max_y;       // height range of the tile (for picking its LOD)
 } Tile;
 
+#define TERRAIN_FIRST_LAYER ((TerrainWeights){ { 255 } })
+bool    terrain_uses_more(const TerrainWeights *w, size_t count);          // is there any of layers 4 up?
+
 typedef struct StreamWorld StreamWorld;
 
 struct Terrain {
     int      cells, n;        // n = samples per side = cells + 1
     float    spacing;
     float   *h;               // n * n heights
-    Color   *splat;           // n * n layer weights
+    TerrainWeights *splat;    // n * n layer weights
     uint8_t *hole;            // n * n: 1 = the cell whose corner this sample is has no ground (cells x, z < cells)
     int      hole_cells;      // how many are set
     float    min_h, max_h;    // never shrinks while editing: a safe box for raycasts
+    unsigned version;         // another number whenever heights or holes changed, and no two terrains share one
     bool     dirty;           // edited since it was loaded or saved
 
     int      tiles;           // tiles per side
@@ -59,6 +63,9 @@ struct Terrain {
     bool      tints_changed;                      // Terrain_SetLayerTint was used
     float     layer_tiling[TERRAIN_LAYERS];
     char      layer_surface[TERRAIN_LAYERS][TERRAIN_SURFACE_MAX];   // what the layer is, for footsteps and the like
+
+    TerrainGround ground;
+    uint64_t  ground_pictures;                    // which pictures the layers were last drawn with (ground_layers.c)
 
     // Editing: the samples are kept in blocks of UNDO_BLOCK x UNDO_BLOCK. The first write
     // to a block during an edit saves what the block held before it.
@@ -82,6 +89,7 @@ struct Terrain {
 };
 
 // terrain.c, for the streaming code
+unsigned terrain_next_version(void);
 float   terrain_h(const Terrain *terrain, int ix, int iz);                    // clamped; beyond a region's edge: the neighbour's sample
 void    terrain_mark_rect(Terrain *terrain, int x0, int z0, int x1, int z1);  // meshes using these samples are out of date (clamped, no dirty flag)
 bool    terrain_write_file(const char *path, const void *data, size_t len);   // via "<path>.tmp" and a rename
@@ -89,6 +97,8 @@ void    terrain_path_dir(const char *path, char *out, size_t cap);
 void    terrain_path_stem(const char *path, char *out, size_t cap);
 bool    terrain_json_layers(Terrain *terrain, const cJSON *layers, const char *path);
 cJSON  *terrain_layers_json(const Terrain *terrain);                                         // a cJSON array (caller owns)
+void    terrain_ground_json(const Terrain *terrain, cJSON *doc);        // "ground" into a terrain's or world's file, and from it
+void    terrain_json_ground(Terrain *terrain, const cJSON *doc);
 void    terrain_copy_layers(Terrain *dst, const Terrain *src);
 void    terrain_unload_meshes(Terrain *terrain);
 int     terrain_unload_some(Terrain *terrain, int max_tiles);     // frees the meshes of up to that many tiles; returns how many tiles still have some
@@ -121,6 +131,7 @@ bool    terrain_pass_sees(const TerrainPass *p, Vector3 mn, Vector3 mx);     // 
 // not be drawn because the budget ran out.
 int     terrain_pass_region(TerrainPass *p, Terrain *r, Vector3 eye, int *budget);
 void    terrain_import_part(Terrain *terrain, const float *p, int w, int h, float min_h, float max_h, int ox, int oz, int total);
+void    terrain_put_weights(Mesh *m, int v, TerrainWeights c);
 void    terrain_reset_drawn(void);
 void    terrain_ensure_shader(void);
 char   *terrain_fs_source(const char *surface_code);      // the fragment shader's text (free it); NULL code: the standard look
@@ -141,8 +152,8 @@ Terrain *ts_clone(const Terrain *terrain);
 float   ts_height_at(const Terrain *terrain, float x, float z);
 float   ts_sample(const Terrain *terrain, int ix, int iz);
 void    ts_set_sample(Terrain *terrain, int ix, int iz, float h);
-Color   ts_splat(const Terrain *terrain, int ix, int iz);
-void    ts_set_splat(Terrain *terrain, int ix, int iz, Color c);
+TerrainWeights ts_splat(const Terrain *terrain, int ix, int iz);
+void    ts_set_splat(Terrain *terrain, int ix, int iz, TerrainWeights c);
 bool    ts_get_hole(const Terrain *terrain, int ix, int iz);
 bool    ts_is_hole(const Terrain *terrain, float x, float z);
 void    ts_set_hole(Terrain *terrain, int ix, int iz, bool hole);

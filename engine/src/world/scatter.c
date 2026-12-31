@@ -19,8 +19,14 @@ static const FieldInfo fields[] = {
     REFLECT_FIELD(CScatter, data, FIELD_ASSET, .tooltip = "The .scatter file that holds the copies (made when first saved)"),
     REFLECT_FIELD(CScatter, cull_distance, FIELD_F32, .min = 0, .max = 5000, .step = 5,
                   .tooltip = "Copies further than this are not drawn (0: no limit)"),
+    REFLECT_FIELD(CScatter, simpler, FIELD_ASSET, .tooltip = "The same thing with fewer triangles, drawn from Simpler distance on. Empty: none"),
+    REFLECT_FIELD(CScatter, simpler_distance, FIELD_F32, .min = 0, .max = 5000, .step = 5, .visible_if = "simpler"),
+    REFLECT_FIELD(CScatter, card_distance, FIELD_F32, .min = 0, .max = 5000, .step = 5,
+                  .tooltip = "From here on, copies are flat pictures of the model that turn to the camera: thousands of trees for little (0: never)"),
+    REFLECT_FIELD(CScatter, tint_a, FIELD_COLOR, .tooltip = "Each copy gets a colour between Tint a and Tint b, in patches"),
+    REFLECT_FIELD(CScatter, tint_b, FIELD_COLOR),
 };
-static const CScatter defaults = { .data = "scatter/scatter.scatter", .cull_distance = 200 };
+static const CScatter defaults = { .data = "scatter/scatter.scatter", .cull_distance = 200, .simpler_distance = 40, .tint_a = { 255, 255, 255, 255 }, .tint_b = { 255, 255, 255, 255 } };
 const TypeInfo CScatterType = REFLECT_NAMED_TYPE(CScatter, "Scatter", fields, &defaults,
     .tooltip = "Thousands of copies of one model (trees, grass, rocks), drawn in a few batches");
 

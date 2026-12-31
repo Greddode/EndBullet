@@ -14,8 +14,13 @@
 #include "script/graph_edit.h"
 #include "script/timeline_edit.h"
 #include "engine/log.h"
+#include "engine/material.h"
+#include "engine/material_kit.h"
+#include "engine/vfs.h"
+#include "cJSON.h"
 #include <raymath.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ROW    22
@@ -74,6 +79,9 @@ static struct nk_vec2 os_drop_point(bool *drop) {
     return nk_vec2(m.x / k, m.y / k);
 }
 
+static char   kit_said[160];            // what "Make materials from pictures" did
+static double kit_at = -100;
+
 // Right-click menu items for the selection (or, with none, for the project)
 static void file_menu(struct nk_context *ctx, const char *rel) {
     nk_layout_row_dynamic(ctx, ROW, 1);
@@ -92,6 +100,14 @@ static void file_menu(struct nk_context *ctx, const char *rel) {
         if (IsFileExtension(rel, ".png;.jpg;.jpeg;.bmp;.tga") && nk_contextual_item_label(ctx, "New sprite sheet", NK_TEXT_LEFT)) NkSheet_New(rel);
         if (IsFileExtension(rel, ".png;.jpg;.jpeg;.bmp;.tga") && nk_contextual_item_label(ctx, "New tile set", NK_TEXT_LEFT)) TilePaint_NewSet(rel);
         if (nk_contextual_item_label(ctx, "Open with system", NK_TEXT_LEFT)) Files_OpenExternal(rel);
+    }
+    if (folder && nk_contextual_item_label(ctx, "Make materials from pictures", NK_TEXT_LEFT)) {
+        MaterialKitReport r;
+        if (MaterialKit_Make(ed.project.root, rel, &r)) {
+            snprintf(kit_said, sizeof kit_said, "%d new materials, %d slots filled%s", r.made, r.slots, r.empty_slots ? TextFormat(", %d empty", r.empty_slots) : "");
+            kit_at = GetTime();
+            Files_Refresh();
+        }
     }
     if (rel[0]) {
         if (nk_contextual_item_label(ctx, "Show in file manager", NK_TEXT_LEFT)) Files_ShowInFolder(rel);
@@ -220,6 +236,50 @@ static void dep_list(struct nk_context *ctx, const char *title, const char **lis
     if (n > shown) { char more[32]; snprintf(more, sizeof more, "... %d more", n - shown); nk_label(ctx, more, NK_TEXT_LEFT); }
 }
 
+// A picture's import settings (its .meta file): how large it may be in the game, and whether it is compressed
+static void picture_settings(struct nk_context *ctx, const char *rel) {
+    static const int   sizes[] = { 0, 256, 512, 1024, 2048, 4096 };
+    static const char *names[] = { "Full size", "256 at most", "512 at most", "1024 at most", "2048 at most", "4096 at most" };
+    static char of[1024];
+    static int  size;
+    static bool plain;
+    static long read_at;
+    char meta[1100];
+    snprintf(meta, sizeof meta, "%s.meta", Project_Path(&ed.project, rel));
+    long now = GetFileModTime(meta);
+    if (strcmp(of, rel) != 0 || now != read_at) {
+        snprintf(of, sizeof of, "%s", rel);
+        read_at = now;
+        cJSON *doc = VirtualFiles_LoadJSON(meta);
+        const cJSON *s = cJSON_GetObjectItemCaseSensitive(doc, "settings"), *max = cJSON_GetObjectItemCaseSensitive(s, "max_size");
+        size = 0;
+        for (int i = 1; i < 6 && cJSON_IsNumber(max); i++) if (max->valueint >= sizes[i]) size = i;
+        plain = cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(s, "compress"));
+        cJSON_Delete(doc);
+    }
+    if (!now) return;                                       // outside assets/: it has none
+    nk_layout_row_dynamic(ctx, ROW, ctx->current->layout->bounds.w < 260 ? 1 : 2);
+    int size_now = nk_combo(ctx, names, 6, size, ROW, nk_vec2(150, 170));
+    nk_bool squeeze = !plain;
+    nk_checkbox_label(ctx, "Compressed", &squeeze);
+    if (size_now == size && squeeze == !plain) return;
+    size = size_now;
+    plain = !squeeze;
+    cJSON *doc = VirtualFiles_LoadJSON(meta);
+    if (!doc) return;
+    cJSON *s = cJSON_GetObjectItemCaseSensitive(doc, "settings");
+    if (!cJSON_IsObject(s)) { cJSON_DeleteItemFromObject(doc, "settings"); s = cJSON_AddObjectToObject(doc, "settings"); }
+    cJSON_DeleteItemFromObject(s, "max_size");
+    cJSON_DeleteItemFromObject(s, "compress");
+    if (size) cJSON_AddNumberToObject(s, "max_size", sizes[size]);
+    if (plain) cJSON_AddBoolToObject(s, "compress", false);
+    char *text = cJSON_Print(doc);
+    cJSON_Delete(doc);
+    if (text && !SaveFileText(meta, text)) Log_Error("Cannot write %s", meta);
+    free(text);
+    read_at = GetFileModTime(meta);
+}
+
 // The selection's thumbnail, what it uses and what uses it
 static void details_pane(struct nk_context *ctx, const char *sel) {
     struct nk_image img = { 0 };
@@ -237,6 +297,7 @@ static void details_pane(struct nk_context *ctx, const char *sel) {
     }
     if (nk_group_begin(ctx, "files_deps", 0)) {
         enum { SHOWN = 64 };
+        if (IsFileExtension(sel, ".png;.jpg;.jpeg;.tga;.bmp;.psd")) picture_settings(ctx, sel);
         const char *uses[SHOWN], *users[SHOWN];
         const AssetDependencies *d = Files_Deps();
         int nu = AssetDependencies_Uses(d, sel, uses, SHOWN), nb = AssetDependencies_UsedBy(d, sel, users, SHOWN);
@@ -269,6 +330,7 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     char info[1100];
     bool error;
     Files_Info(info, sizeof info, &error);
+    if (!error && GetTime() - kit_at < 12) snprintf(info, sizeof info, "%s", kit_said);
     nk_layout_row_dynamic(ctx, ROW, 1);
     nk_label_colored(ctx, info, NK_TEXT_LEFT, error ? nk_rgb(240, 110, 100) : nk_rgb(150, 150, 150));
 

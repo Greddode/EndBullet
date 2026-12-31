@@ -156,12 +156,12 @@ static bool ValidateType(const TypeInfo *t, int depth);
 // "name", "!name", "name==A|B|...", "name!=A|B|..." (A: an enum name, a number, true/false)
 
 static bool cond_kind(FieldKind k) {
-    return k == FIELD_BOOL || k == FIELD_I32 || k == FIELD_U32 || k == FIELD_F32 || k == FIELD_ENUM;
+    return k == FIELD_BOOL || k == FIELD_I32 || k == FIELD_U32 || k == FIELD_F32 || k == FIELD_ENUM || k == FIELD_STRING || k == FIELD_ASSET;
 }
 
 static double field_number(const FieldInfo *f, const unsigned char *p) {
     switch (f->kind) {
-    case FIELD_BOOL: return *p != 0;
+    case FIELD_BOOL: case FIELD_STRING: case FIELD_ASSET: return *p != 0;             // (text: not empty)
     case FIELD_U32: { uint32_t v; memcpy(&v, p, 4); return v; }
     case FIELD_F32: { float v; memcpy(&v, p, 4); return v; }
     default: { int32_t v; memcpy(&v, p, 4); return v; }

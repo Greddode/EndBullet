@@ -34,6 +34,9 @@ typedef struct {
     bool    mist;
     bool    flares;
     int32_t antialiasing;         // 0: none, 1: at most Edges, 2: Temporal too
+    int32_t texture_size;         // 0..8192: materials' pictures are at most this many pixels wide and high; 0: as large as they are
+    int32_t texture_filter;       // 1..16: how many reads keep a surface sharp that is seen at a slant (floors, roads)
+    float   grass;                // 0..1: this share of the tufts of Grass
 } GraphicsQuality;
 extern EB_DATA const TypeInfo GraphicsQualityType;      // defaults: everything (as Ultra is at first)
 
@@ -56,7 +59,7 @@ void Quality_Use(const GraphicsQuality *q);                    // draw with this
 EB_SCRIPT const char *Quality_Level(void);
 EB_SCRIPT bool  Quality_SetLevel(const char *name);            // false: no such level
 // One setting by its name: "render_scale", "shadow_size", "shadow_cascades", "shadow_distance", "lamp_shadows", "draw_distance", and
-// 0 or 1 for "relief", "bloom", "occlusion", "screen_reflections", "sun_rays", "focus", "motion_blur", "mist", "flares". "antialiasing" is 0, 1 or 2. Get gives 0 for an unknown name
+// 0 or 1 for "relief", "bloom", "occlusion", "screen_reflections", "sun_rays", "focus", "motion_blur", "mist", "flares". "antialiasing" is 0, 1 or 2, "texture_size" pixels (0: no limit), "texture_filter" 1 to 16, "grass" 0 to 1. Get gives 0 for an unknown name
 EB_SCRIPT float Quality_Get(const char *name);
 EB_SCRIPT bool  Quality_Set(const char *name, float value);    // false: no such setting. Values out of range are brought into it
 EB_SCRIPT void  Quality_Reset(void);                           // back to the level this computer starts with

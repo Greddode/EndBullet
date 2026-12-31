@@ -2,14 +2,18 @@
 #include "engine/vfs.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
+#include "engine/quality.h"
 #include <raymath.h>
 #include "engine/render.h"
+#include "assets/blocks.h"
+#include "assets/material_cache.h"
+#include "assets/texture_cook.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define MAGIC   0x314D4245u        // "EBM1"
-#define VERSION 3u
+#define VERSION 4u
 #define TEX_MAGIC 0x31544245u     // "EBT1"
 
 enum {                             // which arrays a mesh has
@@ -84,6 +88,12 @@ static void texture_file(const char *dir, uint64_t hash, char *out, size_t size)
     snprintf(out, size, "%s/%016llx%s", dir, (unsigned long long)hash, MODEL_COOK_TEX_EXT);
 }
 
+// The same picture made ready for a map (texture_cook.h): made on another thread the first time the raw one is loaded, and
+// used instead of it from then on
+static void ready_file(const char *dir, uint64_t hash, int use, char *out, size_t size) {
+    snprintf(out, size, "%s/%016llx.%02x.dds", dir, (unsigned long long)hash, (unsigned)use);
+}
+
 static uint64_t put_texture(const char *dir, Texture2D t) {
     if (!t.id || t.id == Render_WhiteImage().id) return 0;
     Image img = LoadImageFromTexture(t);
@@ -113,6 +123,7 @@ static uint64_t put_texture(const char *dir, Texture2D t) {
 }
 
 // What the lit shader takes from a model's own materials
+static const int cooked_use[] = { TEX_COLOR, TEX_DATA, TEX_NORMAL, TEX_DATA, TEX_DATA, TEX_COLOR };
 static const int cooked_maps[] = { MATERIAL_MAP_DIFFUSE, MATERIAL_MAP_METALNESS, MATERIAL_MAP_NORMAL, MATERIAL_MAP_ROUGHNESS, MATERIAL_MAP_OCCLUSION, MATERIAL_MAP_EMISSION };
 
 static void put_material(Out *o, const char *dir, const Material *mat) {
@@ -210,9 +221,20 @@ static void get_mesh(In *in, Mesh *m) {
     }
 }
 
-static Texture2D load_texture(const char *dir, uint64_t hash) {
+static Texture2D load_texture(const char *dir, uint64_t hash, int use) {
     Texture2D tex = { 0 };
-    char path[1100];
+    char path[1100], ready[1100];
+    Picture p;
+    ready_file(dir, hash, use, ready, sizeof ready);
+    if (TextureCook_Read(ready, 0, Quality_Now()->texture_size, &p)) {
+        unsigned id = Render_MakePicture(p.width, p.height, p.levels, p.format, p.data, p.size).id;
+        if (id) {
+            tex = (Texture2D){ id, p.width, p.height, p.levels, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+            MatCache_Sampling((RenderImage){ id });
+        }
+        free(p.data);
+        if (id) return tex;
+    }
     texture_file(dir, hash, path, sizeof path);
     size_t size = 0;
     unsigned char *data = VirtualFiles_ReadFile(path, &size);
@@ -222,9 +244,19 @@ static Texture2D load_texture(const char *dir, uint64_t hash) {
     if (size >= 12) { memcpy(&magic, data, 4); memcpy(wh, data + 4, 8); }
     if (magic == TEX_MAGIC && sane(wh[0], 16384) && sane(wh[1], 16384) && wh[0] && wh[1] &&
         size - 12 >= (size_t)wh[0] * (size_t)wh[1] * 4) {
-        Image img = { data + 12, wh[0], wh[1], 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
-        tex = LoadTextureFromImage(img);                 // copies the pixels to the GPU
-        if (tex.id) { GenTextureMipmaps(&tex); SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR); }
+        size_t n = (size_t)wh[0] * (size_t)wh[1] * 4;
+        unsigned char *px = malloc(n);
+        if (px) memcpy(px, data + 12, n);
+        TextureCook_Init();
+        if (px && TextureCook_FromPixels(px, wh[0], wh[1], use, (TextureSettings){ 0, true }, NULL, &p)) {
+            tex = (Texture2D){ Render_MakePicture(p.width, p.height, p.levels, p.format, p.data, p.size).id, p.width, p.height, p.levels, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+            free(p.data);
+            if (tex.id) MatCache_Sampling((RenderImage){ tex.id });
+            if (tex.id && (wh[0] > 256 || wh[1] > 256) && !VirtualFiles_IsPacked(path) && (px = malloc(n))) {
+                memcpy(px, data + 12, n);
+                MatCache_Compress(px, wh[0], wh[1], use, ready, (RenderImage){ tex.id });
+            }
+        }
     }
     VirtualFiles_Free(data);
     return tex;
@@ -232,7 +264,7 @@ static Texture2D load_texture(const char *dir, uint64_t hash) {
 
 // 'loaded' remembers this model's textures, so materials sharing one load it once
 #define COOKED_TEXTURES 256
-typedef struct { uint64_t hash[COOKED_TEXTURES]; Texture2D tex[COOKED_TEXTURES]; int count; } TexCache;
+typedef struct { uint64_t hash[COOKED_TEXTURES]; int use[COOKED_TEXTURES]; Texture2D tex[COOKED_TEXTURES]; int count; } TexCache;
 
 static void get_material(In *in, const char *dir, TexCache *tc, Material *mat) {
     *mat = LoadMaterialDefault();
@@ -245,11 +277,11 @@ static void get_material(In *in, const char *dir, TexCache *tc, Material *mat) {
         if (!hash || !in->ok) continue;
         Texture2D tex = { 0 };
         int i = 0;
-        while (i < tc->count && tc->hash[i] != hash) i++;
+        while (i < tc->count && (tc->hash[i] != hash || tc->use[i] != cooked_use[k])) i++;
         if (i < tc->count) tex = tc->tex[i];
         else {
-            tex = load_texture(dir, hash);
-            if (tc->count < COOKED_TEXTURES) { tc->hash[tc->count] = hash; tc->tex[tc->count++] = tex; }
+            tex = load_texture(dir, hash, cooked_use[k]);
+            if (tc->count < COOKED_TEXTURES) { tc->use[tc->count] = cooked_use[k]; tc->hash[tc->count] = hash; tc->tex[tc->count++] = tex; }
         }
         if (tex.id) m->texture = tex;
         else in->ok = false;                             // its texture is gone: cook again
@@ -369,7 +401,8 @@ int ModelCook_Textures(const char *path, char (*out)[1100], int max) {
             get(&in, &hash, sizeof hash);
             if (!hash || !in.ok) continue;
             char file[1100];
-            texture_file(dir, hash, file, sizeof file);
+            ready_file(dir, hash, cooked_use[i % maps], file, sizeof file);
+            if (!TextureCook_Fresh(file, 1)) texture_file(dir, hash, file, sizeof file);
             bool seen = false;
             for (int k = 0; k < n && !seen; k++) seen = strcmp(out[k], file) == 0;
             if (!seen && n < max) snprintf(out[n++], sizeof out[0], "%s", file);

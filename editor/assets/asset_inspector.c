@@ -9,6 +9,7 @@
 #include "assets/files.h"
 #include "assets/material_preview.h"
 #include "engine/material.h"
+#include "engine/material_kit.h"
 #include "engine/graph.h"
 #include "engine/gui_theme.h"
 #include "engine/vfs.h"
@@ -225,6 +226,8 @@ static const TypeInfo SlotType = REFLECT_NAMED_TYPE(Slot, "Slot", slot_fields, N
 #define MAX_SLOTS 32
 static Slot slots[MAX_SLOTS];
 static int  slot_n;
+static char slot_names[MAX_SLOTS][64];
+static int  slot_named;
 
 static void read_slots(const char *meta) {
     memset(slots, 0, sizeof slots);
@@ -264,7 +267,7 @@ static void write_slots(const char *meta, int count) {
 static void model(struct nk_context *ctx, const char *rel) {
     char meta[1100];
     snprintf(meta, sizeof meta, "%s.meta", Project_Path(&ed.project, rel));
-    if (strcmp(shown, rel) != 0) { snprintf(shown, sizeof shown, "%s", rel); read_slots(meta); }
+    if (strcmp(shown, rel) != 0) { snprintf(shown, sizeof shown, "%s", rel); read_slots(meta); slot_named = MaterialKit_SlotNames(Project_Path(&ed.project, rel), slot_names, MAX_SLOTS); }
     int count = ModelCache_Slots(ed.models, rel);
     if (count > MAX_SLOTS) count = MAX_SLOTS;
     nk_layout_row_dynamic(ctx, 24, 1);
@@ -279,8 +282,8 @@ static void model(struct nk_context *ctx, const char *rel) {
         bool used = false;                          // (an OBJ's slot 0 is a default no mesh uses)
         for (int k = 0; m && k < m->meshCount; k++) used |= (m->meshMaterial ? m->meshMaterial[k] : 0) == i;
         if (!used) continue;
-        char head[32];
-        snprintf(head, sizeof head, "Slot %d", i);
+        char head[96];
+        snprintf(head, sizeof head, i < slot_named && slot_names[i][0] ? "Slot %d: %s" : "Slot %d", i, slot_names[i]);
         if (nk_tree_push_id(ctx, NK_TREE_TAB, head, NK_MAXIMIZED, i)) {
             Color own = m->materials[i].maps ? m->materials[i].maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
             nk_layout_row_begin(ctx, NK_DYNAMIC, 14, 2);

@@ -107,7 +107,7 @@ void Decals_Update(World *world, float dt) {
     "    DISCARD_BELOW(c.a, 0.002);\n" \
     "    " V3 " Ng = N;\n" \
     "    if (decalA.z > 0.0) {\n" \
-    "        " V3 " b = MAP(texture2, uv).xyz * 2.0 - 1.0, T = normalize(decalRow[0].xyz), D = normalize(decalRow[2].xyz);\n" \
+    "        " V3 " b = MAP(texture2, uv).xyz * 2.0 - 1.0; b.z = sqrt(max(1.0 - dot(b.xy, b.xy), 0.0)); " V3 " T = normalize(decalRow[0].xyz), D = normalize(decalRow[2].xyz);\n" \
     "        T = normalize(T - N * dot(T, N) + up * 1e-5); D = normalize(D - N * dot(D, N) + up * 1e-5);\n" \
     "        N = normalize(T * (b.x * decalA.z) - D * (b.y * decalA.z) + N * max(b.z, 0.001));\n" \
     "    }\n" \

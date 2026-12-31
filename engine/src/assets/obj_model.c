@@ -262,3 +262,30 @@ Model ObjModel_Load(const char *path) {
     if (!used) Log_Error("OBJ: %s has no faces", path);
     return model;
 }
+
+int ObjModel_MaterialNames(const char *path, char (*out)[64], int max) {
+    char *text = VirtualFiles_ReadText(path);
+    if (!text) return 0;
+    char dir[PATH_UTIL_MAX];
+    Path_Parent(path, dir, sizeof dir);
+    Materials ms = { 0 };
+    for (char *line = text; line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
+        while (*line == ' ' || *line == '\t') line++;
+        const char *r;
+        char word[PATH_UTIL_MAX], full[PATH_UTIL_MAX * 2];
+        if (keyword(line, "mtllib", &r)) {
+            rest_of_line(r, word, sizeof word);
+            snprintf(full, sizeof full, "%s/%s", dir, word);
+            if (VirtualFiles_Exists(full)) read_mtl(&ms, full);
+        } else if (keyword(line, "usemtl", &r)) {
+            rest_of_line(r, word, 64);
+            find_material(&ms, word);
+        } else if (keyword(line, "f", &r) && ms.count == 0) find_material(&ms, "");
+    }
+    VirtualFiles_Free(text);
+    int n = ms.count + 1;
+    if (max > 0) out[0][0] = '\0';
+    for (int i = 0; i < ms.count && i + 1 < max; i++) memcpy(out[i + 1], ms.m[i].name, 64);
+    free(ms.m);
+    return n;
+}
