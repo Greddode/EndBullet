@@ -183,7 +183,8 @@ int PluginStore_Changes(void) {
     static int count;
     static long stamp = -1;
     long now = 0;
-    FilePathList l = LoadDirectoryFiles(PluginStore_Folder());
+    FilePathList l = { 0 };
+    if (DirectoryExists(PluginStore_Folder())) l = LoadDirectoryFiles(PluginStore_Folder());   // no folder yet: nothing installed, and no warning each frame
     for (unsigned i = 0; i < l.count; i++) {
         if (GetFileName(l.paths[i])[0] == '.') continue;
         now += GetFileModTime(TextFormat("%s/plugin.json", l.paths[i])) + (long)i * 7;

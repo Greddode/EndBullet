@@ -120,22 +120,28 @@ if (TARGET ebnative_cpp_files)
     add_dependencies(ebeditor ebnative_cpp_files ebnative_rust_files)
 endif()
 
-# An example native add-on (addons/addon_api.h): built next to the editor; the add-on loader's
-# test loads it. Copy it with an addon.json into a project's addons/hello/ to try it.
-add_library(hello_addon MODULE ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/hello_addon.c)
-# Headers only: it reaches the editor and the engine through the EditorAPI (an add-on that
-# calls engine functions itself links engine_shared, as a game module does)
-target_include_directories(hello_addon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    $<TARGET_PROPERTY:engine_shared,INTERFACE_INCLUDE_DIRECTORIES> $<TARGET_PROPERTY:rlcompat,INTERFACE_INCLUDE_DIRECTORIES>)
-set_target_properties(hello_addon PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
-if (MSVC)
-    target_compile_options(hello_addon PRIVATE /W4)
-else()
-    target_compile_options(hello_addon PRIVATE -Wall -Wextra)
-endif()
-if (WIN32 AND NOT MSVC)
-    target_link_options(hello_addon PRIVATE -static-libgcc)
-endif()
+# Native add-ons (addons/addon_api.h): eb_add_addon(<name> <source file>...) builds <name>.so / <name>.dll next to the
+# editor. The headers are the editor's and the engine's; an add-on reaches the editor through the EditorAPI, and links
+# engine_shared for engine and raylib functions it calls itself (as a game module does).
+function(eb_add_addon name)
+    add_library(${name} MODULE ${ARGN})
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+        $<TARGET_PROPERTY:engine_shared,INTERFACE_INCLUDE_DIRECTORIES> $<TARGET_PROPERTY:rlcompat,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_link_libraries(${name} PRIVATE engine_shared)
+    set_target_properties(${name} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
+    if (MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    else()
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+    endif()
+    if (WIN32 AND NOT MSVC)
+        target_link_options(${name} PRIVATE -static-libgcc)
+    endif()
+endfunction()
+# The examples: hello_addon (an action and a component) and row_tool (a panel and a viewport tool). The add-on loader's
+# test loads hello_addon. Copy one with an addon.json into a project's addons/<id>/ to try it.
+eb_add_addon(hello_addon ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/hello_addon.c)
+eb_add_addon(row_tool ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/row_tool.c)
 if (EB_BUILD_TESTS)
     add_dependencies(editor_test_addon_loader hello_addon)
     target_compile_definitions(editor_test_addon_loader PRIVATE HELLO_ADDON="$<TARGET_FILE:hello_addon>")
