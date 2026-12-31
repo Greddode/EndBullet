@@ -7,7 +7,7 @@ name: Windows installer
 
 on:
   push:
-    paths: ['packaging/windows/**', 'packaging/stage-source.sh', '.github/workflows/windows-installer.yml']
+    paths: ['packaging/windows/**', 'packaging/store/**', 'packaging/stage-source.sh', '.github/workflows/windows-installer.yml']
   workflow_dispatch:
 
 jobs:
@@ -18,10 +18,15 @@ jobs:
       - name: Install MinGW-w64 and NSIS
         run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 nsis zip
       - run: packaging/windows/build.sh 0.0.0-ci
+      - run: packaging/store/make-packages.sh any - 0.0.0-ci dist       # the engine source, which a Linux build makes in a release
       - uses: actions/upload-artifact@v4
         with:
           name: setup
           path: dist/*-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugins
+          path: dist/EndBullet-plugin-*.tar.gz
 
   windows:
     needs: package
@@ -35,16 +40,39 @@ jobs:
         with:
           name: setup
           path: setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins
+          path: plugins
       - name: Install
         run: |
           $setup = (Get-ChildItem setup\*-setup.exe).FullName
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "setup returned $($p.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\EndBullet"
-          foreach ($f in 'ebeditor.exe', 'tools\get-tools.ps1', 'runtimes\ebscript_js.dll', 'runtimes\ebscript_py.dll', 'runtimes\cpp\endbullet.hpp', 'runtimes\rust\lib.rs') {
+          foreach ($f in 'ebeditor.exe', 'tools\get-tools.ps1', 'tools\get-plugin.ps1', 'runtimes\cpp\endbullet.hpp', 'runtimes\rust\lib.rs') {
             if (-not (Test-Path "$app\$f")) { throw "not installed: $f" }
           }
           if (Test-Path "$env:LOCALAPPDATA\EndBullet\toolchains") { throw "tools were downloaded without being asked for" }
+          if (Test-Path "$app\runtimes\ebscript_js.dll") { throw "JavaScript is a plugin of the store: it must not be in the program folder" }
+      # the store's own install script, from files here (curl reads file:// addresses): a wrong checksum installs nothing, the right one does
+      - name: Install plugins with the store's script
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\EndBullet"
+          $folder = "$env:LOCALAPPDATA\EndBullet\plugins"
+          $js = (Get-ChildItem plugins\EndBullet-plugin-javascript-*-windows-x64.tar.gz).FullName
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\tools\get-plugin.ps1" -Url "file:///$($js -replace '\\','/')" -Id javascript -Sha ('0' * 64) -Folder $folder
+          if (Test-Path "$folder\javascript") { throw 'a plugin with a wrong checksum was installed' }
+          foreach ($id in 'javascript', 'python') {
+            $f = (Get-ChildItem "plugins\EndBullet-plugin-$id-*-windows-x64.tar.gz").FullName
+            $sha = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+            & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\tools\get-plugin.ps1" -Url "file:///$($f -replace '\\','/')" -Id $id -Sha $sha -Folder $folder
+            if (-not (Test-Path "$folder\$id\plugin.json")) { throw "$id was not installed: $(Get-Content "$folder\.store\$id.state")" }
+          }
+          $f = (Get-ChildItem "plugins\EndBullet-plugin-engine-source-*-any.tar.gz").FullName
+          $sha = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$app\tools\get-plugin.ps1" -Url "file:///$($f -replace '\\','/')" -Id engine-source -Sha $sha -Folder $folder
+          if (-not (Test-Path "$folder\engine-source\source\CMakeLists.txt")) { throw 'the engine source was not installed' }
       - name: Export a project that uses JavaScript and Python
         run: |
           New-Item -ItemType Directory -Force smoke\assets\scripts | Out-Null
@@ -80,7 +108,7 @@ jobs:
           cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Debug
           cmake --build build --target cgame_game cgame -j4
           if ($LASTEXITCODE -ne 0) { throw 'the game does not build' }
-          if (-not (Select-String -Path CMakeLists.txt -SimpleMatch 'Programs/EndBullet/source')) { throw 'the project does not use the installed source' }
+          if (-not (Select-String -Path CMakeLists.txt -SimpleMatch 'EndBullet/plugins/engine-source/source')) { throw 'the project does not use the installed source' }
           # the module Play loads must find every function it uses in the editor's own engine DLL
           Add-Type -Name Dll -Namespace Win -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern System.IntPtr LoadLibrary(string path);'
           foreach ($dll in "$app\libebengine.dll", "$PWD\build\game\cgame_game.dll") {

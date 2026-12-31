@@ -47,9 +47,8 @@ TEST(an_id_that_is_not_a_plain_name_is_refused_everywhere) {
     setenv("EB_PLUGINS", DIR "/plugins", 1);
     put_text(DIR "/keep/precious.txt", "do not delete");
     put_text(DIR "/plugins/.hidden/plugin.json", "{\"id\":\"x\",\"version\":\"1\"}");
-    const char *bad[] = { "..", ".", ".hidden", "a/b", "a\\b", "../keep", "", "A", "a b", "-" "-x" };
+    const char *bad[] = { "..", ".", ".hidden", "a/b", "a\\b", "../keep", "", "A", "a b" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
-        if (strcmp(bad[i], "--x") == 0) continue;                          // (a plain name: allowed)
         CHECK(!PluginStore_Installed(bad[i], NULL, 0));
         CHECK(PluginStore_FindFile(bad[i], "plugin.json")[0] == 0);
         CHECK(!PluginStore_Remove(bad[i]));
