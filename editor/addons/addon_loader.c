@@ -40,7 +40,7 @@ static void copy_str(char *dst, size_t size, const cJSON *j, const char *key) {
 }
 
 static bool valid_id(const char *id) {
-    if (!id[0]) return false;
+    if (!id[0] || id[0] == '.') return false;                   // not "." or "..": the id names a folder
     for (const char *p = id; *p; p++)
         if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '.' || *p == '-'))
             return false;
