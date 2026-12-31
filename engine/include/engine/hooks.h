@@ -12,7 +12,8 @@
 // in the shadow passes.
 //
 // A hook is a function with a name. Adding a hook with a name that is already used replaces it, so a game
-// may add its hooks again whenever it likes. Hooks run in the order they were added. Like a game's other
+// may add its hooks again whenever it likes. Hooks of a stage run in the order they were added, unless Hooks_Order says that
+// one must run before another. Like a game's other
 // function pointers they point into the game's library, so they follow the hot-reload rules (game_api.h):
 // add them in start() AND in reloaded(). The host removes all hooks before it unloads the library
 // (Hooks_Clear), and again when the session ends.
@@ -40,6 +41,11 @@ typedef void (*SystemHookFn)(World *world, float dt, void *user);
 // False if all HOOK_MAX places are taken, the stage is not one of the above, or fn or name is NULL / empty.
 bool Hooks_AddSystem(HookStage stage, const char *name, SystemHookFn fn, void *user);
 bool Hooks_RemoveSystem(const char *name);          // from whichever stage it is in; false if there is none
+// "first runs before second", for system hooks (or draw hooks: Hooks_OrderDraw) of the same stage. By name, so an add-on can say it
+// before the other hook is added, and it holds when either is added again after a hot reload (say it again then: it is not
+// repeated twice). Hooks nobody mentions keep the order they were added in. A loop (a before b, b before a) is logged once and
+// those hooks run in the order they were added. False: a name is empty or the same, or the list is full (2 * HOOK_MAX).
+bool Hooks_Order(const char *first, const char *second);
 
 typedef enum {
     DRAW_AFTER_TERRAIN,     // Terrain_Draw has drawn the ground
@@ -63,6 +69,7 @@ typedef void (*DrawHookFn)(World *world, const DrawHookInfo *info, void *user);
 
 bool Hooks_AddDraw(DrawHookStage stage, const char *name, DrawHookFn fn, void *user);
 bool Hooks_RemoveDraw(const char *name);
+bool Hooks_OrderDraw(const char *first, const char *second);
 
 // For hosts and the engine.
 void Hooks_Clear(void);                                  // every hook of both kinds goes

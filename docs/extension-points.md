@@ -9,6 +9,8 @@ static void Wind(World *w, float dt, void *user) { /* ... */ }
 Hooks_AddSystem(HOOK_AFTER_SCRIPTS, "wind", Wind, NULL);
 ```
 
+Hooks of a stage run in the order they were added. `Hooks_Order("first", "second")` (and `Hooks_OrderDraw`) says that one must run before another, by name, so an add-on can state it before the other hook exists. Hooks nobody mentions keep their place; a loop (a before b, b before a) is logged once and those hooks run in the order they were added. `Hooks_Clear` forgets the rules too, so state them again in `start()` and `reloaded()` along with the hooks.
+
 A frame runs these stages in this order: `HOOK_FRAME_START` (before the UI's input and the scripts), `HOOK_AFTER_SCRIPTS`, then the game's `update()`, `HOOK_BEFORE_PHYSICS`, physics, navigation and characters, `HOOK_AFTER_PHYSICS`, and `HOOK_FRAME_END` (before what changed is sent to other players). Hooks of a stage run in the order they were added. Transforms are brought up to date before the physics hooks and after them. Costs show in the profiler as "Hooks".
 
 A hook has a name. Adding one with a name already in use replaces it, `Hooks_RemoveSystem(name)` takes it away. There is room for 32 of each kind.

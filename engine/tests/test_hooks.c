@@ -46,6 +46,72 @@ TEST(hooks_are_added_replaced_and_removed) {
 
 static void draw_noop(World *w, const DrawHookInfo *info, void *user) { (void)w; (void)info; (void)user; calls++; }
 
+static void tagged(World *w, float dt, void *user) { (void)w; (void)dt; note((const char *)user); }
+static void remover(World *w, float dt, void *user) { (void)w; (void)dt; (void)user; note("remover"); Hooks_RemoveSystem("victim"); }
+
+TEST(hooks_can_be_ordered) {
+    Hooks_Clear();
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "a", tagged, "a");
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "b", tagged, "b");
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "c", tagged, "c");
+    Hooks_AddSystem(HOOK_FRAME_END, "other", tagged, "other");
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, NULL, 0.016f);
+    CHECK(strcmp(order, "a b c ") == 0);                    // as added
+    CHECK(Hooks_Order("c", "a"));                           // c before a
+    CHECK(Hooks_Order("c", "a"));                           // again: kept once
+    CHECK(Hooks_Order("a", "nobody"));                      // a hook that is not there: ignored
+    CHECK(!Hooks_Order("a", "a") && !Hooks_Order("", "a"));
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, NULL, 0.016f);
+    CHECK(strcmp(order, "b c a ") == 0);                    // b keeps its place in line, c moved up to before a
+    CHECK(Hooks_Order("a", "b"));                           // c, a, b
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, NULL, 0.016f);
+    CHECK(strcmp(order, "c a b ") == 0);
+    CHECK(Hooks_Order("b", "c"));                           // a loop: back to the order they were added in
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, NULL, 0.016f);
+    CHECK(strcmp(order, "a b c ") == 0);
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_FRAME_END, NULL, 0.016f);         // another stage: untouched
+    CHECK(strcmp(order, "other ") == 0);
+    Hooks_Clear();
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "late", tagged, "late");
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "early", tagged, "early");
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, NULL, 0.016f);
+    CHECK(strcmp(order, "late early ") == 0);               // Hooks_Clear forgets the rules too
+}
+
+TEST(ordered_hooks_survive_changes_while_running) {
+    Hooks_Clear();
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "victim", tagged, "victim");
+    Hooks_AddSystem(HOOK_AFTER_PHYSICS, "remover", remover, NULL);
+    Hooks_Order("remover", "victim");                       // the remover runs first, so the victim never does
+    order[0] = 0;
+    Hooks_RunSystems(HOOK_AFTER_PHYSICS, NULL, 0.016f);
+    CHECK(strcmp(order, "remover ") == 0);
+    Hooks_Clear();
+}
+
+static int draw_seen;
+static char draw_order_seen[64];
+static void draw_a(World *w, const DrawHookInfo *info, void *user) { (void)w; (void)info; (void)user; strcat(draw_order_seen, "a"); draw_seen++; }
+static void draw_b(World *w, const DrawHookInfo *info, void *user) { (void)w; (void)info; (void)user; strcat(draw_order_seen, "b"); draw_seen++; }
+
+TEST(draw_hooks_can_be_ordered) {
+    Hooks_Clear();
+    Hooks_AddDraw(DRAW_AFTER_MODELS, "a", draw_a, NULL);
+    Hooks_AddDraw(DRAW_AFTER_MODELS, "b", draw_b, NULL);
+    CHECK(Hooks_OrderDraw("b", "a"));
+    draw_seen = 0; draw_order_seen[0] = 0;
+    Hooks_RunDraw(DRAW_AFTER_MODELS, MatrixIdentity(), MatrixIdentity(), (Vector3){ 0 }, false, 0);
+    CHECK_EQ_INT(draw_seen, 2);
+    CHECK(strcmp(draw_order_seen, "ba") == 0);
+    Hooks_Clear();
+}
+
 TEST(draw_hooks_run_by_stage) {
     Hooks_Clear();
     calls = 0;
@@ -90,6 +156,9 @@ TEST(system_hooks_run_in_the_frame) {
 
 int main(void) {
     RUN(hooks_are_added_replaced_and_removed);
+    RUN(hooks_can_be_ordered);
+    RUN(ordered_hooks_survive_changes_while_running);
+    RUN(draw_hooks_can_be_ordered);
     RUN(draw_hooks_run_by_stage);
     RUN(system_hooks_run_in_the_frame);
     return TEST_RESULT();
