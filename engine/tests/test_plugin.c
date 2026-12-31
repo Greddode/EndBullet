@@ -12,6 +12,11 @@
 #include <string.h>
 
 #define DIR "test_plugin_tmp"
+#ifdef _WIN32
+#define EXE ".exe"                 // Export adds it to a program without an extension
+#else
+#define EXE ""
+#endif
 
 TEST(an_older_project_has_everything_on) {
     remove_tree(DIR);
@@ -61,7 +66,7 @@ TEST(detect_finds_what_a_project_uses) {
 TEST(an_export_lists_the_plugins_the_project_uses) {
     remove_tree(DIR);
     put_text(DIR "/ex/project.json", "{\"format\": 1, \"name\": \"Ex\", \"game_program\": \"bin/ex\"}");
-    put_text(DIR "/ex/bin/ex", "#!/bin/sh\n");
+    put_text(DIR "/ex/bin/ex" EXE, "#!/bin/sh\n");
     put_text(DIR "/ex/assets/a.lua", "Grid.setup{}\n");
     Project p;
     CHECK(Project_Open(&p, DIR "/ex"));
