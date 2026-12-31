@@ -37,8 +37,8 @@ TEST(bad_values) {
     EditorPrefs p;
     Prefs_Read(&p, &c);
     CHECK_EQ_INT(p.ui_scale, 200);
-    CHECK_EQ_INT(p.font_px, 15);
-    CHECK_EQ_INT(p.theme, THEME_DARK);
+    CHECK_EQ_INT(p.font_px, 13);
+    CHECK_EQ_INT(p.theme, THEME_CATPPUCCIN);
     CHECK_EQ_INT(p.autosave_seconds, 120);
 }
 

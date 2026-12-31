@@ -1,4 +1,5 @@
 #include "scene/inspector.h"
+#include "ui/nk_palette.h"
 #include "engine/lighting.h"
 #include "engine/shadows.h"
 #include "engine/reflection_probe.h"
@@ -42,7 +43,7 @@ static bool light(struct nk_context *ctx, Entity entity, void *data) {
     nk_layout_row_dynamic(ctx, 26, 2);
     char text[48];
     snprintf(text, sizeof text, "Baked %d time%s", Shadows_BakeCount(), Shadows_BakeCount() == 1 ? "" : "s");
-    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, Pal()->overlay1);
     if (nk_button_label(ctx, "Bake shadows")) Shadows_Bake();
     return false;
 }
@@ -147,7 +148,7 @@ static bool animator(struct nk_context *ctx, Entity entity, void *data) {
     const ModelAnimation *clips = NULL;
     int n = m ? ModelCache_Clips(ed.models, m->path, &clips) : 0;
     nk_layout_row_dynamic(ctx, ROW, 1);
-    if (n == 0) { nk_label_colored(ctx, "The model has no animation clips", NK_TEXT_LEFT, nk_rgb(150, 150, 150)); return false; }
+    if (n == 0) { nk_label_colored(ctx, "The model has no animation clips", NK_TEXT_LEFT, Pal()->overlay1); return false; }
     for (int i = 0; i < n; i++) {
         char label[96];
         bool on = a->clip[0] ? strcmp(a->clip, clips[i].name) == 0 : i == 0;
@@ -197,7 +198,7 @@ static bool control(struct nk_context *ctx, Entity entity, void *data) {
     CControl *c = data;
     if (Gui_InContainer(ed.world, entity)) {
         nk_layout_row_dynamic(ctx, ROW, 1);
-        nk_label_colored(ctx, "Placed by its parent's Container: anchors and offsets are not used", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, "Placed by its parent's Container: anchors and offsets are not used", NK_TEXT_LEFT, Pal()->overlay1);
         return false;
     }
     nk_layout_row_dynamic(ctx, ROW, 2);
@@ -246,7 +247,7 @@ static bool prefab(struct nk_context *ctx, Entity entity, void *data) {
         nk_layout_row_dynamic(ctx, 20, 1);
         char text[160];
         snprintf(text, sizeof text, "Variant of %s", vb);
-        nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(140, 190, 230));
+        nk_label_colored(ctx, text, NK_TEXT_LEFT, Pal()->accent);
     }
     nk_layout_row_dynamic(ctx, ROW, 2);
     if (nk_button_label(ctx, "Apply to prefab")) { PrefabEdit_Apply(entity); return true; }

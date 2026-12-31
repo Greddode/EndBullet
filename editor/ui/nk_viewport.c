@@ -1,5 +1,6 @@
 // The Viewport panel. The camera, picking, handles and brushes are viewport.c's; this file shows what Viewport_Render drew and puts the tool buttons over it.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "viewport/tile_paint.h"
 #include "ui/nk_shell.h"
 #include "app/editor.h"
@@ -95,8 +96,8 @@ static void snap_row(struct nk_context *ctx, float y) {
 static void text(struct nk_command_buffer *canvas, const struct nk_user_font *font, float x, float y, const char *s) {
     float w = font->width(font->userdata, font->height, s, (int)strlen(s));
     struct nk_rect r = nk_rect(x, y, w + 8, font->height + 6);
-    nk_fill_rect(canvas, r, 3, nk_rgba(20, 24, 30, 150));
-    nk_draw_text(canvas, nk_rect(r.x + 4, r.y + 3, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), nk_rgb(235, 238, 242));
+    nk_fill_rect(canvas, r, 3, Pal_Alpha(Pal()->crust, 150));
+    nk_draw_text(canvas, nk_rect(r.x + 4, r.y + 3, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), Pal()->text);
 }
 
 // The view's right-click menu: a small window at the mouse, closed by a choice or a click
@@ -221,7 +222,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     if (NkShell_Workspace() == NK_WORKSPACE_UI && !Play_IsPlaying()) {   // the UI editor: its preview is the view's image
         drawn_frame = NkShell_FrameNumber();
         struct nk_rect area = nk_window_get_content_region(ctx);
-        if (img_view) nk_draw_image(nk_window_get_canvas(ctx), area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
+        if (img_view) nk_draw_image(nk_window_get_canvas(ctx), area, &(struct nk_image){ .handle = snk_nkhandle(img) }, Pal()->text);
         float dpi = NkShell_Scale();
         Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, false);   // no 3D picking
         NkUi_Panel(ctx, area, !covered(ctx));
@@ -230,7 +231,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     drawn_frame = NkShell_FrameNumber();
     struct nk_rect area = nk_window_get_content_region(ctx);
     struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
-    if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
+    if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, Pal()->text);
 
     bool playing = Play_IsPlaying();
     // While playing, the buttons sit at the bottom right: games put their own text at the top
@@ -293,7 +294,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, free);
 
     if (playing) {
-        nk_stroke_rect(canvas, area, 0, 3, Play_IsPaused() ? nk_rgb(230, 190, 90) : nk_rgb(230, 80, 70));
+        nk_stroke_rect(canvas, area, 0, 3, Play_IsPaused() ? Pal()->yellow : Pal()->red);
         return;                                  // the game draws its own information
     }
     const struct nk_user_font *font = ctx->style.font;

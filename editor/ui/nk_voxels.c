@@ -1,5 +1,6 @@
 // The Voxel Tools panel (the tool itself is viewport/voxel_tool.c).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "ui/nk_config.h"
 #include "engine/voxelworld.h"
@@ -7,7 +8,7 @@
 
 #define ROW 24
 
-static const struct nk_color dim = { 150, 150, 150, 255 };
+#define dim (Pal()->overlay1)
 
 static void line(struct nk_context *ctx, const char *text, struct nk_color color) {
     nk_layout_row_dynamic(ctx, ROW - 4, 1);
@@ -25,7 +26,7 @@ void NkVoxelTools_Panel(struct nk_context *ctx, void *user) {
     VoxelToolSettings *s = VoxelTool_Settings();
     char text[96];
     snprintf(text, sizeof text, "World: %s", Scene_Name(ed.world, target));
-    line(ctx, text, nk_rgb(120, 170, 240));
+    line(ctx, text, Pal()->accent);
 
     static const char *modes[] = { "Dig", "Build" };
     nk_layout_row_dynamic(ctx, ROW, 2);

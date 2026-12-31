@@ -2,6 +2,7 @@
 // panel, turn on Paint, and draw on the selected entity's map. Each stroke is one undo
 // step and is written to the .tilemap file as it ends.
 #include "viewport/tile_paint.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_panels.h"
 #include "ui/nk_dock.h"
 #include "app/editor.h"
@@ -352,11 +353,11 @@ void NkTileMap_Panel(struct nk_context *ctx, void *user) {
         }
         for (int i = 0; i < set->columns * set->rows && i < 1024; i++) {
             struct nk_rect cell = nk_rect(r.x + (float)(i % set->columns) * fw, r.y + (float)(i / set->columns) * fh, fw, fh);
-            nk_stroke_rect(canvas, cell, 0, 1, nk_rgba(255, 255, 255, 60));
-            if (TileSet_Solid(set, i)) nk_fill_circle(canvas, nk_rect(cell.x + 2, cell.y + 2, 6, 6), nk_rgb(230, 80, 70));
+            nk_stroke_rect(canvas, cell, 0, 1, Pal_Alpha(Pal()->text, 60));
+            if (TileSet_Solid(set, i)) nk_fill_circle(canvas, nk_rect(cell.x + 2, cell.y + 2, 6, 6), Pal()->red);
         }
         nk_stroke_rect(canvas, nk_rect(r.x + (float)(picked % set->columns) * fw, r.y + (float)(picked / set->columns) * fh, fw, fh),
-                       0, 3, nk_rgb(250, 220, 60));
+                       0, 3, Pal()->yellow);
     }
     nk_layout_row_dynamic(ctx, 24, 1);
     nk_bool solid = TileSet_Solid(set, picked);

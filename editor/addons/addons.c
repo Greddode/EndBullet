@@ -1,6 +1,7 @@
 // Add-ons: the registry, the EditorAPI handed to them, and the editor's calls into them
 // (addons.h, addon_api.h)
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "addons/addons.h"
 #include "addons/addon_loader.h"
 #include "addons/addon_pack.h"
@@ -512,7 +513,7 @@ static void draw_panel(struct nk_context *ctx, void *user) {
     RegPanel *p = user;
     if (!owner_on(p->owner)) {
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label_colored(ctx, "This add-on is off (Add-ons panel).", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, "This add-on is off (Add-ons panel).", NK_TEXT_LEFT, Pal()->overlay1);
         return;
     }
     p->draw(ctx, p->user);

@@ -1,6 +1,7 @@
 // The Mesh Tool panel (shapes, modes, operations, OBJ) and the inspector's EditMeshRef
 // drawer (mesh_tool.h)
 #include "addons/mesh_tool/mesh_tool.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_config.h"
 #include "ui/nk_panels.h"
 #include <stdio.h>
@@ -8,7 +9,7 @@
 
 #define ROW 24
 
-static const struct nk_color GREY = { 150, 150, 150, 255 };
+#define GREY (Pal()->overlay1)
 
 static bool button(struct nk_context *ctx, const char *label, bool enabled) {
     if (!enabled) nk_widget_disable_begin(ctx);

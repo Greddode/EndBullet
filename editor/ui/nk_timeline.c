@@ -2,6 +2,7 @@
 // Drag the ruler to scrub: with Preview on the scene shows that moment, without changing the
 // saved scene. Edits are undoable (script/timeline_edit.c) and saved with the project.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_dock.h"
 #include "ui/nk_shell.h"
 #include "app/editor.h"
@@ -108,8 +109,8 @@ static void canvas(struct nk_context *ctx, TimelineDoc *d, struct nk_rect area) 
     if (d->scroll < -1) d->scroll = -1;
 
     // --- drawing ---
-    nk_fill_rect(out, area, 0, nk_rgb(33, 34, 38));
-    nk_fill_rect(out, nk_rect(area.x, area.y, HEAD_W, area.h), 0, nk_rgb(40, 42, 47));
+    nk_fill_rect(out, area, 0, Pal()->mantle);
+    nk_fill_rect(out, nk_rect(area.x, area.y, HEAD_W, area.h), 0, Pal()->base);
     float tx0 = area.x + HEAD_W;
     struct nk_rect lane = nk_rect(tx0, area.y + RULER_H, area.w - HEAD_W, rows_h);
     for (int i = 0; i < tl->track_count; i++) {
@@ -118,37 +119,37 @@ static void canvas(struct nk_context *ctx, TimelineDoc *d, struct nk_rect area) 
         bool sel = i == d->track;
         const TimelineTrack *t = &tl->tracks[i];
         struct nk_rect row = nk_rect(area.x, y, area.w, ROW_H);
-        nk_fill_rect(out, row, 0, sel ? nk_rgb(52, 58, 72) : (i & 1) ? nk_rgb(36, 37, 41) : nk_rgb(33, 34, 38));
-        nk_fill_rect(out, nk_rect(area.x + 4, y + 7, 4, ROW_H - 14), 1, t->muted ? nk_rgb(90, 90, 90) : kinds[t->kind].color);
+        nk_fill_rect(out, row, 0, sel ? Pal()->surface1 : (i & 1) ? Pal()->mantle : Pal()->mantle);
+        nk_fill_rect(out, nk_rect(area.x + 4, y + 7, 4, ROW_H - 14), 1, t->muted ? Pal()->overlay1 : kinds[t->kind].color);
         char buf[96];
-        text(out, font, area.x + 14, y + (ROW_H - font->height) / 2, HEAD_W - 40, track_label(t, buf, sizeof buf), t->muted ? nk_rgb(120, 120, 120) : nk_rgb(215, 215, 220));
+        text(out, font, area.x + 14, y + (ROW_H - font->height) / 2, HEAD_W - 40, track_label(t, buf, sizeof buf), t->muted ? Pal()->overlay1 : Pal()->text);
         struct nk_rect mute = nk_rect(area.x + HEAD_W - 20, y + 8, 10, 10);
-        nk_fill_circle(out, mute, t->muted ? nk_rgb(60, 60, 60) : nk_rgb(120, 200, 130));
-        nk_stroke_circle(out, mute, 1.0f, nk_rgb(25, 26, 29));
-        nk_stroke_line(out, area.x, y + ROW_H, area.x + area.w, y + ROW_H, 1, nk_rgb(26, 27, 30));
+        nk_fill_circle(out, mute, t->muted ? Pal()->surface0 : Pal()->green);
+        nk_stroke_circle(out, mute, 1.0f, Pal()->crust);
+        nk_stroke_line(out, area.x, y + ROW_H, area.x + area.w, y + ROW_H, 1, Pal()->crust);
     }
     // the part after the end of the timeline
     float end_x = time_x(d, area, tl->length);
     if (end_x < tx0 + lane.w) nk_fill_rect(out, nk_rect(end_x > tx0 ? end_x : tx0, area.y + RULER_H, tx0 + lane.w - (end_x > tx0 ? end_x : tx0), rows_h), 0, nk_rgba(0, 0, 0, 70));
     // ruler and grid
-    nk_fill_rect(out, nk_rect(tx0, area.y, lane.w, RULER_H), 0, nk_rgb(45, 47, 53));
+    nk_fill_rect(out, nk_rect(tx0, area.y, lane.w, RULER_H), 0, Pal()->base);
     float step = nice_step(d->scale);
     for (float t = floorf(d->scroll / step) * step; time_x(d, area, t) < tx0 + lane.w; t += step) {
         float x = time_x(d, area, t);
         if (x < tx0) continue;
-        nk_stroke_line(out, x, area.y + 6, x, area.y + area.h, 1, nk_rgba(255, 255, 255, 28));
+        nk_stroke_line(out, x, area.y + 6, x, area.y + area.h, 1, Pal_Alpha(Pal()->text, 28));
         char label[24];
         snprintf(label, sizeof label, "%g", (double)(roundf(t * 1000) / 1000));
-        text(out, font, x + 3, area.y + 3, 50, label, nk_rgb(170, 172, 180));
+        text(out, font, x + 3, area.y + 3, 50, label, Pal()->text);
         float half = x + step * d->scale / 2;
-        if (half < tx0 + lane.w) nk_stroke_line(out, half, area.y + 14, half, area.y + RULER_H, 1, nk_rgba(255, 255, 255, 60));
+        if (half < tx0 + lane.w) nk_stroke_line(out, half, area.y + 14, half, area.y + RULER_H, 1, Pal_Alpha(Pal()->text, 60));
     }
     // the tracks' keys
     for (int i = 0; i < tl->track_count; i++) {
         float y = area.y + RULER_H + (float)i * ROW_H - vscroll + ROW_H / 2.0f;
         if (y < area.y + RULER_H - 4 || y > area.y + area.h + 4) continue;
         const TimelineTrack *t = &tl->tracks[i];
-        struct nk_color col = t->muted ? nk_rgb(100, 100, 100) : kinds[t->kind].color;
+        struct nk_color col = t->muted ? Pal()->overlay1 : kinds[t->kind].color;
         if (t->kind == TRACK_PROPERTY && t->key_count > 1) {
             float a = time_x(d, area, t->keys[0].time), b = time_x(d, area, t->keys[t->key_count - 1].time);
             if (a < tx0) a = tx0;
@@ -159,18 +160,18 @@ static void canvas(struct nk_context *ctx, TimelineDoc *d, struct nk_rect area) 
             float x = time_x(d, area, t->keys[k].time);
             if (x < tx0 - 8 || x > tx0 + lane.w + 8) continue;
             bool sel = i == d->track && k == d->key;
-            key_shape(out, t->kind, x, y, sel ? nk_rgb(255, 235, 140) : col, nk_rgb(20, 21, 24));
+            key_shape(out, t->kind, x, y, sel ? Pal()->yellow : col, Pal()->mantle);
             if (t->kind != TRACK_PROPERTY && t->keys[k].text[0] && x + 10 < tx0 + lane.w)
-                text(out, font, x + 9, y - font->height / 2.0f, 90, t->keys[k].text, nk_rgba(220, 220, 225, 170));
+                text(out, font, x + 9, y - font->height / 2.0f, 90, t->keys[k].text, Pal_Alpha(Pal()->text, 170));
         }
     }
     // the playhead
     float px = time_x(d, area, d->time);
     if (px >= tx0 && px <= tx0 + lane.w) {
-        nk_stroke_line(out, px, area.y, px, area.y + area.h, 2, nk_rgb(235, 80, 70));
-        nk_fill_triangle(out, px - 6, area.y, px + 6, area.y, px, area.y + 10, nk_rgb(235, 80, 70));
+        nk_stroke_line(out, px, area.y, px, area.y + area.h, 2, Pal()->red);
+        nk_fill_triangle(out, px - 6, area.y, px + 6, area.y, px, area.y + 10, Pal()->red);
     }
-    nk_stroke_rect(out, area, 0, 1, nk_rgb(25, 26, 29));
+    nk_stroke_rect(out, area, 0, 1, Pal()->crust);
 
     // --- input ---
     const struct nk_mouse_button *left = &in->mouse.buttons[NK_BUTTON_LEFT];
@@ -330,7 +331,7 @@ static void property_details(struct nk_context *ctx, TimelineDoc *d, TimelineTra
     }
     if (!target) {
         nk_layout_row_dynamic(ctx, 20, 1);
-        nk_label_colored(ctx, t->target[0] ? "No entity has that name in this scene." : "Empty target: the entity that has the Timeline.", NK_TEXT_LEFT, nk_rgb(235, 170, 80));
+        nk_label_colored(ctx, t->target[0] ? "No entity has that name in this scene." : "Empty target: the entity that has the Timeline.", NK_TEXT_LEFT, Pal()->orange);
     }
     (void)d;
 }

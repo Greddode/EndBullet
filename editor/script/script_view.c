@@ -1,6 +1,7 @@
 #include "script/script_view.h"
 #include "script/lua_lex.h"
 #include "app/prefs.h"
+#include "ui/nk_palette.h"
 #include <raylib.h>
 #include "ui/nk_config.h"
 #include <math.h>
@@ -111,43 +112,27 @@ typedef struct {
     struct nk_color bg, gutter, number, number_cur, line, sel, caret, err_bg, err, match, kind[LUA_KIND_COUNT];
 } Palette;
 
-static struct nk_color shade(struct nk_color c, int d) {
-    int r = c.r + d, g = c.g + d, b = c.b + d;
-    return nk_rgb(r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b);
-}
-
 static Palette palette(const struct nk_context *ctx) {
-    bool light = Prefs()->theme == THEME_LIGHT;
-    struct nk_color win = ctx->style.window.fixed_background.data.color;
+    const EdPal *e = Pal();
     Palette p;
-    p.bg = shade(win, light ? 14 : -9);
-    p.gutter = shade(win, light ? 4 : -4);
-    p.number = light ? nk_rgb(150, 150, 158) : nk_rgb(110, 112, 120);
-    p.number_cur = light ? nk_rgb(40, 40, 46) : nk_rgb(210, 210, 216);
-    p.line = light ? nk_rgba(0, 0, 0, 14) : nk_rgba(255, 255, 255, 10);
-    p.sel = light ? nk_rgba(40, 110, 210, 70) : nk_rgba(86, 146, 224, 90);
-    p.caret = light ? nk_rgb(20, 20, 24) : nk_rgb(235, 235, 240);
-    p.err_bg = light ? nk_rgba(220, 60, 50, 40) : nk_rgba(235, 80, 70, 45);
-    p.err = light ? nk_rgb(200, 50, 40) : nk_rgb(240, 100, 90);
-    p.match = light ? nk_rgba(230, 170, 30, 90) : nk_rgba(230, 190, 90, 70);
+    p.bg = e->mantle;
+    p.gutter = e->crust;
+    p.number = e->overlay0;
+    p.number_cur = e->subtext;
+    p.line = e->light ? nk_rgba(0, 0, 0, 14) : nk_rgba(255, 255, 255, 10);
+    p.sel = Pal_Alpha(e->accent, 80);
+    p.caret = e->text;
+    p.err_bg = Pal_Alpha(e->red, 45);
+    p.err = e->red;
+    p.match = Pal_Alpha(e->yellow, 80);
     p.kind[LUA_TEXT] = ctx->style.text.color;
-    if (light) {
-        p.kind[LUA_KEYWORD] = nk_rgb(166, 38, 164);
-        p.kind[LUA_CONSTANT] = nk_rgb(152, 104, 1);
-        p.kind[LUA_BUILTIN] = nk_rgb(1, 132, 188);
-        p.kind[LUA_NUMBER] = nk_rgb(152, 104, 1);
-        p.kind[LUA_STRING] = nk_rgb(80, 150, 70);
-        p.kind[LUA_COMMENT] = nk_rgb(140, 145, 152);
-        p.kind[LUA_CALL] = nk_rgb(56, 110, 230);
-    } else {
-        p.kind[LUA_KEYWORD] = nk_rgb(198, 120, 221);
-        p.kind[LUA_CONSTANT] = nk_rgb(209, 154, 102);
-        p.kind[LUA_BUILTIN] = nk_rgb(86, 182, 194);
-        p.kind[LUA_NUMBER] = nk_rgb(209, 154, 102);
-        p.kind[LUA_STRING] = nk_rgb(152, 195, 121);
-        p.kind[LUA_COMMENT] = nk_rgb(115, 122, 134);
-        p.kind[LUA_CALL] = nk_rgb(97, 175, 239);
-    }
+    p.kind[LUA_KEYWORD] = e->purple;
+    p.kind[LUA_CONSTANT] = e->orange;
+    p.kind[LUA_BUILTIN] = e->teal;
+    p.kind[LUA_NUMBER] = e->orange;
+    p.kind[LUA_STRING] = e->green;
+    p.kind[LUA_COMMENT] = e->overlay1;
+    p.kind[LUA_CALL] = e->accent;
     return p;
 }
 

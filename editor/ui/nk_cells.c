@@ -1,5 +1,6 @@
 // The World Cells panel: how a scene would be cut into cells, and the button that does it (cell_view.c draws the grid).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "ui/nk_config.h"
 #include "engine/worldcells.h"
@@ -10,7 +11,7 @@
 
 #define ROW 24
 
-static const struct nk_color dim = { 150, 150, 150, 255 };
+#define dim (Pal()->overlay1)
 
 static void line(struct nk_context *ctx, const char *text, struct nk_color color) {
     nk_layout_row_dynamic(ctx, ROW - 4, 1);
@@ -41,11 +42,11 @@ void NkCells_Panel(struct nk_context *ctx, void *user) {
         const CWorldCells *c = q.data[0];
         char text[200];
         snprintf(text, sizeof text, "%s: %s, %.0f m cells", Scene_Name(ed.world, q.entity), c->folder, c->cell_size);
-        line(ctx, text, nk_rgb(120, 170, 240));
+        line(ctx, text, Pal()->accent);
         int used, densest, dx, dz;
         if (CellView_Stats(q.entity, &used, &densest, &dx, &dz)) {
             snprintf(text, sizeof text, "This scene would fill %d cells; the fullest (%d, %d) gets %d entities.", used, dx, dz, densest);
-            line(ctx, text, used ? nk_rgb(220, 220, 220) : dim);
+            line(ctx, text, used ? Pal()->text : dim);
         }
         int files = files_in(c->folder);
         snprintf(text, sizeof text, "%d cell files in the folder.", files);
@@ -73,7 +74,7 @@ void NkCells_Panel(struct nk_context *ctx, void *user) {
         line(ctx, "Add one to an entity (Add component).", dim);
         return;
     }
-    if (message[0]) line(ctx, message, nk_rgb(240, 200, 120));
+    if (message[0]) line(ctx, message, Pal()->yellow);
     line(ctx, "Squares in the view: grey empty, teal some,", dim);
     line(ctx, "yellow 2000+, red 5000+. Green inside: has a file.", dim);
     line(ctx, "Entities of the whole scene (camera, lights, sky) stay.", dim);

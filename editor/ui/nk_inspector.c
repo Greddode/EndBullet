@@ -10,6 +10,7 @@
 // another field says so), a named drawer (inspector.h). Right-click a label to reset that
 // field to its default, or a component's header to reset all of it.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "ui/nk_config.h"
 #include "scene/inspector.h"
@@ -28,8 +29,8 @@ static struct nk_context *ctx;
 static const void *asset_editing;    // the asset field being typed in
 static char asset_typed[512];
 
-static const struct nk_color dim = { 150, 150, 150, 255 };
-static const struct nk_color differs = { 230, 180, 90, 255 };
+#define dim (Pal()->overlay1)
+#define differs (Pal()->yellow)
 
 // Several selected: the component being drawn, the primary's and the others' copies, and
 // the fields the primary's edits changed this frame
@@ -258,7 +259,7 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
         Entity *entity = p;
         bool alive = *entity && World_IsAlive(ed.world, *entity);
         nk_layout_row_push(ctx, (1.0f - LABEL_W) * 0.64f);
-        nk_label_colored(ctx, !*entity ? "(none)" : alive ? Scene_Name(ed.world, *entity) : "(gone)", NK_TEXT_LEFT, alive ? nk_rgb(220, 220, 220) : dim);
+        nk_label_colored(ctx, !*entity ? "(none)" : alive ? Scene_Name(ed.world, *entity) : "(gone)", NK_TEXT_LEFT, alive ? Pal()->text : dim);
         nk_layout_row_push(ctx, (1.0f - LABEL_W) * 0.18f);
         if (nk_button_label(ctx, "<")) {
             // Set it to the other selected entity (select the target, then Ctrl+click this one)
@@ -293,7 +294,7 @@ static bool field_editor(const FieldInfo *f, void *p, size_t elem, const char *l
         nk_layout_row_dynamic(ctx, ROW - 4, 1);
         char why[160];
         snprintf(why, sizeof why, "missing: %s", missing);
-        nk_label_colored(ctx, why, NK_TEXT_LEFT, nk_rgb(240, 90, 80));
+        nk_label_colored(ctx, why, NK_TEXT_LEFT, Pal()->red);
     }
     return changed;
 }

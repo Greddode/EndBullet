@@ -1,4 +1,5 @@
 #include "ui/nk_shell.h"
+#include "ui/nk_palette.h"
 #include "engine/quality.h"
 #include "scene/inspector.h"
 #include "ui/nk_dock.h"
@@ -173,7 +174,7 @@ static void log_alert(float width, float used) {
     else if (errors) snprintf(text, sizeof text, "%d new error%s", errors, errors == 1 ? "" : "s");
     else snprintf(text, sizeof text, "%d new warning%s", warnings, warnings == 1 ? "" : "s");
     struct nk_style_button style = ctx->style.button;
-    style.text_normal = style.text_hover = style.text_active = errors ? nk_rgb(240, 110, 100) : nk_rgb(230, 190, 90);
+    style.text_normal = style.text_hover = style.text_active = errors ? Pal()->red : Pal()->yellow;
     if (nk_button_label_styled(ctx, &style, text)) NkLog_Show();
 }
 
@@ -322,10 +323,10 @@ static void project_panel(struct nk_context *c, void *user) {
     if (strcmp(name, ed.project.name) != 0 || strcmp(version, ed.project.version) != 0) Editor_MarkDirty();
     nk_layout_row_dynamic(ctx, 22, 1);
     nk_label(ctx, "Folder", NK_TEXT_LEFT);
-    nk_label_colored(ctx, ed.project.root, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_label_colored(ctx, ed.project.root, NK_TEXT_LEFT, Pal()->overlay1);
     nk_label(ctx, "Terrain", NK_TEXT_LEFT);
     const char *terrain = ed.project.main_terrain[0] ? ed.project.main_terrain : (ed.world ? Scene_TerrainPath(ed.world, NULL) : "");
-    nk_label_colored(ctx, terrain[0] ? terrain : "(none)", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_label_colored(ctx, terrain[0] ? terrain : "(none)", NK_TEXT_LEFT, Pal()->overlay1);
     nk_layout_row_dynamic(ctx, 28, 1);
     if (nk_button_label(ctx, ed.dirty ? "Save project (Ctrl+S)" : "Saved") && ed.dirty) Editor_Save();
     quality_section();
@@ -339,7 +340,7 @@ static void about(float width) {
         nk_label(ctx, "Engine " EB_VERSION_STRING, NK_TEXT_LEFT);
         nk_label(ctx, "UI: Nuklear on sokol_gfx", NK_TEXT_LEFT);
         nk_label(ctx, "Log and crash reports:", NK_TEXT_LEFT);
-        nk_label_colored(ctx, Crash_Folder() ? Crash_Folder() : "(none)", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, Crash_Folder() ? Crash_Folder() : "(none)", NK_TEXT_LEFT, Pal()->overlay1);
     } else {
         show_about = false;
     }
@@ -451,7 +452,7 @@ static NkSaveAnswer save_question(float w, float h) {
     if (nk_begin(ctx, "Unsaved changes", r, NK_WINDOW_BORDER | NK_WINDOW_TITLE | NK_WINDOW_NO_SCROLLBAR)) {
         nk_layout_row_dynamic(ctx, 24, 1);
         nk_label(ctx, "Save changes before closing?", NK_TEXT_LEFT);
-        nk_label_colored(ctx, "Unsaved changes will be lost otherwise.", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, "Unsaved changes will be lost otherwise.", NK_TEXT_LEFT, Pal()->overlay1);
         nk_layout_row_dynamic(ctx, 30, 3);
         if (nk_button_label(ctx, "Save")) answer = NK_SAVE_YES;
         if (nk_button_label(ctx, "Don't save")) answer = NK_SAVE_NO;
@@ -472,8 +473,8 @@ static void recover_question(float w, float h) {
         nk_layout_row_dynamic(ctx, 24, 1);
         snprintf(line, sizeof line, "There are unsaved changes from %s.", when);
         nk_label(ctx, line, NK_TEXT_LEFT);
-        nk_label_colored(ctx, "The editor did not close properly. Recover them?", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
-        nk_label_colored(ctx, "Discard deletes them; the saved project stays as it is.", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, "The editor did not close properly. Recover them?", NK_TEXT_LEFT, Pal()->overlay1);
+        nk_label_colored(ctx, "Discard deletes them; the saved project stays as it is.", NK_TEXT_LEFT, Pal()->overlay1);
         nk_layout_row_dynamic(ctx, 30, 2);
         bool recover = nk_button_label(ctx, "Recover"), discard = nk_button_label(ctx, "Discard");
         if (recover) AutosaveEdit_Recover();

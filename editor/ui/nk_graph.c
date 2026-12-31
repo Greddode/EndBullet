@@ -13,6 +13,7 @@
 //   F9 or a click on the dot at a node's left edge sets a breakpoint: Play pauses after the
 //   frame the node ran in, and the node shows the values its inputs had.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_shell.h"
 #include "ui/nk_dock.h"
 #include "ui/nk_config.h"
@@ -79,15 +80,15 @@ static int      menu_node;               // the node a right-click landed on (0:
 
 static struct nk_color pin_color(char kind) {
     switch (kind) {
-    case '>': return nk_rgb(235, 235, 235);
-    case 'n': return nk_rgb(120, 205, 130);
-    case 'b': return nk_rgb(235, 105, 105);
-    case 's': return nk_rgb(225, 125, 225);
-    case 'e': return nk_rgb(105, 205, 235);
-    case '2': return nk_rgb(170, 225, 90);
-    case '3': return nk_rgb(240, 212, 95);
-    case 't': return nk_rgb(240, 160, 70);
-    default:  return nk_rgb(175, 175, 175);
+    case '>': return Pal()->text;
+    case 'n': return Pal()->green;
+    case 'b': return Pal()->red;
+    case 's': return Pal()->pink;
+    case 'e': return Pal()->accent;
+    case '2': return Pal()->green;
+    case '3': return Pal()->yellow;
+    case 't': return Pal()->orange;
+    default:  return Pal()->overlay1;
     }
 }
 
@@ -101,7 +102,7 @@ static struct nk_color head_color(const GraphNodeDef *d) {
         { "States", { 190, 130, 55, 255 } },
     };
     for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (strcmp(table[i].cat, d->category) == 0) return table[i].c;
-    return nk_rgb(60, 95, 140);               // a function from the engine
+    return Pal()->accent;               // a function from the engine
 }
 
 // ---------- Layout ----------
@@ -223,9 +224,9 @@ static void text(struct nk_command_buffer *out, const struct nk_user_font *f, fl
 }
 
 static void draw_grid(struct nk_command_buffer *out, struct nk_rect r, float ox, float oy) {
-    nk_fill_rect(out, r, 0, nk_rgb(33, 34, 38));
+    nk_fill_rect(out, r, 0, Pal()->mantle);
     const float step = 40 * Z;
-    struct nk_color minor = nk_rgb(41, 42, 47), major = nk_rgb(49, 50, 56);
+    struct nk_color minor = Pal()->mantle, major = Pal()->surface0;
     float x0 = r.x + fmodf(ox - r.x, step);
     if (x0 > r.x) x0 -= step;
     for (float x = x0; x < r.x + r.w; x += step) {
@@ -270,17 +271,17 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
     struct nk_rect r = v->r;
     float round = 5 * Z;
     nk_fill_rect(out, nk_rect(r.x + 3, r.y + 3, r.w, r.h), round, nk_rgba(0, 0, 0, 70));
-    nk_fill_rect(out, r, round, nk_rgb(52, 54, 60));
+    nk_fill_rect(out, r, round, Pal()->surface0);
     nk_fill_rect(out, nk_rect(r.x, r.y, r.w, hh), round, head_color(&v->def));
     nk_fill_rect(out, nk_rect(r.x, r.y + hh - round, r.w, round), 0, head_color(&v->def));
     float glow = ran_glow(v->id);
     if (glow > 0) nk_stroke_rect(out, nk_rect(r.x - 3, r.y - 3, r.w + 6, r.h + 6), 7, 3.0f, nk_rgba(110, 230, 140, (nk_byte)(255 * glow)));
-    if (stopped) nk_stroke_rect(out, nk_rect(r.x - 4, r.y - 4, r.w + 8, r.h + 8), 8, 3.0f, nk_rgb(250, 140, 40));
-    nk_stroke_rect(out, r, round, sel || bad ? 2.0f : 1.0f, bad ? nk_rgb(235, 80, 70) : sel ? nk_rgb(250, 200, 80) : nk_rgb(25, 26, 29));
+    if (stopped) nk_stroke_rect(out, nk_rect(r.x - 4, r.y - 4, r.w + 8, r.h + 8), 8, 3.0f, Pal()->orange);
+    nk_stroke_rect(out, r, round, sel || bad ? 2.0f : 1.0f, bad ? Pal()->red : sel ? Pal()->yellow : Pal()->crust);
     struct nk_rect dot = break_dot(v);
-    if (GraphEdit_HasBreakpoint(doc, v->id)) nk_fill_circle(out, dot, nk_rgb(225, 55, 55));
-    else if (sel && doc->graph->kind == GRAPH_SCRIPT) nk_stroke_circle(out, dot, 1.0f, nk_rgb(150, 70, 70));
-    if (titled) text(out, f, r.x + 8 * Z, r.y + (hh - f->height) / 2, r.w - 16 * Z, v->def.title, nk_rgb(245, 245, 245), false);
+    if (GraphEdit_HasBreakpoint(doc, v->id)) nk_fill_circle(out, dot, Pal()->red);
+    else if (sel && doc->graph->kind == GRAPH_SCRIPT) nk_stroke_circle(out, dot, 1.0f, Pal()->overlay1);
+    if (titled) text(out, f, r.x + 8 * Z, r.y + (hh - f->height) / 2, r.w - 16 * Z, v->def.title, Pal()->text, false);
     if (!labels) {                                                       // zoomed out: the pins as dots, no text
         for (int i = 0; i < v->def.pin_count; i++) {
             const GraphPin *p = &v->def.pins[i];
@@ -296,26 +297,26 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
         bool linked = Graph_LinkInto(doc->graph, v->id, p->name) >= 0;
         struct nk_color col = pin_color(p->kind);
         if (p->kind == '>') {                                          // a flow pin: a small arrow
-            nk_fill_triangle(out, c.x - 5 * Z, c.y - 6 * Z, c.x - 5 * Z, c.y + 6 * Z, c.x + 6 * Z, c.y, linked ? col : nk_rgb(120, 120, 120));
+            nk_fill_triangle(out, c.x - 5 * Z, c.y - 6 * Z, c.x - 5 * Z, c.y + 6 * Z, c.x + 6 * Z, c.y, linked ? col : Pal()->overlay1);
         } else {
-            nk_fill_circle(out, nk_rect(c.x - pr, c.y - pr, pr * 2, pr * 2), linked ? col : nk_rgb(52, 54, 60));
+            nk_fill_circle(out, nk_rect(c.x - pr, c.y - pr, pr * 2, pr * 2), linked ? col : Pal()->surface0);
             nk_stroke_circle(out, nk_rect(c.x - pr, c.y - pr, pr * 2, pr * 2), 1.5f, col);
         }
         bool flow_only = p->kind == '>';
         const char *label = (flow_only || p->kind == 't') && strcmp(p->name, "in") == 0 ? "" : p->name;
-        text(out, f, c.x + 12 * Z, c.y - f->height / 2, half - 14 * Z, label, nk_rgb(205, 205, 205), false);
+        text(out, f, c.x + 12 * Z, c.y - f->height / 2, half - 14 * Z, label, Pal()->text, false);
         const char *typed = n && !linked && p->kind != '>' && p->kind != 't' ? Graph_Prop(n, p->name) : "";
         float lw = text_w(f, label);
         if (stopped) {                                                 // what the input held when it ran
             for (int k = 0; k < brk->count; k++)
                 if (!brk->is_var[k] && strcmp(brk->name[k], p->name) == 0) {
-                    text(out, f, c.x + 22 * Z + lw, c.y - f->height / 2, half - 26 * Z - lw, brk->value[k], nk_rgb(250, 170, 70), false);
+                    text(out, f, c.x + 22 * Z + lw, c.y - f->height / 2, half - 26 * Z - lw, brk->value[k], Pal()->orange, false);
                     typed = "";
                 }
         }
         if (!typed[0] && !linked && doc->graph->kind == GRAPH_SHADER)      // what it is when left alone
-            text(out, f, c.x + 18 * Z + lw, c.y - f->height / 2, half - 22 * Z - lw, p->fallback, nk_rgb(120, 125, 135), false);
-        if (typed[0]) text(out, f, c.x + 18 * Z + lw, c.y - f->height / 2, half - 22 * Z - lw, typed, nk_rgb(150, 190, 235), false);
+            text(out, f, c.x + 18 * Z + lw, c.y - f->height / 2, half - 22 * Z - lw, p->fallback, Pal()->overlay1, false);
+        if (typed[0]) text(out, f, c.x + 18 * Z + lw, c.y - f->height / 2, half - 22 * Z - lw, typed, Pal()->accent, false);
     }
     for (int i = 0; i < v->out_n; i++) {
         const GraphPin *p = &v->def.pins[v->out_pin[i]];
@@ -324,17 +325,17 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
         for (int k = 0; k < doc->graph->link_count && !linked; k++)
             linked = doc->graph->links[k].from == v->id && strcmp(doc->graph->links[k].from_pin, p->name) == 0;
         struct nk_color col = pin_color(p->kind);
-        if (p->kind == '>') nk_fill_triangle(out, c.x - 6 * Z, c.y - 6 * Z, c.x - 6 * Z, c.y + 6 * Z, c.x + 5 * Z, c.y, linked ? col : nk_rgb(120, 120, 120));
+        if (p->kind == '>') nk_fill_triangle(out, c.x - 6 * Z, c.y - 6 * Z, c.x - 6 * Z, c.y + 6 * Z, c.x + 5 * Z, c.y, linked ? col : Pal()->overlay1);
         else {
-            nk_fill_circle(out, nk_rect(c.x - pr, c.y - pr, pr * 2, pr * 2), linked ? col : nk_rgb(52, 54, 60));
+            nk_fill_circle(out, nk_rect(c.x - pr, c.y - pr, pr * 2, pr * 2), linked ? col : Pal()->surface0);
             nk_stroke_circle(out, nk_rect(c.x - pr, c.y - pr, pr * 2, pr * 2), 1.5f, col);
         }
         const char *label = p->kind == '>' && strcmp(p->name, "then") == 0 ? "" : strcmp(p->name, "out") == 0 && p->kind == 't' ? "" : p->name;
-        text(out, f, c.x - half, c.y - f->height / 2, half - 14 * Z, label, nk_rgb(205, 205, 205), true);
+        text(out, f, c.x - half, c.y - f->height / 2, half - 14 * Z, label, Pal()->text, true);
         if (stopped) {                                                 // an event's own values (dt, other)
             for (int k = 0; k < brk->count; k++)
                 if (!brk->is_var[k] && strcmp(brk->name[k], p->name) == 0 && p->kind != '>')
-                    text(out, f, c.x - half, c.y - f->height / 2, half - 16 * Z - text_w(f, label), brk->value[k], nk_rgb(250, 170, 70), true);
+                    text(out, f, c.x - half, c.y - f->height / 2, half - 16 * Z - text_w(f, label), brk->value[k], Pal()->orange, true);
         }
     }
     // properties, one line each, under the pins
@@ -344,7 +345,7 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
         if (!val[0] || (doc->graph->kind == GRAPH_ANIM && strcmp(v->def.props[p].key, "name") == 0)) continue;
         char line[120];
         snprintf(line, sizeof line, "%s: %s", v->def.props[p].key, val);
-        text(out, f, r.x + 8 * Z, y, r.w - 16 * Z, line, nk_rgb(150, 190, 235), false);
+        text(out, f, r.x + 8 * Z, y, r.w - 16 * Z, line, Pal()->accent, false);
         y += PROP_ROW * Z;
     }
 }
@@ -390,7 +391,7 @@ static void add_menu(struct nk_context *ctx, GraphDoc *doc, bool fresh) {
                 snprintf(d.category, sizeof d.category, "Variables");
                 snprintf(d.type, sizeof d.type, "var");
                 if (!matches(&d, search)) continue;
-                if (strcmp(last_cat, "My variables") != 0) { nk_label_colored(ctx, "My variables", NK_TEXT_LEFT, nk_rgb(240, 180, 90)); snprintf(last_cat, sizeof last_cat, "My variables"); }
+                if (strcmp(last_cat, "My variables") != 0) { nk_label_colored(ctx, "My variables", NK_TEXT_LEFT, Pal()->orange); snprintf(last_cat, sizeof last_cat, "My variables"); }
                 if (nk_contextual_item_label(ctx, label, NK_TEXT_LEFT)) { add_node(doc, w ? "var.set" : "var.get", g->vars[i].name, menu_at); nk_contextual_close(ctx); }
                 shown++;
             }
@@ -400,13 +401,13 @@ static void add_menu(struct nk_context *ctx, GraphDoc *doc, bool fresh) {
         GraphNodeDef d;
         if (!Graph_DefAt(g->kind, i, &d) || !matches(&d, search)) continue;
         if (strcmp(d.category, last_cat) != 0) {
-            nk_label_colored(ctx, d.category, NK_TEXT_LEFT, nk_rgb(240, 180, 90));
+            nk_label_colored(ctx, d.category, NK_TEXT_LEFT, Pal()->orange);
             snprintf(last_cat, sizeof last_cat, "%s", d.category);
         }
         shown++;
         if (nk_contextual_item_label(ctx, d.title, NK_TEXT_LEFT)) { add_node(doc, d.type, NULL, menu_at); nk_contextual_close(ctx); }
     }
-    if (!shown) nk_label_colored(ctx, "No node matches", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    if (!shown) nk_label_colored(ctx, "No node matches", NK_TEXT_LEFT, Pal()->overlay1);
 }
 
 static void node_menu(struct nk_context *ctx, GraphDoc *doc) {
@@ -634,13 +635,13 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
         char kind;
         if (!link_ends(g, &g->links[i], &a, &b, &kind)) continue;
         bool sel = doc->selected_link == i;
-        draw_link(out, a, b, sel ? nk_rgb(250, 200, 80) : pin_color(kind), sel ? 3.0f : 2.0f);
+        draw_link(out, a, b, sel ? Pal()->yellow : pin_color(kind), sel ? 3.0f : 2.0f);
         if (g->kind == GRAPH_ANIM) {                                      // a transition shows its condition
             const char *when = Graph_LinkProp(&g->links[i], "when");
             struct nk_vec2 c[4];
             link_curve(a, b, c);
             struct nk_vec2 mid = bezier(c, 0.5f);
-            if (when[0]) text(out, font, mid.x - 50, mid.y - font->height - 4, 100, when, nk_rgb(240, 200, 140), false);
+            if (when[0]) text(out, font, mid.x - 50, mid.y - font->height - 4, 100, when, Pal()->yellow, false);
         }
     }
     for (int i = 0; i < view_n; i++) draw_node(out, font, doc, &views[i]);
@@ -655,8 +656,8 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
     }
     if (drag == DRAG_BOX) {
         struct nk_rect b = nk_rect(box_from.x < m.x ? box_from.x : m.x, box_from.y < m.y ? box_from.y : m.y, fabsf(m.x - box_from.x), fabsf(m.y - box_from.y));
-        nk_fill_rect(out, b, 0, nk_rgba(250, 200, 80, 30));
-        nk_stroke_rect(out, b, 0, 1, nk_rgb(250, 200, 80));
+        nk_fill_rect(out, b, 0, Pal_Alpha(Pal()->yellow, 30));
+        nk_stroke_rect(out, b, 0, 1, Pal()->yellow);
     }
     nk_push_scissor(out, old_clip);
 
@@ -730,7 +731,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
     nk_layout_row_dynamic(ctx, 22, 1);
     if (doc->selected_link >= 0 && doc->selected_link < g->link_count) {
         GraphLink *l = &g->links[doc->selected_link];
-        nk_label_colored(ctx, g->kind == GRAPH_ANIM ? "Transition" : "Link", NK_TEXT_LEFT, nk_rgb(240, 180, 90));
+        nk_label_colored(ctx, g->kind == GRAPH_ANIM ? "Transition" : "Link", NK_TEXT_LEFT, Pal()->orange);
         if (g->kind == GRAPH_ANIM) {
             static const struct { const char *key, *label; } keys[] = { { "when", "When" }, { "fade", "Fade (s)" }, { "min_time", "After (s)" } };
             for (int i = 0; i < 3; i++) {
@@ -750,7 +751,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
     } else if (n) {
         GraphNodeDef d;
         if (Graph_FindDef(g->kind, n->type, &d)) {
-            nk_label_colored(ctx, d.title, NK_TEXT_LEFT, nk_rgb(240, 180, 90));
+            nk_label_colored(ctx, d.title, NK_TEXT_LEFT, Pal()->orange);
             for (int i = 0; i < d.prop_count; i++) {
                 char tmp[64];
                 const char *have = Graph_Prop(n, d.props[i].key);
@@ -770,7 +771,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
             for (int i = 0; i < d.pin_count && g->kind != GRAPH_ANIM; i++) {                         // values for unlinked inputs
                 const GraphPin *pin = &d.pins[i];
                 if (pin->output || pin->kind == '>' || Graph_LinkInto(g, n->id, pin->name) >= 0) continue;
-                if (!header) { nk_layout_row_dynamic(ctx, 22, 1); nk_label_colored(ctx, "Values", NK_TEXT_LEFT, nk_rgb(150, 150, 150)); header = true; }
+                if (!header) { nk_layout_row_dynamic(ctx, 22, 1); nk_label_colored(ctx, "Values", NK_TEXT_LEFT, Pal()->overlay1); header = true; }
                 char tmp[64];
                 snprintf(tmp, sizeof tmp, "%s", Graph_Prop(n, pin->name));
                 char label[72];                                  // a shader's inputs say what they are when left empty
@@ -794,12 +795,12 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
     const GraphBreak *brk = GraphEdit_Break();
     if (brk && strcmp(brk->rel, doc->rel) == 0) {
         nk_layout_row_dynamic(ctx, 26, 1);
-        nk_label_colored(ctx, "Paused at a breakpoint", NK_TEXT_LEFT, nk_rgb(250, 140, 40));
+        nk_label_colored(ctx, "Paused at a breakpoint", NK_TEXT_LEFT, Pal()->orange);
         for (int i = 0; i < brk->count; i++) {
             char line[110];
             snprintf(line, sizeof line, "%s%s = %s", brk->is_var[i] ? "var " : "", brk->name[i], brk->value[i]);
             nk_layout_row_dynamic(ctx, 18, 1);
-            nk_label_colored(ctx, line, NK_TEXT_LEFT, nk_rgb(250, 190, 120));
+            nk_label_colored(ctx, line, NK_TEXT_LEFT, Pal()->orange);
         }
         nk_layout_row_dynamic(ctx, 24, 2);
         if (nk_button_label(ctx, "Resume")) Play_TogglePause();
@@ -810,7 +811,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
     // variables (script) or parameters (animation)
     bool anim = g->kind == GRAPH_ANIM;
     nk_layout_row_dynamic(ctx, 26, 1);
-    nk_label_colored(ctx, anim ? "Parameters" : "Variables", NK_TEXT_LEFT, nk_rgb(240, 180, 90));
+    nk_label_colored(ctx, anim ? "Parameters" : "Variables", NK_TEXT_LEFT, Pal()->orange);
     static const char *script_types[] = { "number", "string", "bool" }, *anim_types[] = { "float", "bool", "trigger" };
     const char **types = anim ? anim_types : script_types;
     for (int i = 0; i < g->var_count; i++) {
@@ -930,7 +931,7 @@ void NkGraph_Panel(struct nk_context *ctx, void *user) {
     canvas(ctx, doc, bounds);
     if (status > 0) {
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label_colored(ctx, doc->error, NK_TEXT_LEFT, nk_rgb(240, 100, 90));
+        nk_label_colored(ctx, doc->error, NK_TEXT_LEFT, Pal()->red);
     }
 }
 

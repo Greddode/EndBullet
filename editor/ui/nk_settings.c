@@ -1,6 +1,7 @@
 // The Settings window (Edit > Settings): the editor's own preferences (prefs.h). Changes
 // show at once; editor.cfg is written when the window closes.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/prefs.h"
 #include "app/editor.h"
 #include "app/external_editor.h"
@@ -51,7 +52,7 @@ static void build_tools(struct nk_context *ctx) {
     }
     nk_layout_row_dynamic(ctx, 20, 1);
     nk_label_colored(ctx, Toolchains_CanDownload() ? "A download runs in its own window."
-                                                   : Toolchains_InstallCommand(), NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+                                                   : Toolchains_InstallCommand(), NK_TEXT_LEFT, Pal()->overlay1);
 }
 
 static void apply(void) {
@@ -78,10 +79,10 @@ void NkSettings_Window(struct nk_context *ctx, float w, float h) {
         nk_property_int(ctx, "#", 75, &p->ui_scale, 200, 5, 1);
         nk_layout_row_end(ctx);
         row_label(ctx, "Font size (px)");
-        nk_property_int(ctx, "#", 11, &p->font_px, 22, 1, 0.2f);
+        nk_property_int(ctx, "#", 10, &p->font_px, 22, 1, 0.2f);
         nk_layout_row_end(ctx);
         row_label(ctx, "Theme");
-        static const char *names[THEME_COUNT] = { "Dark", "Darker", "Light" };
+        static const char *names[THEME_COUNT] = { "Dark", "Darker", "Light", "Catppuccin Mocha", "Dracula" };
         int theme = (int)p->theme;
         nk_combobox(ctx, names, THEME_COUNT, &theme, 24, nk_vec2(200, 120));
         p->theme = (EditorTheme)theme;
@@ -105,7 +106,7 @@ void NkSettings_Window(struct nk_context *ctx, float w, float h) {
         nk_layout_row_dynamic(ctx, 20, 1);
         char gpu[300];
         snprintf(gpu, sizeof gpu, "Running on: %s. A change applies after a restart.", RLC_GpuName()[0] ? RLC_GpuName() : "unknown");
-        nk_label_colored(ctx, gpu, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+        nk_label_colored(ctx, gpu, NK_TEXT_LEFT, Pal()->overlay1);
 
         heading(ctx, "Files");
         row_label(ctx, "Autosave every (s, 0 = off)");
@@ -115,7 +116,7 @@ void NkSettings_Window(struct nk_context *ctx, float w, float h) {
         nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, p->script_editor, (int)sizeof p->script_editor, nk_filter_default);
         nk_layout_row_end(ctx);
         nk_layout_row_dynamic(ctx, 20, 1);
-        nk_label_colored(ctx, "Empty: the built-in editor. system: the system's program. Or e.g. code -g {file}:{line}", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+        nk_label_colored(ctx, "Empty: the built-in editor. system: the system's program. Or e.g. code -g {file}:{line}", NK_TEXT_LEFT, Pal()->overlay1);
 
         build_tools(ctx);
 

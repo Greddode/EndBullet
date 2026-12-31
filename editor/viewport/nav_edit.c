@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "scene/inspector.h"
 #include "ui/nk_config.h"
 #include "engine/navmesh.h"
@@ -80,7 +81,7 @@ static bool drawer(struct nk_context *ctx, Entity entity, void *data) {
             return true;
         }
     }
-    if (playing) { nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "Stop playing to bake", NK_TEXT_LEFT, nk_rgb(140, 140, 140)); }
+    if (playing) { nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "Stop playing to bake", NK_TEXT_LEFT, Pal()->overlay1); }
     return false;
 }
 

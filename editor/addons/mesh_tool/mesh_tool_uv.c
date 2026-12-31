@@ -5,6 +5,7 @@
 // gets its own UVs (it no longer projects them); Reset sends it back to the projection.
 // Each change is one undo step. (mesh_tool.h)
 #include "addons/mesh_tool/mesh_tool.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_config.h"
 #include "ui/nk_panels.h"
 #include <raymath.h>
@@ -40,7 +41,7 @@ void MeshTool_UVReset(void) {
     uv.ref[0] = '\0';
 }
 
-static const struct nk_color GREY = { 150, 150, 150, 255 };
+#define GREY (Pal()->overlay1)
 
 // The faces shown: the selected ones in face mode, else all of them; *all says which
 static int shown_faces(const EditMesh *mesh, int **out, bool *all) {
@@ -144,15 +145,15 @@ static void canvas(struct nk_context *ctx, OpenMesh *o, const int *faces, int n,
     float scale = fminf(b.w, b.h) * uv.zoom;
     struct nk_rect old_clip = out->clip;
     nk_push_scissor(out, b);
-    nk_fill_rect(out, b, 0, nk_rgb(32, 34, 38));
+    nk_fill_rect(out, b, 0, Pal()->mantle);
     // the checker square, 8 x 8
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++) {
             struct nk_vec2 p0 = to_px(b, scale, (Vector2){ (float)x / 8.0f, (float)y / 8.0f }), p1 = to_px(b, scale, (Vector2){ (float)(x + 1) / 8.0f, (float)(y + 1) / 8.0f });
-            nk_fill_rect(out, nk_rect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y), 0, (x + y) & 1 ? nk_rgb(70, 72, 78) : nk_rgb(96, 98, 104));
+            nk_fill_rect(out, nk_rect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y), 0, (x + y) & 1 ? Pal()->surface0 : Pal()->overlay1);
         }
     struct nk_vec2 o0 = to_px(b, scale, (Vector2){ 0, 0 }), o1 = to_px(b, scale, (Vector2){ 1, 1 });
-    nk_stroke_rect(out, nk_rect(o0.x, o0.y, o1.x - o0.x, o1.y - o0.y), 0, 1, nk_rgb(200, 200, 200));
+    nk_stroke_rect(out, nk_rect(o0.x, o0.y, o1.x - o0.x, o1.y - o0.y), 0, 1, Pal()->text);
     // the faces
     struct nk_color edge = { 120, 200, 255, 255 }, own = { 160, 230, 140, 255 }, sel = { 255, 170, 40, 255 };
     for (int i = 0; i < n; i++) {
@@ -168,7 +169,7 @@ static void canvas(struct nk_context *ctx, OpenMesh *o, const int *faces, int n,
             struct nk_vec2 p = to_px(b, scale, EditMesh_CornerUV(mesh, faces[i], c));
             bool on = find_sel(faces[i], c) >= 0;
             float r = on ? 3.5f : 2.5f;
-            nk_fill_rect(out, nk_rect(p.x - r, p.y - r, r * 2, r * 2), 0, on ? sel : nk_rgb(230, 230, 230));
+            nk_fill_rect(out, nk_rect(p.x - r, p.y - r, r * 2, r * 2), 0, on ? sel : Pal()->text);
         }
 
     // --- input ---
@@ -240,7 +241,7 @@ static void canvas(struct nk_context *ctx, OpenMesh *o, const int *faces, int n,
         }
     } else if (uv.drag == UV_BOX) {
         struct nk_rect r = nk_rect(fminf(uv.press.x, mp.x), fminf(uv.press.y, mp.y), fabsf(mp.x - uv.press.x), fabsf(mp.y - uv.press.y));
-        nk_stroke_rect(out, r, 0, 1, nk_rgb(255, 255, 255));
+        nk_stroke_rect(out, r, 0, 1, Pal()->text);
         if (!nk_input_is_mouse_down(in, NK_BUTTON_LEFT)) {
             if (!shift) uv.ns = 0;
             for (int i = 0; i < n; i++)

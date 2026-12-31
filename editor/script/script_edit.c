@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "scene/inspector.h"
 #include "assets/files.h"
 #include "app/external_editor.h"
@@ -386,7 +387,7 @@ bool ScriptEdit_Drawer(struct nk_context *ctx, Entity entity, void *data) {
     if (!err && s->path[0]) err = ScriptEdit_FileError(s->path);
     if (err) {
         nk_layout_row_dynamic(ctx, ROW * 2, 1);
-        nk_label_colored_wrap(ctx, err, nk_rgb(235, 90, 80));
+        nk_label_colored_wrap(ctx, err, Pal()->red);
         if (ScriptEdit_HasLocation(err)) {
             nk_layout_row_dynamic(ctx, ROW, 1);
             if (nk_button_label(ctx, "Go to the error")) ScriptEdit_OpenLocation(err);

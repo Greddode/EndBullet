@@ -2,6 +2,7 @@
 // frame of the picture to add it to the picked clip; the clip plays beside its settings.
 // It edits the file itself, saving as you go (the editor's undo does not cover it).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_dock.h"
 #include "app/editor.h"
 #include "assets/files.h"
@@ -103,8 +104,8 @@ static void grid(struct nk_context *ctx, SpriteClip *clip) {
                                      .region = { 0, 0, (nk_ushort)picture.width, (nk_ushort)picture.height } });
     struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
     float fw = r.w / (float)sheet.columns, fh = r.h / (float)sheet.rows;
-    for (int i = 0; i <= sheet.columns; i++) nk_stroke_line(canvas, r.x + i * fw, r.y, r.x + i * fw, r.y + r.h, 1, nk_rgba(255, 255, 255, 110));
-    for (int i = 0; i <= sheet.rows; i++) nk_stroke_line(canvas, r.x, r.y + i * fh, r.x + r.w, r.y + i * fh, 1, nk_rgba(255, 255, 255, 110));
+    for (int i = 0; i <= sheet.columns; i++) nk_stroke_line(canvas, r.x + i * fw, r.y, r.x + i * fw, r.y + r.h, 1, Pal_Alpha(Pal()->text, 110));
+    for (int i = 0; i <= sheet.rows; i++) nk_stroke_line(canvas, r.x, r.y + i * fh, r.x + r.w, r.y + i * fh, 1, Pal_Alpha(Pal()->text, 110));
     if (clicked && clip && clip->frame_count < SHEET_FRAMES) {
         int x = (int)((ctx->input.mouse.pos.x - r.x) / fw), y = (int)((ctx->input.mouse.pos.y - r.y) / fh);
         if (x >= 0 && x < sheet.columns && y >= 0 && y < sheet.rows) { clip->frames[clip->frame_count++] = y * sheet.columns + x; changed = true; }

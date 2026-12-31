@@ -5,7 +5,7 @@
 #include "engine/config.h"
 #include <stdbool.h>
 
-typedef enum { THEME_DARK, THEME_DARKER, THEME_LIGHT, THEME_COUNT } EditorTheme;
+typedef enum { THEME_DARK, THEME_DARKER, THEME_LIGHT, THEME_CATPPUCCIN, THEME_DRACULA, THEME_COUNT } EditorTheme;
 
 typedef struct {
     int         ui_scale;          // percent of the screen's own scale, 75..200

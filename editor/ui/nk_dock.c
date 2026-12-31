@@ -1,4 +1,5 @@
 #include "ui/nk_dock.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_config.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -305,8 +306,8 @@ static void drop_preview(struct nk_context *ctx, int n) {
     }
     struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
     nk_push_scissor(canvas, nodes[n].r);
-    nk_fill_rect(canvas, r, 0, nk_rgba(80, 140, 220, 70));
-    nk_stroke_rect(canvas, r, 0, 2, nk_rgba(80, 140, 220, 200));
+    nk_fill_rect(canvas, r, 0, Pal_Alpha(Pal()->accent, 70));
+    nk_stroke_rect(canvas, r, 0, 2, Pal_Alpha(Pal()->accent, 200));
 }
 
 // ---------- Each frame ----------

@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "scene/inspector.h"
 #include "ui/nk_config.h"
 #include "ui/nk_panels.h"
@@ -101,7 +102,7 @@ static bool spline_drawer(struct nk_context *ctx, Entity entity, void *data) {
         char title[48];
         snprintf(title, sizeof title, "Point %d of %d", sel + 1, s->count);
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label_colored(ctx, title, NK_TEXT_LEFT, nk_rgb(255, 200, 80));
+        nk_label_colored(ctx, title, NK_TEXT_LEFT, Pal()->yellow);
         nk_layout_row_dynamic(ctx, 24, 1);
         bool corner = s->corner[sel];
         if (NkCheckbox(ctx, "Corner (no smoothing here)", &corner) || corner != s->corner[sel]) { s->corner[sel] = corner; changed = true; }

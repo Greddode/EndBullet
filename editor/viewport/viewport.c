@@ -10,6 +10,7 @@
 #include <rlgl.h>
 #include <raymath.h>
 #include "app/prefs.h"
+#include "ui/nk_palette.h"
 #include "viewport/snap.h"
 #include "viewport/tile_paint.h"
 #include "engine/lighting.h"
@@ -50,7 +51,6 @@ static Vector3 glide_to;
 static int  settle;                 // frames to ignore the mouse after capturing it (its first move is a jump)
 
 static const Color SKY = { 150, 182, 214, 255 };
-static const Color FLAT_BACK = { 58, 63, 74, 255 };
 
 static bool    flat;                 // the 2D view
 static Vector2 flat_at;              // its centre
@@ -535,10 +535,10 @@ static void draw_flat_grid(float aspect) {
     float hh = flat_height * 0.5f, hw = hh * aspect;
     for (float x = floorf((flat_at.x - hw) / step) * step; x <= flat_at.x + hw; x += step)
         Draw3D_Line((Vector3){ x, flat_at.y - hh, 0 }, (Vector3){ x, flat_at.y + hh, 0 },
-                    fabsf(x) < step * 0.5f ? (Color){ 110, 200, 90, 200 } : (Color){ 255, 255, 255, 28 });
+                    fabsf(x) < step * 0.5f ? Pal_Raylib(Pal_Alpha(Pal()->green, 200)) : Pal_Raylib(Pal_Alpha(Pal()->overlay0, 90)));
     for (float y = floorf((flat_at.y - hh) / step) * step; y <= flat_at.y + hh; y += step)
         Draw3D_Line((Vector3){ flat_at.x - hw, y, 0 }, (Vector3){ flat_at.x + hw, y, 0 },
-                    fabsf(y) < step * 0.5f ? (Color){ 220, 90, 80, 200 } : (Color){ 255, 255, 255, 28 });
+                    fabsf(y) < step * 0.5f ? Pal_Raylib(Pal_Alpha(Pal()->red, 200)) : Pal_Raylib(Pal_Alpha(Pal()->overlay0, 90)));
 }
 
 // A light: a small sun, bulb, cone or panel in its colour; its reach when selected
@@ -649,7 +649,7 @@ static void viewport_render(Terrain *terrain) {
     PostFx_AllowLens(fx_id != COMPONENT_NONE && Selection_Primary() != ENTITY_NULL && World_Has(ed.world, Selection_Primary(), fx_id));
     PostFx_LookFrom(&cam.position);           // (effect areas go by this view, not the scene's camera)
     if (ed.world) PostFx_Begin(ed.world);     // the scene goes through a PostFx's passes (until PostFx_End)
-    Render_Clear(flat ? FLAT_BACK : SKY);
+    Render_Clear(flat ? Pal_Raylib(Pal()->mantle) : SKY);
     Render_SetView(MatrixLookAt(cam.position, cam.target, cam.up));
     Render_SetProjection(flat
         ? MatrixOrtho(-flat_height * 0.5 * w / (h > 0 ? h : 1), flat_height * 0.5 * w / (h > 0 ? h : 1),

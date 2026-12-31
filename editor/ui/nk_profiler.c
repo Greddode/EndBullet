@@ -1,4 +1,5 @@
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_dock.h"
 #include "ui/nk_config.h"
 #include "engine/profiler.h"
@@ -69,7 +70,7 @@ static void graph(struct nk_context *ctx) {
     struct nk_rect r;
     if (nk_widget(&r, ctx) == NK_WIDGET_INVALID) return;
     struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
-    nk_fill_rect(cv, r, 2, nk_rgb(24, 24, 27));
+    nk_fill_rect(cv, r, 2, Pal()->mantle);
     int n = v_count();
     float top = 33.4f;                                  // 30 fps at the top
     for (int i = 0; i < n; i++) if (v_frame(i) > top) top = v_frame(i) * 1.1f;
@@ -79,8 +80,8 @@ static void graph(struct nk_context *ctx) {
         float fh = v_frame(i) / top * r.h, wh = v_work(i) / top * r.h;
         if (fh > r.h) fh = r.h;
         if (wh > r.h) wh = r.h;
-        nk_fill_rect(cv, nk_rect(x, r.y + r.h - fh, slot > 1.5f ? slot - 0.5f : slot, fh), 0, nk_rgb(70, 74, 92));
-        nk_fill_rect(cv, nk_rect(x, r.y + r.h - wh, slot > 1.5f ? slot - 0.5f : slot, wh), 0, nk_rgb(86, 146, 224));
+        nk_fill_rect(cv, nk_rect(x, r.y + r.h - fh, slot > 1.5f ? slot - 0.5f : slot, fh), 0, Pal()->surface1);
+        nk_fill_rect(cv, nk_rect(x, r.y + r.h - wh, slot > 1.5f ? slot - 0.5f : slot, wh), 0, Pal()->accent);
     }
     static const float marks[] = { 16.67f, 33.33f };    // 60 and 30 fps
     static const char *labels[] = { "60 fps", "30 fps" };
@@ -88,9 +89,9 @@ static void graph(struct nk_context *ctx) {
     for (int m = 0; m < 2; m++) {
         if (marks[m] >= top) continue;
         float y = r.y + r.h - marks[m] / top * r.h;
-        nk_stroke_line(cv, r.x, y, r.x + r.w, y, 1, nk_rgba(230, 190, 90, 120));
+        nk_stroke_line(cv, r.x, y, r.x + r.w, y, 1, Pal_Alpha(Pal()->yellow, 120));
         nk_draw_text(cv, nk_rect(r.x + 4, y + 1, 60, font->height), labels[m], (int)strlen(labels[m]), font,
-                     nk_rgba(0, 0, 0, 0), nk_rgba(230, 190, 90, 200));
+                     nk_rgba(0, 0, 0, 0), Pal_Alpha(Pal()->yellow, 200));
     }
 }
 
@@ -139,11 +140,11 @@ void NkProfiler_Panel(struct nk_context *ctx, void *user) {
     nk_layout_row_template_push_static(ctx, 62);
     nk_layout_row_template_push_static(ctx, 40);
     nk_layout_row_template_end(ctx);
-    nk_label_colored(ctx, "Zone", NK_TEXT_LEFT, nk_rgb(140, 140, 150));
+    nk_label_colored(ctx, "Zone", NK_TEXT_LEFT, Pal()->overlay1);
     nk_spacing(ctx, 1);
-    nk_label_colored(ctx, "avg ms", NK_TEXT_RIGHT, nk_rgb(140, 140, 150));
-    nk_label_colored(ctx, "max ms", NK_TEXT_RIGHT, nk_rgb(140, 140, 150));
-    nk_label_colored(ctx, "calls", NK_TEXT_RIGHT, nk_rgb(140, 140, 150));
+    nk_label_colored(ctx, "avg ms", NK_TEXT_RIGHT, Pal()->overlay1);
+    nk_label_colored(ctx, "max ms", NK_TEXT_RIGHT, Pal()->overlay1);
+    nk_label_colored(ctx, "calls", NK_TEXT_RIGHT, Pal()->overlay1);
     float scale = fa > 1.0 ? (float)fa : 1.0f;
     for (int k = 0; k < zones; k++) {
         int z = order[k];
@@ -158,7 +159,7 @@ void NkProfiler_Panel(struct nk_context *ctx, void *user) {
         struct nk_rect r;
         if (nk_widget(&r, ctx) != NK_WIDGET_INVALID) {
             float frac = order_avg[z] / scale;
-            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(r.x, r.y + 5, (frac > 1 ? 1 : frac) * r.w, r.h - 10), 2, nk_rgb(86, 146, 224));
+            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(r.x, r.y + 5, (frac > 1 ? 1 : frac) * r.w, r.h - 10), 2, Pal()->accent);
         }
         snprintf(line, sizeof line, "%.3f", order_avg[z]);
         nk_label(ctx, line, NK_TEXT_RIGHT);
@@ -170,7 +171,7 @@ void NkProfiler_Panel(struct nk_context *ctx, void *user) {
     }
     if (!zones) {
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label_colored(ctx, "No frames timed yet.", NK_TEXT_LEFT, nk_rgb(140, 140, 150));
+        nk_label_colored(ctx, "No frames timed yet.", NK_TEXT_LEFT, Pal()->overlay1);
     }
 }
 

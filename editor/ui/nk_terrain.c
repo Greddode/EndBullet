@@ -1,5 +1,6 @@
 // The Terrain Tools and Terrain panels on Nuklear (the tool itself is terrain_tool.c).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "app/actions.h"
 #include "ui/nk_config.h"
@@ -12,13 +13,13 @@
 
 #define ROW 24
 
-static const struct nk_color dim = { 150, 150, 150, 255 };
+#define dim (Pal()->overlay1)
 static double confirm_until;          // "click again" window for Create
 static int    confirm_what;           // which button it is for: 0 a terrain, 1 a world
 
 static void heading(struct nk_context *ctx, const char *text) {
     nk_layout_row_dynamic(ctx, ROW, 1);
-    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, Pal()->accent);
 }
 
 static void hint(struct nk_context *ctx, const char *text) {
@@ -104,7 +105,7 @@ static void region_overview(struct nk_context *ctx, Terrain *terrain) {
             if (nk_input_is_mouse_hovering_rect(&ctx->input, r)) { hover_x = rx; hover_z = rz; }
             if (nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, r)) TerrainTool_JumpToRegion(rx, rz);
         }
-    nk_stroke_rect(cv, nk_rect(box.x + ex * cell - 1, box.y + ez * cell - 1, cell + 1, cell + 1), 0, 2, nk_rgb(255, 255, 255));
+    nk_stroke_rect(cv, nk_rect(box.x + ex * cell - 1, box.y + ez * cell - 1, cell + 1, cell + 1), 0, 2, Pal()->text);
     if (hover_x >= 0) {
         static const char *const names[] = { "empty (flat)", "on disk", "loading", "loaded", "changed, not saved", "unreadable" };
         char tip[96];

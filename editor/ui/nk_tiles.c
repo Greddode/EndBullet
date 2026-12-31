@@ -1,5 +1,6 @@
 // The Tile Tools panel on Nuklear (the tool itself is tile_tool.c).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "ui/nk_config.h"
 #include <stdio.h>
@@ -7,7 +8,7 @@
 
 #define ROW 24
 
-static const struct nk_color dim = { 150, 150, 150, 255 };
+#define dim (Pal()->overlay1)
 
 static void note(struct nk_context *ctx, const char *text) {
     nk_layout_row_dynamic(ctx, ROW - 4, 1);

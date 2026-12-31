@@ -1,4 +1,5 @@
 #include "assets/material_preview.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "engine/material.h"
 #include "engine/render.h"
@@ -54,7 +55,7 @@ void MaterialPreview_Draw(struct nk_context *ctx, PreviewPlace place, const char
     }
     if (p->made) {
         struct nk_image pic = { .handle = snk_nkhandle(p->snk) };
-        nk_draw_image(nk_window_get_canvas(ctx), at, &pic, nk_rgb(255, 255, 255));
+        nk_draw_image(nk_window_get_canvas(ctx), at, &pic, Pal()->text);
     }
 }
 

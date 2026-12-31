@@ -5,6 +5,7 @@
 //   Thumbs: rows show thumbnails; below the list, the selection's preview, what it uses and
 //   what uses it (click one to go to it)
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "viewport/tile_paint.h"
 #include "ui/nk_shell.h"
 #include "app/editor.h"
@@ -169,7 +170,7 @@ static void row_body(struct nk_context *ctx, const FileItem *it, struct nk_rect 
         if (it->folder) snprintf(move_folder, sizeof move_folder, "%s", it->rel);
         else { const char *s = strrchr(it->rel, '/'); snprintf(move_folder, sizeof move_folder, "%.*s", s ? (int)(s - it->rel) : 0, it->rel); }
         if (strcmp(move_folder, drag) != 0)                           // show where it goes
-            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, rh), 0, nk_rgba(70, 110, 160, 90));
+            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, rh), 0, Pal_Alpha(Pal()->accent, 90));
     }
     if (drop && at.y >= first.y && at.y < first.y + rh) {           // a folder takes them in, a file next to it
         if (it->folder) snprintf(drop_folder, sizeof drop_folder, "%s", it->rel);
@@ -179,7 +180,7 @@ static void row_body(struct nk_context *ctx, const FileItem *it, struct nk_rect 
     nk_spacer(ctx);
 
     struct nk_rect arrow = nk_widget_bounds(ctx);
-    nk_label_colored(ctx, it->folder ? (Files_IsOpen(it->rel) ? "v" : ">") : "", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+    nk_label_colored(ctx, it->folder ? (Files_IsOpen(it->rel) ? "v" : ">") : "", NK_TEXT_LEFT, Pal()->overlay1);
     if (it->folder && pressed_in(ctx, arrow)) { Files_SetOpen(it->rel, !Files_IsOpen(it->rel)); return; }
 
     struct nk_image img = { 0 };
@@ -196,7 +197,7 @@ static void row_body(struct nk_context *ctx, const FileItem *it, struct nk_rect 
     }
     struct nk_rect name = nk_widget_bounds(ctx);
     bool on = sel;
-    if (!it->folder && Files_HasError(it->rel)) nk_label_colored(ctx, GetFileName(it->rel), NK_TEXT_LEFT, nk_rgb(240, 110, 100));
+    if (!it->folder && Files_HasError(it->rel)) nk_label_colored(ctx, GetFileName(it->rel), NK_TEXT_LEFT, Pal()->red);
     else nk_selectable_label(ctx, GetFileName(it->rel), NK_TEXT_LEFT, &on);
     if (!pressed_in(ctx, name)) return;
     bool twice = GetTime() - last_click < 0.35 && strcmp(last_click_rel, it->rel) == 0;
@@ -220,13 +221,13 @@ static void dep_list(struct nk_context *ctx, const char *title, const char **lis
     char head[64];
     snprintf(head, sizeof head, "%s (%d)", title, n);
     nk_layout_row_dynamic(ctx, ROW - 4, 1);
-    nk_label_colored(ctx, head, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_label_colored(ctx, head, NK_TEXT_LEFT, Pal()->overlay1);
     nk_layout_row_dynamic(ctx, ROW - 2, 1);
     for (int i = 0; i < shown; i++) {
         if (Asset_IsRef(list[i])) {
             char miss[96];
             snprintf(miss, sizeof miss, "missing asset %.40s", list[i]);
-            nk_label_colored(ctx, miss, NK_TEXT_LEFT, nk_rgb(240, 110, 100));
+            nk_label_colored(ctx, miss, NK_TEXT_LEFT, Pal()->red);
         } else if (nk_select_label(ctx, list[i], NK_TEXT_LEFT, 0)) {
             static char go[1024];              // list[i] belongs to a graph the next frame may rebuild
             snprintf(go, sizeof go, "%s", list[i]);
@@ -332,7 +333,7 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
     Files_Info(info, sizeof info, &error);
     if (!error && GetTime() - kit_at < 12) snprintf(info, sizeof info, "%s", kit_said);
     nk_layout_row_dynamic(ctx, ROW, 1);
-    nk_label_colored(ctx, info, NK_TEXT_LEFT, error ? nk_rgb(240, 110, 100) : nk_rgb(150, 150, 150));
+    nk_label_colored(ctx, info, NK_TEXT_LEFT, error ? Pal()->red : Pal()->overlay1);
 
     // F2 and Delete are the actions files.rename and files.delete (editor_actions.c)
     if (nk_input_is_mouse_hovering_rect(&ctx->input, nk_window_get_bounds(ctx))) hovered_frame = NkShell_FrameNumber();
@@ -351,7 +352,7 @@ void NkFiles_Panel(struct nk_context *ctx, void *user) {
         Files_ListBusy(true);                                        // a delete or rename in a row rescans afterwards
         for (int i = 0; i < n; i++) row(ctx, Files_At(i));
         Files_ListBusy(false);
-        if (!n) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, nk_rgb(130, 130, 130)); }
+        if (!n) { nk_layout_row_dynamic(ctx, ROW, 1); nk_label_colored(ctx, "(empty project)", NK_TEXT_LEFT, Pal()->overlay1); }
         // Below the rows: a menu for the project itself
         struct nk_rect rest = nk_widget_bounds(ctx), clip = ctx->current->layout->clip;
         rest.h = clip.y + clip.h - rest.y;

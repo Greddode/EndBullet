@@ -5,6 +5,7 @@
 //   models   their material slots, from the import settings in the .meta file
 //            (scene_render.h): a material or a texture for each slot, saved at once
 #include "scene/inspector.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "assets/files.h"
 #include "assets/material_preview.h"
@@ -117,7 +118,7 @@ static void material(struct nk_context *ctx, const char *rel) {
     }
     nk_layout_row_dynamic(ctx, 20, 1);
     nk_label_colored(ctx, "Saved as you edit. Drop it on a Model's Material, or on a model's slot.",
-                     NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+                     NK_TEXT_LEFT, Pal()->overlay1);
 }
 
 void AssetInspector_GraphMaterial(const struct Graph *g, const char *graph_rel, SurfaceMaterial *m) {
@@ -189,7 +190,7 @@ static void theme_panel(struct nk_context *ctx, const char *rel) {
         theme_dirty = false;
     }
     nk_layout_row_dynamic(ctx, 20, 1);
-    nk_label_colored(ctx, "Saved as you edit. Set it as a Canvas's Theme.", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    nk_label_colored(ctx, "Saved as you edit. Set it as a Canvas's Theme.", NK_TEXT_LEFT, Pal()->overlay1);
 }
 
 static bool new_asset(const char *folder, const char *stem, const char *ext, char *rel, size_t size) {
@@ -273,8 +274,8 @@ static void model(struct nk_context *ctx, const char *rel) {
     nk_layout_row_dynamic(ctx, 24, 1);
     nk_label(ctx, GetFileName(rel), NK_TEXT_LEFT);
     nk_layout_row_dynamic(ctx, 20, 1);
-    nk_label_colored(ctx, "Material slots: a material or a texture for each part of the model.", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
-    nk_label_colored(ctx, "Drag a .mat or a picture from the Files panel onto a field.", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    nk_label_colored(ctx, "Material slots: a material or a texture for each part of the model.", NK_TEXT_LEFT, Pal()->overlay1);
+    nk_label_colored(ctx, "Drag a .mat or a picture from the Files panel onto a field.", NK_TEXT_LEFT, Pal()->overlay1);
     if (!count) { nk_label(ctx, "(the model has no materials, or it did not load)", NK_TEXT_LEFT); return; }
     bool changed = false;
     const Model *m = ModelCache_Get(ed.models, rel);
@@ -288,7 +289,7 @@ static void model(struct nk_context *ctx, const char *rel) {
             Color own = m->materials[i].maps ? m->materials[i].maps[MATERIAL_MAP_DIFFUSE].color : WHITE;
             nk_layout_row_begin(ctx, NK_DYNAMIC, 14, 2);
             nk_layout_row_push(ctx, 0.35f);
-            nk_label_colored(ctx, "its own colour:", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+            nk_label_colored(ctx, "its own colour:", NK_TEXT_LEFT, Pal()->overlay1);
             nk_layout_row_push(ctx, 0.6f);
             struct nk_rect sw = nk_widget_bounds(ctx);
             nk_spacer(ctx);

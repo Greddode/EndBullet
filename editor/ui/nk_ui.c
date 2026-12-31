@@ -3,6 +3,7 @@
 // lists them and the Inspector edits them; here they are added, picked, moved and resized
 // with the mouse, and anchored with Godot's presets. Each change is one undo step.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_shell.h"
 #include "app/editor.h"
 #include "app/actions.h"
@@ -461,7 +462,7 @@ static void label_at(struct nk_command_buffer *cv, const struct nk_user_font *fo
     float w = font->width(font->userdata, font->height, s, (int)strlen(s));
     struct nk_rect r = nk_rect(x, y, w + 8, font->height + 4);
     nk_fill_rect(cv, r, 3, bg);
-    nk_draw_text(cv, nk_rect(r.x + 4, r.y + 2, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), nk_rgb(240, 242, 246));
+    nk_draw_text(cv, nk_rect(r.x + 4, r.y + 2, w, font->height), s, (int)strlen(s), font, nk_rgba(0, 0, 0, 0), Pal()->text);
 }
 
 static void anchor_pin(struct nk_command_buffer *cv, float x, float y, float sx, float sy, struct nk_color c) {
@@ -477,26 +478,26 @@ static void overlay(struct nk_context *ctx, struct nk_rect area, float dpi) {
     snprintf(text, sizeof text, "%s   %d%%", sizes[size_choice].name, (int)lroundf(zoom * 100));
     Rectangle fr = frame;
     struct nk_rect f = to_nk(area, fr, dpi);
-    label_at(cv, font, f.x, f.y - font->height - 8, text, nk_rgba(20, 24, 30, 170));
+    label_at(cv, font, f.x, f.y - font->height - 8, text, Pal_Alpha(Pal()->crust, 170));
 
     // Faint outlines of every element, so empty ones (containers, plain Controls) can be found
     ComponentId cid = control_id();
     if (cid != COMPONENT_NONE)
         for (Query q = World_Query(ed.world, &cid, 1); Query_Next(&q);) {
             Rectangle r = Gui_ScreenRect(ed.world, q.entity);
-            if (r.width > 0 || r.height > 0) outline(cv, to_nk(area, r, dpi), 1, nk_rgba(255, 255, 255, 28));
+            if (r.width > 0 || r.height > 0) outline(cv, to_nk(area, r, dpi), 1, Pal_Alpha(Pal()->text, 28));
         }
     Vector2 wm = GetMousePosition();
     Rectangle apx;
     Viewport_ScreenRect(&apx);
     Entity hover = drag ? ENTITY_NULL : NkUi_Hovered() ? Gui_Pick(ed.world, (Vector2){ wm.x - apx.x, wm.y - apx.y }) : ENTITY_NULL;
-    if (hover && !Selection_Has(hover)) outline(cv, to_nk(area, Gui_ScreenRect(ed.world, hover), dpi), 1, nk_rgba(255, 255, 255, 140));
+    if (hover && !Selection_Has(hover)) outline(cv, to_nk(area, Gui_ScreenRect(ed.world, hover), dpi), 1, Pal_Alpha(Pal()->text, 140));
 
     if (drag && drag_entity && (guide_nx || guide_ny)) {              // the lines it snapped to
         float s = Gui_Scale(ed.world, drag_entity);
         Rectangle gs = Gui_ScreenRect(ed.world, drag_entity), gr = Gui_Rect(ed.world, drag_entity);
         Vector2 origin = { gs.x - gr.x * s, gs.y - gr.y * s };
-        struct nk_color pink = nk_rgb(240, 90, 200);
+        struct nk_color pink = Pal()->pink;
         for (int k = 0; k < guide_nx; k++) {
             float x = area.x + (origin.x + guide_x[k] * s) / dpi;
             nk_stroke_line(cv, x, area.y + frame.y / dpi, x, area.y + (frame.y + frame.height) / dpi, 1, pink);
@@ -514,7 +515,7 @@ static void overlay(struct nk_context *ctx, struct nk_rect area, float dpi) {
         if (sr.width <= 0 && sr.height <= 0) continue;
         struct nk_rect r = to_nk(area, sr, dpi);
         bool primary = entity == Selection_Primary();
-        outline(cv, r, 2, primary ? nk_rgb(250, 170, 60) : nk_rgb(250, 210, 120));
+        outline(cv, r, 2, primary ? Pal()->orange : Pal()->yellow);
         if (!primary) continue;
         bool placed = Gui_InContainer(ed.world, entity);
         if (!placed) {
@@ -524,8 +525,8 @@ static void overlay(struct nk_context *ctx, struct nk_rect area, float dpi) {
             Vector2 origin = { sr.x - c->rect.x * s, sr.y - c->rect.y * s };
             Rectangle ps = { origin.x + pr.x * s, origin.y + pr.y * s, pr.width * s, pr.height * s };
             struct nk_rect pn = to_nk(area, ps, dpi);
-            outline(cv, pn, 1, nk_rgba(90, 160, 255, 110));
-            struct nk_color green = nk_rgb(110, 210, 120);
+            outline(cv, pn, 1, Pal_Alpha(Pal()->accent, 110));
+            struct nk_color green = Pal()->green;
             float al = pn.x + c->anchor_left * pn.w, ar = pn.x + c->anchor_right * pn.w;
             float at = pn.y + c->anchor_top * pn.h, ab = pn.y + c->anchor_bottom * pn.h;
             anchor_pin(cv, al, at, -1, -1, green);
@@ -535,13 +536,13 @@ static void overlay(struct nk_context *ctx, struct nk_rect area, float dpi) {
             for (int h = 0; h < 8; h++) {
                 Vector2 p = handle_at(sr, h);
                 struct nk_rect hr = nk_rect(area.x + p.x / dpi - HANDLE, area.y + p.y / dpi - HANDLE, 2 * HANDLE, 2 * HANDLE);
-                nk_fill_rect(cv, hr, 1, nk_rgb(245, 245, 245));
-                nk_stroke_rect(cv, hr, 1, 1, nk_rgb(200, 120, 30));
+                nk_fill_rect(cv, hr, 1, Pal()->text);
+                nk_stroke_rect(cv, hr, 1, 1, Pal()->orange);
             }
         }
         snprintf(text, sizeof text, "%s  %.0f x %.0f%s", Scene_Name(ed.world, entity), c->rect.width, c->rect.height,
                  placed ? "  (placed by its Container)" : "");
-        label_at(cv, font, r.x, r.y + r.h + 6, text, nk_rgba(120, 70, 20, 200));
+        label_at(cv, font, r.x, r.y + r.h + 6, text, Pal_Alpha(Pal()->crust, 200));
     }
 }
 
@@ -626,5 +627,5 @@ void NkUi_Panel(struct nk_context *ctx, struct nk_rect area, bool free) {
     const struct nk_user_font *font = ctx->style.font;
     const char *hint = Play_IsPlaying() ? "Playing: the game shows its UI in the 3D view"
         : "Click: select   Drag: move (Alt: no snap)   Handles: resize (Shift: keep shape)   Green pins: anchors   Arrows: nudge   Wheel: zoom";
-    label_at(nk_window_get_canvas(ctx), font, area.x + 8, area.y + area.h - font->height - 12, hint, nk_rgba(20, 24, 30, 160));
+    label_at(nk_window_get_canvas(ctx), font, area.x + 8, area.y + area.h - font->height - 12, hint, Pal_Alpha(Pal()->crust, 160));
 }

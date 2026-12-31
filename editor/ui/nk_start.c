@@ -1,6 +1,7 @@
 // The start screen on Nuklear, shown while no project is open: open a project folder,
 // a recent one, or create one; and the folder picker (folder_picker.c) for Browse.
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/toolchains.h"
 #include "app/editor.h"
 #include "app/folder_picker.h"
@@ -20,7 +21,7 @@
 static char open_path[PROJECT_PATH_MAX], new_path[PROJECT_PATH_MAX], new_name[PROJECT_NAME_MAX] = "My Game";
 static bool filled;
 static int  c_code = -1;           // the "C game code" box (-1: not set yet)
-static const struct nk_color dim = { 150, 150, 150, 255 };
+#define dim (Pal()->overlay1)
 
 static bool creating;              // the New project page, not the start page
 static int  chosen_template = -1;  // an index in the templates (-1: the default, once known)
@@ -104,7 +105,7 @@ static void template_cards(struct nk_context *ctx) {
 
 static void heading(struct nk_context *ctx, const char *text) {
     nk_layout_row_dynamic(ctx, ROW, 1);
-    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, Pal()->accent);
 }
 
 // Label | text field | buttons, the field taking what the others leave
@@ -265,7 +266,7 @@ void NkStart_Frame(struct nk_context *ctx, float x, float y, float w, float h) {
     if (nk_begin(ctx, "start", r, flags)) {
         nk_window_set_bounds(ctx, "start", r);
         nk_layout_row_dynamic(ctx, 36, 1);
-        nk_label_colored(ctx, creating ? "New project" : EDITOR_TITLE, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
+        nk_label_colored(ctx, creating ? "New project" : EDITOR_TITLE, NK_TEXT_LEFT, Pal()->accent);
         if (creating) new_project_page(ctx);
         else start_page(ctx);
     }

@@ -1,16 +1,17 @@
 // The Game panel on Nuklear (playing and building are play.c).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "app/play_windows.h"
 #include "ui/nk_config.h"
 
 #define ROW 24
 
-static const struct nk_color dim = { 150, 150, 150, 255 };
+#define dim (Pal()->overlay1)
 
 static void heading(struct nk_context *ctx, const char *text) {
     nk_layout_row_dynamic(ctx, ROW, 1);
-    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(120, 170, 240));
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, Pal()->accent);
 }
 
 void NkGame_Panel(struct nk_context *ctx, void *user) {

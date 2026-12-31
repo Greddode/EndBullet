@@ -4,6 +4,7 @@
 //   drag below the list: make it a root      right-click: menu   (Delete, Ctrl+D: main.c)
 //   the arrow left of a name folds its children away
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "app/actions.h"
 #include "ui/nk_config.h"
@@ -74,7 +75,7 @@ static void row(struct nk_context *ctx, Entity entity, int depth) {
     nk_layout_row_template_end(ctx);
     nk_spacer(ctx);
     struct nk_rect arrow = nk_widget_bounds(ctx);
-    nk_label_colored(ctx, child ? (is_folded(entity) ? ">" : "v") : "", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+    nk_label_colored(ctx, child ? (is_folded(entity) ? ">" : "v") : "", NK_TEXT_LEFT, Pal()->overlay1);
     struct nk_rect name_r = nk_widget_bounds(ctx);
     struct nk_vec2 m = ctx->input.mouse.pos;
     struct nk_rect whole = nk_rect(list_clip.x, name_r.y, list_clip.w, name_r.h);
@@ -91,10 +92,10 @@ static void row(struct nk_context *ctx, Entity entity, int depth) {
         bool on = Selection_Has(entity);
         bool miss = MissingAssets_Has(entity);              // red: it uses a missing asset
         if (miss) {
-            nk_style_push_color(ctx, &ctx->style.selectable.text_normal, nk_rgb(240, 110, 100));
-            nk_style_push_color(ctx, &ctx->style.selectable.text_hover, nk_rgb(250, 140, 130));
-            nk_style_push_color(ctx, &ctx->style.selectable.text_normal_active, nk_rgb(255, 150, 140));
-            nk_style_push_color(ctx, &ctx->style.selectable.text_hover_active, nk_rgb(255, 150, 140));
+            nk_style_push_color(ctx, &ctx->style.selectable.text_normal, Pal()->red);
+            nk_style_push_color(ctx, &ctx->style.selectable.text_hover, Pal()->red);
+            nk_style_push_color(ctx, &ctx->style.selectable.text_normal_active, Pal()->red);
+            nk_style_push_color(ctx, &ctx->style.selectable.text_hover_active, Pal()->red);
         }
         if (name[0]) nk_selectable_label(ctx, name, NK_TEXT_LEFT, &on);
         else nk_selectable_label(ctx, "(no name)", NK_TEXT_LEFT, &on);
@@ -194,7 +195,7 @@ static void mouse(struct nk_context *ctx) {
         Entity parent, before;
         drop_target(m.y, &parent, &before);
         struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
-        struct nk_color line = nk_rgb(80, 140, 220);
+        struct nk_color line = Pal()->accent;
         if (hover_row && before) nk_fill_rect(canvas, nk_rect(hover_rect.x, hover_rect.y - 1, hover_rect.w, 3), 0, line);
         else if (hover_row) nk_stroke_rect(canvas, hover_rect, 0, 2, line);
         else if (in_list) nk_fill_rect(canvas, nk_rect(list_clip.x, list_bottom + 1, list_clip.w, 3), 0, line);
@@ -220,7 +221,7 @@ void NkScene_Panel(struct nk_context *ctx, void *user) {
     char count[48];
     snprintf(count, sizeof count, "%d entities", World_EntityCount(ed.world));
     struct nk_rect bar = nk_widget_bounds(ctx);
-    nk_label_colored(ctx, count, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+    nk_label_colored(ctx, count, NK_TEXT_LEFT, Pal()->overlay1);
 
     list_clip = ctx->current->layout->clip;          // the group's visible part, below the toolbar
     float top = bar.y + bar.h;
@@ -231,7 +232,7 @@ void NkScene_Panel(struct nk_context *ctx, void *user) {
     for (Entity entity = Scene_FirstRoot(ed.world); entity; entity = Scene_NextSibling(ed.world, entity)) row(ctx, entity, 0);
     if (!World_EntityCount(ed.world)) {
         nk_layout_row_dynamic(ctx, ROW, 1);
-        nk_label_colored(ctx, "Empty. Right-click or + Entity to add one.", NK_TEXT_LEFT, nk_rgb(130, 130, 130));
+        nk_label_colored(ctx, "Empty. Right-click or + Entity to add one.", NK_TEXT_LEFT, Pal()->overlay1);
     }
     nk_layout_row_dynamic(ctx, 40, 1);   // room below the list to drop onto (as a root)
     nk_spacer(ctx);

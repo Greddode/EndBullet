@@ -3,6 +3,7 @@
 // and go-to-line bar, the text (script_view.c), a status line with the script's error, and
 // the commands the "script" actions run (editor_actions.c).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_shell.h"
 #include "app/editor.h"
 #include "app/actions.h"
@@ -290,7 +291,7 @@ static void empty_page(struct nk_context *ctx, float h) {
     nk_layout_row_dynamic(ctx, list_h, 1);
     if (!nk_group_begin(ctx, "script_list", NK_WINDOW_BORDER)) return;
     nk_layout_row_dynamic(ctx, 22, 1);
-    if (!ScriptEdit_Count()) nk_label_colored(ctx, "The project has no scripts yet.", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    if (!ScriptEdit_Count()) nk_label_colored(ctx, "The project has no scripts yet.", NK_TEXT_LEFT, Pal()->overlay1);
     for (int i = 0; i < ScriptEdit_Count(); i++)
         if (nk_select_label(ctx, ScriptEdit_At(i), NK_TEXT_LEFT, false)) NkScript_Open(ScriptEdit_At(i), 0, NULL);
     nk_group_end(ctx);
@@ -302,7 +303,7 @@ static float disk_banner(struct nk_context *ctx, ScriptDoc *d) {
     nk_layout_row_template_push_static(ctx, 110);
     nk_layout_row_template_push_static(ctx, 110);
     nk_layout_row_template_end(ctx);
-    nk_label_colored(ctx, "The file changed on disk, and it has unsaved changes here.", NK_TEXT_LEFT, nk_rgb(230, 190, 90));
+    nk_label_colored(ctx, "The file changed on disk, and it has unsaved changes here.", NK_TEXT_LEFT, Pal()->yellow);
     if (nk_button_label(ctx, "Read the file")) ScriptDocs_Reload(active);
     if (nk_button_label(ctx, "Keep mine")) d->disk_changed = false;
     return BAR_H + ctx->style.window.spacing.y;
@@ -337,7 +338,7 @@ static float find_bar(struct nk_context *ctx, ScriptDoc *d) {
         bool go = nk_button_label(ctx, "Go") || (ev & NK_EDIT_COMMITED);
         char info[32];
         snprintf(info, sizeof info, "of %d", TextBuffer_LineCount(d->text));
-        nk_label_colored(ctx, info, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+        nk_label_colored(ctx, info, NK_TEXT_LEFT, Pal()->overlay1);
         bool close = nk_button_symbol(ctx, NK_SYMBOL_X) || escape_in(ev);
         if (go && atoi(goto_text) > 0) { go_to_line(d, atoi(goto_text)); close = true; }
         if (close) close_bar();
@@ -373,7 +374,7 @@ static float find_bar(struct nk_context *ctx, ScriptDoc *d) {
     if (find_note[0]) snprintf(info, sizeof info, "%s", find_note);
     else if (find_text[0]) { int n = count_matches(d->text); snprintf(info, sizeof info, n ? "%d found" : "none", n); }
     else info[0] = 0;
-    nk_label_colored(ctx, info, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    nk_label_colored(ctx, info, NK_TEXT_LEFT, Pal()->overlay1);
     bool close = nk_button_symbol(ctx, NK_SYMBOL_X) || escape_in(ev);
     float used = row;
     if (find_mode == FIND_REPLACE && !close) {
@@ -441,7 +442,7 @@ static void status_bar(struct nk_context *ctx, ScriptDoc *d) {
     nk_layout_row_template_push_static(ctx, 60);
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_end(ctx);
-    struct nk_color grey = nk_rgb(140, 140, 140), red = nk_rgb(240, 100, 90);
+    struct nk_color grey = Pal()->overlay1, red = Pal()->red;
     nk_label_colored(ctx, where, NK_TEXT_LEFT, grey);
     nk_label_colored(ctx, TextBuffer_IndentUnit(t)[0] == '\t' ? "Tabs" : "Spaces", NK_TEXT_LEFT, grey);
     const char *msg = d->mark[0] ? d->mark : syntax[0] ? syntax : NULL;

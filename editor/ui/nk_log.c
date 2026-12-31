@@ -1,4 +1,5 @@
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "ui/nk_dock.h"
 #include "app/log_store.h"
 #include "app/editor.h"
@@ -35,7 +36,7 @@ static void console_row(struct nk_context *ctx) {
     nk_layout_row_template_push_static(ctx, 56);
     nk_layout_row_template_end(ctx);
     bool live = Play_Scripts() != NULL;
-    nk_label_colored(ctx, "Lua", NK_TEXT_LEFT, live ? nk_rgb(120, 170, 240) : nk_rgb(110, 110, 110));
+    nk_label_colored(ctx, "Lua", NK_TEXT_LEFT, live ? Pal()->accent : Pal()->overlay1);
     if (!live && nk_widget_is_hovered(ctx)) nk_tooltip(ctx, "Runs in the game while playing");
     nk_flags f = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, command,
                                                 (int)sizeof command, nk_filter_default);
@@ -48,8 +49,8 @@ static void console_row(struct nk_context *ctx) {
 }
 
 static struct nk_color level_color(LogLevel level, struct nk_color normal) {
-    if (level == LOG_LEVEL_ERROR) return nk_rgb(240, 110, 100);
-    if (level == LOG_LEVEL_WARNING) return nk_rgb(230, 190, 90);
+    if (level == LOG_LEVEL_ERROR) return Pal()->red;
+    if (level == LOG_LEVEL_WARNING) return Pal()->yellow;
     return normal;
 }
 
@@ -138,8 +139,8 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
     nk_layout_row_template_end(ctx);
     struct nk_rect first = nk_widget_bounds(ctx);
     struct nk_rect whole = nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, first.h);
-    nk_label_colored(ctx, when, NK_TEXT_LEFT, nk_rgb(130, 130, 130));
-    nk_label_colored(ctx, level_mark(e->level), NK_TEXT_CENTERED, level_color(e->level, nk_rgb(130, 130, 130)));
+    nk_label_colored(ctx, when, NK_TEXT_LEFT, Pal()->overlay1);
+    nk_label_colored(ctx, level_mark(e->level), NK_TEXT_CENTERED, level_color(e->level, Pal()->overlay1));
     nk_bool on = e->id == selected;
     struct nk_style_selectable old = ctx->style.selectable, *st = &ctx->style.selectable;
     st->text_normal = st->text_hover = st->text_pressed = st->text_normal_active = st->text_hover_active =
@@ -159,7 +160,7 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
     if (e->repeats > 1) {
         char times[16];
         snprintf(times, sizeof times, "x%d", e->repeats);
-        nk_label_colored(ctx, times, NK_TEXT_RIGHT, nk_rgb(150, 150, 150));
+        nk_label_colored(ctx, times, NK_TEXT_RIGHT, Pal()->overlay1);
     }
 }
 
@@ -208,7 +209,7 @@ void NkLog_Panel(struct nk_context *ctx, void *user) {
             char head[64];
             snprintf(head, sizeof head, "%s  %s%s", when, sel.level == LOG_LEVEL_ERROR ? "Error" :
                      sel.level == LOG_LEVEL_WARNING ? "Warning" : "Info", sel.repeats > 1 ? "  (repeated)" : "");
-            nk_label_colored(ctx, head, NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+            nk_label_colored(ctx, head, NK_TEXT_LEFT, Pal()->overlay1);
             if (nk_button_label(ctx, "Copy line")) copy(n, selected);
             // one wrapped label per line of the message
             const char *p = sel.text;

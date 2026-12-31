@@ -1,5 +1,6 @@
 // Baking LightVolumes from the Inspector (light_volume.h): one after another, a slice of each frame, so the editor stays usable.
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/light_volume.h"
 #include "engine/log.h"
 #include "scene/inspector.h"
@@ -84,7 +85,7 @@ static bool drawer(struct nk_context *ctx, Entity entity, void *data) {
     if (at == 0) snprintf(text, sizeof text, "Baking: %d%%", (int)(done * 100));
     else if (at > 0) snprintf(text, sizeof text, "Waiting to be baked");
     else snprintf(text, sizeof text, "%d x %d x %d = %d points%s", n[0], n[1], n[2], points, v->data[0] ? "" : ", not baked yet");
-    nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    nk_label_colored(ctx, text, NK_TEXT_LEFT, Pal()->overlay1);
     nk_layout_row_dynamic(ctx, 26, 2);
     if (at >= 0) {
         if (nk_button_label(ctx, "Cancel")) LightBakeEdit_Cancel();

@@ -2,13 +2,13 @@
 #include <stdio.h>
 #include <string.h>
 
-static EditorPrefs prefs = { 100, 15, THEME_DARK, 120, "", 1.0f, false, 30.0f, false, 0.5f, 15.0f, 0.1f, true, true };
-static const char *theme_names[THEME_COUNT] = { "dark", "darker", "light" };
+static EditorPrefs prefs = { 100, 13, THEME_CATPPUCCIN, 120, "", 1.0f, false, 30.0f, false, 0.5f, 15.0f, 0.1f, true, true };
+static const char *theme_names[THEME_COUNT] = { "dark", "darker", "light", "catppuccin", "dracula" };
 
 EditorPrefs *Prefs(void) { return &prefs; }
 
 void Prefs_Defaults(EditorPrefs *p) {
-    *p = (EditorPrefs){ 100, 15, THEME_DARK, 120, "", 1.0f, false, 30.0f, false, 0.5f, 15.0f, 0.1f, true, true };
+    *p = (EditorPrefs){ 100, 13, THEME_CATPPUCCIN, 120, "", 1.0f, false, 30.0f, false, 0.5f, 15.0f, 0.1f, true, true };
 }
 
 const char *Prefs_ThemeName(EditorTheme t) { return t >= 0 && t < THEME_COUNT ? theme_names[t] : theme_names[0]; }
@@ -17,7 +17,7 @@ void Prefs_Read(EditorPrefs *p, const Config *c) {
     EditorPrefs d;
     Prefs_Defaults(&d);
     p->ui_scale = Config_GetInt(c, "ui_scale", d.ui_scale, 75, 200);
-    p->font_px = Config_GetInt(c, "font_size", d.font_px, 11, 22);
+    p->font_px = Config_GetInt(c, "font_size", d.font_px, 10, 22);
     const char *theme = Config_Get(c, "theme", theme_names[0]);
     p->theme = d.theme;
     for (int i = 0; i < THEME_COUNT; i++) if (strcmp(theme, theme_names[i]) == 0) p->theme = (EditorTheme)i;
