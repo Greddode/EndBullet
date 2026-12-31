@@ -6,7 +6,7 @@
 #include "ui/nk_palette.h"
 
 
-#define C(hex) { (unsigned char)((hex) >> 16), (unsigned char)((hex) >> 8), (unsigned char)(hex), 255 }
+#define C(hex) { (((hex) >> 16) & 0xff), (((hex) >> 8) & 0xff), ((hex) & 0xff), 255 }
 
 // Catppuccin Mocha and Dracula are MIT licensed (see docs/third-party-notices.md); the other
 // three are this editor's own.
