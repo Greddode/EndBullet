@@ -486,7 +486,7 @@ TEST(sleepers_wait_for_streamed_ground) {
     CHECK(BOX->sleeping);
     // The ground goes and comes back as it was: nothing happens
     for (int round = 0; round < 2; round++) {
-        Terrain_Stream(terrain, round ? 150 : 10, round ? 150 : 10);
+        Terrain_Stream(terrain, round ? 150.0f : 10.0f, round ? 150.0f : 10.0f);
         Terrain_StreamWait(terrain);
         CHECK(Terrain_IsLoadedAt(terrain, 150, 150) == (round == 1));
         for (int i = 0; i < 60; i++) Physics_Simulate(physics, 1.0f / 60);
