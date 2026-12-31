@@ -14,27 +14,27 @@ static const EdPal pals[THEME_COUNT] = {
     [THEME_DARK] = {
         C(0x212123), C(0x262629), C(0x2d2d30), C(0x40404a), C(0x44444c), C(0x50505a),
         C(0x787880), C(0x969696), C(0xa8a8b0), C(0xc8c8c8),
-        C(0x5692e0), C(0xf06e64), C(0xeb9a50), C(0xe6be5a), C(0x78cd82), C(0x69cdeb), C(0xe17de1), C(0xc678dd),
+        C(0x5692e0), C(0xf06e64), C(0xeb9a50), C(0xe6be5a), C(0x78cd82), C(0x69cdeb), C(0xe17de1), C(0xc678dd), C(0x5692e0),
         C(0x3e5478), false },
     [THEME_DARKER] = {
         C(0x0c0c0e), C(0x121214), C(0x1c1c1e), C(0x32323a), C(0x36363c), C(0x42424a),
         C(0x6e6e78), C(0x8c8c96), C(0xa8a8b0), C(0xd6d6d6),
-        C(0x40a0ff), C(0xf06e64), C(0xeb9a50), C(0xe6be5a), C(0x78cd82), C(0x69cdeb), C(0xe17de1), C(0xc678dd),
+        C(0x40a0ff), C(0xf06e64), C(0xeb9a50), C(0xe6be5a), C(0x78cd82), C(0x69cdeb), C(0xe17de1), C(0xc678dd), C(0x40a0ff),
         C(0x2c4c7c), false },
     [THEME_LIGHT] = {
         C(0xc4c6ce), C(0xd2d2d8), C(0xe4e4e8), C(0xaaaab2), C(0xdee2ec), C(0xc8d0e0),
         C(0x8c8c96), C(0x6e6e78), C(0x50505a), C(0x222226),
-        C(0x286ed2), C(0xdc3c32), C(0xc86e1e), C(0xaa7814), C(0x3c8c3c), C(0x1e8ca0), C(0xaa3caa), C(0x8c3cc8),
+        C(0x286ed2), C(0xdc3c32), C(0xc86e1e), C(0xaa7814), C(0x3c8c3c), C(0x1e8ca0), C(0xaa3caa), C(0x8c3cc8), C(0x286ed2),
         C(0xb0c8ec), true },
     [THEME_CATPPUCCIN] = {   // Mocha
         C(0x11111b), C(0x181825), C(0x1e1e2e), C(0x313244), C(0x45475a), C(0x585b70),
         C(0x6c7086), C(0x7f849c), C(0xa6adc8), C(0xcdd6f4),
-        C(0x89b4fa), C(0xf38ba8), C(0xfab387), C(0xf9e2af), C(0xa6e3a1), C(0x94e2d5), C(0xf5c2e7), C(0xcba6f7),
+        C(0x89b4fa), C(0xf38ba8), C(0xfab387), C(0xf9e2af), C(0xa6e3a1), C(0x94e2d5), C(0xf5c2e7), C(0xcba6f7), C(0x89b4fa),
         C(0x3a4260), false },
     [THEME_DRACULA] = {
         C(0x191a21), C(0x21222c), C(0x282a36), C(0x343746), C(0x44475a), C(0x565a72),
         C(0x6272a4), C(0x8390c0), C(0xb4bcd8), C(0xf8f8f2),
-        C(0xbd93f9), C(0xff5555), C(0xffb86c), C(0xf1fa8c), C(0x50fa7b), C(0x8be9fd), C(0xff79c6), C(0xbd93f9),
+        C(0xbd93f9), C(0xff5555), C(0xffb86c), C(0xf1fa8c), C(0x50fa7b), C(0x8be9fd), C(0xff79c6), C(0xbd93f9), C(0x8be9fd),
         C(0x44475a), false },
 };
 static int current = THEME_CATPPUCCIN;
@@ -42,6 +42,10 @@ static int current = THEME_CATPPUCCIN;
 const EdPal *Pal(void) { return &pals[current]; }
 struct nk_color Pal_Alpha(struct nk_color c, int a) { c.a = (nk_byte)a; return c; }
 Color Pal_Raylib(struct nk_color c) { return (Color){ c.r, c.g, c.b, c.a }; }
+
+static struct nk_color mix(struct nk_color a, struct nk_color b, float t) {
+    return nk_rgb((int)(a.r + (b.r - a.r) * t), (int)(a.g + (b.g - a.g) * t), (int)(a.b + (b.b - a.b) * t));
+}
 
 // The Nuklear colour table of a themed palette, in enum nk_style_colors order
 static void table_from_pal(const EdPal *p, struct nk_color t[NK_COLOR_COUNT]) {
@@ -52,8 +56,8 @@ static void table_from_pal(const EdPal *p, struct nk_color t[NK_COLOR_COUNT]) {
     t[NK_COLOR_TOGGLE] = p->crust;         t[NK_COLOR_TOGGLE_HOVER] = p->mantle;
     t[NK_COLOR_TOGGLE_CURSOR] = p->accent;
     t[NK_COLOR_SELECT] = p->base;          t[NK_COLOR_SELECT_ACTIVE] = p->selection;
-    t[NK_COLOR_SLIDER] = p->mantle;        t[NK_COLOR_SLIDER_CURSOR] = p->surface2;
-    t[NK_COLOR_SLIDER_CURSOR_HOVER] = p->overlay0; t[NK_COLOR_SLIDER_CURSOR_ACTIVE] = p->accent;
+    t[NK_COLOR_SLIDER] = p->mantle;        t[NK_COLOR_SLIDER_CURSOR] = mix(p->accent, p->base, 0.3f);
+    t[NK_COLOR_SLIDER_CURSOR_HOVER] = mix(p->accent, p->base, 0.1f); t[NK_COLOR_SLIDER_CURSOR_ACTIVE] = p->accent;
     t[NK_COLOR_PROPERTY] = p->mantle;      t[NK_COLOR_EDIT] = p->crust;
     t[NK_COLOR_EDIT_CURSOR] = p->text;     t[NK_COLOR_COMBO] = p->surface0;
     t[NK_COLOR_CHART] = p->overlay0;       t[NK_COLOR_CHART_COLOR] = p->accent;
@@ -67,9 +71,6 @@ static void table_from_pal(const EdPal *p, struct nk_color t[NK_COLOR_COUNT]) {
 
 static struct nk_color accent, box_off, box_outline;
 
-static struct nk_color mix(struct nk_color a, struct nk_color b, float t) {
-    return nk_rgb((int)(a.r + (b.r - a.r) * t), (int)(a.g + (b.g - a.g) * t), (int)(a.b + (b.b - a.b) * t));
-}
 
 // A checkbox that shows plainly whether it is on: ticked, the box takes the accent colour
 // (outline, a tinted fill and a solid square), so on is never mistaken for off.
@@ -101,6 +102,18 @@ void NkTheme_Apply(struct nk_context *ctx, int theme) {
     box_outline = nk_rgb((table[NK_COLOR_TEXT].r + table[NK_COLOR_WINDOW].r) / 2,
                          (table[NK_COLOR_TEXT].g + table[NK_COLOR_WINDOW].g) / 2,
                          (table[NK_COLOR_TEXT].b + table[NK_COLOR_WINDOW].b) / 2);
+    // Where it carries meaning: the chosen tab, tool and row, section headers, selected text
+    const EdPal *pl = &pals[theme];
+    ctx->style.selectable.text_normal_active = ctx->style.selectable.text_hover_active =
+        ctx->style.selectable.text_pressed_active = pl->accent;
+    ctx->style.tab.text = pl->accent;
+    // Rows light up under the mouse, and the lists sit a little closer together
+    ctx->style.selectable.hover = nk_style_item_color(pl->surface0);
+    ctx->style.selectable.pressed = nk_style_item_color(pl->surface1);
+    ctx->style.selectable.hover_active = nk_style_item_color(mix(pl->selection, pl->accent, 0.15f));
+    ctx->style.window.spacing = nk_vec2(4, 3);
+    ctx->style.edit.selected_normal = ctx->style.edit.selected_hover = pl->selection;
+    ctx->style.edit.selected_text_normal = ctx->style.edit.selected_text_hover = pl->text;
     ctx->style.checkbox.padding = nk_vec2(3, 3);
     ctx->style.checkbox.border = 1;
     ctx->style.checkbox.border_color = box_outline;
@@ -113,4 +126,19 @@ void NkTheme_Apply(struct nk_context *ctx, int theme) {
 void NkTheme_Backdrop(int theme, unsigned char rgb[3]) {
     if (theme < 0 || theme >= THEME_COUNT) theme = THEME_CATPPUCCIN;
     rgb[0] = pals[theme].crust.r; rgb[1] = pals[theme].crust.g; rgb[2] = pals[theme].crust.b;
+}
+
+// A button with a tone of its own (Play green, Stop red): tinted fill, coloured text and outline
+bool NkButtonTone(struct nk_context *ctx, const char *label, struct nk_color tone) {
+    const EdPal *p = Pal();
+    struct nk_style_button saved = ctx->style.button;
+    struct nk_style_button *b = &ctx->style.button;
+    b->normal = nk_style_item_color(mix(p->surface0, tone, 0.22f));
+    b->hover = nk_style_item_color(mix(p->surface0, tone, 0.38f));
+    b->active = nk_style_item_color(mix(p->surface0, tone, 0.55f));
+    b->border_color = tone;
+    b->text_normal = b->text_hover = b->text_active = tone;
+    bool pressed = nk_button_label(ctx, label);
+    ctx->style.button = saved;
+    return pressed;
 }

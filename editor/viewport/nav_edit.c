@@ -108,7 +108,7 @@ static void draw_obstacles(void) {
         if (!o->show && !sel) continue;
         const CWorldTransform *wt = World_GetRaw(ed.world, q.entity, ed.ids.world_transform);
         if (!wt) continue;
-        Color col = !o->enabled ? (Color){ 120, 120, 120, 255 } : sel ? (Color){ 255, 190, 60, 255 } : (Color){ 220, 120, 40, 255 };
+        Color col = !o->enabled ? Pal_Raylib(Pal()->overlay1) : sel ? (Color){ 255, 190, 60, 255 } : Pal_Raylib(Pal()->orange);
         Vector3 h = { o->size.x * 0.5f, o->size.y * 0.5f, o->size.z * 0.5f };
         if (o->shape == NAV_BLOCK_CYLINDER) {
             float r = o->size.x * 0.5f;
@@ -145,14 +145,14 @@ void NavEdit_Draw(void) {
         if (!s->show && !selected) continue;
         if (selected) {
             Vector3 c = s->center, h = { s->size.x * 0.5f, s->size.y * 0.5f, s->size.z * 0.5f };
-            Draw3D_WireBox((BoundingBox){ { c.x - h.x, c.y - h.y, c.z - h.z }, { c.x + h.x, c.y + h.y, c.z + h.z } }, (Color){ 90, 170, 255, 255 });
+            Draw3D_WireBox((BoundingBox){ { c.x - h.x, c.y - h.y, c.z - h.z }, { c.x + h.x, c.y + h.y, c.z + h.z } }, Pal_Raylib(Pal()->blue));
         }
         if (!s->show) continue;
         load_shown(s);
-        NavigationMesh_DrawDebug(shown, (Color){ 70, 190, 255, 255 }, (Color){ 255, 200, 80, 255 });
+        NavigationMesh_DrawDebug(shown, Pal_Raylib(Pal()->blue), Pal_Raylib(Pal()->yellow));
         if (shown) {                               // the cells the obstacles block, as they stand now
             Navigation_ApplyObstacles(ed.world, shown);
-            NavigationMesh_DrawBlocked(shown, (Color){ 255, 70, 60, 255 });
+            NavigationMesh_DrawBlocked(shown, Pal_Raylib(Pal()->red));
         }
         return;                                    // one mesh is drawn
     }

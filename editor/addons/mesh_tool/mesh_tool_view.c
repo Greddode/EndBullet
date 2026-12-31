@@ -1,6 +1,7 @@
 // The mesh tool in the 3D view: picking vertices, edges and faces, box selection, and the
 // move / rotate / scale handles on the selection (mesh_tool.h)
 #include "addons/mesh_tool/mesh_tool.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include <raymath.h>
@@ -383,7 +384,7 @@ void MeshTool_ViewDraw(const AddonView *v) {
     #define LIFT(p) Vector3Lerp((p), eye, 0.004f)
     EMEdge *e;
     int n = EditMesh_Edges(mesh, &e);
-    Color wire = mt.mode == MT_SCULPT ? (Color){ 120, 200, 255, 70 } : (Color){ 120, 200, 255, 255 };
+    Color wire = mt.mode == MT_SCULPT ? Pal_Raylib(Pal_Alpha(Pal()->blue, 70)) : Pal_Raylib(Pal()->blue);
     for (int i = 0; i < n; i++)
         line(LIFT(Vector3Transform(mesh->verts[e[i].a], M)), LIFT(Vector3Transform(mesh->verts[e[i].b], M)), wire);
     free(e);
@@ -402,8 +403,8 @@ void MeshTool_ViewDraw(const AddonView *v) {
         }
         if (cut_hover.kind) {
             float s = Vector3Distance(eye, cut_hover.world) * 0.008f;
-            Draw3D_Cube(cut_hover.world, (Vector3){ s, s, s }, (Color){ 255, 255, 255, 255 });
-            if (has_last) line(last, cut_hover.world, (Color){ 255, 255, 255, 255 });
+            Draw3D_Cube(cut_hover.world, (Vector3){ s, s, s }, Pal_Raylib(Pal()->text));
+            if (has_last) line(last, cut_hover.world, Pal_Raylib(Pal()->text));
         }
         Render_SetState(saved);
         return;
@@ -413,7 +414,7 @@ void MeshTool_ViewDraw(const AddonView *v) {
             Vector3 p = Vector3Transform(mesh->verts[i], M);
             float s = Vector3Distance(eye, p) * 0.006f;
             bool on = find_int(mt.verts, mt.nv, i) >= 0;
-            Draw3D_Cube(p, (Vector3){ s, s, s }, on ? sel : (Color){ 40, 60, 90, 255 });
+            Draw3D_Cube(p, (Vector3){ s, s, s }, on ? sel : Pal_Raylib(Pal()->mantle));
         }
     }
     for (int i = 0; i < mt.ne; i++)
@@ -443,7 +444,7 @@ void MeshTool_ViewDraw(const AddonView *v) {
             Ray r = GetScreenToWorldRayEx(k[i], v->camera, (int)v->width, (int)v->height);
             w[i] = Vector3Add(r.position, Vector3Scale(r.direction, 0.5f));
         }
-        for (int i = 0; i < 4; i++) line(w[i], w[(i + 1) % 4], (Color){ 255, 255, 255, 255 });
+        for (int i = 0; i < 4; i++) line(w[i], w[(i + 1) % 4], Pal_Raylib(Pal()->text));
     }
     // the handles
     Vector3 pivot;
@@ -453,7 +454,7 @@ void MeshTool_ViewDraw(const AddonView *v) {
     int lit = drag.state == DRAG_HANDLE ? drag.axis : drag.hover_axis;
     float L = handle_len(v, pivot);
     for (int a = 0; a < 3; a++) {
-        Color c = a == lit ? (Color){ 255, 240, 120, 255 } : AXIS_COLORS[a];
+        Color c = a == lit ? Pal_Raylib(Pal()->yellow) : AXIS_COLORS[a];
         if (mode == 1) {
             Vector3 p0, p1;
             for (int k = 0; k < 48; k++) {
@@ -468,7 +469,7 @@ void MeshTool_ViewDraw(const AddonView *v) {
             else Draw3D_Cylinder(Vector3Add(pivot, Vector3Scale(AXES[a], L * 0.82f)), end, L * 0.05f, 0, 10, c);
         }
     }
-    if (mode == 2) Draw3D_Cube(pivot, (Vector3){ L * 0.1f, L * 0.1f, L * 0.1f }, lit == 3 ? (Color){ 255, 240, 120, 255 } : (Color){ 230, 230, 230, 255 });
+    if (mode == 2) Draw3D_Cube(pivot, (Vector3){ L * 0.1f, L * 0.1f, L * 0.1f }, lit == 3 ? Pal_Raylib(Pal()->yellow) : Pal_Raylib(Pal()->text));
     Render_SetState(saved);
     #undef LIFT
 }

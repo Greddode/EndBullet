@@ -222,7 +222,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     if (NkShell_Workspace() == NK_WORKSPACE_UI && !Play_IsPlaying()) {   // the UI editor: its preview is the view's image
         drawn_frame = NkShell_FrameNumber();
         struct nk_rect area = nk_window_get_content_region(ctx);
-        if (img_view) nk_draw_image(nk_window_get_canvas(ctx), area, &(struct nk_image){ .handle = snk_nkhandle(img) }, Pal()->text);
+        if (img_view) nk_draw_image(nk_window_get_canvas(ctx), area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
         float dpi = NkShell_Scale();
         Viewport_SetArea((Rectangle){ area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi }, false);   // no 3D picking
         NkUi_Panel(ctx, area, !covered(ctx));
@@ -231,7 +231,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     drawn_frame = NkShell_FrameNumber();
     struct nk_rect area = nk_window_get_content_region(ctx);
     struct nk_command_buffer *canvas = nk_window_get_canvas(ctx);
-    if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, Pal()->text);
+    if (img_view) nk_draw_image(canvas, area, &(struct nk_image){ .handle = snk_nkhandle(img) }, nk_rgb(255, 255, 255));
 
     bool playing = Play_IsPlaying();
     // While playing, the buttons sit at the bottom right: games put their own text at the top
@@ -248,7 +248,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user) {
     char label[48];
     const char *key = Actions_KeyText("play.toggle");             // labels show the current shortcuts
     snprintf(label, sizeof label, key[0] ? "%s (%s)" : "%s", playing || Play_InWindow() ? "Stop" : "Play", key);
-    if (nk_button_label(ctx, label)) Play_Toggle();
+    if (NkButtonTone(ctx, label, playing || Play_InWindow() ? Pal()->red : Pal()->green)) Play_Toggle();
     if (playing) {
         bool paused = Play_IsPaused();
         key = Actions_KeyText("play.pause");

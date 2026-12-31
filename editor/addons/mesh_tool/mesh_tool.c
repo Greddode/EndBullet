@@ -15,6 +15,7 @@
 //   mesh_tool_view.c  selecting and the handles in the 3D view
 //   mesh_tool_panel.c the Mesh Tool panel and the inspector's EditMeshRef drawer
 #include "addons/mesh_tool/mesh_tool.h"
+#include "ui/nk_palette.h"
 #include "engine/assets.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
@@ -313,9 +314,9 @@ static bool init(const EditorAPI *api) {
     mt.extrude = 0.5f; mt.inset = 0.1f; mt.bevel = 0.1f; mt.weld = 0.01f; mt.snap = 0.25f;
     mt.edge_offset = 1.0f; mt.poly_height = 2.0f; mt.cut_last = -1;
     mt.uv[0] = mt.uv[1] = 1;
-    mt.color = (Color){ 230, 120, 60, 255 };
+    mt.color = Pal_Raylib(Pal()->orange);
     mt.brush = EDITMESH_BRUSH_RAISE; mt.brush_radius = 0.5f; mt.brush_strength = 0.5f; mt.brush_hardness = 0.3f;
-    mt.brush_color = (Color){ 200, 60, 50, 255 };
+    mt.brush_color = Pal_Raylib(Pal()->red);
     for (int s = 0; s < EditMesh_ShapeCount() && s < MT_MAX_SHAPES; s++)
         memcpy(mt.params[s], EditMesh_ShapeAt(s)->defaults, sizeof mt.params[s]);
     for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++) api->add_action(&actions[i]);

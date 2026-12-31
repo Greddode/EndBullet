@@ -21,7 +21,8 @@ void NkGame_Panel(struct nk_context *ctx, void *user) {
     nk_layout_row_dynamic(ctx, ROW, 1);
     nk_label(ctx, Play_Status(), NK_TEXT_LEFT);
     nk_layout_row_dynamic(ctx, ROW + 4, 2);
-    if (nk_button_label(ctx, Play_IsPlaying() || Play_InWindow() ? "Stop (F5)" : "Play (F5)")) Play_Toggle();
+    bool going = Play_IsPlaying() || Play_InWindow();
+    if (NkButtonTone(ctx, going ? "Stop (F5)" : "Play (F5)", going ? Pal()->red : Pal()->green)) Play_Toggle();
     bool building = Play_Building();
     if (building) nk_widget_disable_begin(ctx);
     if (nk_button_label(ctx, building ? "Building..." : "Build now")) Play_Build();

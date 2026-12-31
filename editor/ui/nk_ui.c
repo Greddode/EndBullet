@@ -61,10 +61,10 @@ static void compute_frame(int tw, int th) {
 }
 
 void NkUi_Render(int w, int h) {
-    Render_Clear((Color){ 30, 32, 38, 255 });
+    Render_Clear(Pal_Raylib(Pal()->crust));
     compute_frame(w, h);
     if (!ed.world) return;
-    DrawRectangleRec(frame, (Color){ 62, 70, 84, 255 });          // the screen
+    DrawRectangleRec(frame, Pal_Raylib(Pal()->surface0));          // the screen
     float gw, gh;
     game_size(w, h, &gw, &gh);
     // The grid it snaps to, on the default canvas
@@ -76,7 +76,7 @@ void NkUi_Render(int w, int h) {
     }
     Gui_SetRoot(ed.project.root);
     Gui_DrawAt(ed.world, frame, zoom);
-    DrawRectangleLinesEx((Rectangle){ frame.x - 1, frame.y - 1, frame.width + 2, frame.height + 2 }, 1, (Color){ 130, 140, 160, 255 });
+    DrawRectangleLinesEx((Rectangle){ frame.x - 1, frame.y - 1, frame.width + 2, frame.height + 2 }, 1, Pal_Raylib(Pal()->overlay0));
 }
 
 // ---------- Changes ----------

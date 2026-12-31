@@ -25,6 +25,7 @@
 #include <string.h>
 
 #define MENU_H   30
+#define STATUS_H 22
 #define LAYOUT_KEY     "nk.layout"
 #define LAYOUT_VER_KEY "nk.layout.version"
 #define LAYOUT_VERSION 2
@@ -91,6 +92,42 @@ static void apply_prefs(void) {
         NkTheme_Apply(ctx, theme);
         nk_style_hide_cursor(ctx);      // the system cursor shows (sokol_app sets its shape); no drawn copy
     }
+}
+
+// The strip along the bottom: project, saved or not, what is selected, play state, entities, speed
+static void status_bar(float w, float h) {
+    const EdPal *p = Pal();
+    struct nk_style_item saved = ctx->style.window.fixed_background;
+    ctx->style.window.fixed_background = nk_style_item_color(p->mantle);
+    struct nk_vec2 pad = ctx->style.window.padding;
+    ctx->style.window.padding = nk_vec2(8, 2);
+    if (nk_begin(ctx, "statusbar", nk_rect(0, h - STATUS_H, w, STATUS_H), NK_WINDOW_NO_SCROLLBAR | NK_WINDOW_BACKGROUND)) {
+        char project[512] = "", sel[96] = "Nothing selected", right[96];
+        const char *name = strrchr(ed.project.root, '/');
+        snprintf(project, sizeof project, "%s", name ? name + 1 : ed.project.root);
+        int n = Selection_Count();
+        if (n == 1) snprintf(sel, sizeof sel, "%s", Scene_Name(ed.world, Selection_Primary()));
+        else if (n > 1) snprintf(sel, sizeof sel, "%d selected", n);
+        bool playing = Play_IsPlaying();
+        snprintf(right, sizeof right, "%u entities    %d FPS", World_EntityCount(ed.world), GetFPS());
+        struct nk_rect b = nk_window_get_bounds(ctx);
+        struct nk_command_buffer *cv = nk_window_get_canvas(ctx);
+        const struct nk_user_font *f = ctx->style.font;
+        float y = b.y + (STATUS_H - f->height) * 0.5f - 1, x = b.x + 10;
+        struct nk_color cols[4] = { p->text, ed.dirty ? p->yellow : p->green, p->overlay1, playing ? p->green : p->overlay1 };
+        const char *parts[4] = { project, ed.dirty ? "Unsaved changes" : "Saved", sel, playing ? "Playing" : "Editing" };
+        for (int i = 0; i < 4; i++) {
+            float tw = f->width(f->userdata, f->height, parts[i], (int)strlen(parts[i]));
+            nk_draw_text(cv, nk_rect(x, y, tw + 2, f->height + 2), parts[i], (int)strlen(parts[i]), f, nk_rgba(0, 0, 0, 0), cols[i]);
+            x += tw + 8;
+            if (i < 3) { nk_stroke_line(cv, x, b.y + 5, x, b.y + STATUS_H - 5, 1, p->surface1); x += 10; }
+        }
+        float rw = f->width(f->userdata, f->height, right, (int)strlen(right));
+        nk_draw_text(cv, nk_rect(b.x + b.w - rw - 12, y, rw + 2, f->height + 2), right, (int)strlen(right), f, nk_rgba(0, 0, 0, 0), p->overlay1);
+    }
+    nk_end(ctx);
+    ctx->style.window.fixed_background = saved;
+    ctx->style.window.padding = pad;
 }
 
 static void add_panels(const Config *settings);
@@ -568,7 +605,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     if (keep && bar != keep && bar && strcmp(bar->name_string, "menubar") == 0 && !(bar->popup.win && bar->popup.active) &&
         !(ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked && nk_input_is_mouse_hovering_rect(&ctx->input, bar->bounds)))
         ctx->active = keep;
-    if (ed.has_project) NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H);
+    if (ed.has_project) { NkDock_Frame(ctx, 0, MENU_H, w, h - MENU_H - STATUS_H); status_bar(w, h); }
     else NkStart_Frame(ctx, 0, MENU_H, w, h - MENU_H);
     NkLog_Window(ctx, 0, MENU_H, w, h - MENU_H);
     about(w);

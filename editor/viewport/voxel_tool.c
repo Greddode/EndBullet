@@ -1,6 +1,7 @@
 // The voxel tool: dig and build a VoxelWorld in the viewport. Left mouse applies the brush; each
 // press-to-release is one undo step. The edits are kept in the world's .voxels file (made on first use).
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/project.h"
 #include "engine/savefile.h"
@@ -134,6 +135,6 @@ static void ring3(Vector3 c, float r, Color col, int axis) {
 
 void VoxelTool_Draw3D(void) {
     if (!has_hit) return;
-    Color c = set.mode == VOXEL_TOOL_DIG ? (Color){ 255, 160, 80, 255 } : (Color){ 110, 220, 120, 255 };
+    Color c = set.mode == VOXEL_TOOL_DIG ? Pal_Raylib(Pal()->orange) : Pal_Raylib(Pal()->green);
     for (int axis = 0; axis < 3; axis++) ring3(hit, set.radius, c, axis);
 }

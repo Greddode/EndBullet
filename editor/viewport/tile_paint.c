@@ -204,7 +204,7 @@ void TilePaint_Draw3D(void) {
     float y0 = (float)(rect && from_y < at_y ? from_y : at_y) * m->cell, y1 = (float)((rect && from_y > at_y ? from_y : at_y) + 1) * m->cell;
     Vector3 k[4] = { { x0, y0, 0 }, { x1, y0, 0 }, { x1, y1, 0 }, { x0, y1, 0 } };
     for (int i = 0; i < 4; i++) k[i] = Vector3Transform(k[i], world);
-    for (int i = 0; i < 4; i++) Draw3D_Line(k[i], k[(i + 1) % 4], (Color){ 255, 255, 255, 230 });
+    for (int i = 0; i < 4; i++) Draw3D_Line(k[i], k[(i + 1) % 4], Pal_Raylib(Pal_Alpha(Pal()->text, 230)));
 }
 
 // ---------- The panel ----------

@@ -1,5 +1,6 @@
 // The tile tool (tile_tool.h).
 #include "viewport/tile_tool.h"
+#include "ui/nk_palette.h"
 #include "app/editor.h"
 #include "undo/scene_cmd.h"
 #include "ui/nk_dock.h"
@@ -332,26 +333,26 @@ void TileTool_Draw3D(void) {
             const CContentRef *r = World_GetRaw(ed.world, q.entity, rid);
             bool solid = false;
             for (int i = 0; r && i < palette_n; i++) if (strcmp(palette[i].id, r->id) == 0) solid = palette[i].solid;
-            cell_outline(c->x, c->y, c->floor, 0.08f, 0.03f, solid ? (Color){ 220, 90, 70, 200 } : (Color){ 80, 170, 230, 200 });
+            cell_outline(c->x, c->y, c->floor, 0.08f, 0.03f, solid ? Pal_Raylib(Pal_Alpha(Pal()->red, 200)) : Pal_Raylib(Pal_Alpha(Pal()->blue, 200)));
         }
     }
     if (set.sel_valid)
         for (int y = set.sel_y1; y <= set.sel_y2; y++) for (int x = set.sel_x1; x <= set.sel_x2; x++)
-            cell_outline(x, y, set.floor, 0.04f, 0.05f, (Color){ 90, 160, 255, 255 });
+            cell_outline(x, y, set.floor, 0.04f, 0.05f, Pal_Raylib(Pal()->blue));
     if (!has_hit) return;
     int x1 = hover_x, x2 = hover_x, y1 = hover_y, y2 = hover_y;
     if (set.mode == TILE_PIECE && TileTool_PieceCount() > 0) {          // the piece's footprint
         int pw, ph;
         TileTool_PieceSize(set.piece, &pw, &ph);
         x2 = hover_x + pw - 1; y2 = hover_y + ph - 1;
-        for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) cell_outline(x, y, set.floor, 0.02f, 0.06f, (Color){ 120, 255, 160, 255 });
+        for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) cell_outline(x, y, set.floor, 0.02f, 0.06f, Pal_Raylib(Pal()->green));
         return;
     }
     if (rect_active) {
         x1 = rect_x < hover_x ? rect_x : hover_x; x2 = rect_x < hover_x ? hover_x : rect_x;
         y1 = rect_y < hover_y ? rect_y : hover_y; y2 = rect_y < hover_y ? hover_y : rect_y;
     }
-    Color c = erasing() ? (Color){ 255, 90, 90, 255 } : (Color){ 255, 220, 80, 255 };
+    Color c = erasing() ? Pal_Raylib(Pal()->red) : Pal_Raylib(Pal()->yellow);
     for (int y = y1; y <= y2; y++) for (int x = x1; x <= x2; x++) cell_outline(x, y, set.floor, 0.02f, 0.06f, c);
     Vector3 m = cell_centre(hover_x, hover_y, set.floor);          // an arrow for the facing: rot 0 points to -Z
     Vector3 dir = Vector3RotateByAxisAngle((Vector3){ 0, 0, -1 }, (Vector3){ 0, 1, 0 }, (float)(set.rot & 3) * (PI / 2));

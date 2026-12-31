@@ -1,6 +1,7 @@
 // The mesh tool's shape drawing: click points on the ground, close the outline, and it becomes
 // a mesh raised to the panel's height (mesh_tool.h)
 #include "addons/mesh_tool/mesh_tool.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include <raymath.h>
@@ -96,11 +97,11 @@ static void poly_draw(const AddonView *v) {
         float s = Vector3Distance(eye, poly.hover) * 0.007f;
         Draw3D_Cube(poly.hover, (Vector3){ s, s, s }, ghost);
         if (poly.n > 0) Draw3D_Line(poly.pts[poly.n - 1], poly.hover, ghost);
-        if (poly.n >= 2) Draw3D_Line(poly.hover, poly.pts[0], (Color){ 255, 255, 255, 120 });
+        if (poly.n >= 2) Draw3D_Line(poly.hover, poly.pts[0], Pal_Raylib(Pal_Alpha(Pal()->text, 120)));
     }
     if (mt.poly_height > 0)                                   // the outline's top
         for (int i = 1; i < poly.n; i++)
-            Draw3D_Line(Vector3Add(poly.pts[i - 1], (Vector3){ 0, mt.poly_height, 0 }), Vector3Add(poly.pts[i], (Vector3){ 0, mt.poly_height, 0 }), (Color){ 255, 170, 40, 140 });
+            Draw3D_Line(Vector3Add(poly.pts[i - 1], (Vector3){ 0, mt.poly_height, 0 }), Vector3Add(poly.pts[i], (Vector3){ 0, mt.poly_height, 0 }), Pal_Raylib(Pal_Alpha(Pal()->orange, 140)));
     Render_SetState(saved);
 }
 

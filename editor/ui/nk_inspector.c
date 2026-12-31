@@ -391,7 +391,16 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
     if (AssetInspector_Wanted()) { AssetInspector_Draw(c); return; }
     Entity entity = ed.world ? Selection_Primary() : ENTITY_NULL;
     if (!entity || Selection_Count() > 1) nk_layout_row_dynamic(ctx, ROW, 1);
-    if (!entity) { nk_label_colored(ctx, "Select something in the Scene panel or the viewport.", NK_TEXT_LEFT, dim); return; }
+    if (!entity) {
+        nk_label_colored(ctx, "Select something in the Scene panel or the viewport.", NK_TEXT_LEFT, dim);
+        static const char *tips[] = { "", "Click an object in the view to pick it.", "Shift+click adds to the selection.",
+                                      "+ Entity in the Scene panel makes a new one.", "Ctrl+Z undoes, Ctrl+Y redoes." };
+        for (size_t i = 0; i < sizeof tips / sizeof *tips; i++) {
+            nk_layout_row_dynamic(ctx, ROW, 1);
+            nk_label_colored(ctx, tips[i], NK_TEXT_LEFT, Pal()->overlay0);
+        }
+        return;
+    }
     picked_n = Selection_Count() < MAX_OTHERS + 1 ? Selection_Count() : MAX_OTHERS + 1;
     for (int i = 0; i < picked_n; i++) picked[i] = Selection_Get(i);
     bool multi = picked_n > 1;

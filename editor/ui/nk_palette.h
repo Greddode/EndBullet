@@ -10,7 +10,7 @@
 typedef struct EdPal {
     struct nk_color crust, mantle, base, surface0, surface1, surface2;   // dark -> light backgrounds
     struct nk_color overlay0, overlay1, subtext, text;                   // faint -> normal text and lines
-    struct nk_color accent, red, orange, yellow, green, teal, pink, purple;
+    struct nk_color accent, red, orange, yellow, green, teal, pink, purple, blue;
     struct nk_color selection;                                          // a picked row or range
     bool light;
 } EdPal;

@@ -91,15 +91,27 @@ static void row(struct nk_context *ctx, Entity entity, int depth) {
         const char *name = Scene_Name(ed.world, entity);
         bool on = Selection_Has(entity);
         bool miss = MissingAssets_Has(entity);              // red: it uses a missing asset
-        if (miss) {
-            nk_style_push_color(ctx, &ctx->style.selectable.text_normal, Pal()->red);
-            nk_style_push_color(ctx, &ctx->style.selectable.text_hover, Pal()->red);
-            nk_style_push_color(ctx, &ctx->style.selectable.text_normal_active, Pal()->red);
-            nk_style_push_color(ctx, &ctx->style.selectable.text_hover_active, Pal()->red);
+        // Red: it uses a missing asset. Otherwise lights, cameras and terrain have a tint of their own.
+        static ComponentId light_id = COMPONENT_NONE;
+        if (light_id == COMPONENT_NONE) light_id = World_FindComponent(ed.world, "Light");
+        struct nk_color tone = Pal()->text;
+        bool tinted = true;
+        if (miss) tone = Pal()->red;
+        else if (light_id != COMPONENT_NONE && World_GetRaw(ed.world, entity, light_id)) tone = Pal()->yellow;
+        else if (World_GetRaw(ed.world, entity, ed.ids.camera)) tone = Pal()->teal;
+        else if (World_GetRaw(ed.world, entity, ed.ids.terrain)) tone = Pal()->green;
+        else tinted = false;
+        if (tinted) {
+            nk_style_push_color(ctx, &ctx->style.selectable.text_normal, tone);
+            nk_style_push_color(ctx, &ctx->style.selectable.text_hover, tone);
+            if (miss) {
+                nk_style_push_color(ctx, &ctx->style.selectable.text_normal_active, tone);
+                nk_style_push_color(ctx, &ctx->style.selectable.text_hover_active, tone);
+            }
         }
         if (name[0]) nk_selectable_label(ctx, name, NK_TEXT_LEFT, &on);
         else nk_selectable_label(ctx, "(no name)", NK_TEXT_LEFT, &on);
-        if (miss) for (int i = 0; i < 4; i++) nk_style_pop_color(ctx);
+        if (tinted) for (int i = 0; i < (miss ? 4 : 2); i++) nk_style_pop_color(ctx);
     }
     if (child && left_pressed(ctx) && in_rect(ctx->input.mouse.buttons[NK_BUTTON_LEFT].clicked_pos, arrow) && in_rect(m, list_clip)) {
         toggle_fold(entity);

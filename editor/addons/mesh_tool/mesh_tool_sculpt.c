@@ -3,6 +3,7 @@
 // held. Ctrl swaps Raise and Lower, Shift smooths, [ and ] size the brush. Each stroke is one
 // undo step. (mesh_tool.h; the brushes are EditMesh_Brush in engine/editmesh.h)
 #include "addons/mesh_tool/mesh_tool.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include <raymath.h>
@@ -106,7 +107,7 @@ void MeshTool_SculptDraw(const AddonView *v, OpenMesh *o, Matrix M) {
     Vector3 a = fabsf(n.y) < 0.9f ? (Vector3){ 0, 1, 0 } : (Vector3){ 1, 0, 0 };
     Vector3 u = Vector3Normalize(Vector3CrossProduct(a, n)), w = Vector3CrossProduct(n, u);
     Vector3 c = Vector3Add(sc.world, Vector3Scale(n, 0.002f * Vector3Distance(v->camera.position, sc.world)));
-    Color col = mt.brush == EDITMESH_BRUSH_PAINT ? mt.brush_color : (Color){ 255, 255, 255, 255 };
+    Color col = mt.brush == EDITMESH_BRUSH_PAINT ? mt.brush_color : Pal_Raylib(Pal()->text);
     col.a = 255;
     for (int ring = 0; ring < 2; ring++) {
         float r = ring == 0 ? mt.brush_radius : mt.brush_radius * Clamp(mt.brush_hardness, 0.02f, 1.0f);

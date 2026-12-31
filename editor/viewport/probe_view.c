@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/reflection_probe.h"
 #include "engine/light_volume.h"
@@ -27,7 +28,7 @@ static void volumes(void) {
         const CLightVolume *v = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
         bool selected = Selection_Has(q.entity);
-        Color c = selected ? (Color){ 255, 214, 120, 255 } : (Color){ 210, 170, 90, 200 };
+        Color c = selected ? Pal_Raylib(Pal()->yellow) : Pal_Raylib(Pal_Alpha(Pal()->orange, 200));
         box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.15f, 0.15f, 0.15f }, c);
         if (!selected) continue;
         Vector3 half = Vector3Scale(v->size, 0.5f);
@@ -49,7 +50,7 @@ static void mists(void) {
     for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
         const CMistVolume *v = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
-        if (!Selection_Has(q.entity)) { box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.2f, 0.08f, 0.2f }, (Color){ 190, 200, 215, 180 }); continue; }
+        if (!Selection_Has(q.entity)) { box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.2f, 0.08f, 0.2f }, Pal_Raylib(Pal_Alpha(Pal()->text, 180))); continue; }
         Color c = { 215, 225, 240, 255 };
         Vector3 half = Vector3Scale(v->size, 0.5f);
         box(m, half, c);
@@ -66,7 +67,7 @@ static void areas(void) {
     for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
         const CPostFxArea *a = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
-        if (!Selection_Has(q.entity)) { box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.12f, 0.12f, 0.12f }, (Color){ 240, 170, 90, 180 }); continue; }
+        if (!Selection_Has(q.entity)) { box(MatrixTranslate(m.m12, m.m13, m.m14), (Vector3){ 0.12f, 0.12f, 0.12f }, Pal_Raylib(Pal_Alpha(Pal()->orange, 180))); continue; }
         Color c = { 255, 185, 100, 255 };
         Vector3 half = Vector3Scale(a->size, 0.5f);
         box(m, half, c);
@@ -83,7 +84,7 @@ static void decals(void) {
     for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
         const CDecal *d = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
-        if (!Selection_Has(q.entity)) { box(m, (Vector3){ 0.06f, 0, 0.06f }, (Color){ 220, 130, 200, 160 }); continue; }
+        if (!Selection_Has(q.entity)) { box(m, (Vector3){ 0.06f, 0, 0.06f }, Pal_Raylib(Pal_Alpha(Pal()->pink, 160))); continue; }
         Color c = { 255, 150, 230, 255 };
         Vector3 half = Vector3Scale(d->size, 0.5f), tip = { 0, -half.y, 0 };
         box(m, half, c);
@@ -107,7 +108,7 @@ void ProbeView_Draw(void) {
         const CReflectionProbe *p = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
         bool selected = Selection_Has(q.entity);
-        Color c = selected ? (Color){ 120, 220, 255, 255 } : (Color){ 90, 170, 210, 200 };
+        Color c = selected ? Pal_Raylib(Pal()->blue) : Pal_Raylib(Pal_Alpha(Pal()->blue, 200));
         Vector3 at = { m.m12, m.m13, m.m14 }, axis[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
         for (int a = 0; a < 3; a++)                                  // three rings
             for (int i = 0; i < 16; i++) {

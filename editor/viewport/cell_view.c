@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/worldcells.h"
 #include "engine/vfs.h"
@@ -87,8 +88,8 @@ void CellView_Draw(void) {
         for (int dz = -CELL_REACH; dz <= CELL_REACH; dz++)
             for (int dx = -CELL_REACH; dx <= CELL_REACH; dx++) {
                 int n = count_of(&k->census, cx + dx, cz + dz);
-                Color col = n >= TOO_MUCH ? (Color){ 230, 70, 60, 255 } : n >= BUSY ? (Color){ 230, 200, 60, 255 }
-                          : n > 0 ? (Color){ 70, 190, 190, 255 } : (Color){ 120, 120, 120, 120 };
+                Color col = n >= TOO_MUCH ? Pal_Raylib(Pal()->red) : n >= BUSY ? Pal_Raylib(Pal()->yellow)
+                          : n > 0 ? (Color){ 70, 190, 190, 255 } : Pal_Raylib(Pal_Alpha(Pal()->overlay1, 120));
                 square(c, cx + dx, cz + dz, 0, 0.05f, col);
                 if (n > 0) {                                   // a faint floor, so the busy cells stand out from afar
                     Color fill = col;

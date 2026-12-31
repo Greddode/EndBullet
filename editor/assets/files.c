@@ -1,5 +1,6 @@
 // The Files panel's model (files.h).
 #include "ui/nk_panels.h"
+#include "ui/nk_palette.h"
 #include "assets/files.h"
 #include "script/graph_edit.h"
 #include "script/timeline_edit.h"
@@ -43,25 +44,25 @@ static Kind kind_of(const char *rel, bool folder) {
     if (folder) return (Kind){ "", (Color){ 0 } };
     const char *ext = GetFileExtension(rel);
     if (!ext) ext = "";
-    if (IsFileExtension(rel, ".glb;.gltf;.obj;.fbx;.iqm;.vox;.m3d")) return (Kind){ "MDL", (Color){ 110, 170, 250, 255 } };
-    if (IsFileExtension(rel, ".png;.jpg;.jpeg;.tga;.bmp;.gif;.psd;.hdr")) return (Kind){ "TEX", (Color){ 120, 210, 140, 255 } };
-    if (IsFileExtension(rel, ".wav;.ogg;.mp3;.flac;.qoa")) return (Kind){ "SND", (Color){ 230, 180, 90, 255 } };
-    if (IsFileExtension(rel, ".lua")) return (Kind){ "LUA", (Color){ 190, 140, 240, 255 } };
-    if (IsFileExtension(rel, ".js;.mjs")) return (Kind){ "JS", (Color){ 235, 205, 80, 255 } };
-    if (IsFileExtension(rel, ".py")) return (Kind){ "PY", (Color){ 95, 160, 215, 255 } };
-    if (IsFileExtension(rel, ".cpp;.cc;.cxx;.hpp;.hh;.hxx;.inl")) return (Kind){ "C++", (Color){ 110, 150, 220, 255 } };
-    if (IsFileExtension(rel, ".rs")) return (Kind){ "RS", (Color){ 225, 130, 90, 255 } };
-    if (IsFileExtension(rel, ".timeline")) return (Kind){ "TL", (Color){ 240, 190, 70, 255 } };
-    if (IsFileExtension(rel, ".vcode")) return (Kind){ "VS", (Color){ 230, 120, 170, 255 } };
-    if (IsFileExtension(rel, ".shadergraph")) return (Kind){ "SHD", (Color){ 150, 220, 90, 255 } };
-    if (IsFileExtension(rel, ".animgraph")) return (Kind){ "ANM", (Color){ 240, 170, 90, 255 } };
-    if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", (Color){ 160, 160, 240, 255 } };
-    if (IsFileExtension(rel, ".scene")) return (Kind){ "SCN", (Color){ 240, 130, 130, 255 } };
-    if (IsFileExtension(rel, ".prefab")) return (Kind){ "PFB", (Color){ 100, 200, 220, 255 } };
-    if (IsFileExtension(rel, ".terrain")) return (Kind){ "TER", (Color){ 140, 190, 100, 255 } };
-    if (IsFileExtension(rel, ".mat")) return (Kind){ "MAT", (Color){ 240, 200, 110, 255 } };
-    if (IsFileExtension(rel, ".theme")) return (Kind){ "THM", (Color){ 200, 150, 240, 255 } };
-    if (IsFileExtension(rel, ".csv")) return (Kind){ "STR", (Color){ 150, 200, 200, 255 } };
+    if (IsFileExtension(rel, ".glb;.gltf;.obj;.fbx;.iqm;.vox;.m3d")) return (Kind){ "MDL", Pal_Raylib(Pal()->blue) };
+    if (IsFileExtension(rel, ".png;.jpg;.jpeg;.tga;.bmp;.gif;.psd;.hdr")) return (Kind){ "TEX", Pal_Raylib(Pal()->green) };
+    if (IsFileExtension(rel, ".wav;.ogg;.mp3;.flac;.qoa")) return (Kind){ "SND", Pal_Raylib(Pal()->yellow) };
+    if (IsFileExtension(rel, ".lua")) return (Kind){ "LUA", Pal_Raylib(Pal()->purple) };
+    if (IsFileExtension(rel, ".js;.mjs")) return (Kind){ "JS", Pal_Raylib(Pal()->yellow) };
+    if (IsFileExtension(rel, ".py")) return (Kind){ "PY", Pal_Raylib(Pal()->blue) };
+    if (IsFileExtension(rel, ".cpp;.cc;.cxx;.hpp;.hh;.hxx;.inl")) return (Kind){ "C++", Pal_Raylib(Pal()->blue) };
+    if (IsFileExtension(rel, ".rs")) return (Kind){ "RS", Pal_Raylib(Pal()->orange) };
+    if (IsFileExtension(rel, ".timeline")) return (Kind){ "TL", Pal_Raylib(Pal()->yellow) };
+    if (IsFileExtension(rel, ".vcode")) return (Kind){ "VS", Pal_Raylib(Pal()->pink) };
+    if (IsFileExtension(rel, ".shadergraph")) return (Kind){ "SHD", Pal_Raylib(Pal()->green) };
+    if (IsFileExtension(rel, ".animgraph")) return (Kind){ "ANM", Pal_Raylib(Pal()->orange) };
+    if (IsFileExtension(rel, ".c;.h")) return (Kind){ "C", Pal_Raylib(Pal()->accent) };
+    if (IsFileExtension(rel, ".scene")) return (Kind){ "SCN", Pal_Raylib(Pal()->red) };
+    if (IsFileExtension(rel, ".prefab")) return (Kind){ "PFB", Pal_Raylib(Pal()->teal) };
+    if (IsFileExtension(rel, ".terrain")) return (Kind){ "TER", Pal_Raylib(Pal()->green) };
+    if (IsFileExtension(rel, ".mat")) return (Kind){ "MAT", Pal_Raylib(Pal()->yellow) };
+    if (IsFileExtension(rel, ".theme")) return (Kind){ "THM", Pal_Raylib(Pal()->pink) };
+    if (IsFileExtension(rel, ".csv")) return (Kind){ "STR", Pal_Raylib(Pal()->teal) };
     (void)ext;
     return (Kind){ "", (Color){ 0 } };
 }

@@ -510,7 +510,7 @@ static void draw_camera2d(Matrix m, const CCamera2D *cc, bool selected) {
     Vector3 p = { m.m12, m.m13, m.m14 };
     Vector3 k[4] = { Vector3Subtract(Vector3Subtract(p, x), y), Vector3Subtract(Vector3Add(p, x), y),
                      Vector3Add(Vector3Add(p, x), y), Vector3Add(Vector3Subtract(p, x), y) };
-    Color c = selected ? (Color){ 250, 220, 60, 255 } : (Color){ 180, 140, 250, 255 };
+    Color c = selected ? Pal_Raylib(Pal()->yellow) : Pal_Raylib(Pal()->purple);
     for (int i = 0; i < 4; i++) Draw3D_Line(k[i], k[(i + 1) % 4], c);
 }
 
@@ -546,7 +546,7 @@ static void draw_light(Matrix m, const CLight *l, bool selected) {
     Vector3 p = { m.m12, m.m13, m.m14 };
     Vector3 x = Vector3Normalize((Vector3){ m.m0, m.m1, m.m2 }), y = Vector3Normalize((Vector3){ m.m4, m.m5, m.m6 });
     Vector3 f = Vector3Normalize((Vector3){ -m.m8, -m.m9, -m.m10 });
-    Color c = selected ? (Color){ 250, 220, 60, 255 } : (Color){ l->color.r, l->color.g, l->color.b, 255 };
+    Color c = selected ? Pal_Raylib(Pal()->yellow) : (Color){ l->color.r, l->color.g, l->color.b, 255 };
     Vector3 X = { 1, 0, 0 }, Y = { 0, 1, 0 }, Z = { 0, 0, 1 };
     switch (l->type) {
     case LIGHT_DIRECTIONAL:
@@ -596,17 +596,17 @@ static void draw_scene_outlines(void) {
         if (cam2d) { draw_camera2d(((const CWorldTransform *)q.data[0])->matrix, cam2d, selected); continue; }
         SpriteQuad quad;
         if (Sprite_EntityQuad(ed.world, q.entity, ed.project.root, true, &quad)) {   // a picture shows itself
-            Color yellow = q.entity == Selection_Primary() ? (Color){ 250, 220, 60, 255 } : (Color){ 250, 170, 60, 255 };
+            Color yellow = q.entity == Selection_Primary() ? Pal_Raylib(Pal()->yellow) : Pal_Raylib(Pal()->orange);
             for (int i = 0; selected && i < 4; i++) Draw3D_Line(quad.pos[i], quad.pos[(i + 1) % 4], yellow);
             continue;
         }
         BoundingBox b = Scene_EntityBounds(ed.world, ed.models, q.entity);
-        Color c = selected ? (q.entity == Selection_Primary() ? (Color){ 250, 220, 60, 255 } : (Color){ 250, 170, 60, 255 })
-                           : (Color){ 60, 70, 90, 200 };
+        Color c = selected ? (q.entity == Selection_Primary() ? Pal_Raylib(Pal()->yellow) : Pal_Raylib(Pal()->orange))
+                           : Pal_Raylib(Pal_Alpha(Pal()->mantle, 200));
         const CCamera *camc = World_GetRaw(ed.world, q.entity, ed.ids.camera);
         const CLight *light = light_id != COMPONENT_NONE ? World_GetRaw(ed.world, q.entity, light_id) : NULL;
         if (light) { draw_light(((const CWorldTransform *)q.data[0])->matrix, light, selected); continue; }
-        if (camc) draw_camera(((const CWorldTransform *)q.data[0])->matrix, camc, selected ? c : (Color){ 230, 230, 240, 255 });
+        if (camc) draw_camera(((const CWorldTransform *)q.data[0])->matrix, camc, selected ? c : Pal_Raylib(Pal()->text));
         else Draw3D_WireBox(b, c);
         Entity parent = Scene_Parent(ed.world, q.entity);
         if (selected && parent) Draw3D_Line(Scene_WorldPosition(ed.world, q.entity), Scene_WorldPosition(ed.world, parent), c);

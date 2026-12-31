@@ -93,16 +93,19 @@ static struct nk_color pin_color(char kind) {
 }
 
 static struct nk_color head_color(const GraphNodeDef *d) {
-    static const struct { const char *cat; struct nk_color c; } table[] = {
-        { "Events", { 170, 65, 65, 255 } },   { "Flow", { 85, 110, 165, 255 } },     { "Variables", { 190, 125, 55, 255 } },
-        { "Values", { 75, 150, 115, 255 } },  { "Math", { 80, 140, 95, 255 } },      { "Logic", { 140, 95, 165, 255 } },
-        { "Vector", { 180, 160, 65, 255 } },  { "Entity", { 65, 140, 180, 255 } },   { "Other", { 115, 115, 115, 255 } },
-        { "Result", { 170, 65, 65, 255 } },   { "Material", { 190, 125, 55, 255 } }, { "Input", { 65, 140, 180, 255 } },
-        { "Coordinates", { 120, 150, 60, 255 } }, { "Pattern", { 140, 95, 165, 255 } }, { "Colour", { 180, 90, 130, 255 } },
-        { "States", { 190, 130, 55, 255 } },
+    const EdPal *p = Pal();
+    static const struct { const char *cat; int role; } table[] = {
+        { "Events", 0 }, { "Result", 0 }, { "Flow", 1 }, { "Variables", 2 }, { "Material", 2 }, { "States", 2 },
+        { "Values", 3 }, { "Math", 3 }, { "Coordinates", 3 }, { "Logic", 4 }, { "Pattern", 4 }, { "Vector", 5 },
+        { "Entity", 6 }, { "Input", 6 }, { "Colour", 7 }, { "Other", 8 },
     };
-    for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (strcmp(table[i].cat, d->category) == 0) return table[i].c;
-    return Pal()->accent;               // a function from the engine
+    const struct nk_color role[9] = { p->red, p->accent, p->orange, p->green, p->purple, p->yellow, p->teal, p->pink, p->overlay1 };
+    struct nk_color c = p->accent;       // a function from the engine
+    for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (strcmp(table[i].cat, d->category) == 0) c = role[table[i].role];
+    // dark enough for the light title text (and light enough for dark text on the Light theme)
+    float t = p->light ? 0.15f : 0.55f;
+    struct nk_color base = p->light ? nk_rgb(255, 255, 255) : p->base;
+    return nk_rgb((int)(c.r + (base.r - c.r) * t), (int)(c.g + (base.g - c.g) * t), (int)(c.b + (base.b - c.b) * t));
 }
 
 // ---------- Layout ----------

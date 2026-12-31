@@ -393,7 +393,7 @@ void NkFiles_DragFrame(void) {
         Vector2 m = GetMousePosition();
         const char *name = GetFileName(drag);
         int size = 18;
-        DrawRectangleRec((Rectangle){ m.x + 12, m.y + 8, (float)MeasureText(name, size) + 16, (float)size + 10 }, (Color){ 50, 90, 140, 230 });
+        DrawRectangleRec((Rectangle){ m.x + 12, m.y + 8, (float)MeasureText(name, size) + 16, (float)size + 10 }, Pal_Raylib(Pal_Alpha(Pal()->selection, 230)));
         DrawText(name, (int)m.x + 20, (int)m.y + 13, size, RAYWHITE);
     }
     if (!down) {

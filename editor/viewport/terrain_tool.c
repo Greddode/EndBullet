@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/spline.h"
 #include <stdlib.h>
 #include "engine/draw3d.h"
@@ -270,7 +271,7 @@ void TerrainTool_Draw3D(Terrain *terrain) {
         return;
     }
     if (!has_hit) return;
-    Color c = set.scatter ? (Color){ 110, 220, 120, 255 } : set.op == TERRAIN_BRUSH_PAINT ? Terrain_LayerTint(terrain, set.layer) : (Color){ 255, 220, 80, 255 };
+    Color c = set.scatter ? Pal_Raylib(Pal()->green) : set.op == TERRAIN_BRUSH_PAINT ? Terrain_LayerTint(terrain, set.layer) : Pal_Raylib(Pal()->yellow);
     c = ColorBrightness(c, 0.3f);
     ring(terrain, set.radius, c);
     if (set.falloff < 0.98f) ring(terrain, set.radius * (1.0f - set.falloff), Fade(c, 0.6f));

@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/physics.h"
 #include <raymath.h>
@@ -56,7 +57,7 @@ void JointView_Draw(void) {
         const CJoint *j = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
         bool selected = Selection_Has(q.entity);
-        Color c = j->broken ? (Color){ 130, 130, 130, 200 } : selected ? (Color){ 255, 190, 60, 255 } : (Color){ 235, 140, 30, 220 };
+        Color c = j->broken ? Pal_Raylib(Pal_Alpha(Pal()->overlay1, 200)) : selected ? (Color){ 255, 190, 60, 255 } : Pal_Raylib(Pal_Alpha(Pal()->orange, 220));
         Color thin = { c.r, c.g, c.b, 90 };
         Vector3 p = { m.m12, m.m13, m.m14 };
         Vector3 axis = Vector3Normalize((Vector3){ m.m4, m.m5, m.m6 });

@@ -5,6 +5,7 @@
 //   --play                   start Play mode once the project is open
 //   --players <n>            Play with n players: the others get windows of their own
 //   --select <name>          select and frame the top-level entity with that name once open (for screenshots)
+//   --script <file>          open that script in the script editor (for screenshots)
 //   --graph <file>           open that .vcode, .animgraph or .shadergraph in the Graph panel (for screenshots)
 //   --screenshot <file.png>  save a picture of the window after a moment, then quit
 //   --screenshot-at <frames> how long that moment is (default 90 frames)
@@ -73,6 +74,8 @@ static bool        crash_test;            // --crash-test
 static bool        play_on_open;          // --play
 static const char *select_name;           // --select (a name, or a path "UI/Help")
 static const char *workspace_name;        // --workspace 3d | 2d | ui | script
+static bool show_settings;                // --settings: open the Settings window (for screenshots)
+static const char *script_name;           // --script <file>: open that script in the script editor (for screenshots)
 static const char *graph_name;            // --graph <file>: open that visual script or animation graph (for screenshots)
 static const char *timeline_name;         // --timeline <file>: open that timeline in the Timeline panel (for screenshots)
 static Config settings;
@@ -494,7 +497,9 @@ static void on_init(World *world) {
     NkShell_Init(&settings);
     if (workspace_name && ed.has_project)
         NkShell_SetWorkspace(strcmp(workspace_name, "ui") == 0 ? NK_WORKSPACE_UI : strcmp(workspace_name, "script") == 0 ? NK_WORKSPACE_SCRIPT : strcmp(workspace_name, "2d") == 0 ? NK_WORKSPACE_2D : NK_WORKSPACE_3D);
+    if (show_settings) { NkSettings_Show(); show_settings = false; }
     if (graph_name && ed.has_project) NkGraph_Open(graph_name);
+    if (script_name && ed.has_project) { ScriptDocs_Open(script_name); script_name = NULL; }
     if (timeline_name && ed.has_project) NkTimeline_Open(timeline_name);
     Log_Info("%s ready", EDITOR_TITLE);
 }
@@ -661,6 +666,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--players") == 0 && i + 1 < argc) { int n = atoi(argv[++i]); *Play_Players() = n < 1 ? 1 : n > PLAY_WINDOWS_MAX + 1 ? PLAY_WINDOWS_MAX + 1 : n; }
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else if (strcmp(argv[i], "--workspace") == 0 && i + 1 < argc) workspace_name = argv[++i];
+        else if (strcmp(argv[i], "--settings") == 0) show_settings = true;
+        else if (strcmp(argv[i], "--script") == 0 && i + 1 < argc) script_name = argv[++i];
         else if (strcmp(argv[i], "--graph") == 0 && i + 1 < argc) graph_name = argv[++i];
         else if (strcmp(argv[i], "--timeline") == 0 && i + 1 < argc) timeline_name = argv[++i];
         else start_folder = argv[i];

@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/physics.h"
 #include <raymath.h>
@@ -80,7 +81,7 @@ void ColliderView_Draw(void) {
     for (Query q = World_Query(ed.world, ids, 2); Query_Next(&q);) {
         const CCollider *cc = q.data[0];
         Matrix m = ((const CWorldTransform *)q.data[1])->matrix;
-        Color c = cc->is_trigger ? (Color){ 150, 240, 170, 160 } : (Color){ 60, 220, 90, 255 };
+        Color c = cc->is_trigger ? (Color){ 150, 240, 170, 160 } : Pal_Raylib(Pal()->green);
         if (cc->shape == PHYS_SHAPE_MESH) {
             if (!Selection_Has(q.entity)) continue;
             const CModel *model = World_GetRaw(ed.world, q.entity, ed.ids.model);

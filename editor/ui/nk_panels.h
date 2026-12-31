@@ -5,6 +5,7 @@
 #include <stdbool.h>
 struct nk_context;
 struct nk_vec2;
+struct nk_color;
 // The size for a dropdown opened from the next widget: w x h, made shorter to fit above the
 // bottom of its panel (a dropdown cannot leave its panel; its list scrolls instead)
 struct nk_vec2 NkDropSize(struct nk_context *ctx, float w, float h);
@@ -49,6 +50,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user);   // nk_viewport.c
 void NkViewport_Render(void);                                // after Viewport_Render, before the UI
 void NkViewport_Shutdown(void);
 void NkViewport_Menu(struct nk_context *ctx);                // the view's right-click menu (a window)
+bool NkButtonTone(struct nk_context *ctx, const char *label, struct nk_color tone);   // nk_theme.c
 bool NkCheckbox(struct nk_context *ctx, const char *label, bool *active);   // nk_checkbox_label, plainer when on
 void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an EditorTheme
 void NkTheme_Backdrop(int theme, unsigned char rgb[3]);      // the colour behind the panels

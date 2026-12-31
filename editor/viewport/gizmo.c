@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include "app/prefs.h"
@@ -32,7 +33,7 @@ static Vector3 drag_world[MAX_DRAG];
 static int drag_n;
 
 static const Vector3 AXES[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-static const Color AXIS_COLORS[3] = { { 225, 70, 60, 255 }, { 90, 200, 70, 255 }, { 70, 130, 240, 255 } };
+#define AXIS_COLORS ((const Color[3]){ Pal_Raylib(Pal()->red), Pal_Raylib(Pal()->green), Pal_Raylib(Pal()->blue) })
 
 void      Gizmo_SetMode(GizmoMode m) { if (active < 0) mode = m; }
 GizmoMode Gizmo_Mode(void)            { return mode; }
@@ -215,7 +216,7 @@ void Gizmo_Draw3D(Camera3D cam) {
     for (int a = 0; a < 3; a++) {
         if (flat && (mode == GIZMO_ROTATE ? a != 2 : a == 2)) continue;
         bool lit = a == active || (active < 0 && a == hot);
-        Color c = lit ? (Color){ 250, 220, 60, 255 } : AXIS_COLORS[a];
+        Color c = lit ? Pal_Raylib(Pal()->yellow) : AXIS_COLORS[a];
         if (mode == GIZMO_ROTATE) {
             // A ring around the axis
             Vector3 u = AXES[(a + 1) % 3], v = AXES[(a + 2) % 3];

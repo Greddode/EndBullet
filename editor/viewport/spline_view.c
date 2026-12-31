@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "ui/nk_palette.h"
 #include "engine/draw3d.h"
 #include "engine/render.h"
 #include "engine/spline.h"
@@ -72,8 +73,8 @@ static void draw_one(Entity e, bool selected) {
     bool mine = selected && e == edit_entity;
     for (int i = 0; i < w.count; i++) {
         float r = world_size_for_pixels(w.points[i], selected ? 6.0f : 3.5f);
-        Color pc = i == 0 ? (Color){ 90, 220, 90, 255 } : i == w.count - 1 && !w.closed ? (Color){ 230, 90, 80, 255 } : c;
-        if (mine && i == sel_point) pc = (Color){ 255, 240, 90, 255 };
+        Color pc = i == 0 ? Pal_Raylib(Pal()->green) : i == w.count - 1 && !w.closed ? Pal_Raylib(Pal()->red) : c;
+        if (mine && i == sel_point) pc = Pal_Raylib(Pal()->yellow);
         Draw3D_Sphere(w.points[i], r, pc);
         if (mine && i == sel_point && !w.corner[i]) {
             Vector3 h = Spline_Handle(&w, i);
