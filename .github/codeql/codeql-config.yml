@@ -1,0 +1,6 @@
+name: EndBullet CodeQL config
+# Third-party code is not ours to fix: keep it out of the results.
+paths-ignore:
+  - engine/third_party
+  - engine/src/third_party
+  - editor/third_party
