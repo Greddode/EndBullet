@@ -1,4 +1,5 @@
 #include "app/editor.h"
+#include "engine/material.h"
 #include "engine/profiler.h"
 #include "ui/nk_shell.h"
 #include "ui/nk_dock.h"
@@ -164,6 +165,9 @@ void Viewport_Status(char *out, size_t size) {
         TerrainStreamInfo info = Terrain_StreamInfo(ed.terrain);
         snprintf(out + n, size - (size_t)n, "   %d regions (%.0f MB)%s", info.loaded, info.bytes / 1048576.0, info.tiles_pending ? ", building" : "");
     }
+    int left = Material_PicturesLeft();
+    size_t used = strlen(out);
+    if (left && used < size) snprintf(out + used, size - used, "   compressing %d picture%s", left, left == 1 ? "" : "s");
 }
 
 const char *Viewport_Hint(void) {

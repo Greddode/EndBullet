@@ -15,12 +15,14 @@ static const FieldInfo fields[] = {
                   .tooltip = "Metres between the points where light is kept. Closer shows more detail and bakes slower. Walls thinner than half of it can let light through"),
     REFLECT_FIELD(CLightVolume, blend, FIELD_F32, .min = 0, .max = 100, .step = 0.05f, .tooltip = "Metres over which it fades in from the box's walls"),
     REFLECT_FIELD(CLightVolume, intensity, FIELD_F32, .min = 0, .max = 8, .step = 0.01f),
+    REFLECT_FIELD(CLightVolume, detail, FIELD_F32, .min = 0, .max = 1, .step = 0.01f,
+                  .tooltip = "Metres between fine points on the surfaces: sharp shadows of baked lamps and dark corners. 0.05 is sharp, 0 is off. Halving it takes four times as long and as much memory"),
     REFLECT_FIELD(CLightVolume, bounces, FIELD_I32, .min = 0, .max = 8, .tooltip = "How often light bounces from surface to surface"),
     REFLECT_FIELD(CLightVolume, rays, FIELD_I32, .min = 32, .max = 4096, .step = 32, .tooltip = "Rays from each point: more is smoother and bakes slower"),
     REFLECT_FIELD(CLightVolume, data, FIELD_ASSET, .tooltip = "The baked light; Bake makes it"),
 };
 
-static const CLightVolume defaults = { .size = { 12, 5, 12 }, .spacing = 1, .blend = 0.5f, .intensity = 1, .bounces = 3, .rays = 256 };
+static const CLightVolume defaults = { .size = { 12, 5, 12 }, .spacing = 1, .blend = 0.5f, .intensity = 1, .detail = 0.05f, .bounces = 3, .rays = 256 };
 
 const TypeInfo CLightVolumeType = REFLECT_NAMED_TYPE(CLightVolume, "LightVolume", fields, &defaults,
                                                      .tooltip = "Baked light: bounces, shaded corners and baked lamps for everything inside its box");
@@ -53,20 +55,34 @@ void LightVolume_Encode(Vector3 c, uint8_t t[4]) {
 // ---------- Files ----------
 
 #define MAGIC 0x314C4245u        // "EBL1"
+#define MAGIC_FINE 0x324C4245u   // "EBL2": the same, then a Fine, the index and the tiles
+typedef struct { int32_t cells[3], tiles; float cell; } Fine;
 typedef struct { uint32_t magic; int32_t n[3]; float offset; } Header;
 typedef struct { char full[1024]; long mtime; double looked; LightGrid grid; unsigned stamp; bool ok; } File;
 static File    *files;
 static int      file_n, file_cap;
 static unsigned stamps;
 
+static size_t index_size(const int cells[3]) { return (size_t)cells[0] * (size_t)cells[1] * (size_t)cells[2] * 3 * 2 * sizeof(uint16_t); }
+#define TILE_SIZE (LIGHT_TILE * LIGHT_TILE * 4)
+
+void LightGrid_Free(LightGrid *g) {
+    free(g->texel); free(g->index); free(g->tile);
+    *g = (LightGrid){ 0 };
+}
+
 bool LightGrid_Save(const LightGrid *g, const char *full) {
     char tmp[1040];
     snprintf(tmp, sizeof tmp, "%s.tmp", full);
     FILE *f = fopen(tmp, "wb");
     if (!f) return false;
-    Header h = { MAGIC, { g->n[0], g->n[1], g->n[2] }, g->offset };
+    const Fine fine = { { g->cells[0], g->cells[1], g->cells[2] }, g->tiles, g->cell };
+    Header h = { g->tiles ? MAGIC_FINE : MAGIC, { g->n[0], g->n[1], g->n[2] }, g->offset };
     size_t size = (size_t)g->n[0] * (size_t)g->n[1] * (size_t)g->n[2] * 24;
     bool ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(g->texel, 1, size, f) == size;
+    if (ok && g->tiles)
+        ok = fwrite(&fine, sizeof fine, 1, f) == 1 && fwrite(g->index, 1, index_size(g->cells), f) == index_size(g->cells) &&
+             fwrite(g->tile, TILE_SIZE, (size_t)g->tiles, f) == (size_t)g->tiles;
     ok = fclose(f) == 0 && ok;
     if (ok) { remove(full); ok = rename(tmp, full) == 0; }       // Windows' rename does not replace
     if (!ok) remove(tmp);
@@ -74,9 +90,28 @@ bool LightGrid_Save(const LightGrid *g, const char *full) {
     return ok;
 }
 
+static bool load_fine(LightGrid *g, const unsigned char *data, size_t size) {
+    Fine h;
+    memcpy(&h, data, sizeof h);
+    double cells = 1;
+    for (int i = 0; i < 3; i++) { if (h.cells[i] < 1 || h.cells[i] > 4096) return false; cells *= h.cells[i]; }
+    if (cells > 1 << 22 || h.tiles < 1 || h.tiles > LIGHT_VOLUME_TILES || !(h.cell > 0)) return false;
+    const size_t index = index_size(h.cells), tiles = (size_t)h.tiles * TILE_SIZE;
+    if (size != sizeof h + index + tiles) return false;
+    g->index = malloc(index);
+    g->tile = malloc(tiles);
+    if (!g->index || !g->tile) return false;
+    memcpy(g->index, data + sizeof h, index);
+    memcpy(g->tile, data + sizeof h + index, tiles);
+    for (size_t i = 0; i < index / 2; i++) if (g->index[i] > h.tiles) return false;
+    memcpy(g->cells, h.cells, sizeof h.cells);
+    g->tiles = h.tiles;
+    g->cell = h.cell;
+    return true;
+}
+
 static void load(File *f) {
-    free(f->grid.texel);
-    f->grid = (LightGrid){ 0 };
+    LightGrid_Free(&f->grid);
     f->ok = false;
     f->stamp = ++stamps;
     size_t size = 0;
@@ -84,14 +119,14 @@ static void load(File *f) {
     Header h;
     if (data && size > sizeof h) {
         memcpy(&h, data, sizeof h);
-        bool sane = h.magic == MAGIC;
+        bool sane = h.magic == MAGIC || h.magic == MAGIC_FINE;
         for (int i = 0; i < 3; i++) sane = sane && h.n[i] >= 2 && h.n[i] <= 256;
         size_t want = sane ? (size_t)h.n[0] * (size_t)h.n[1] * (size_t)h.n[2] * 24 : 0;
-        if (sane && want <= (size_t)LIGHT_VOLUME_POINTS * 24 && size == sizeof h + want && (f->grid.texel = malloc(want))) {
+        if (sane && want <= (size_t)LIGHT_VOLUME_POINTS * 24 && (h.magic == MAGIC ? size == sizeof h + want : size > sizeof h + want + sizeof(Fine)) && (f->grid.texel = malloc(want))) {
             memcpy(f->grid.n, h.n, sizeof h.n);
             f->grid.offset = h.offset;
             memcpy(f->grid.texel, data + sizeof h, want);
-            f->ok = true;
+            f->ok = h.magic == MAGIC || load_fine(&f->grid, data + sizeof h + want, size - sizeof h - want);
         }
     }
     if (data) VirtualFiles_Free(data);
@@ -120,7 +155,7 @@ static const File *file_of(const char *full) {
 }
 
 void LightVolume_Unload(void) {
-    for (int i = 0; i < file_n; i++) free(files[i].grid.texel);
+    for (int i = 0; i < file_n; i++) LightGrid_Free(&files[i].grid);
     free(files);
     files = NULL;
     file_n = file_cap = 0;

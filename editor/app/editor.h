@@ -278,6 +278,7 @@ Entity SceneEdit_CreatePostFxArea(Vector3 world_pos);            // with a PostF
 Entity SceneEdit_CreateMistVolume(Vector3 world_pos);            // switches the PostFx's Mist on, or makes a PostFx for it
 Entity SceneEdit_CreateLightVolume(Vector3 world_pos);           // a LightVolume standing there
 Entity SceneEdit_CreateReflectionProbe(Vector3 world_pos);       // a ReflectionProbe standing there
+Entity SceneEdit_CreateWater(Vector3 world_pos);                 // clear Water, its surface there
 Entity SceneEdit_CreateSky(void);                                 // a Sky: the background   // a particle emitter, or the fog preset
 Entity SceneEdit_CreateLight(int type, Vector3 world_pos);   // LightType (lighting.h), aimed sensibly   // main if it is the scene's first camera
 Entity SceneEdit_CreateTerrain(void);               // refused (logged) if the scene has one

@@ -35,6 +35,20 @@ static void BuildPoseFromParentJoints(BoneInfo *bones, int boneCount, Transform 
 static Model LoadGLTF(const char *fileName);
 static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCount);
 
+// EndBullet: an array with one element per index instead of one per vertex; frees the old one
+static void *SpreadVertices(void *array, size_t size, const unsigned int *index, int count, int vertexCount)
+{
+    if (array == NULL) return NULL;
+    char *out = (char *)RL_CALLOC(count > 0 ? count : 1, size);
+    for (int i = 0; (out != NULL) && (i < count); i++)
+    {
+        size_t from = (index[i] < (unsigned int)vertexCount)? index[i] : 0;
+        memcpy(out + (size_t)i*size, (const char *)array + from*size, size);
+    }
+    RL_FREE(array);
+    return out;
+}
+
 Model LoadModel(const char *fileName)
 {
     Model model = { 0 };
@@ -926,6 +940,7 @@ static Model LoadGLTF(const char *fileName)
 
         // Load our model data: meshes and materials
         model.meshCount = primitivesCount;
+        unsigned int **wideIndices = (unsigned int **)RL_CALLOC(primitivesCount + 1, sizeof(unsigned int *));
         model.meshes = (Mesh *)RL_CALLOC(model.meshCount, sizeof(Mesh));
 
         // NOTE: Keep an extra slot for default material, in case some mesh requires it
@@ -1508,16 +1523,35 @@ static Model LoadGLTF(const char *fileName)
                         }
                         else if (attribute->component_type == cgltf_component_type_r_32u)
                         {
-                            // Init raylib mesh indices to copy glTF attribute data
-                            model.meshes[meshIndex].indices = (unsigned short *)RL_MALLOC(attribute->count*sizeof(unsigned short));
-                            LOAD_ATTRIBUTE_CAST(attribute, 1, unsigned int, model.meshes[meshIndex].indices, unsigned short);
-
-                            TRACELOG(LOG_WARNING, "MODEL: [%s] Indices data converted from u32 to u16, possible loss of data", fileName);
+                            // EndBullet: more vertices than 16 bits can number: kept aside, and the vertices written out below
+                            if (model.meshes[meshIndex].vertexCount > 65535)
+                            {
+                                wideIndices[meshIndex] = (unsigned int *)RL_MALLOC(attribute->count*sizeof(unsigned int));
+                                LOAD_ATTRIBUTE(attribute, 1, unsigned int, wideIndices[meshIndex]);
+                            }
+                            else
+                            {
+                                model.meshes[meshIndex].indices = (unsigned short *)RL_MALLOC(attribute->count*sizeof(unsigned short));
+                                LOAD_ATTRIBUTE_CAST(attribute, 1, unsigned int, model.meshes[meshIndex].indices, unsigned short);
+                            }
                         }
                         else TRACELOG(LOG_WARNING, "MODEL: [%s] Indices data format not supported, use u16", fileName);
                     }
                 }
                 else model.meshes[meshIndex].triangleCount = model.meshes[meshIndex].vertexCount/3;    // Unindexed mesh
+
+                // EndBullet: KHR_texture_transform of the colour texture, for all maps (exporters give them the same one)
+                if (mesh->primitives[p].material && mesh->primitives[p].material->pbr_metallic_roughness.base_color_texture.has_transform && model.meshes[meshIndex].texcoords)
+                {
+                    const cgltf_texture_transform *tr = &mesh->primitives[p].material->pbr_metallic_roughness.base_color_texture.transform;
+                    float c = cosf(tr->rotation), s = sinf(tr->rotation);
+                    for (int t = 0; t < model.meshes[meshIndex].vertexCount; t++)
+                    {
+                        float *uv = model.meshes[meshIndex].texcoords + t*2, u = uv[0]*tr->scale[0], v = uv[1]*tr->scale[1];
+                        uv[0] = c*u + s*v + tr->offset[0];
+                        uv[1] = -s*u + c*v + tr->offset[1];
+                    }
+                }
 
                 // Assign to the primitive mesh the corresponding material index
                 // NOTE: If no material defined, mesh uses the already assigned default material (index: 0)
@@ -1761,6 +1795,28 @@ static Model LoadGLTF(const char *fileName)
             model.currentPose = NULL;
             model.boneMatrices = NULL;
         }
+
+        // EndBullet: meshes with more vertices than 16 bits can number get a vertex of their own per triangle corner
+        // (assets/mesh_weld.c then cuts them into indexed pieces)
+        for (int i = 0; i < primitivesCount; i++)
+        {
+            if (wideIndices[i] == NULL) continue;
+            Mesh *m = &model.meshes[i];
+            int count = m->triangleCount*3;
+            m->vertices = (float *)SpreadVertices(m->vertices, 3*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->texcoords = (float *)SpreadVertices(m->texcoords, 2*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->texcoords2 = (float *)SpreadVertices(m->texcoords2, 2*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->normals = (float *)SpreadVertices(m->normals, 3*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->tangents = (float *)SpreadVertices(m->tangents, 4*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->colors = (unsigned char *)SpreadVertices(m->colors, 4, wideIndices[i], count, m->vertexCount);
+            m->boneIndices = (unsigned char *)SpreadVertices(m->boneIndices, 4, wideIndices[i], count, m->vertexCount);
+            m->boneWeights = (float *)SpreadVertices(m->boneWeights, 4*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->animVertices = (float *)SpreadVertices(m->animVertices, 3*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->animNormals = (float *)SpreadVertices(m->animNormals, 3*sizeof(float), wideIndices[i], count, m->vertexCount);
+            m->vertexCount = count;
+            RL_FREE(wideIndices[i]);
+        }
+        RL_FREE(wideIndices);
 
         // Free all cgltf loaded data
         cgltf_free(data);

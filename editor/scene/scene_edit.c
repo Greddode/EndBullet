@@ -5,6 +5,7 @@
 #include "engine/scatter.h"
 #include "engine/lighting.h"
 #include "engine/sky.h"
+#include "engine/water.h"
 #include "engine/reflection_probe.h"
 #include "engine/decal.h"
 #include "engine/light_volume.h"
@@ -170,11 +171,33 @@ Entity SceneEdit_CreateSky(void) {
     CSky *s = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CSkyType));
     if (s) {
         Reflect_SetDefaults(&CSkyType, s);
-        s->mode = SKY_GRADIENT;
+        s->mode = SKY_REALISTIC;
+        s->clouds = 0.4f;
+        s->high_clouds = 0.4f;
         s->light = 0.6f;                     // (off by default, so scenes made before it look as they did)
     }
     Scene_UpdateTransforms(ed.world);
     begin("Create sky");
+    SceneCmd_Created(&ed.world, entity);
+    Selection_Set(entity);
+    end();
+    return entity;
+}
+
+Entity SceneEdit_CreateWater(Vector3 world_pos) {
+    if (!ed.world) return ENTITY_NULL;
+    Entity entity = Scene_Create(ed.world, "Water", ENTITY_NULL);
+    if (!entity) return ENTITY_NULL;
+    CWater *water = World_AddRaw(ed.world, entity, World_RegisterComponent(ed.world, &CWaterType));
+    if (water) {
+        Reflect_SetDefaults(&CWaterType, water);
+        water->clarity = 5;                  // (0 by default, so sheets made before it look as they did)
+        water->waves = 0.15f;
+        water->wave_length = 6;
+    }
+    Scene_SetWorldPosition(ed.world, entity, world_pos);
+    Scene_UpdateTransforms(ed.world);
+    begin("Create water");
     SceneCmd_Created(&ed.world, entity);
     Selection_Set(entity);
     end();

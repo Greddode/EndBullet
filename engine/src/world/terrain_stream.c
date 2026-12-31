@@ -65,7 +65,7 @@ struct StreamWorld {
     // the far mesh
     int      far_fs, far_per, far_n;      // samples per far step, far cells per region side, far samples per side
     float   *far_h;
-    Color   *far_c;
+    TerrainWeights *far_c;
     Mesh    *far_mesh;                    // per region
     uint8_t *far_state;                   // 0 none, 1 built, 2 stale
     bool     far_dirty;                   // the far data differs from the file
@@ -110,7 +110,7 @@ static Terrain *make_world(int regions, int rc, float spacing) {
         terrain->sw = sw; ts_free(terrain);
         return NULL;
     }
-    for (size_t i = 0; i < fc; i++) sw->far_c[i] = (Color){ 255, 0, 0, 0 };
+    for (size_t i = 0; i < fc; i++) sw->far_c[i] = TERRAIN_FIRST_LAYER;
     terrain->sw = sw;
     return terrain;
 }
@@ -454,7 +454,7 @@ TerrainStreamInfo Terrain_StreamInfo(const Terrain *terrain) {
     if (!terrain->sw) {
         info.loaded = 1;
         size_t c = (size_t)terrain->n * terrain->n;
-        info.bytes = c * (sizeof(float) + sizeof(Color) + 1);
+        info.bytes = c * (sizeof(float) + sizeof(TerrainWeights) + 1);
         return info;
     }
     const StreamWorld *sw = terrain->sw;
@@ -465,11 +465,11 @@ TerrainStreamInfo Terrain_StreamInfo(const Terrain *terrain) {
         info.loaded++;
         if (r->t->dirty) info.dirty++;
         size_t c = (size_t)r->t->n * r->t->n;
-        info.bytes += c * (sizeof(float) + sizeof(Color) + 1);
+        info.bytes += c * (sizeof(float) + sizeof(TerrainWeights) + 1);
         for (int k = 0; k < r->t->tiles * r->t->tiles; k++) info.bytes += tile_mesh_bytes(&r->t->tile[k]);
     }
     size_t fc = (size_t)sw->far_n * sw->far_n;
-    info.bytes += fc * (sizeof(float) + sizeof(Color));
+    info.bytes += fc * (sizeof(float) + sizeof(TerrainWeights));
     info.tiles_pending = sw->pending_tiles;
     return info;
 }
@@ -494,12 +494,12 @@ float ts_sample(const Terrain *terrain, int ix, int iz) {
     return r ? Terrain_GetSample(r, ix - rx * sw->rc, iz - rz * sw->rc) : 0.0f;
 }
 
-Color ts_splat(const Terrain *terrain, int ix, int iz) {
-    if (!in_grid(terrain, ix, iz)) return (Color){ 255, 0, 0, 0 };
+TerrainWeights ts_splat(const Terrain *terrain, int ix, int iz) {
+    if (!in_grid(terrain, ix, iz)) return TERRAIN_FIRST_LAYER;
     StreamWorld *sw = SW(terrain);
     int rx = imin_(ix / sw->rc, sw->N - 1), rz = imin_(iz / sw->rc, sw->N - 1);
     Terrain *r = query_region(terrain, rx, rz);
-    return r ? Terrain_GetSplat(r, ix - rx * sw->rc, iz - rz * sw->rc) : (Color){ 255, 0, 0, 0 };
+    return r ? Terrain_GetWeights(r, ix - rx * sw->rc, iz - rz * sw->rc) : TERRAIN_FIRST_LAYER;
 }
 
 float ts_height_at(const Terrain *terrain, float x, float z) {
@@ -570,7 +570,7 @@ void ts_set_sample(Terrain *terrain, int ix, int iz, float h) {
                 }
 }
 
-void ts_set_splat(Terrain *terrain, int ix, int iz, Color c) {
+void ts_set_splat(Terrain *terrain, int ix, int iz, TerrainWeights c) {
     if (!in_grid(terrain, ix, iz)) return;
     StreamWorld *sw = SW(terrain);
     int xr[2], xl[2], zr[2], zl[2];
@@ -579,7 +579,7 @@ void ts_set_splat(Terrain *terrain, int ix, int iz, Color c) {
         for (int b = 0; b < nz; b++) {
             Terrain *r = edit_region(sw, xr[a], zr[b]);
             if (!r) continue;
-            Terrain_SetSplat(r, xl[a], zl[b], c);
+            Terrain_SetWeights(r, xl[a], zl[b], c);
             far_stale_at(sw, xr[a], zr[b]);
         }
 }
@@ -601,15 +601,15 @@ static void unify(StreamWorld *sw, int ix, int iz) {
     Terrain *w = edit_region(sw, xr[win_a], zr[win_b]);
     if (!w) return;
     float h = Terrain_GetSample(w, xl[win_a], zl[win_b]);
-    Color c = Terrain_GetSplat(w, xl[win_a], zl[win_b]);
+    TerrainWeights c = Terrain_GetWeights(w, xl[win_a], zl[win_b]);
     for (int a = 0; a < nx; a++)
         for (int b = 0; b < nz; b++) {
             if (a == win_a && b == win_b) continue;
             Terrain *r = edit_region(sw, xr[a], zr[b]);
             if (!r) continue;
             if (Terrain_GetSample(r, xl[a], zl[b]) != h) Terrain_SetSample(r, xl[a], zl[b], h);
-            Color o = Terrain_GetSplat(r, xl[a], zl[b]);
-            if (o.r != c.r || o.g != c.g || o.b != c.b || o.a != c.a) Terrain_SetSplat(r, xl[a], zl[b], c);
+            TerrainWeights o = Terrain_GetWeights(r, xl[a], zl[b]);
+            if (memcmp(&o, &c, sizeof c) != 0) Terrain_SetWeights(r, xl[a], zl[b], c);
         }
 }
 
@@ -839,8 +839,8 @@ static void far_sample_region(StreamWorld *sw, int rx, int rz) {
         for (int fx = 0; fx <= fx1; fx++) {
             int i = (r->t->n) * (fz * fs) + fx * fs;
             size_t o = (size_t)(rz * per + fz) * sw->far_n + (rx * per + fx);
-            Color c = r->t->splat[i], old = sw->far_c[o];
-            if (sw->far_h[o] != r->t->h[i] || c.r != old.r || c.g != old.g || c.b != old.b || c.a != old.a) changed = true;
+            TerrainWeights c = r->t->splat[i];
+            if (sw->far_h[o] != r->t->h[i] || memcmp(&c, &sw->far_c[o], sizeof c) != 0) changed = true;
             sw->far_h[o] = r->t->h[i];
             sw->far_c[o] = c;
         }
@@ -880,6 +880,7 @@ static void far_chunk_build(StreamWorld *sw, int rx, int rz) {
     m.normals   = MemAlloc(m.vertexCount * 3 * sizeof(float));
     m.texcoords = MemAlloc(m.vertexCount * 2 * sizeof(float));
     m.colors    = MemAlloc(m.vertexCount * 4);
+    m.tangents  = MemAlloc(m.vertexCount * 4 * sizeof(float));
     m.indices   = MemAlloc(m.triangleCount * 3 * sizeof(unsigned short));
     int v = 0;
     for (int pass = 0; pass < 5; pass++) {              // 0: the grid, 1..4: the skirt's four edges
@@ -897,12 +898,12 @@ static void far_chunk_build(StreamWorld *sw, int rx, int rz) {
                 float nx = far_h_at(sw, fx - 1, fz) - far_h_at(sw, fx + 1, fz);
                 float nz = far_h_at(sw, fx, fz - 1) - far_h_at(sw, fx, fz + 1);
                 Vector3 nn = Vector3Normalize((Vector3){ nx, 2.0f * step, nz });
-                Color c = sw->far_c[(size_t)clampi_(fz, 0, sw->far_n - 1) * sw->far_n + clampi_(fx, 0, sw->far_n - 1)];
+                TerrainWeights c = sw->far_c[(size_t)clampi_(fz, 0, sw->far_n - 1) * sw->far_n + clampi_(fx, 0, sw->far_n - 1)];
                 float wx = fx * step, wz = fz * step;
                 m.vertices[v * 3 + 0] = wx; m.vertices[v * 3 + 1] = far_h_at(sw, fx, fz) - bias - dy; m.vertices[v * 3 + 2] = wz;
                 m.normals[v * 3 + 0] = nn.x; m.normals[v * 3 + 1] = nn.y; m.normals[v * 3 + 2] = nn.z;
                 m.texcoords[v * 2 + 0] = wx; m.texcoords[v * 2 + 1] = wz;
-                m.colors[v * 4 + 0] = c.r; m.colors[v * 4 + 1] = c.g; m.colors[v * 4 + 2] = c.b; m.colors[v * 4 + 3] = c.a;
+                terrain_put_weights(&m, v, c);
                 v++;
             }
         }
@@ -927,8 +928,8 @@ static void far_chunk_build(StreamWorld *sw, int rx, int rz) {
     m.triangleCount = k / 3;
     UploadMesh(&m, false);
     if (m.vaoId) {
-        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors); MemFree(m.indices);
-        m.vertices = NULL; m.normals = NULL; m.texcoords = NULL; m.colors = NULL; m.indices = NULL;
+        MemFree(m.vertices); MemFree(m.normals); MemFree(m.texcoords); MemFree(m.colors); MemFree(m.tangents); MemFree(m.indices);
+        m.vertices = NULL; m.normals = NULL; m.texcoords = NULL; m.colors = NULL; m.tangents = NULL; m.indices = NULL;
     }
     sw->far_mesh[i] = m;
     sw->far_state[i] = 1;
@@ -988,14 +989,16 @@ static uint32_t get_u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[
 
 static bool write_far(const StreamWorld *sw, const char *path) {
     size_t fc = (size_t)sw->far_n * sw->far_n;
-    size_t len = 8 + fc * 4 + fc * 4;
+    bool more = terrain_uses_more(sw->far_c, fc);              // layers 4 to 7 follow, if any is painted
+    size_t len = 8 + fc * 4 + fc * (more ? 8 : 4);
     uint8_t *buf = malloc(len);
     if (!buf) return false;
     put_u32(buf, FAR_MAGIC);
     put_u32(buf + 4, (uint32_t)sw->far_n);
     for (size_t i = 0; i < fc; i++) { uint32_t u; memcpy(&u, &sw->far_h[i], 4); put_u32(buf + 8 + i * 4, u); }
     uint8_t *c = buf + 8 + fc * 4;
-    for (size_t i = 0; i < fc; i++) { c[i * 4] = sw->far_c[i].r; c[i * 4 + 1] = sw->far_c[i].g; c[i * 4 + 2] = sw->far_c[i].b; c[i * 4 + 3] = sw->far_c[i].a; }
+    for (size_t i = 0; i < fc; i++) memcpy(c + i * 4, sw->far_c[i].w, 4);
+    for (size_t i = 0; more && i < fc; i++) memcpy(c + (fc + i) * 4, sw->far_c[i].w + 4, 4);
     bool ok = terrain_write_file(path, buf, len);
     free(buf);
     return ok;
@@ -1006,11 +1009,15 @@ static bool read_far(StreamWorld *sw, const char *path) {
     unsigned char *data = VirtualFiles_ReadFile(path, &size);
     if (!data) return false;
     size_t fc = (size_t)sw->far_n * sw->far_n;
-    bool ok = size == 8 + fc * 8 && get_u32(data) == FAR_MAGIC && get_u32(data + 4) == (uint32_t)sw->far_n;
+    bool ok = (size == 8 + fc * 8 || size == 8 + fc * 12) && get_u32(data) == FAR_MAGIC && get_u32(data + 4) == (uint32_t)sw->far_n;
     if (ok) {
         for (size_t i = 0; i < fc; i++) { uint32_t u = get_u32(data + 8 + i * 4); memcpy(&sw->far_h[i], &u, 4); if (!isfinite(sw->far_h[i])) sw->far_h[i] = 0; }
         const uint8_t *c = data + 8 + fc * 4;
-        for (size_t i = 0; i < fc; i++) sw->far_c[i] = (Color){ c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3] };
+        for (size_t i = 0; i < fc; i++) {
+            memset(&sw->far_c[i], 0, sizeof sw->far_c[i]);
+            memcpy(sw->far_c[i].w, c + i * 4, 4);
+            if (size == 8 + fc * 12) memcpy(sw->far_c[i].w + 4, c + (fc + i) * 4, 4);
+        }
     }
     VirtualFiles_Free(data);
     return ok;
@@ -1074,6 +1081,7 @@ bool ts_save(const Terrain *wt, const char *path) {
     cJSON_AddNumberToObject(doc, "region_cells", sw->rc);
     cJSON_AddNumberToObject(doc, "spacing", sw->spacing);
     cJSON_AddItemToObject(doc, "layers", terrain_layers_json(wt));
+    terrain_ground_json(wt, doc);
     cJSON_AddStringToObject(doc, "region_dir", region_dir);
     cJSON_AddStringToObject(doc, "far", far_name);
     cJSON_AddNumberToObject(doc, "far_step", sw->far_fs * sw->spacing);
@@ -1141,6 +1149,7 @@ Terrain *ts_load_index(cJSON *doc, const char *path) {
     if (!terrain) goto fail;
     StreamWorld *sw = terrain->sw;
     if (!terrain_json_layers(terrain, cJSON_GetObjectItemCaseSensitive(doc, "layers"), path)) goto fail;
+    terrain_json_ground(terrain, doc);
 
     char dir[PATH_CAP], name[FILE_CAP];
     terrain_path_dir(path, dir, sizeof dir);

@@ -97,8 +97,8 @@ const TypeInfo CMistVolumeType = REFLECT_NAMED_TYPE(CMistVolume, "MistVolume", f
     "    for (int i = 0; i < 32; i++) {\n"          /* steps that grow: more of them near the eye */ \
     "        float u = (float(i) + turn) / 32.0, t = start + way * u * (1.0 - grow + grow * u), dt = way * (1.0 - grow + 2.0 * grow * u) / 32.0; " V3 " P = from + dir * t, tint;\n" \
     "        float a = thick(P, tint); if (a < 1e-5) continue;\n" \
-    "        " V3 " around = open_; if (ebEnv.w > 0.5) { " V3 " baked; float w = eb_grid(high, P, baked); around = around * (1.0 - w) + baked; }\n" \
-    "        " V3 " light = around + lamps(P, dir); if (dot(sun, sun) > 1e-7) light += sun * eb_shadow_soft(P, " V3 "(0.0, 0.0, 0.0), 0);\n" \
+    "        " V3 " around = open_; if (ebEnv.w > 0.5) { " V3 " baked; float w = eb_grid(high, P, baked, high); around = around * (1.0 - w) + baked; }\n" \
+    "        " V3 " light = around + lamps(P, dir); if (dot(sun, sun) > 1e-7) light += sun * eb_cloud_shade(P) * eb_shadow_soft(P, " V3 "(0.0, 0.0, 0.0), 0);\n" \
     "        float keep = exp(-a * dt); sum += light * tint * (mistA.y * through * (1.0 - keep)); through *= keep;\n" \
     "        if (through < 0.005) break;\n" \
     "    }\n" \

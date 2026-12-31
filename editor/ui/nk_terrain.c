@@ -51,24 +51,27 @@ static bool layer_thumb(const Terrain *terrain, int layer, struct nk_image *out)
 
 typedef struct { char texture[TERRAIN_PATH_MAX]; char surface[TERRAIN_SURFACE_MAX]; } LayerLook;
 static const FieldInfo layer_fields[] = {
-    REFLECT_FIELD(LayerLook, texture, FIELD_ASSET, .tooltip = "A picture from the Files panel (empty: plain colour)"),
+    REFLECT_FIELD(LayerLook, texture, FIELD_ASSET, .tooltip = "A picture, or a material (.mat) for bumps, roughness and height too (empty: plain colour)"),
     REFLECT_FIELD(LayerLook, surface, FIELD_STRING, .tooltip = "What this ground is called in scripts: Terrain.SurfaceAt gives it (footsteps, foliage)"),
 };
 static const TypeInfo LayerLookType = REFLECT_NAMED_TYPE(LayerLook, "TerrainLayer", layer_fields, NULL);
 
 static void layer_picker(struct nk_context *ctx, Terrain *terrain, int *layer) {
-    static const char *names[TERRAIN_LAYERS] = { "Grass", "Dirt", "Rock", "Sand" };
-    nk_layout_row_dynamic(ctx, ROW - 6, TERRAIN_LAYERS);
-    nk_layout_row_dynamic(ctx, 48, TERRAIN_LAYERS);
-    for (int i = 0; i < TERRAIN_LAYERS; i++) {
-        Color c = Terrain_LayerTint(terrain, i);
-        struct nk_image img;
-        if (layer_thumb(terrain, i, &img) ? nk_button_image(ctx, img) : nk_button_color(ctx, nk_rgb(c.r, c.g, c.b))) *layer = i;
-    }
-    nk_layout_row_dynamic(ctx, ROW, TERRAIN_LAYERS);
-    for (int i = 0; i < TERRAIN_LAYERS; i++) {
-        bool on = i == *layer;
-        if (nk_selectable_label(ctx, names[i], NK_TEXT_CENTERED, &on) && on) *layer = i;
+    for (int row = 0; row < TERRAIN_LAYERS; row += 4) {
+        nk_layout_row_dynamic(ctx, 48, 4);
+        for (int i = row; i < row + 4; i++) {
+            Color c = Terrain_LayerTint(terrain, i);
+            struct nk_image img;
+            if (layer_thumb(terrain, i, &img) ? nk_button_image(ctx, img) : nk_button_color(ctx, nk_rgb(c.r, c.g, c.b))) *layer = i;
+        }
+        nk_layout_row_dynamic(ctx, ROW, 4);
+        for (int i = row; i < row + 4; i++) {
+            bool on = i == *layer;
+            char name[TERRAIN_SURFACE_MAX];
+            snprintf(name, sizeof name, "%s", Terrain_LayerSurface(terrain, i));
+            if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 'a' + 'A');
+            if (nk_selectable_label(ctx, name[0] ? name : "-", NK_TEXT_CENTERED, &on) && on) *layer = i;
+        }
     }
 }
 
@@ -249,6 +252,16 @@ void NkTerrain_Panel(struct nk_context *ctx, void *user) {
         Terrain_SetLayerTiling(terrain, s->layer, 1.0f / tiling);
         Editor_MarkDirty();
     }
+
+    heading(ctx, "All layers");
+    TerrainGround ground = Terrain_Ground(terrain);
+    bool changed = slider(ctx, "Blend", &ground.blend, 0, 1, "%.2f");
+    hint(ctx, "How much stones stand out of the sand where two layers meet");
+    changed = slider(ctx, "Cliffs", &ground.cliffs, 0, 1, "%.2f") || changed;
+    hint(ctx, "Pictures seen from the side on steep ground: not stretched");
+    changed = slider(ctx, "Variation", &ground.variation, 0, 1, "%.2f") || changed;
+    hint(ctx, "Hides that the pictures repeat");
+    if (changed) { Terrain_SetGround(terrain, ground); Editor_MarkDirty(); }
 
     heading(ctx, "Import heightmap");
     if (streamed) hint(ctx, "Over the whole world; written as it goes (no undo)");

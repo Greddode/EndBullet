@@ -127,6 +127,34 @@ TEST(layer_texture_round_trip) {
     Terrain_Free(terrain);
 }
 
+TEST(eight_layers_round_trip) {
+    Terrain *terrain = make_sample();
+    CHECK(Terrain_Save(terrain, P("eight.terrain")));
+    CHECK(file_size(P("eight.splat2.raw")) < 0);                       // only the first four are used: the files stay as they were
+    const TerrainWeights k = { { 10, 0, 0, 0, 0, 200, 0, 45 } };
+    Terrain_SetWeights(terrain, 7, 9, k);
+    Terrain_SetLayerTexture(terrain, 6, "ground/mud.mat");
+    Terrain_SetLayerSurface(terrain, 6, "bog");
+    Terrain_SetGround(terrain, (TerrainGround){ 0.5f, 2, 0.25f });
+    CHECK(Terrain_Save(terrain, P("eight.terrain")));
+    CHECK_EQ_INT(file_size(P("eight.splat2.raw")), 65 * 65 * 4);
+    Terrain *u = Terrain_Load(P("eight.terrain"));
+    CHECK(u != NULL);
+    if (u) {
+        CHECK(same(terrain, u));
+        TerrainWeights got = Terrain_GetWeights(u, 7, 9);
+        CHECK(memcmp(&got, &k, sizeof k) == 0);
+        got = Terrain_GetWeights(u, 8, 9);
+        CHECK(got.w[4] == 0 && got.w[5] == 0 && got.w[6] == 0 && got.w[7] == 0);
+        CHECK(strcmp(Terrain_LayerTexture(u, 6), "ground/mud.mat") == 0 && strcmp(Terrain_LayerSurface(u, 6), "bog") == 0);
+        const TerrainGround g = Terrain_Ground(u);
+        CHECK(g.blend == 0.5f && g.cliffs == 1 && g.variation == 0.25f);
+        CHECK(strcmp(Terrain_SurfaceAt(u, 7 * 1.5f, 9 * 1.5f), Terrain_LayerSurface(u, 5)) == 0);
+    }
+    Terrain_Free(u);
+    Terrain_Free(terrain);
+}
+
 TEST(legacy_binary_loads) {
     Terrain *terrain = make_sample();
     SaveFile *sf = SaveFile_Create();
@@ -268,6 +296,7 @@ int main(void) {
     Log_SetHook(count_errors, NULL);
     RUN(json_round_trip);
     RUN(layer_texture_round_trip);
+    RUN(eight_layers_round_trip);
     RUN(legacy_binary_loads);
     RUN(layers_optional_and_leading_space);
     RUN(bad_input_fails_cleanly);

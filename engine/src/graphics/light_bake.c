@@ -3,6 +3,7 @@
 // A round follows each point's rays to what they hit. That surface gives back the lamps' light it gets (a shadow ray each) and,
 // from the second round on, the light the round before left in the grid around it; so each round adds a bounce.
 #include "graphics/light_volume.h"
+#include "engine/assets.h"
 #include "engine/jobs.h"
 #include "engine/lighting.h"
 #include "engine/log.h"
@@ -11,6 +12,7 @@
 #include "engine/sky.h"
 #include "engine/terrain.h"
 #include "assets/material_cache.h"
+#include "graphics/environment.h"
 #include <raymath.h>
 #include <math.h>
 #include <stdlib.h>
@@ -41,6 +43,11 @@ struct LightBake {
     CSky      sky;
     bool      has_sky;
     int       sky_map;                          // in map, -1: none
+    LightGrid grid;                             // what is written, from the last round on
+    uint32_t *spot;                             // the fine light's tiles to try: cell * 6 + side
+    uint8_t  *spot_px, *spot_used;              // their points (LightGrid's tile), and whether any lies on something
+    int       spots, spot_at;
+    bool      fine_ready, failed, written;
     Vector3   to_sun, sun;                      // for the sky's glow
 };
 
@@ -216,6 +223,12 @@ static Vector3 sky_at(const LightBake *b, Vector3 d) {
         return Vector3Scale(Vector3Multiply(rgb(texel(&b->map[b->sky_map], a / (2 * PI) + 0.5f, fminf(acosf(Clamp(d.y, -1, 1)) / PI, 0.9999f)), 1), rgb(s->tint, 1)), s->light);
     }
     Vector3 c = rgb(s->color, 1);
+    if (s->mode == SKY_REALISTIC) {
+        const Vector3 up = { d.x, fmaxf(d.y, 0.02f), d.z };
+        c = Air_Color(Vector3Normalize(up), b->to_sun, s->haze);
+        const float grey = (c.x + c.y + c.z) / 3;                                       // clouds are lit by all of it
+        c = mix(c, Vector3Scale(rgb(s->cloud_color, 1), grey), Clamp(s->clouds, 0, 1) * 0.8f);
+    }
     if (s->mode == SKY_GRADIENT) {
         c = mix(c, rgb(s->top, 1), sqrtf(Clamp(d.y, 0, 1)));
         float g = fmaxf(Vector3DotProduct(d, b->to_sun), 0);
@@ -224,8 +237,8 @@ static Vector3 sky_at(const LightBake *b, Vector3 d) {
     return Vector3Scale(mix(c, rgb(s->ground, 1), Clamp(-d.y * 6, 0, 1)), s->light);
 }
 
-// What a lamp gives at p: its colour there (black: nothing) and the way to it. As eb_lit has it (lighting.c)
-static Vector3 lamp_at(const LightBake *b, const Lamp *l, Vector3 p, Vector3 n, Vector3 *to) {
+// What a lamp would give at p with nothing in the way: its colour there (black: nothing), the way to it and how far it is. As eb_lit has it (lighting.c)
+static Vector3 lamp_open(const Lamp *l, Vector3 p, Vector3 n, Vector3 *to, float *far) {
     const Vector3 none = { 0 };
     float f = 1, dist = 1e30f;
     if (l->type == LIGHT_DIRECTIONAL) *to = Vector3Negate(l->dir);
@@ -251,9 +264,16 @@ static Vector3 lamp_at(const LightBake *b, const Lamp *l, Vector3 p, Vector3 n, 
         }
     }
     if (f <= 0 || Vector3DotProduct(n, *to) <= 0) return none;
-    Hit h = { .t = dist * 0.999f - 0.01f };
-    if (trace(b, p, *to, &h, true)) return none;
+    *far = dist;
     return Vector3Scale(l->color, f);
+}
+
+static Vector3 lamp_at(const LightBake *b, const Lamp *l, Vector3 p, Vector3 n, Vector3 *to) {
+    float dist;
+    const Vector3 c = lamp_open(l, p, n, to, &dist);
+    if (c.x + c.y + c.z <= 0) return c;
+    Hit h = { .t = dist * 0.999f - 0.01f };
+    return trace(b, p, *to, &h, true) ? (Vector3){ 0 } : c;
 }
 
 // The last round's light on a matte surface at p facing n: as eb_grid reads it (environment.h)
@@ -343,6 +363,256 @@ static void do_points(void *data, int begin, int end, int thread) {
     }
 }
 
+// ---------- Fine light on the surfaces ----------
+// Where a tile's points lie on something, the light there is worked out with rays of its own; what is kept is how much more or less it is
+// than the grid says, so that the grid's light still turns with bumps and fades over at the box's walls.
+
+#define RING (LIGHT_TILE + 2)                   // with the points around a tile, so that neighbours blur alike
+
+static float part(Vector3 v, int a) { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
+
+// The finished grid's light, as the shaders read it (eb_grid)
+static Vector3 finished_at(const LightBake *b, Vector3 p, Vector3 n) {
+    const LightGrid *g = &b->grid;
+    const Vector3 l = Vector3Subtract(Vector3Add(p, Vector3Scale(n, g->offset)), b->pos);
+    const float ns[3] = { n.x, n.y, n.z };
+    float f[3], all = 0;
+    int c[3];
+    for (int a = 0; a < 3; a++) {
+        const float half = part(b->half, a), at = Clamp((Vector3DotProduct(l, b->axis[a]) + half) / fmaxf(2 * half, 1e-5f), 0, 1) * (float)(g->n[a] - 1);
+        c[a] = (int)at < g->n[a] - 2 ? (int)at : g->n[a] - 2;
+        f[a] = at - (float)c[a];
+    }
+    Vector3 sum = { 0 };
+    for (int k = 0; k < 8; k++) {
+        const int at = ((c[1] + (k >> 1 & 1)) * g->n[2] + c[2] + (k >> 2)) * g->n[0] + c[0] + (k & 1);
+        const float w = (k & 1 ? f[0] : 1 - f[0]) * (k & 2 ? f[1] : 1 - f[1]) * (k & 4 ? f[2] : 1 - f[2]);
+        for (int a = 0; a < 3; a++) {
+            const uint8_t *t = g->texel + ((size_t)(a * 2 + (ns[a] < 0)) * (size_t)b->points + (size_t)at) * 4;
+            if (!t[3]) continue;
+            const float v = w * ns[a] * ns[a] * (t[3] >= 160 ? 0.02f : 1);
+            sum = Vector3Add(sum, Vector3Scale(LightVolume_Decode(t), v));
+            all += v;
+        }
+    }
+    return all > 1e-6f ? Vector3Scale(sum, 1 / all) : sum;
+}
+
+typedef struct { bool on; float depth; Vector3 p, n, around, lamps; } Point;
+
+static uint32_t scramble(uint32_t h) { h ^= h >> 16; h *= 0x45d9f3bu; h ^= h >> 16; h *= 0x45d9f3bu; return h ^ h >> 16; }
+
+// The surface a tile's point (u, v) lies on
+static bool find_surface(const LightBake *b, const int c[3], int axis, bool down, int u, int v, Point *out) {
+    const float cell = b->grid.cell;
+    float q[3] = { (float)c[0], (float)c[1], (float)c[2] };
+    q[axis == 0 ? 2 : 0] += (float)u / (LIGHT_TILE - 1);
+    q[axis == 1 ? 2 : 1] += (float)v / (LIGHT_TILE - 1);
+    q[axis] += down ? -LIGHT_MARGIN : 1 + LIGHT_MARGIN;
+    Vector3 o = b->pos;
+    for (int a = 0; a < 3; a++) o = Vector3Add(o, Vector3Scale(b->axis[a], q[a] * cell - part(b->half, a)));
+    const Vector3 up = down ? Vector3Negate(b->axis[axis]) : b->axis[axis], d = Vector3Negate(up);
+    const float most = (1 + 2 * LIGHT_MARGIN) * cell;
+    float gone = 0;
+    bool found = false;
+    for (int tries = 0; tries < 12; tries++) {
+        Hit h = { .t = most - gone };
+        if (!trace(b, Vector3Add(o, Vector3Scale(d, gone)), d, &h, false)) break;
+        gone += h.t;
+        const BakeTriangle *t = &b->scene.tri[h.tri];
+        Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(t->p[1], t->p[0]), Vector3Subtract(t->p[2], t->p[0])));
+        if (b->scene.surface[t->surface].two_sided && Vector3DotProduct(n, up) < 0) n = Vector3Negate(n);
+        const float deep = gone / cell - LIGHT_MARGIN;                                  // from the cell's near wall
+        if (Vector3DotProduct(n, up) > 0.25f) {
+            const bool in = deep > -0.01f && deep < 1.01f;
+            if (in || !found) *out = (Point){ .on = true, .depth = down ? deep : 1 - deep, .p = Vector3Add(o, Vector3Scale(d, gone)), .n = n };
+            found = true;
+            if (in) break;
+        }
+        gone += cell * 1e-3f;
+        if (gone >= most) break;
+    }
+    return found;
+}
+
+static float fraction(float x) { return x - floorf(x); }
+
+// turn, tilt: 0..1, how its rays are turned against those of the points beside it
+static void light_point(const LightBake *b, Point *s, float turn, float tilt) {
+    const Vector3 n = s->n, side = fabsf(n.y) < 0.9f ? (Vector3){ 0, 1, 0 } : (Vector3){ 1, 0, 0 };
+    const Vector3 x = Vector3Normalize(Vector3CrossProduct(side, n)), y = Vector3CrossProduct(n, x), p = Vector3Add(s->p, Vector3Scale(n, 1e-3f + b->grid.cell * 1e-3f));
+    const int rays = b->v.rays / 4 < 32 ? 32 : b->v.rays / 4;
+    int backs = 0;
+    for (int i = 0; i < rays; i++) {
+        const float r2 = ((float)i + tilt) / (float)rays, r = sqrtf(r2), a = ((float)i * 0.61803399f + turn) * 2 * PI;
+        const Vector3 d = Vector3Add(Vector3Scale(n, sqrtf(fmaxf(1 - r2, 0))), Vector3Add(Vector3Scale(x, cosf(a) * r), Vector3Scale(y, sinf(a) * r)));
+        bool back;
+        s->around = Vector3Add(s->around, look(b, p, d, &back));
+        backs += back;
+    }
+    s->around = Vector3Scale(s->around, 1.0f / (float)rays);
+    if (backs * 4 > rays) { s->on = false; return; }                                     // it lies in something
+    const float step = b->grid.cell / (LIGHT_TILE - 1);
+    for (int j = 0; j < b->lamp_n; j++) {
+        const Lamp *l = &b->lamp[j];
+        if (!l->baked) continue;
+        Vector3 to;
+        float dist;
+        const Vector3 c = lamp_open(l, p, n, &to, &dist);
+        if (c.x + c.y + c.z <= 0) continue;
+        const int all = l->type == LIGHT_AREA ? 32 : 12;                                 // how much of the lamp is seen from around the point
+        int seen = 0;
+        for (int i = 0; i < all; i++) {
+            const float r = sqrtf(((float)i + 0.5f) / (float)all), a = ((float)i * 0.61803399f + turn) * 2 * PI, e = (float)((i * 7 + 3) % all) / (float)all * 2 - 1;
+            Vector3 from = Vector3Add(p, Vector3Add(Vector3Scale(x, cosf(a) * r * step * 0.6f), Vector3Scale(y, sinf(a) * r * step * 0.6f))), at = l->pos;
+            if (l->type == LIGHT_AREA) at = Vector3Add(at, Vector3Add(Vector3Scale(l->right, cosf(a * 3) * r), Vector3Scale(l->up, e)));
+            else at = Vector3Add(at, Vector3Scale((Vector3){ cosf(a * 3) * r, e, sinf(a * 3) * r }, 0.03f));       // a bulb
+            Vector3 way = Vector3Subtract(at, from);
+            const float len = Vector3Length(way);
+            Hit h = { .t = len * 0.999f - 0.01f };
+            seen += !trace(b, from, Vector3Scale(way, 1 / fmaxf(len, 1e-4f)), &h, true);
+        }
+        s->lamps = Vector3Add(s->lamps, Vector3Scale(c, Vector3DotProduct(n, to) * (float)seen / (float)all));
+    }
+}
+
+static uint8_t ratio(float fine, float grid, float nudge) {
+    return (uint8_t)Clamp(sqrtf((fmaxf(fine, 0) + LIGHT_FLOOR) / (fmaxf(grid, 0) + LIGHT_FLOOR) * 0.25f) * 255 + nudge, 0, 255);
+}
+
+static void do_tiles(void *data, int begin, int end, int thread) {
+    (void)thread;
+    LightBake *b = data;
+    const int *n = b->grid.cells;
+    for (int i = b->spot_at + begin; i < b->spot_at + end; i++) {
+        const int side = (int)(b->spot[i] % 6), axis = side / 2, at = (int)(b->spot[i] / 6), c[3] = { at % n[0], at / n[0] / n[2], at / n[0] % n[2] };
+        Point s[RING * RING];
+        memset(s, 0, sizeof s);
+        for (int k = 0; k < RING * RING; k++) {
+            const int u = k % RING - 1, v = k / RING - 1;
+            if (!find_surface(b, c, axis, side & 1, u, v, &s[k])) continue;
+            const int gu = c[axis == 0 ? 2 : 0] * (LIGHT_TILE - 1) + u, gv = c[axis == 1 ? 2 : 1] * (LIGHT_TILE - 1) + v;
+            // Spread evenly over the points close by (so that blurring them takes the noise out), and the same for the tiles that share it
+            light_point(b, &s[k], fraction((float)(gu & 4095) * 0.7548777f + (float)(gv & 4095) * 0.5698403f), fraction((float)(gu & 4095) * 0.4142136f + (float)(gv & 4095) * 0.7320508f));
+        }
+        uint8_t *px = b->spot_px + (size_t)i * LIGHT_TILE * LIGHT_TILE * 4;
+        bool on[LIGHT_TILE * LIGHT_TILE];
+        for (int k = 0; k < LIGHT_TILE * LIGHT_TILE; k++) {
+            const int x = k % LIGHT_TILE + 1, y = k / LIGHT_TILE + 1;
+            const Point *m = &s[y * RING + x];
+            on[k] = m->on;
+            if (!m->on) continue;
+            b->spot_used[i] = 1;
+            Vector3 sum = { 0 };
+            float all = 0;
+            for (int j = 0; j < 9; j++) {                                               // the light from around is blurred a little: it is made of few rays
+                const Point *o = &s[(y + j / 3 - 1) * RING + x + j % 3 - 1];
+                if (!o->on || Vector3DotProduct(o->n, m->n) < 0.9f || fabsf(Vector3DotProduct(Vector3Subtract(o->p, m->p), m->n)) > b->grid.cell * 0.1f) continue;
+                const float w = (j % 3 == 1 ? 2.0f : 1.0f) * (j / 3 == 1 ? 2.0f : 1.0f);
+                sum = Vector3Add(sum, Vector3Scale(o->around, w));
+                all += w;
+            }
+            const Vector3 fine = Vector3Add(Vector3Scale(sum, 1 / all), m->lamps), grid = finished_at(b, m->p, m->n);
+            const float nudge = (float)(scramble((uint32_t)i * 64u + (uint32_t)k) & 255) / 256.0f;                              // (so that slow changes have no steps)
+            px[k * 4] = ratio(fine.x, grid.x, nudge); px[k * 4 + 1] = ratio(fine.y, grid.y, nudge); px[k * 4 + 2] = ratio(fine.z, grid.z, nudge);
+            px[k * 4 + 3] = (uint8_t)Clamp((m->depth + LIGHT_MARGIN) / (1 + 2 * LIGHT_MARGIN) * 255 + 0.5f, 1, 255);
+        }
+        for (int ring = 0; ring < LIGHT_TILE && b->spot_used[i]; ring++) {              // points off the surface, or in something, get their neighbours' light
+            bool was[LIGHT_TILE * LIGHT_TILE], missing = false;
+            memcpy(was, on, sizeof was);
+            for (int k = 0; k < LIGHT_TILE * LIGHT_TILE; k++) {
+                if (was[k]) continue;
+                int sum[4] = { 0 }, all = 0;
+                for (int j = 0; j < 9; j++) {
+                    const int x = k % LIGHT_TILE + j % 3 - 1, y = k / LIGHT_TILE + j / 3 - 1, o = y * LIGHT_TILE + x;
+                    if (x < 0 || y < 0 || x >= LIGHT_TILE || y >= LIGHT_TILE || !was[o]) continue;
+                    for (int e = 0; e < 4; e++) sum[e] += px[o * 4 + e];
+                    all++;
+                }
+                if (!all) { missing = true; continue; }
+                for (int e = 0; e < 4; e++) px[k * 4 + e] = (uint8_t)(sum[e] / all);
+                on[k] = true;
+            }
+            if (!missing) break;
+        }
+    }
+}
+
+// Which cells have something facing which side. How many there are; list may be NULL
+static int find_tiles(const LightBake *b, const int n[3], float cell, uint8_t *mark) {
+    int found = 0;
+    for (int i = 0; i < b->scene.tri_n; i++) {
+        const BakeTriangle *t = &b->scene.tri[i];
+        const bool both = b->scene.surface[t->surface].two_sided;
+        float p[3][3], lo[3], hi[3], m[3];
+        const Vector3 nw = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(t->p[1], t->p[0]), Vector3Subtract(t->p[2], t->p[0])));
+        int from[3], to[3];
+        bool out = false;
+        for (int a = 0; a < 3; a++) {
+            for (int k = 0; k < 3; k++) p[k][a] = (Vector3DotProduct(Vector3Subtract(t->p[k], b->pos), b->axis[a]) + part(b->half, a)) / cell;
+            lo[a] = fminf(p[0][a], fminf(p[1][a], p[2][a])) - 0.01f;
+            hi[a] = fmaxf(p[0][a], fmaxf(p[1][a], p[2][a])) + 0.01f;
+            m[a] = Vector3DotProduct(nw, b->axis[a]);
+            if (hi[a] < 0 || lo[a] > (float)n[a]) { out = true; break; }
+            from[a] = (int)fmaxf(lo[a], 0);
+            to[a] = (int)fminf(hi[a], (float)(n[a] - 1));
+        }
+        if (out) continue;
+        const float reach = (fabsf(m[0]) + fabsf(m[1]) + fabsf(m[2])) * 0.51f;
+        for (int y = from[1]; y <= to[1]; y++) for (int z = from[2]; z <= to[2]; z++) for (int x = from[0]; x <= to[0]; x++) {
+            if (fabsf(m[0] * ((float)x + 0.5f - p[0][0]) + m[1] * ((float)y + 0.5f - p[0][1]) + m[2] * ((float)z + 0.5f - p[0][2])) > reach) continue;
+            uint8_t *k = &mark[(y * n[2] + z) * n[0] + x];
+            for (int s = 0; s < 6; s++) {
+                const float f = s & 1 ? -m[s / 2] : m[s / 2];
+                if ((f > 0.25f || (both && f < -0.25f)) && !(*k >> s & 1)) { *k |= (uint8_t)(1 << s); found++; }
+            }
+        }
+    }
+    return found;
+}
+
+static bool begin_fine(LightBake *b) {
+    LightGrid *g = &b->grid;
+    for (float step = fmaxf(b->v.detail, 0.005f);; step *= 1.15f) {
+        const float cell = step * (LIGHT_TILE - 1);
+        double all = 1;
+        int n[3];
+        for (int a = 0; a < 3; a++) { n[a] = (int)Clamp(ceilf(part(b->half, a) * 2 / cell - 0.001f), 1, 1e6f); all *= n[a]; }
+        if (all > 600000 || n[0] > 2048 || n[1] > 2048 || n[2] > 2048) continue;
+        uint8_t *mark = calloc((size_t)all, 1);
+        if (!mark) return false;
+        const int found = find_tiles(b, n, cell, mark);
+        if (found > LIGHT_VOLUME_TILES) { free(mark); continue; }
+        if (step > b->v.detail * 1.01f) Log_Info("LightVolume: a detail of %.3g m is too fine for so large a box; it is baked with %.3g", (double)b->v.detail, (double)step);
+        memcpy(g->cells, n, sizeof n);
+        g->cell = cell;
+        b->spot = malloc(sizeof *b->spot * (size_t)(found + 1));
+        b->spot_px = calloc((size_t)found + 1, LIGHT_TILE * LIGHT_TILE * 4);
+        b->spot_used = calloc((size_t)found + 1, 1);
+        const bool ok = b->spot && b->spot_px && b->spot_used;
+        for (int i = 0; ok && i < (int)all; i++) for (int s = 0; s < 6; s++) if (mark[i] >> s & 1) b->spot[b->spots++] = (uint32_t)(i * 6 + s);
+        free(mark);
+        return ok;
+    }
+}
+
+static bool end_fine(LightBake *b) {
+    LightGrid *g = &b->grid;
+    const size_t all = (size_t)g->cells[0] * (size_t)g->cells[1] * (size_t)g->cells[2];
+    if (!b->spots) return true;
+    g->index = calloc(all * 6, sizeof *g->index);
+    if (!g->index) return false;
+    g->tile = b->spot_px;
+    b->spot_px = NULL;
+    const size_t size = LIGHT_TILE * LIGHT_TILE * 4;
+    for (int i = 0; i < b->spots; i++) {
+        if (!b->spot_used[i]) continue;
+        memmove(g->tile + (size_t)g->tiles * size, g->tile + (size_t)i * size, size);
+        g->index[((size_t)(b->spot[i] % 6 / 2) * all + b->spot[i] / 6) * 2 + b->spot[i] % 6 % 2] = (uint16_t)++g->tiles;
+    }
+    return true;
+}
+
 // ---------- Taking the scene ----------
 
 static int map_of(LightBake *b, int id) {
@@ -354,7 +624,8 @@ static int map_of(LightBake *b, int id) {
     Map *m = &b->map[b->map_n++];
     *m = (Map){ .id = id };
     RenderImageInfo info = Render_ImageInfo((RenderImage){ (unsigned)id });
-    unsigned char *px = info.width > 0 && info.height > 0 ? Render_ReadImage((RenderImage){ (unsigned)id }) : NULL;
+    unsigned char *px = MatCache_Pixels((unsigned)id, &info.width, &info.height);
+    if (!px && (info = Render_ImageInfo((RenderImage){ (unsigned)id })).width > 0 && info.height > 0) px = Render_ReadImage((RenderImage){ (unsigned)id });
     if (!px) return -1;
     m->w = info.width < 256 ? info.width : 256;                                        // averaged down: a ray has no use for more
     m->h = info.height < 256 ? info.height : 256;
@@ -376,12 +647,24 @@ static Vector3 mean(const Map *m) {
     return (Vector3){ (float)(s[0] * k), (float)(s[1] * k), (float)(s[2] * k) };
 }
 
+// A layer's colour picture, and the colour it is multiplied with
+static unsigned layer_picture(const char *root, const Terrain *t, int i, Vector3 *color) {
+    const char *path = Terrain_LayerTexture(t, i);
+    *color = rgb(Terrain_LayerTint(t, i), 1);
+    const char *file = Asset_IsRef(path) ? Assets_Resolve(root, path) : path;
+    if (!file || !IsFileExtension(file, MATERIAL_EXT)) return MatCache_Surface(root, path, TEX_COLOR).id;
+    const LoadedMaterial *lm = MatCache_Material(root, path);
+    if (lm) *color = Vector3Multiply(*color, rgb(lm->m.albedo, 1));
+    return lm ? lm->albedo.id : 0;
+}
+
 static void take_ground(LightBake *b, const char *root, const Terrain *t, BoundingBox reach) {
     Vector3 c = Terrain_Center(t), layer[TERRAIN_LAYERS];
     float half = Terrain_Size(t) * 0.5f, step = Terrain_Spacing(t);
+    for (int i = 0; i < TERRAIN_LAYERS; i++) layer_picture(root, t, i, &layer[i]);
+    MatCache_Wait();
     for (int i = 0; i < TERRAIN_LAYERS; i++) {
-        layer[i] = rgb(Terrain_LayerTint(t, i), 1);
-        int m = map_of(b, (int)MatCache_Texture(root, Terrain_LayerTexture(t, i)).id);
+        int m = map_of(b, (int)layer_picture(root, t, i, &layer[i]));
         if (m >= 0) layer[i] = Vector3Multiply(layer[i], mean(&b->map[m]));
     }
     float x0 = fmaxf(c.x - half, reach.min.x), x1 = fminf(c.x + half, reach.max.x), z0 = fmaxf(c.z - half, reach.min.z), z1 = fminf(c.z + half, reach.max.z);
@@ -424,6 +707,7 @@ static bool take_lamps(LightBake *b, const World *world) {
                 has_sun = true;
                 b->flat = rgb(l->ambient, l->ambient_intensity);
                 b->to_sun = Vector3Negate(a.dir);
+                if (b->has_sky && b->sky.mode == SKY_REALISTIC && b->sky.color_sun) a.color = Vector3Multiply(a.color, Air_Sun(b->to_sun, b->sky.haze));
                 b->sun = Vector3Scale(rgb(l->color, 1), b->sky.sun_glow * Clamp((b->to_sun.y + 0.1f) / 0.15f, 0, 1));
             }
             if (l->intensity <= 0) continue;
@@ -471,6 +755,7 @@ LightBake *LightBake_Start(const World *world, ModelCache *c, Terrain *terrain, 
     size_t len = strlen(root);
     if (len >= 2 && strcmp(root + len - 2, "/.") == 0) root[len - 2] = '\0';
     Scene_BakeModels(world, c, reach, &b->scene);
+    MatCache_Wait();                                                                    // (their pictures may still be on the way)
     for (int i = 0; i < b->scene.surface_n; i++) {
         b->scene.surface[i].color_map = map_of(b, b->scene.surface[i].color_map);
         b->scene.surface[i].emission_map = map_of(b, b->scene.surface[i].emission_map);
@@ -506,27 +791,9 @@ LightBake *LightBake_Start(const World *world, ModelCache *c, Terrain *terrain, 
 
 int LightBake_Triangles(const LightBake *b) { return b ? b->scene.tri_n : 0; }
 
-float LightBake_Step(LightBake *b, float ms) {
-    if (!b) return 1;
-    double until = GetTime() + ms / 1000.0;
-    int part = Jobs_ThreadCount() * 4;
-    while (b->round < b->rounds) {
-        int n = b->points - b->at < part ? b->points - b->at : part;
-        Jobs_ParallelFor(n, 1, do_points, b);
-        b->at += n;
-        if (b->at == b->points) {
-            Vector3 *t = b->before; b->before = b->light; b->light = t;                // (what is done lies in 'before')
-            b->at = 0;
-            b->round++;
-        }
-        if (GetTime() >= until) break;
-    }
-    return ((float)b->round + (float)b->at / (float)b->points) / (float)b->rounds;
-}
-
 // Points inside something get the light of those beside them, to fall back on where a surface has no other point near (in
 // corners, between things that nearly touch): inside is then 2, and they count for next to nothing beside a real one
-static void fill(LightBake *b) {
+static void fill(LightBake *b, Vector3 *light) {
     for (int ring = 0; ring < 3; ring++) {
         for (int i = 0; i < b->points; i++) {
             if (b->inside[i] != 1) continue;
@@ -537,33 +804,70 @@ static void fill(LightBake *b) {
                 if (x < 0 || y < 0 || z < 0 || x >= b->n[0] || y >= b->n[1] || z >= b->n[2]) continue;
                 int at = (y * b->n[2] + z) * b->n[0] + x;
                 if (b->inside[at] == 1 || b->inside[at] == 3) continue;
-                for (int j = 0; j < 6; j++) sum[j] = Vector3Add(sum[j], b->before[at * 6 + j]);
+                for (int j = 0; j < 6; j++) sum[j] = Vector3Add(sum[j], light[at * 6 + j]);
                 n++;
             }
             if (!n) continue;
-            for (int j = 0; j < 6; j++) b->before[i * 6 + j] = Vector3Scale(sum[j], 1.0f / (float)n);
+            for (int j = 0; j < 6; j++) light[i * 6 + j] = Vector3Scale(sum[j], 1.0f / (float)n);
             b->inside[i] = 3;                                                           // (not yet for others of this ring)
         }
         for (int i = 0; i < b->points; i++) if (b->inside[i] == 3) b->inside[i] = 2;
     }
 }
 
-bool LightBake_Finish(LightBake *b, const char *full_path) {
-    if (!b || b->round != b->rounds) return false;
-    b->round++;                                                                        // (once)
-    LightGrid g = { .n = { b->n[0], b->n[1], b->n[2] }, .offset = b->offset, .texel = malloc((size_t)b->points * 24) };
-    if (!g.texel) return false;
-    for (int i = 0; i < b->points * 6; i++) b->before[i] = Vector3Add(b->before[i], b->lamps[i]);
-    fill(b);
+static bool finish_grid(LightBake *b) {
+    LightGrid *g = &b->grid;
+    g->texel = malloc((size_t)b->points * 24);
+    if (!g->texel) return false;
+    memcpy(g->n, b->n, sizeof b->n);
+    g->offset = b->offset;
+    Vector3 *all = b->light;                                                           // (the last round's own light, 'before', is still wanted)
+    for (int i = 0; i < b->points * 6; i++) all[i] = Vector3Add(b->before[i], b->lamps[i]);
+    fill(b, all);
     for (int k = 0; k < 6; k++)
         for (int i = 0; i < b->points; i++) {
-            uint8_t *t = g.texel + ((size_t)k * (size_t)b->points + (size_t)i) * 4;
+            uint8_t *t = g->texel + ((size_t)k * (size_t)b->points + (size_t)i) * 4;
             if (b->inside[i] == 1) { memset(t, 0, 4); continue; }
-            LightVolume_Encode(b->before[i * 6 + k], t);
+            LightVolume_Encode(all[i * 6 + k], t);
             if (b->inside[i]) t[3] = (uint8_t)(t[3] < 96 ? 160 : t[3] + 64);
         }
-    bool ok = LightGrid_Save(&g, full_path);
-    free(g.texel);
+    return true;
+}
+
+float LightBake_Step(LightBake *b, float ms) {
+    if (!b) return 1;
+    const double until = GetTime() + ms / 1000.0;
+    const int threads = Jobs_ThreadCount();
+    while (b->round < b->rounds) {
+        int part_ = threads * 4, n = b->points - b->at < part_ ? b->points - b->at : part_;
+        Jobs_ParallelFor(n, 1, do_points, b);
+        b->at += n;
+        if (b->at == b->points) {
+            Vector3 *t = b->before; b->before = b->light; b->light = t;                // (what is done lies in 'before')
+            b->at = 0;
+            b->round++;
+        }
+        if (GetTime() >= until) break;
+    }
+    if (b->round == b->rounds && !b->fine_ready) {
+        b->fine_ready = true;
+        if (!finish_grid(b) || (b->v.detail > 0 && !begin_fine(b))) { b->failed = true; b->spots = 0; }
+    }
+    while (b->round == b->rounds && b->spot_at < b->spots && GetTime() < until) {
+        const int n = b->spots - b->spot_at < threads * 2 ? b->spots - b->spot_at : threads * 2;
+        Jobs_ParallelFor(n, 1, do_tiles, b);
+        b->spot_at += n;
+    }
+    const float half = b->v.detail > 0 ? 0.5f : 1;
+    if (b->round < b->rounds) return ((float)b->round + (float)b->at / (float)b->points) / (float)b->rounds * half;
+    return b->spot_at < b->spots ? half + (1 - half) * (float)b->spot_at / (float)b->spots : 1;
+}
+
+bool LightBake_Finish(LightBake *b, const char *full_path) {
+    if (!b || !b->fine_ready || b->spot_at < b->spots || b->written) return false;
+    b->written = true;
+    if (b->failed || !end_fine(b)) { Log_Error("LightVolume: not enough memory to bake"); return false; }
+    const bool ok = LightGrid_Save(&b->grid, full_path);
     if (!ok) Log_Error("LightVolume: cannot write %s", full_path);
     return ok;
 }
@@ -573,5 +877,7 @@ void LightBake_Free(LightBake *b) {
     for (int i = 0; i < b->map_n; i++) free(b->map[i].px);
     free(b->map); free(b->lamp); free(b->scene.tri); free(b->scene.surface); free(b->order); free(b->node);
     free(b->light); free(b->before); free(b->lamps); free(b->inside);
+    LightGrid_Free(&b->grid);
+    free(b->spot); free(b->spot_px); free(b->spot_used);
     free(b);
 }

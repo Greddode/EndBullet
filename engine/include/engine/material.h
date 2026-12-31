@@ -22,6 +22,7 @@
 // be remapped to a .mat in the model's import settings, or an entity's Model overrides all.
 #include "engine/reflect.h"
 #include "engine/render.h"
+#include "engine/script_bind.h"
 #include <raylib.h>
 #include <stdbool.h>
 
@@ -29,6 +30,16 @@
 #define MATERIAL_PATH_MAX 128
 
 typedef enum { MATERIAL_OPAQUE, MATERIAL_CUTOUT, MATERIAL_TRANSPARENT, MATERIAL_ADDITIVE } MaterialBlend;
+
+// What the channels of packed_map hold (red, green, blue, alpha)
+typedef enum {
+    PACKED_ORM,                  // occlusion, roughness, metallic: glTF, and most Unreal packs
+    PACKED_UNITY_MASK,           // metallic, occlusion, detail, smoothness: Unity HDRP
+    PACKED_UNITY_METALLIC,       // metallic, and smoothness in alpha: Unity's built-in shader
+    PACKED_RMO,                  // roughness, metallic, occlusion
+    PACKED_MRO,                  // metallic, roughness, occlusion
+    PACKED_LAYOUTS
+} PackedLayout;
 
 typedef struct SurfaceMaterial {
     Color   albedo;
@@ -38,6 +49,9 @@ typedef struct SurfaceMaterial {
     char    albedo_map[MATERIAL_PATH_MAX];
     char    roughness_map[MATERIAL_PATH_MAX];
     char    normal_map[MATERIAL_PATH_MAX];    // tangent-space normals (glTF / OpenGL convention: green up); "" = none
+    bool    normal_directx;                   // the normal map's green is down, as Unreal and DirectX tools make them
+    bool    roughness_inverted;               // roughness_map holds smoothness (gloss): white = smooth
+    int32_t packed_layout;                    // PackedLayout
     float   normal_strength;                  // 0 = flat, 1 = as painted, up to 4
     Vector2 tiling;                           // texture repeats per UV unit
     int32_t blend;                            // MaterialBlend
@@ -62,6 +76,8 @@ typedef struct SurfaceMaterial {
     char    detail_normal_map[MATERIAL_PATH_MAX];
     Vector2 detail_tiling;                    // its repeats per UV unit (not multiplied by tiling)
     float   detail_strength;                  // 0..2
+    float   wind;                             // 0..1: how far it leans in the scene's Wind (wind.h), more the higher up: 0.1 a big tree, 1 grass
+    float   wind_flutter;                     // 0..1: how much it trembles: leaves. A tree's bark and leaves need the same wind, or they come apart
     float   refraction;                       // 0..1, Transparent: how strongly it bends what is behind it (0: plain blending)
     float   thickness;                        // metres of it the light goes through: more shifts the picture further
     // A shader of the material's own (see docs/extension-points.md). Empty: the engine's lit shader.
@@ -77,6 +93,13 @@ void Material_Defaults(SurfaceMaterial *m);   // white, opaque, rough 0.6, not m
 // defaults. False (m holds defaults) if the file is missing or not JSON.
 bool Material_Load(SurfaceMaterial *m, const char *path);
 bool Material_Save(const SurfaceMaterial *m, const char *path);
+
+// PICTURES. The first time a large picture is used it is compressed for the graphics card, which takes a second or so, on other
+// threads; the surface shows a plain colour until then. The result is kept (.ebcache, and in an exported game's pack), so it
+// happens once for each picture and each change of it. A picture's .meta file may say in "settings": "max_size": 2048 (pixels
+// wide and high at most) and "compress": false (keep every pixel exact, at four times the memory).
+EB_SCRIPT int  Material_PicturesLeft(void);    // still being compressed: for a loading screen
+EB_SCRIPT void Material_WaitForPictures(void); // until none are left
 
 // PREVIEW. A shape with the material on it, under a sky and a sun of its own, drawn into an RGBA8 target (render.h) with its
 // top row first, as a picture has them. path is under c's root, as in a Model. turn: degrees around it. Between frames'

@@ -127,7 +127,7 @@ static int by_order(const void *a, const void *b) {
 static CPostFx plain_fog(const World *world, const CPostFx *p) {
     CPostFx c = *p;
     const CSky *sky = c.fog && c.fog_sky_color ? Sky_Find(world) : NULL;
-    if (sky) { c.fog_color = sky->color; c.fog_sky_color = false; }
+    if (sky) { c.fog_color = Sky_Horizon(sky); c.fog_sky_color = false; }
     return c;
 }
 

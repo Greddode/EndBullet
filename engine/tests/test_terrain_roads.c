@@ -94,6 +94,22 @@ TEST(water_levels_and_depth) {
     CHECK(!Water_Contains(world, (Vector3){ 10, 10.1f, 30 }));          // above it
     CHECK(!Water_Contains(world, (Vector3){ 200, 0, 30 }));             // not over any water
     CHECK_NEAR(Water_Depth(world, (Vector3){ 10, 11, 30 }), 0, 0);
+
+    CHECK_NEAR(Water_WaveAt(world, 10, 30), 10, 1e-5);                  // calm
+    float depth = -1;
+    CHECK(!Water_Around(world, (Vector3){ 10, 7, 30 }, &depth));        // not a clear one
+    a->clarity = 5; a->waves = 2;
+    CHECK(Water_Around(world, (Vector3){ 10, 7, 30 }, &depth) == a && depth > 1 && depth < 6);
+    CHECK(!Water_Around(world, (Vector3){ 10, 13, 30 }, &depth));
+    CHECK_NEAR(Water_WaveAt(world, 200, 30), WATER_NONE, 0);
+    float low = 1e9f, high = -1e9f, sum = 0;
+    int n = 0;
+    for (float z = 1; z < 59; z += 1.3f) for (float x = 1; x < 44; x += 1.3f, n++) {
+        const float h = Water_WaveAt(world, x, z);
+        low = fminf(low, h); high = fmaxf(high, h); sum += h;
+    }
+    CHECK(high - low > 1 && high - low < 3.5f);                         // about 'waves' from the lowest to the highest
+    CHECK_NEAR(sum / (float)n, 10, 0.25);                               // around the water's own height
     World_Destroy(world);
 }
 

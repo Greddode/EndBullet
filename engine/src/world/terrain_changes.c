@@ -9,7 +9,7 @@
 
 #define CHANGES_MAGIC 0x48435254u        // "TRCH"
 #define BLOCKS_END    0xFFFFFFFFu
-enum { HEIGHTS = 1, SPLAT = 2, HOLES = 4 };
+enum { HEIGHTS = 1, SPLAT4 = 2, HOLES = 4, SPLAT = 8 };         // SPLAT4: the first four layers, as saves of before 0.5 have them
 
 void terrain_put(TerrainBytes *out, const void *data, size_t size) {
     if (out->failed || !size) return;
@@ -116,6 +116,15 @@ static bool get_block(ByteReader *in, Terrain *t, uint32_t what, int x0, int z0)
             }
     }
     if ((what & SPLAT) && !get_rows(in, t->splat, sizeof *t->splat, t->n, x0, z0, w, d)) return false;
+    if (what & SPLAT4) {
+        for (int z = z0; z < z0 + d; z++)
+            for (int x = x0; x < x0 + w; x++) {
+                TerrainWeights *k = &t->splat[(size_t)z * (size_t)t->n + (size_t)x];
+                memset(k, 0, sizeof *k);
+                Bytes_Get(in, k->w, 4);
+            }
+        if (!in->ok) return false;
+    }
     if (what & HOLES) {
         uint8_t now[UNDO_BLOCK * UNDO_BLOCK];
         Bytes_Get(in, now, w * d);
@@ -161,9 +170,10 @@ bool Terrain_LoadChanges(Terrain *terrain, const void *bytes, size_t size) {
     if (!terrain_overlay_read(terrain, &in)) return false;
     if (in.pos < in.len) {
         Color tints[TERRAIN_LAYERS];
-        Bytes_Get(&in, tints, sizeof tints);
+        int count = in.len - in.pos >= (int)sizeof tints ? TERRAIN_LAYERS : 4;          // (saves of before 0.5: four)
+        Bytes_Get(&in, tints, count * 4);
         if (!in.ok) return false;
-        for (int i = 0; i < TERRAIN_LAYERS; i++) Terrain_SetLayerTint(terrain, i, tints[i]);
+        for (int i = 0; i < count; i++) Terrain_SetLayerTint(terrain, i, tints[i]);
     }
     return true;
 }

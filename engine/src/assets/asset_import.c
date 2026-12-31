@@ -1,4 +1,5 @@
 #include "assets/asset_import.h"
+#include "assets/texture_cook.h"
 #include "core/path_util.h"
 #include "eb_cgltf.h"
 #include "eb_stb_image.h"
@@ -23,7 +24,7 @@ static bool ext_in(const char *path, const char *const *exts) {
 static const char *const GLTF_EXTS[]    = { ".gltf", ".glb", NULL };
 static const char *const MODEL_EXTS[]   = { ".gltf", ".glb", ".obj", ".fbx", ".iqm", ".vox", ".m3d", ".emesh", NULL };
 static const char *const TEXTURE_EXTS[] = { ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".gif", ".psd",
-                                            ".hdr", ".pic", ".pnm", ".ppm", ".pgm", NULL };
+                                            ".hdr", ".dds", ".pic", ".pnm", ".ppm", ".pgm", NULL };
 static const char *const AUDIO_EXTS[]   = { ".wav", ".ogg", ".mp3", ".flac", ".qoa", NULL };
 
 AssetType AssetImport_TypeOf(const char *path) {
@@ -38,6 +39,17 @@ AssetType AssetImport_TypeOf(const char *path) {
 static bool import_texture(const unsigned char *data, size_t size, AssetInfo *out, char *err, size_t errsize) {
     if (size > 0x7fffffff) { snprintf(err, errsize, "file too large"); return false; }
     int w, h, c;
+    if (size >= 4 && memcmp(data, "DDS ", 4) == 0) {              // compressed already: its size is all there is to say
+        if (!TextureCook_Size(data, size, &w, &h)) { snprintf(err, errsize, "a kind of .dds that is not read (BC1, 3, 4, 5, 7 and plain RGBA are)"); return false; }
+        out->width = w; out->height = h; out->channels = 4;
+        return true;
+    }
+    // A large picture without an alpha channel: its header says it all, and decoding hundreds of 4K ones takes minutes
+    if (size > 1u << 20 && stbi_info_from_memory(data, (int)size, &w, &h, &c) && (c == 1 || c == 3)) {
+        out->width = w; out->height = h; out->channels = c;
+        out->hdr = stbi_is_hdr_from_memory(data, (int)size) != 0;
+        return true;
+    }
     unsigned char *px = stbi_load_from_memory(data, (int)size, &w, &h, &c, 0);
     if (!px) { snprintf(err, errsize, "not a readable image (%s)", stbi_failure_reason()); return false; }
     out->width = w;

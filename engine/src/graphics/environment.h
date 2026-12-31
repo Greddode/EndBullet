@@ -43,7 +43,11 @@ bool Environment_PutLamps(const float *table, int rows, int *first);
 struct CSky;
 bool environment_draw_sky(const struct CSky *sky, const char *root);   // the background, where the picture is worked out (Gradient); false: no shader
 
-typedef struct { int strength, atlas_size, pos, row_x, row_y, row_z, half, info, map, grid_x, grid_y, grid_z, grid_half, grid_size, grid_info, screen, screen_row; } EnvironmentLocs;
+// The air of a realistic sky: the colour it gives sunlight on its way down, and its own along d (as the background shows it)
+Vector3 Air_Sun(Vector3 to_sun, float haze);
+Vector3 Air_Color(Vector3 d, Vector3 to_sun, float haze);
+
+typedef struct { int strength, grid_fine, cloud, atlas_size, pos, row_x, row_y, row_z, half, info, map, grid_x, grid_y, grid_z, grid_half, grid_size, grid_info, screen, screen_row; } EnvironmentLocs;
 void Environment_Locate(RenderShader s, EnvironmentLocs *l);
 void Environment_Apply(RenderShader s, const EnvironmentLocs *l);
 
@@ -60,8 +64,8 @@ Vector3 Environment_Decode(Vector2 at);
     #define ENV_UNIFORMS \
         "    float4 ebEnv; float4 ebEnvAtlas; float4 ebProbePos[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeX[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeY[" ENV_XSTR(ENV_PROBES) "];\n" \
         "    float4 ebProbeZ[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeHalf[" ENV_XSTR(ENV_PROBES) "]; float4 ebProbeInfo[" ENV_XSTR(ENV_PROBES) "];\n" \
-        "    float4 ebGridX[4]; float4 ebGridY[4]; float4 ebGridZ[4]; float4 ebGridHalf[4]; float4 ebGridSize[4]; float4 ebGridInfo[4];\n" \
-        "    float4 ebScreen; float4 ebScreenRow[4];\n"
+        "    float4 ebGridX[4]; float4 ebGridY[4]; float4 ebGridZ[4]; float4 ebGridHalf[4]; float4 ebGridSize[4]; float4 ebGridInfo[4]; float4 ebGridFine[8];\n" \
+        "    float4 ebScreen; float4 ebScreenRow[4]; float4 ebCloud[2];\n"
     #define ENV_TAP \
         "Texture2D envMap : register(t15); SamplerState envMap_smp : register(s10);\n" \
         "float4 eb_env_tap4(float2 at) { return envMap.SampleLevel(envMap_smp, at, 0); }\n" \
@@ -76,8 +80,8 @@ Vector3 Environment_Decode(Vector2 at);
     #define ENV_UNIFORMS \
         "uniform vec4 ebEnv; uniform vec4 ebEnvAtlas; uniform vec4 ebProbePos[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeX[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeY[" ENV_XSTR(ENV_PROBES) "];\n" \
         "uniform vec4 ebProbeZ[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeHalf[" ENV_XSTR(ENV_PROBES) "]; uniform vec4 ebProbeInfo[" ENV_XSTR(ENV_PROBES) "];\n" \
-        "uniform vec4 ebGridX[4]; uniform vec4 ebGridY[4]; uniform vec4 ebGridZ[4]; uniform vec4 ebGridHalf[4]; uniform vec4 ebGridSize[4]; uniform vec4 ebGridInfo[4];\n" \
-        "uniform vec4 ebScreen; uniform vec4 ebScreenRow[4];\n"
+        "uniform vec4 ebGridX[4]; uniform vec4 ebGridY[4]; uniform vec4 ebGridZ[4]; uniform vec4 ebGridHalf[4]; uniform vec4 ebGridSize[4]; uniform vec4 ebGridInfo[4]; uniform vec4 ebGridFine[8];\n" \
+        "uniform vec4 ebScreen; uniform vec4 ebScreenRow[4]; uniform vec4 ebCloud[2];\n"
     #define ENV_TAP \
         "uniform sampler2D envMap;\n" \
         "vec4 eb_env_tap4(vec2 at) { return textureLod(envMap, at, 0.0); }\n" \
@@ -116,6 +120,13 @@ Vector3 Environment_Decode(Vector2 at);
 // (both 0: the flat ambient colour), z how many probes, w how many boxes of baked light. ebEnvAtlas: 1 / size, slots per row.
 #define ENVIRONMENT_FS \
     ENV_TAP OCT_FS ENV_PLACE_FS \
+    /* How much sun the clouds let through to P. ebCloud: the picture's middle (x, z), 1 / its metres, strength; the sun's slope, its first row */ \
+    "float eb_cloud_shade(" V3 " P) {\n" \
+    "    if (ebCloud[0].w <= 0.0) return 1.0;\n" \
+    "    " V2 " q = (P.xz - ebCloud[1].xy * P.y - ebCloud[0].xy) * ebCloud[0].z, e = abs(q);\n" \
+    "    float s = eb_env_tap((clamp(q + 0.5, 0.0, 1.0) * 254.0 + 1.0 + " V2 "(0.0, ebCloud[1].z)) * ebEnvAtlas.xy).r, k = clamp((0.5 - max(e.x, e.y)) * 10.0, 0.0, 1.0);\n" \
+    "    return 1.0 - ebCloud[0].w * (1.0 - (s * k + 0.6 * (1.0 - k)));\n" \
+    "}\n" \
     V3 " eb_env_read(float slot, " V3 " dir, int level) {\n" \
     "    " V3 " at = eb_env_place(level); float row = floor(slot / ebEnvAtlas.z);\n" \
     "    " V2 " corner = " V2 "((slot - row * ebEnvAtlas.z) * 768.0, row * 512.0) + at.xy;\n" \
@@ -127,11 +138,27 @@ Vector3 Environment_Decode(Vector2 at);
     "}\n" \
     /* Baked light (light_volume.h) on a matte surface at P facing N; returns how much of it there is, 0 to 1. Each box is a grid of \
        points with the light on six sides, laid out in the atlas in tiles of one level each; alpha 0 marks points inside walls */ \
-    "float eb_grid(" V3 " N, " V3 " P, out " V3 " light) {\n" \
+    /* By how much a box's light is multiplied where a surface was baked finely (light_volume.h's tiles). l: P in the box, m: the way it faces */ \
+    V3 " eb_fine(int i, " V3 " l, " V3 " m) {\n" \
+    "    " V4 " a = ebGridFine[i * 2], b = ebGridFine[i * 2 + 1]; " V3 " q = (l + ebGridHalf[i].xyz) * a.w, c = clamp(floor(q), " V3 "(0.0, 0.0, 0.0), a.xyz - 1.0), f = clamp(q - c, 0.0, 1.0);\n" \
+    "    " V3 " w = max(m * m - 0.12, " V3 "(0.0, 0.0, 0.0)), sum = " V3 "(0.0, 0.0, 0.0); w /= max(w.x + w.y + w.z, 1e-4);\n" \
+    "    int wide = int(1.0 / ebEnvAtlas.x + 0.5), first = int((c.y * a.z + c.z) * a.x + c.x + 0.5), all = int(a.x * a.y * a.z + 0.5);\n" \
+    "    for (int k = 0; k < 3; k++) {\n" \
+    "        float part = k == 0 ? w.x : k == 1 ? w.y : w.z, side = k == 0 ? m.x : k == 1 ? m.y : m.z, deep = k == 0 ? f.x : k == 1 ? f.y : f.z; if (part <= 0.001) continue;\n" \
+    "        int at = first + k * all, row = at / wide; " V4 " e = floor(eb_env_texel(at - row * wide, int(b.x + 0.5) + row) * 255.0 + 0.5);\n" \
+    "        float t = side < 0.0 ? e.b + e.a * 256.0 : e.r + e.g * 256.0; if (t < 0.5) { sum += part; continue; }\n" \
+    "        t -= 1.0; float line_ = floor((t + 0.5) / b.z); " V2 " u = k == 0 ? f.zy : k == 1 ? f.xz : f.xy;\n" \
+    "        " V4 " s = eb_env_tap4((" V2 "(t - line_ * b.z, line_) * 8.0 + 0.5 + u * 7.0 + " V2 "(0.0, b.y)) * ebEnvAtlas.xy);\n" \
+    "        float near_ = clamp(2.5 - abs(s.a * (1.0 + 4.0 / 7.0) - 2.0 / 7.0 - deep) * 7.0, 0.0, 1.0);\n"      /* (something else that passes by keeps the grid's light) */ \
+    "        sum += part * (1.0 + (s.rgb * s.rgb * 4.0 - 1.0) * near_);\n" \
+    "    }\n" \
+    "    return sum;\n" \
+    "}\n" \
+    "float eb_grid(" V3 " N, " V3 " P, out " V3 " light, " V3 " Ng) {\n" \
     "    light = " V3 "(0.0, 0.0, 0.0); float rest = 1.0; int grids = int(ebEnv.w); " V4 " h = " V4 "(P, 1.0);\n" \
     "    for (int i = 0; i < 4; i++) {\n" \
     "        if (i >= grids || rest < 0.004) break;\n" \
-    "        " V3 " l = " V3 "(dot(ebGridX[i], h), dot(ebGridY[i], h), dot(ebGridZ[i], h));\n" \
+    "        " V3 " l = " V3 "(dot(ebGridX[i], h), dot(ebGridY[i], h), dot(ebGridZ[i], h)), l0 = l;\n" \
     "        l += " V3 "(dot(ebGridX[i].xyz, N), dot(ebGridY[i].xyz, N), dot(ebGridZ[i].xyz, N)) * ebGridInfo[i].z;\n" \
     "        " V3 " in_ = ebGridHalf[i].xyz - abs(l); float edge = min(in_.x, min(in_.y, in_.z)); if (edge <= 0.0) continue;\n" \
     "        " V3 " g = clamp((l / ebGridHalf[i].xyz) * 0.5 + 0.5, 0.0, 1.0) * (ebGridSize[i].xyz - 1.0);\n" \
@@ -144,13 +171,15 @@ Vector3 Environment_Decode(Vector2 at);
     "            sum += eb_env_tap4(at * ebEnvAtlas.xy) * (n * n * (over > 0.5 ? up : 1.0 - up));\n" \
     "        }\n" \
     "        if (sum.a < 0.001) continue;\n" \
-    "        float w = rest * clamp(edge / max(ebGridHalf[i].w, 0.001), 0.0, 1.0); light += sum.rgb * (w * ebGridInfo[i].y / sum.a); rest -= w;\n" \
+    "        float w = rest * clamp(edge / max(ebGridHalf[i].w, 0.001), 0.0, 1.0); sum.rgb /= sum.a;\n" \
+    "        if (ebGridFine[i * 2].w > 0.0) sum.rgb = max((sum.rgb + 0.02) * eb_fine(i, l0, " V3 "(dot(ebGridX[i].xyz, Ng), dot(ebGridY[i].xyz, Ng), dot(ebGridZ[i].xyz, Ng))) - 0.02, 0.0);\n" \
+    "        light += sum.rgb * (w * ebGridInfo[i].y); rest -= w;\n" \
     "    }\n" \
     "    return 1.0 - rest;\n" \
     "}\n" \
     /* What is around P: the light on a matte surface facing N, and what a mirror of this roughness facing N shows. Returns \
        how much of the flat ambient colour is still wanted (1: nothing else is here) */ \
-    "float eb_around(" V3 " N, " V3 " P, " V3 " V, float rough, out " V3 " matte, out " V3 " mirror) {\n" \
+    "float eb_around(" V3 " N, " V3 " P, " V3 " V, float rough, out " V3 " matte, out " V3 " mirror, " V3 " Ng) {\n" \
     "    matte = " V3 "(0.0, 0.0, 0.0); mirror = matte; float rest = 1.0; int probes = int(ebEnv.z);\n" \
     "    if (ebEnv.x <= 0.0 && probes == 0 && ebEnv.w < 0.5) return rest;\n" \
     "    " V3 " R = reflect(-V, N);\n" \
@@ -168,7 +197,7 @@ Vector3 Environment_Decode(Vector2 at);
     "        matte += eb_env_read(ebProbePos[i].w, N, 6) * (w * ebProbeInfo[i].x);\n" \
     "        mirror += eb_env_mirror(ebProbePos[i].w, D, rough) * (w * ebProbeInfo[i].x); rest -= w;\n" \
     "    }\n" \
-    "    " V3 " baked = matte; float w = ebEnv.w > 0.5 ? eb_grid(N, P, baked) : 0.0; baked /= max(w, 0.001);\n" \
+    "    " V3 " baked = matte; float w = ebEnv.w > 0.5 ? eb_grid(N, P, baked, Ng) : 0.0; baked /= max(w, 0.001);\n" \
     "    if (ebEnv.x > 0.0) {\n" \
     "        " V3 " open_ = eb_env_read(0.0, N, 6) * ebEnv.x, lum = " V3 "(0.3, 0.6, 0.1);\n"      /* the sky is reflected as much as it is seen */ \
     "        float seen = 1.0 - w + w * clamp(dot(baked, lum) / max(dot(open_, lum), 0.001), 0.0, 1.0);\n" \
@@ -254,7 +283,7 @@ Vector3 Environment_Decode(Vector2 at);
     /* occlusion: 1 = open, 0 = no light from around gets there. coat: a clear layer's strength and roughness, on the normal Ng */ \
     V3 " eb_ambient(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " P, " V3 " V, float occlusion, " V2 " coat, " V3 " Ng) {\n" \
     "    " V3 " F0 = " V3 "(0.04, 0.04, 0.04) * (1.0 - metallic) + albedo * metallic; float NdV = clamp(dot(N, V), 0.0, 1.0);\n" \
-    "    " V3 " matte; " V3 " mirror; float rest = eb_around(N, P, V, rough, matte, mirror); " V3 " F = eb_give_back(F0, rough, NdV);\n" \
+    "    " V3 " matte; " V3 " mirror; float rest = eb_around(N, P, V, rough, matte, mirror, Ng); " V3 " F = eb_give_back(F0, rough, NdV);\n" \
     "    float met = eb_screen(P, N, reflect(-V, N), rough, mirror);\n" \
     "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic * (1.0 - met)) * (1.0 - metallic * met) + F0 * ebAmbient.rgb * ((1.2 - rough) * (1.0 - met));\n" \
     /* (a crease hides less of a sharp reflection than of soft light: Lagarde's fit) */ \
@@ -262,7 +291,7 @@ Vector3 Environment_Decode(Vector2 at);
     "    " V3 " c = (flat_ * rest + matte * albedo * (1.0 - F) * (1.0 - metallic)) * eb_bleed(occlusion, 0.0) + mirror * F * hidden;\n" \
     "    if (coat.x > 0.0) {\n" \
     "        float Fc = eb_give_back(" V3 "(0.04, 0.04, 0.04), coat.y, clamp(dot(Ng, V), 0.0, 1.0)).x * coat.x;\n" \
-    "        rest = eb_around(Ng, P, V, coat.y, matte, mirror); rest *= 1.0 - eb_screen(P, Ng, reflect(-V, Ng), coat.y, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
+    "        rest = eb_around(Ng, P, V, coat.y, matte, mirror, Ng); rest *= 1.0 - eb_screen(P, Ng, reflect(-V, Ng), coat.y, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
     "    }\n" \
     "    return c;\n" \
     "}\n" \

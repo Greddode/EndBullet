@@ -12,5 +12,7 @@
 
 // A model with no meshes (meshCount 0) when the file cannot be read or has no faces.
 Model ObjModel_Load(const char *path);
+// The names of its materials, in the order of the model's materials (0 is a default: ""). Returns how many there are
+int   ObjModel_MaterialNames(const char *path, char (*out)[64], int max);
 
 #endif

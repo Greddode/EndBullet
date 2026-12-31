@@ -46,6 +46,21 @@ TEST(environment_shader) {
     CHECK(compiles(environment_fs_source(), "ps_5_0", "sky and probes fragment"));
 }
 
+const char *clouds_vs_source(void), *clouds_fs_source(void);
+TEST(cloud_shaders) {
+    CHECK(compiles(clouds_vs_source(), "vs_5_0", "clouds vertex"));
+    CHECK(compiles(clouds_fs_source(), "ps_5_0", "clouds fragment"));
+}
+
+const char *water_vs_source(void);
+char *water_fs_source(void);
+TEST(water_shader) {
+    CHECK(compiles(water_vs_source(), "vs_5_0", "water vertex"));
+    char *fs = water_fs_source();
+    CHECK(compiles(fs, "ps_5_0", "water fragment"));
+    free(fs);
+}
+
 const char *decal_vs_source(void);
 char *decal_fs_source(void);
 TEST(decal_shader) {
@@ -61,6 +76,26 @@ TEST(mist_shader) {
     CHECK(compiles(mist_vs_source(), "vs_5_0", "mist vertex"));
     char *fs = mist_fs_source();
     CHECK(compiles(fs, "ps_5_0", "mist fragment"));
+    free(fs);
+}
+
+const char *scene_copies_vs_source(void), *scene_cut_depth_vs_source(bool local), *scene_cut_depth_fs_source(void);
+const char *cards_vs_source(void), *cards_bake_vs_source(void), *cards_bake_fs_source(void), *grass_vs_source(void);
+char *cards_fs_source(void), *grass_fs_source(void);
+TEST(foliage_shaders) {
+    CHECK(compiles(scene_copies_vs_source(), "vs_5_0", "copies vertex"));
+    CHECK(compiles(scene_cut_depth_vs_source(false), "vs_5_0", "cut-out depth vertex, sun"));
+    CHECK(compiles(scene_cut_depth_vs_source(true), "vs_5_0", "cut-out depth vertex, lamps"));
+    CHECK(compiles(scene_cut_depth_fs_source(), "ps_5_0", "cut-out depth fragment"));
+    CHECK(compiles(cards_bake_vs_source(), "vs_5_0", "far-away pictures vertex, making them"));
+    CHECK(compiles(cards_bake_fs_source(), "ps_5_0", "far-away pictures fragment, making them"));
+    CHECK(compiles(cards_vs_source(), "vs_5_0", "far-away pictures vertex"));
+    char *fs = cards_fs_source();
+    CHECK(compiles(fs, "ps_5_0", "far-away pictures fragment"));
+    free(fs);
+    CHECK(compiles(grass_vs_source(), "vs_5_0", "grass vertex"));
+    fs = grass_fs_source();
+    CHECK(compiles(fs, "ps_5_0", "grass fragment"));
     free(fs);
 }
 
@@ -137,7 +172,7 @@ int main(void) {
     if (!dll) { printf("d3dcompiler_47.dll not found: skipped\n"); return 0; }
     compile_fn = (CompileFn)(void *)GetProcAddress(dll, "D3DCompile");
     CHECK(compile_fn != NULL);
-    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(decal_shader); RUN(mist_shader); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
+    if (compile_fn) { RUN(model_shader); RUN(environment_shader); RUN(cloud_shaders); RUN(water_shader); RUN(decal_shader); RUN(mist_shader); RUN(foliage_shaders); RUN(terrain_shader); RUN(instanced_material_shader); RUN(shader_graphs); }
     return TEST_RESULT();
 }
 #else
