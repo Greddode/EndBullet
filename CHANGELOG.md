@@ -5,6 +5,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## After 0.5 (unreleased)
 
+- **The platform layer has its own name.** `engine/rlcompat` is now `engine/platform` and its CMake target `eb_platform` (header `eb_platform.h`); the docs no longer describe it as a Raylib layer. Nothing breaks: `#include <raylib.h>`, the `raylib` CMake target and every function name still work, and `rlcompat.h` forwards to the new header. Credit and the zlib licence for the raylib-derived code stay in `engine/platform/`.
 - **Plugin Store.** Edit > Plugin Store opens a window of its own where plugins are installed, updated and removed. JavaScript, Python and the engine's source for C game code are no longer in the main download (about 5 MB less): install them from the store when a project needs them. Packages are checked against their SHA-256 and work offline once installed. See `docs/plugin-store.md`.
 - **A second example add-on and an easier build for native add-ons.** `editor/addons/example/row_tool.c` shows a panel drawn with the editor's UI library, an action and a viewport tool; `eb_add_addon(name source...)` in `editor/CMakeLists.txt` builds an add-on library with the right headers and links. The wiki has a step-by-step guide to making an add-on.
 - **Fixed:** with no plugins folder yet, the editor logged "Directory cannot be opened" every frame.

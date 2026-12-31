@@ -1,4 +1,4 @@
-// rlcompat's CPU-side raylib functions: collision tests, text helpers, random numbers, cameras,
+// eb_platform's CPU-side raylib functions: collision tests, text helpers, random numbers, cameras,
 // wave conversion and audio stream queueing (no audio device needed).
 #include "test.h"
 #include <raylib.h>
@@ -9,10 +9,10 @@
 
 // Project_Create asks for "folder/"; Windows' own stat does not find a folder named so
 TEST(folders) {
-    CHECK_EQ_INT(MakeDirectory("rlcompat_folders/a/"), 0);
-    CHECK(DirectoryExists("rlcompat_folders/a"));
-    CHECK(DirectoryExists("rlcompat_folders/a/"));
-    CHECK(DirectoryExists("rlcompat_folders/"));
+    CHECK_EQ_INT(MakeDirectory("eb_platform_folders/a/"), 0);
+    CHECK(DirectoryExists("eb_platform_folders/a"));
+    CHECK(DirectoryExists("eb_platform_folders/a/"));
+    CHECK(DirectoryExists("eb_platform_folders/"));
 }
 
 TEST(collision_2d) {
@@ -118,14 +118,14 @@ TEST(automation) {
     CHECK(list.capacity > 0);
     list.events[0] = (AutomationEvent){ 3, 2, { 65, 0, 0, 0 } };   // INPUT_KEY_DOWN, key A, frame 3
     list.count = 1;
-    CHECK(ExportAutomationEventList(list, "test_rlcompat_events.rae"));
-    AutomationEventList back = LoadAutomationEventList("test_rlcompat_events.rae");
+    CHECK(ExportAutomationEventList(list, "test_eb_platform_events.rae"));
+    AutomationEventList back = LoadAutomationEventList("test_eb_platform_events.rae");
     CHECK_EQ_INT(back.count, 1);
     CHECK_EQ_INT(back.events[0].frame, 3);
     CHECK_EQ_INT(back.events[0].params[0], 65);
     UnloadAutomationEventList(back);
     UnloadAutomationEventList(list);
-    remove("test_rlcompat_events.rae");
+    remove("test_eb_platform_events.rae");
 }
 
 TEST(data) {
@@ -164,9 +164,9 @@ TEST(images) {
 }
 
 TEST(materials) {
-    SaveFileText("test_rlcompat.mtl", "newmtl red\nKd 1.0 0.0 0.0\nnewmtl blue\nKd 0.0 0.0 1.0\n");
+    SaveFileText("test_eb_platform.mtl", "newmtl red\nKd 1.0 0.0 0.0\nnewmtl blue\nKd 0.0 0.0 1.0\n");
     int n = 0;
-    Material *m = LoadMaterials("test_rlcompat.mtl", &n);
+    Material *m = LoadMaterials("test_eb_platform.mtl", &n);
     CHECK_EQ_INT(n, 2);
     if (m && n == 2) {
         CHECK_EQ_INT(m[0].maps[MATERIAL_MAP_DIFFUSE].color.r, 255);
@@ -174,7 +174,7 @@ TEST(materials) {
         for (int i = 0; i < n; i++) RL_FREE(m[i].maps);
     }
     RL_FREE(m);
-    remove("test_rlcompat.mtl");
+    remove("test_eb_platform.mtl");
 }
 
 int main(void) {

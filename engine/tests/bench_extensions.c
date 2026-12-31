@@ -12,7 +12,7 @@
 #include "engine/scene.h"
 #include "engine/scene_render.h"
 #include <raylib.h>
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <stdlib.h>

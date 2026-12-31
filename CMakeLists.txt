@@ -20,13 +20,14 @@ if (EB_TOP_LEVEL)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
 
-# The platform under the engine: sokol (sokol_app, sokol_gfx), through engine/rlcompat, which
-# gives the engine, the editor and games raylib's API on it. `raylib` names that target, so
-# code written against raylib links unchanged.
+# The platform under the engine: sokol (sokol_app, sokol_gfx), through engine/platform, which
+# gives the engine, the editor and games the platform API (window, input, audio, math, files,
+# drawing) on it. `raylib` is the old name of that target, kept so existing games and add-ons
+# link unchanged.
 find_package(Threads REQUIRED)
-add_subdirectory(engine/rlcompat ${CMAKE_BINARY_DIR}/rlcompat)
-add_library(raylib ALIAS rlcompat)
-# eb_render, the rendering interface rlcompat and the engine draw through (render.h)
+add_subdirectory(engine/platform ${CMAKE_BINARY_DIR}/eb_platform)
+add_library(raylib ALIAS eb_platform)
+# eb_render, the rendering interface eb_platform and the engine draw through (render.h)
 add_subdirectory(engine/render ${CMAKE_BINARY_DIR}/render)
 
 # Built at build/engine and build/editor whether this is the top project or not,

@@ -126,7 +126,7 @@ endif()
 function(eb_add_addon name)
     add_library(${name} MODULE ${ARGN})
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/third_party
-        $<TARGET_PROPERTY:engine_shared,INTERFACE_INCLUDE_DIRECTORIES> $<TARGET_PROPERTY:rlcompat,INTERFACE_INCLUDE_DIRECTORIES>)
+        $<TARGET_PROPERTY:engine_shared,INTERFACE_INCLUDE_DIRECTORIES> $<TARGET_PROPERTY:eb_platform,INTERFACE_INCLUDE_DIRECTORIES>)
     target_link_libraries(${name} PRIVATE engine_shared)
     set_target_properties(${name} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
     if (MSVC)

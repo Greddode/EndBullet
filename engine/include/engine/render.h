@@ -1,6 +1,6 @@
 #ifndef ENGINE_RENDER_H
 #define ENGINE_RENDER_H
-// eb_render: EndBullet's rendering interface. The engine, the editor and rlcompat (raylib's
+// eb_render: EndBullet's rendering interface. The engine, the editor and eb_platform (raylib's
 // API for games) draw through it; nothing else talks to the GPU API (sokol_gfx: OpenGL 4.3,
 // or Direct3D 11 on Windows). See docs/plans/renderer.md.
 //

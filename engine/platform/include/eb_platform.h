@@ -1,6 +1,6 @@
 #ifndef RLCOMPAT_H
 #define RLCOMPAT_H
-// The raylib compatibility layer's own API (see ../README.md). raylib's loop belongs to the
+// eb_platform's own API (see ../README.md). The usual loop belongs to the
 // caller; sokol_app's loop calls back into the program instead, so App_Run hands its loop
 // body over through RLC_Run. InitWindow only records the window's settings.
 #include <stdbool.h>

@@ -4,7 +4,7 @@
 // is sokol's fullscreen, which is borderless on both X11 and Win32.
 #include "rl_internal.h"
 #include "rl_platform.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "sokol_app.h"
 #include <stdlib.h>
 #include <string.h>

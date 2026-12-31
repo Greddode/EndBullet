@@ -67,7 +67,7 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.h.in ${CMAKE_CURRENT_BINARY_D
 # Both contain Lua and the generated bindings.
 function(engine_target name kind)
     add_library(${name} ${kind} ${ENGINE_SOURCES} third_party/ufbx/ufbx.c ${SCRIPT_BINDINGS} $<TARGET_OBJECTS:lua_core>
-                $<TARGET_OBJECTS:rlcompat_objs> $<TARGET_OBJECTS:render_objs>)
+                $<TARGET_OBJECTS:eb_platform_objs> $<TARGET_OBJECTS:render_objs>)
     add_dependencies(${name} engine_script_bindings)
     target_include_directories(${name} PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/generated/include)
     target_include_directories(${name} PUBLIC src/third_party/cjson)
@@ -97,7 +97,7 @@ engine_target(engine STATIC)
 engine_target(engine_shared SHARED)
 if(WIN32 AND EB_DEDICATED_GPU)
     foreach(t engine engine_shared)
-        target_sources(${t} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/rlcompat/gpu_exports.c)
+        target_sources(${t} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/platform/gpu_exports.c)
     endforeach()
 endif()
 set_target_properties(engine_shared PROPERTIES OUTPUT_NAME ebengine WINDOWS_EXPORT_ALL_SYMBOLS ON)
@@ -107,7 +107,7 @@ if (WIN32 AND NOT MSVC)
     target_link_options(engine_shared PRIVATE -Wl,--export-all-symbols)
 endif()
 # A game module linked against it must not use anything that is not there: raylib.h declares
-# functions rlcompat does not have yet, and the module should fail to build, not to load.
+# functions eb_platform does not have yet, and the module should fail to build, not to load.
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(engine_shared INTERFACE -Wl,--no-undefined)
 endif()

@@ -2,7 +2,7 @@
 // scissor modes) on eb_render, which begins passes lazily: a clear before drawing becomes the
 // pass's clear colour.
 #include "rl_gfx.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "rlgl.h"
 #include "raymath.h"
 

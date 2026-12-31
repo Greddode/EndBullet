@@ -8,7 +8,7 @@
 #include "app/project_template.h"
 #include "app/store_window.h"
 #include "ui/nk_config.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include <stdio.h>
 #include <string.h>
 

@@ -4,4 +4,4 @@ paths-ignore:
   - engine/third_party
   - engine/src/third_party
   - editor/third_party
-  - engine/rlcompat/external
+  - engine/platform/external

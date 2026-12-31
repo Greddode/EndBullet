@@ -6,7 +6,7 @@
 #include "engine/tasks.h"
 #include "engine/profiler.h"
 #include <raylib.h>
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include <signal.h>
 #include <stdlib.h>
 
@@ -77,7 +77,7 @@ static double cfg_tick_rate(void) {
 
 static bool close_requested(void) { return !app->on_close_requested || app->on_close_requested(world); }
 
-// sokol_app owns the loop and calls these (rlcompat.h)
+// sokol_app owns the loop and calls these (eb_platform.h)
 static void run_init(void *u) { (void)u; if (!start()) quit_requested = true; }
 static void run_frame(void *u) { (void)u; if (world) frame(); }
 static void run_cleanup(void *u) { (void)u; stop(); }

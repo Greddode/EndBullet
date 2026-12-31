@@ -8,7 +8,7 @@
 #include "engine/gui.h"
 #include "engine/scene.h"
 #include <raylib.h>
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

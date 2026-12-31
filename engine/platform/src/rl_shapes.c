@@ -765,7 +765,7 @@ void DrawTriangleStrip(const Vector2 *points, int pointCount, Color color)
 }
 
 
-// ---------- Capsules (rlcompat's own) ----------
+// ---------- Capsules (eb_platform's own) ----------
 
 // Two half spheres around startPos and endPos, joined by a cylinder. Rows of points run from
 // the bottom pole to the top one; each is a ring of 'slices' points.

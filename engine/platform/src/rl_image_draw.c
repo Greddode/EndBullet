@@ -245,7 +245,7 @@ void ImageDrawImageEx(Image *dst, Image src, Vector2 position, float rotation, f
 }
 
 // Draw a part of an image defined by a rectangle into destination rectangle, with scaling and rotation, within an image
-// raylib 6.2 ignores origin and rotation here; rlcompat applies them (see image_draw_rotated)
+// raylib 6.2 ignores origin and rotation here; eb_platform applies them (see image_draw_rotated)
 static void image_draw_rotated(Image *dst, Image src, Vector2 position, Vector2 origin, float rotation, Color tint);
 
 void ImageDrawImagePro(Image *dst, Image src, Rectangle srcRec, Rectangle dstRec, Vector2 origin, float rotation, Color tint)
@@ -778,7 +778,7 @@ void ImageDrawTextEx(Image *dst, Font font, const char *text, Vector2 position, 
 }
 
 // Draw text using Font and pro parameters (rotation)
-// (an empty TODO in raylib 6.2; rlcompat draws it as DrawTextPro does)
+// (an empty TODO in raylib 6.2; eb_platform draws it as DrawTextPro does)
 void ImageDrawTextPro(Image *dst, Font font, const char *text, Vector2 position, Vector2 origin, float rotation, float fontSize, float spacing, Color tint)
 {
     if ((dst == NULL) || (text == NULL)) return;

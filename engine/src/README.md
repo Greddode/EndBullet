@@ -23,4 +23,4 @@ code and is included by its path from here, for example `#include "physics/physi
 | `world/`    | terrain, voxel chunks, noise |
 | `third_party/` | cJSON and the asset libraries' implementation file |
 
-The renderer is `engine/render/`, raylib's API over sokol is `engine/rlcompat/`.
+The renderer is `engine/render/`, the platform layer (window, input, audio, math, files) over sokol is `engine/platform/`.

@@ -1,6 +1,6 @@
 // sokol_gfx's implementation (vendored, built without warning flags: not ours to change), and
 // the GPU calls it has no API for: wireframe and reading pixels back. The other sokol
-// implementations are in engine/rlcompat/src/rl_sokol.c.
+// implementations are in engine/platform/src/rl_sokol.c.
 #if !defined(SOKOL_GLCORE) && !defined(SOKOL_D3D11)
 #define SOKOL_GLCORE
 #endif

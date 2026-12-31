@@ -3,7 +3,7 @@
 #include "engine/assets.h"
 #include "engine/vfs.h"
 #include "engine/log.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "gui_font.h"            // the built-in font (Inter), generated from engine/fonts
 #include <math.h>
 #include <stdio.h>

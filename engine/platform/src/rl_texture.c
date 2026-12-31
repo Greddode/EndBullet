@@ -1,7 +1,7 @@
 // Textures and render textures (raylib rtextures, GPU side) on eb_render: a raylib texture id
 // is a RenderImage. Every texture is RGBA8 on the GPU, so other formats are converted here.
 #include "rl_gfx.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "rlgl.h"
 #include <stdlib.h>
 #include <string.h>

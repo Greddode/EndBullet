@@ -1,4 +1,4 @@
-// rlgl's texture, clearing and framebuffer-size calls, on rlcompat's raylib functions. Its
+// rlgl's texture, clearing and framebuffer-size calls, on eb_platform's raylib functions. Its
 // GL object calls (vertex arrays, attribute setup, framebuffers, shader programs and buffers,
 // compute, stereo, line width) have no sokol equivalent and are not provided (README.md).
 #include "rl_gfx.h"

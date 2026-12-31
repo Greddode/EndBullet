@@ -1,7 +1,7 @@
 // Window, input and time (raylib rcore) on sokol_app. Input arrives as events between frames;
 // the "pressed" and "released" flags last for the one frame after them.
 #include "rl_internal.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "sokol_app.h"
 #include "sokol_time.h"
 #include <stdio.h>

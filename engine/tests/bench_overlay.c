@@ -6,7 +6,7 @@
 #include "engine/render.h"
 #include "engine/terrain.h"
 #include <raylib.h>
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include <raymath.h>
 #include <math.h>
 #include <stdio.h>

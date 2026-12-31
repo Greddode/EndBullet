@@ -6,7 +6,7 @@
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE   // RTLD_DEFAULT (dlfcn.h) under strict C11, as on Ubuntu 22.04
 #endif
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "sokol_app.h"
 #include "sokol_gfx.h"
 #include <stdio.h>

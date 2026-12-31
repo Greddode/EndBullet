@@ -3,8 +3,8 @@
 > **Security notice.** EndBullet 0.3.0 to 0.4.4: installing or updating an add-on package (`.ebaddon`) made with a harmful name can delete the project folder it is installed into. The fix comes with the next release (0.5). Until you update, install add-on packages only from people you trust.
 
 A game engine and its editor, written in plain C11 on [sokol](https://github.com/floooh/sokol).
-Games use raylib's API through [engine/rlcompat](engine/rlcompat/README.md), which implements
-it over the engine's own renderer, so raylib itself is not needed. The engine knows nothing
+Games get their window, input, audio, math and file functions from [engine/platform](engine/platform/README.md),
+the engine's own platform layer on sokol and its renderer. The engine knows nothing
 about any particular game: each game lives in its own repository and uses this one as a
 submodule.
 

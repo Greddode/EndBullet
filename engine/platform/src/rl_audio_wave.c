@@ -1,6 +1,6 @@
 // Wave editing on the CPU: format conversion, copies, crops, float samples (raylib raudio.c,
 // zlib licence, Copyright (c) 2013-2025 Ramon Santamaria). raylib converts formats with
-// miniaudio; WaveFormat here is rlcompat's own: linear resampling and channel mixing.
+// miniaudio; WaveFormat here is eb_platform's own: linear resampling and channel mixing.
 #include "rl_internal.h"
 #include <stdlib.h>
 #include <string.h>

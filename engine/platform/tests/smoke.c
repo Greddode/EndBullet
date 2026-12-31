@@ -1,10 +1,10 @@
-// rlcompat smoke test: a window through the raylib API on sokol. Draws 2D shapes, text in
+// eb_platform smoke test: a window through the raylib API on sokol. Draws 2D shapes, text in
 // the default font, a generated texture, a 3D scene into a render texture and a screenshot
 // check; logs keys, clicks, text and the wheel. Closes after 5 seconds (or the given number),
 // on Esc, or when the close button is pressed twice (the first press is refused, as an
 // editor with unsaved work would).
 #include "raylib.h"
-#include "rlcompat.h"
+#include "eb_platform.h"
 #include "rlgl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,7 +68,7 @@ static void frame(void *u) {
     BeginScissorMode(180, 260, 120, 60);
     DrawRectangle(150, 250, 200, 100, PINK);                 // clipped to the scissor box
     EndScissorMode();
-    DrawText(TextFormat("rlcompat on sokol  %d fps", GetFPS()), 20, 400, 20, RAYWHITE);
+    DrawText(TextFormat("eb_platform on sokol  %d fps", GetFPS()), 20, 400, 20, RAYWHITE);
     DrawTextEx(GetFontDefault(), "Default font, spacing 2", (Vector2){ 420, 300 }, 20, 2, GOLD);
     if (ttf.texture.id) DrawTextEx(ttf, "TrueType: Inter, 28 px", (Vector2){ 420, 340 }, 28, 0, RAYWHITE);
     if (shot && frames == 30 && getenv("SMOKE_SHOT_INSIDE")) { TakeScreenshot(shot); shot = NULL; }
@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
     if (argc > 1) seconds = atof(argv[1]);
     if (argc > 2) shot = argv[2];
     if (!getenv("SMOKE_NO_MSAA")) SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(800, 450, "rlcompat smoke");
+    InitWindow(800, 450, "eb_platform smoke");
     return RLC_Run(&(RLC_RunDesc){ .init = init, .frame = frame, .cleanup = cleanup,
                                    .close_requested = close_requested, .should_quit = should_quit });
 }

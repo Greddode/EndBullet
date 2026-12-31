@@ -24,7 +24,7 @@ const char *Log_FilePath(void);        // the open file, or NULL
 typedef void (*LogHook)(LogLevel level, const char *text, void *user);
 void Log_SetHook(LogHook fn, void *user);
 
-// Send TraceLog's messages (the raylib API's, which rlcompat and sokol use) through Log
+// Send TraceLog's messages (the raylib API's, which eb_platform and sokol use) through Log
 // too, so they reach the file and the hook. TraceLog's own level threshold still applies.
 void Log_TakeTraceLog(void);
 

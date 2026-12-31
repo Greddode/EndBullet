@@ -55,7 +55,7 @@ static float    fog_start = 0.0f;       // metres from the eye before the fog be
 static bool     wireframe;
 static int      tiles_drawn;
 
-// (Direct3D 11 builds take the HLSL version: see engine/rlcompat/README.md for its rules)
+// (Direct3D 11 builds take the HLSL version: see engine/platform/README.md for its rules)
 #if defined(RLC_HLSL)
 static const char *VS =
     "cbuffer vs_params : register(b0) { float4x4 mvp; float morph; };\n"
