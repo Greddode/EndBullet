@@ -8,6 +8,7 @@ static void nothing(void) {}
 static bool never(void) { return false; }
 
 int main(void) {
+    test_current = "palette";
     CHECK(Palette_Score("", "Save") == 0);
     CHECK(Palette_Score("xyz", "Save") < 0);
     CHECK(Palette_Score("sv", "Save") >= 0);

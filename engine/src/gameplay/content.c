@@ -12,6 +12,7 @@
 #include "cJSON.h"
 #include "content_lua.h"          // generated: the Lua parts' bytes (content_lua, grid_lua)
 #include "grid_lua.h"
+#include "engine/plugin.h"
 #include "pieces_lua.h"
 #include "gameplay_lua.h"
 #include "widgets_lua.h"
@@ -166,18 +167,22 @@ void Content_Open(GameHost *h) {
         lua_pop(L, 1);
         return;
     }
-    if (luaL_loadbuffer(L, (const char *)grid_lua, grid_lua_size, "=grid.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+    // The libraries of the plugins this project has on (plugin.h) come after the core's own
+    const bool grid_on = Plugin_Enabled(h->project, "tile-grid"), inventory_on = Plugin_Enabled(h->project, "inventory"),
+               strategy_on = Plugin_Enabled(h->project, "strategy");
+    if (grid_on && (luaL_loadbuffer(L, (const char *)grid_lua, grid_lua_size, "=grid.lua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK)) {
         Log_Error("Grid: %s", lua_tostring(L, -1));
         lua_pop(L, 1);
     }
-    const struct { const unsigned char *bytes; size_t size; const char *name; } more[] = {   // not static: the sizes are not constant expressions
-        { pieces_lua, pieces_lua_size, "=pieces.lua" },
-        { gameplay_lua, gameplay_lua_size, "=gameplay.lua" },
-        { widgets_lua, widgets_lua_size, "=widgets.lua" },
-        { ai_lua, ai_lua_size, "=ai.lua" },
-        { strategy_lua, strategy_lua_size, "=strategy.lua" },
+    const struct { const unsigned char *bytes; size_t size; const char *name; bool on; } more[] = {   // not static: the sizes are not constant expressions
+        { pieces_lua, pieces_lua_size, "=pieces.lua", grid_on },
+        { gameplay_lua, gameplay_lua_size, "=gameplay.lua", inventory_on },
+        { widgets_lua, widgets_lua_size, "=widgets.lua", inventory_on },
+        { ai_lua, ai_lua_size, "=ai.lua", true },
+        { strategy_lua, strategy_lua_size, "=strategy.lua", strategy_on },
     };
     for (size_t i = 0; i < sizeof more / sizeof *more; i++) {
+        if (!more[i].on) continue;
         if (luaL_loadbuffer(L, (const char *)more[i].bytes, more[i].size, more[i].name) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
             Log_Error("%s: %s", more[i].name + 1, lua_tostring(L, -1));
             lua_pop(L, 1);
@@ -188,7 +193,7 @@ void Content_Open(GameHost *h) {
     // The project's grid settings (the editor's Tile Tools write them): Grid.setup{ cell, floor_height }
     const char *cell = h->project ? Project_GetString(h->project, "grid_cell", "") : "";
     const char *fh = h->project ? Project_GetString(h->project, "grid_floor_height", "") : "";
-    if (cell[0] || fh[0]) {
+    if (grid_on && (cell[0] || fh[0])) {
         lua_getglobal(L, "Grid");
         lua_getfield(L, -1, "setup");
         lua_newtable(L);
