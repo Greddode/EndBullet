@@ -26,6 +26,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## 0.5 (unreleased)
 
+- **Security fix: add-on packages.** In versions 0.3.0 to 0.4.4, installing or updating an add-on package (`.ebaddon`) that had been made with a harmful name could delete the project folder it was installed into. Add-on names that are folder names are now refused. If you use an affected version, install add-on packages only from people you trust until you update.
+
 - **Hidden things are not drawn.** Models, Scatter copies and grass behind walls, houses and hills are left out, by themselves and without baking. See `docs/hidden-objects.md`.
 - **Mirrored models look right.** A model scaled by a negative number was drawn inside out. Lighting is also right on models that are stretched unevenly and drawn many at once.
 - **Sharp baked shadows.** `LightVolume` has a **Detail**: a bake now also works out the light on the surfaces themselves, every 5 cm unless you change it, so baked lamps throw sharp shadows and things sit on the ground. Models need no extra UVs. Bake again to get it; it takes longer. Bakes also know the realistic sky. See `docs/baked-lighting.md`.
