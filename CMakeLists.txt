@@ -25,7 +25,12 @@ endif()
 # rather than CMake's -O3: about 15% less code, and the CPU benchmarks (bench_stress, bench_nav)
 # run no slower. Set before the subdirectories so the engine, Lua, rlcompat and render all get it.
 if (NOT MSVC)
-    add_compile_options(-ffunction-sections -fdata-sections)
+    add_compile_options(-ffunction-sections)
+    if (NOT WIN32)
+        # MinGW puts zero-filled variables of such sections into .data, which writes their zeros
+        # into the .exe (+5 MB), so there only functions get sections
+        add_compile_options(-fdata-sections)
+    endif()
     string(REPLACE "-O3" "-O2" CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE}")
 endif()
 
