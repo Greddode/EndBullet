@@ -141,7 +141,12 @@ endfunction()
 # The examples: hello_addon (an action and a component) and row_tool (a panel and a viewport tool). The add-on loader's
 # test loads hello_addon. Copy one with an addon.json into a project's addons/<id>/ to try it.
 eb_add_addon(hello_addon ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/hello_addon.c)
-eb_add_addon(row_tool ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/row_tool.c)
+eb_add_addon(row_tool ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/row_tool.c ${CMAKE_CURRENT_SOURCE_DIR}/addons/example/row_tool_nk.c)
+if (MSVC)
+    set_source_files_properties(addons/example/row_tool_nk.c PROPERTIES COMPILE_OPTIONS "/w")      # Nuklear's code builds without warning flags
+else()
+    set_source_files_properties(addons/example/row_tool_nk.c PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 if (EB_BUILD_TESTS)
     add_dependencies(editor_test_addon_loader hello_addon)
     target_compile_definitions(editor_test_addon_loader PRIVATE HELLO_ADDON="$<TARGET_FILE:hello_addon>")

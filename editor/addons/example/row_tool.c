@@ -4,11 +4,8 @@
 //     { "id": "row_tool", "name": "Marker Rows", "version": "1.0", "library": "row_tool" }
 #include <stdio.h>
 #include <math.h>
-// A panel is drawn with Nuklear. The add-on compiles its own copy, with the editor's settings (ui/nk_config.h), which
-// works on the context the editor passes in. nk_config.h asks for one number-to-text function (EbNk_Dtoa) that the editor
-// itself defines, so the add-on provides its own.
-char *EbNk_Dtoa(char *s, double n) { snprintf(s, 64, "%g", n); return s; }   // 64 is Nuklear's number buffer
-#define NK_IMPLEMENTATION
+// A panel is drawn with Nuklear: the add-on includes its header with the editor's settings. The one copy of Nuklear's
+// code the add-on needs is in row_tool_nk.c (compiled without warnings, as the editor does: it is not ours to change).
 #include "ui/nk_config.h"
 #include "addons/addon_api.h"
 
