@@ -7,6 +7,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 - **Change stamps in the ECS.** Every component remembers when it was added and when it was last written. A system asks for only what is new since it last looked (`World_ChangeScan`, `World_QueryChanged`, `World_QueryAdded`) instead of checking everything. Writes through Lua component views and the editor's inspector and undo are stamped by themselves. See `docs/change-tracking.md`.
 - **Component events.** `World_Observe` calls a function when a component is added, is about to be removed (also when its entity is destroyed) or is announced as written (`World_Modified`).
+- **More material looks.** `anisotropy` (brushed metal, hair), `sheen` (cloth, velvet, dust), `ior` (how reflective non-metals are), `absorption` (tinted glass) and `specular_aa` (calmer highlights on bumpy surfaces). Highlights from lamps also keep the light a rough surface loses between its bumps, so rough metal is a little brighter. See `docs/materials.md`.
 
 ## 0.5 (unreleased)
 

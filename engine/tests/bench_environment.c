@@ -441,6 +441,47 @@ static void coat_check(void) {
     CHECK(plain < 15 && coat > 180 && beside < 15, "clear coat: highlight %.0f, %.0f without the coat, %.0f beside it", coat, plain, beside);
 }
 
+
+static void grain_ball(const char *name, SurfaceMaterial m, float x, float y) {
+    char path[640];
+    snprintf(path, sizeof path, "%s/%s.mat", dir, name);
+    Material_Save(&m, path);
+    thing("gen:ball", TextFormat("%s.mat", name), (Vector3){ x, y, 0 }, (Vector3){ 2, 2, 2 });
+}
+static void grain_build(void) {                   // the sun from the camera. Top row: a plain metal ball, a brushed one, black cloth without and with sheen. Bottom: a plain, a very reflective, and a not at all reflective non-metal in a white sky
+    sun(1, (Vector3){ 0, 0, -1 })->ambient = (Color){ 200, 200, 200, 255 };
+    SurfaceMaterial m = matte();
+    m.albedo = (Color){ 90, 90, 90, 255 }; m.metallic = 1; m.roughness = 0.3f; m.specular_aa = 0;
+    grain_ball("grain_iso", m, -3.3f, 1.2f);
+    m.anisotropy = 0.9f;
+    grain_ball("grain_brushed", m, -1.1f, 1.2f);
+    m = matte();
+    m.albedo = BLACK; m.roughness = 0.8f;
+    grain_ball("grain_cloth", m, 1.1f, 1.2f);
+    m.sheen = 1; m.sheen_roughness = 0.4f;
+    grain_ball("grain_velvet", m, 3.3f, 1.2f);
+    m = matte();
+    m.albedo = BLACK; m.roughness = 0.1f;
+    grain_ball("grain_plain", m, -3.3f, -1.2f);
+    m.ior = 2.4f;
+    grain_ball("grain_bright", m, -1.1f, -1.2f);
+    m.ior = 1.0f;
+    grain_ball("grain_dull", m, 1.1f, -1.2f);
+    look((Vector3){ 0, 0, 30 }, (Vector3){ 0 }, 17);
+}
+static float grain_lum(Vector3 p) { Vector3 c = at(p); return (c.x + c.y + c.z) / 3.0f; }
+static void grain_check(void) {
+    const float r = 0.7f, z = sqrtf(1 - r * r);                    // well away from the highlight: a stretched one reaches out here
+    float iso = grain_lum((Vector3){ -3.3f + r, 1.2f, z }) + grain_lum((Vector3){ -3.3f, 1.2f + r, z });
+    float brushed = grain_lum((Vector3){ -1.1f + r, 1.2f, z }) + grain_lum((Vector3){ -1.1f, 1.2f + r, z });
+    CHECK(brushed > iso + 30, "grain: well away from the highlight the plain ball is %.0f, the brushed one %.0f", iso, brushed);
+    const float s = sinf(1.2f), c = cosf(1.2f);                       // near the edge, where it turns away
+    float plain = grain_lum((Vector3){ 1.1f + s, 1.2f, c }), velvet = grain_lum((Vector3){ 3.3f + s, 1.2f, c });
+    CHECK(velvet > plain + 25, "sheen: the rim is %.0f with it, %.0f without", velvet, plain);
+    float p = grain_lum((Vector3){ -3.3f, -1.2f + 0.7f, sqrtf(1 - 0.49f) }), b = grain_lum((Vector3){ -1.1f, -1.2f + 0.7f, sqrtf(1 - 0.49f) }), d = grain_lum((Vector3){ 1.1f, -1.2f + 0.7f, sqrtf(1 - 0.49f) });
+    CHECK(b > p * 2.5f && p > d + 2, "index of refraction: the sky in the ball is %.0f at 1.5, %.0f at 2.4, %.0f at 1", p, b, d);
+}
+
 static void leaf_build(void) {                    // the sun behind two cards, shadows on
     CLight *l = sun(1, (Vector3){ 0, 0, 1 });
     l->ambient = BLACK;
@@ -1294,6 +1335,14 @@ static void glass_build(void) {
     thing("gen:card", surface("frosted", WHITE, BLACK, MATERIAL_TRANSPARENT, 0, 1, 0.01f, 0.01f), (Vector3){ 0, -0.5f, 0 }, (Vector3){ 1, 1, 1 });
     thing("gen:card", surface("beam", BLACK, (Color){ 0, 0, 150, 255 }, MATERIAL_ADDITIVE, 1, 1, 0, 0), (Vector3){ 2, 1, 0 }, (Vector3){ 1, 1, 1 });
     turn(thick, (Vector3){ 0, 1, 0 }, 45);
+    const char *tint = surface("absorbing", WHITE, BLACK, MATERIAL_TRANSPARENT, 0.05f, 0.01f, 0.01f, 1);      // a metre of it lets half the red through
+    char tint_path[640];
+    snprintf(tint_path, sizeof tint_path, "%s/%s", dir, tint);
+    SurfaceMaterial tm;
+    Material_Load(&tm, tint_path);
+    tm.absorption = (Color){ 128, 255, 255, 255 }; tm.absorption_distance = 1;
+    Material_Save(&tm, tint_path);
+    thing("gen:card", tint, (Vector3){ -2, -1, 0 }, (Vector3){ 1, 1, 1 });
     int o, a, b, c;                                             // a graph that shows how far away what is behind it is
     Graph *g = graph(&o);
     a = Graph_AddNode(g, "scene.behind", 0, 0); b = Graph_AddNode(g, "vec.make", 0, 0); c = Graph_AddNode(g, "math.mul", 0, 0);
@@ -1313,6 +1362,8 @@ static void glass_check(void) {
     Vector3 t = at((Vector3){ -2, 1, 0 }), thick = at((Vector3){ 0.08f, 1.3f, -0.08f }), plain = at((Vector3){ 0.08f, 0.4f, 0 }), beam = at((Vector3){ 2, 1, 0 });
     CHECK(fabsf(t.x - 100) < 6 && t.y < 6, "through grey glass: %.0f %.0f %.0f, wanted 100 0 0", RGB(t));
     CHECK(plain.y > 190 && thick.x > 190 && thick.y < 10, "thick glass shows what is further left: %.0f %.0f %.0f, beside it %.0f %.0f %.0f", RGB(thick), RGB(plain));
+    Vector3 amber = at((Vector3){ -2, -1, 0 });
+    CHECK(amber.x > 85 && amber.x < 108 && amber.y < 6, "through glass that absorbs half the red in a metre: %.0f %.0f %.0f, wanted 95 0 0", RGB(amber));
     Vector3 l = at((Vector3){ -0.1f, -0.5f, 0 }), r = at((Vector3){ 0.1f, -0.5f, 0 }), far = at((Vector3){ 0.45f, -0.5f, 0 });
     CHECK(l.y > 15 && r.x > 15 && l.x > l.y && r.y > r.x && far.y > 120, "frosted glass blurs: %.0f %.0f %.0f, %.0f %.0f %.0f", RGB(l), RGB(r));
     Vector3 far_ = at((Vector3){ 2, -1, 0 });
@@ -1871,7 +1922,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "flat", flat_build, flat_check }, { "even", even_build, even_check }, { "gradient", gradient_build, gradient_check }, { "preview", preview_build, preview_check },
     { "room", room_build, room_check }, { "shadow", shadow_build, shadow_check }, { "bumps", bumps_build, bumps_check },
     { "packs", packs_build, packs_check }, { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
-    { "coat", coat_build, coat_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
+    { "coat", coat_build, coat_check }, { "grain", grain_build, grain_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "sharp", sharp_build, sharp_check }, { "yard", yard_build, yard_check }, { "crease", crease_build, crease_check },
     { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
     { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, 

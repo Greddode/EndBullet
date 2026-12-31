@@ -272,15 +272,8 @@ const char *const LIGHTING_FS =
     "Texture2D shadowMap1 : register(t9);\n"
     "Texture2D shadowMap2 : register(t10);\n"
     "Texture2D localShadowMap : register(t8);\n"
-    "float3 eb_brdf(float3 albedo, float metallic, float rough, float3 N, float3 V, float3 L, float3 radiance) {\n"
-    "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return float3(0.0, 0.0, 0.0);\n"
-    "    float3 H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n"
-    "    float a = max(rough * rough, 0.002); float a2 = a * a; float dn = NdH * NdH * (a2 - 1.0) + 1.0; float D = a2 / (3.14159 * dn * dn);\n"
-    "    float k = (rough + 1.0) * (rough + 1.0) / 8.0; float G = (NdV / (NdV * (1.0 - k) + k)) * (NdL / (NdL * (1.0 - k) + k));\n"
-    "    float3 F0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic); float3 F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);\n"
-    "    float3 spec = D * G * F / (4.0 * NdV * NdL + 1e-4); float3 kd = (1.0 - F) * (1.0 - metallic);\n"
-    "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n"
-    "}\n"
+    LOOK_FS
+    BRDF_FS
     ENVIRONMENT_FS
     "float eb_shadow_soft(float3 P, float3 N, int r) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"
@@ -339,15 +332,8 @@ const char *const LIGHTING_FS =
     "uniform mat4 ebLocalVP[" LOCAL_TILES_STR "];\n"
     "uniform sampler2D localShadowMap;\n"
     ENV_UNIFORMS
-    "vec3 eb_brdf(vec3 albedo, float metallic, float rough, vec3 N, vec3 V, vec3 L, vec3 radiance) {\n"
-    "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return vec3(0.0);\n"
-    "    vec3 H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n"
-    "    float a = max(rough * rough, 0.002); float a2 = a * a; float dn = NdH * NdH * (a2 - 1.0) + 1.0; float D = a2 / (3.14159 * dn * dn);\n"
-    "    float k = (rough + 1.0) * (rough + 1.0) / 8.0; float G = (NdV / (NdV * (1.0 - k) + k)) * (NdL / (NdL * (1.0 - k) + k));\n"
-    "    vec3 F0 = mix(vec3(0.04), albedo, metallic); vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);\n"
-    "    vec3 spec = D * G * F / (4.0 * NdV * NdL + 1e-4); vec3 kd = (1.0 - F) * (1.0 - metallic);\n"
-    "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n"
-    "}\n"
+    LOOK_FS
+    BRDF_FS
     ENVIRONMENT_FS
     "float eb_shadow_soft(vec3 P, vec3 N, int r) {\n"
     "    if (ebShadow.y < 0.5) return 1.0;\n"

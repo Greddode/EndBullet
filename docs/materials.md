@@ -26,6 +26,10 @@ Greyscale maps are read from their red channel.
 
 It is worked out for each pixel by itself, not by blurring the picture, so it costs little, works in reflections and on any number of characters, and light does not cross from one part of a model to another. Metal has none: leave `metallic` at 0.
 
+**Brushed metal, cloth, glass.** `anisotropy` (-1..1) stretches a highlight along the texture's U direction (positive) or V direction (negative), the way grooves do on brushed metal, hair or a vinyl record. `anisotropy_angle` turns the grain. It follows the model's UVs, so a model whose UVs run around it shows circular grain. It works for lamps and the sun; the light from the sky is not stretched. `sheen` adds a soft fuzzy rim where the surface turns away from the light (velvet, cloth, dust), with `sheen_color` and `sheen_roughness` for how wide it is. `ior` is the index of refraction: it sets how mirror-like a non-metal is when seen straight on (1.5, the default, reflects 4%; water 1.33, 2%; diamond 2.4, 17%). `absorption` and `absorption_distance` tint glass (Transparent with `refraction`) by how much of it the light goes through (`thickness`): after `absorption_distance` metres the light has the `absorption` colour, and thicker glass is darker.
+
+**Calmer highlights.** `specular_aa` (1 by default, 0 turns it off) makes highlights on bumpy or finely detailed surfaces a little wider where the bumps are smaller than a pixel, which stops them shimmering in the distance. All highlights also keep the light that a rough surface loses between its bumps, so rough metal is a little brighter than before.
+
 **Preview.** The Inspector shows the material on a ball, a box or a flat card. Drag it to turn it. The preview and the scene follow while you drag a slider; the file is saved when you let go. The Files panel's thumbnails show materials too.
 
 **Models with their own maps.** A glTF model that has no `.mat` on it is drawn with the metallic, roughness, normal, occlusion and emission maps in its file.

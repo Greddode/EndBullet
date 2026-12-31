@@ -73,6 +73,11 @@ Vector3 Environment_Decode(Vector2 at);
         "float4 eb_env_texel(int x, int y) { return envMap.Load(int3(x, y, 0)); }\n" \
         "static float4 ebSkin = float4(0.0, 0.0, 0.0, 0.0);\n" \
         "#define EB_DDX ddx\n#define EB_DDY ddy\n"
+    // Looks that go with a surface's lighting, set per pixel by the shader that draws it (eb_surface); the defaults change nothing.
+    // ebAniso: the direction of the grain (a unit vector) and how much the highlight stretches, -1..1 (0: none). ebSheen: the colour of a fuzzy
+    // rim of light (cloth), its roughness. ebDielectric: how much a non-metal reflects looking straight at it (0.04 = index of refraction 1.5)
+    #define LOOK_FS \
+        "static float4 ebAniso = float4(0.0, 0.0, 0.0, 0.0); static float4 ebSheen = float4(0.0, 0.0, 0.0, 0.5); static float ebDielectric = 0.04;\n"
 #else
     #define V2 "vec2"
     #define V3 "vec3"
@@ -89,7 +94,45 @@ Vector3 Environment_Decode(Vector2 at);
         "vec4 eb_env_texel(int x, int y) { return texelFetch(envMap, ivec2(x, y), 0); }\n" \
         "vec4 ebSkin = vec4(0.0);\n" \
         "#define EB_DDX dFdx\n#define EB_DDY dFdy\n"
+    #define LOOK_FS \
+        "vec4 ebAniso = vec4(0.0); vec4 ebSheen = vec4(0.0, 0.0, 0.0, 0.5); float ebDielectric = 0.04;\n"
 #endif
+
+
+// The light one lamp gives a surface on its first layer: the Cook-Torrance highlight (GGX), stretched along a grain when ebAniso says so,
+// topped up for the light a rough surface loses between its bumps (the same fit eb_give_back uses for the light from all around), and the
+// matte part. Fuzzy cloth light is eb_sheen_light.
+#define BRDF_FS \
+    V3 " eb_brdf(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " V, " V3 " L, " V3 " radiance) {\n" \
+    "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return " V3 "(0.0, 0.0, 0.0);\n" \
+    "    " V3 " H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0); float VdH = max(dot(V, H), 0.0);\n" \
+    "    float a = max(rough * rough, 0.002);\n" \
+    "    " V3 " F0 = " V3 "(ebDielectric, ebDielectric, ebDielectric) * (1.0 - metallic) + albedo * metallic; " V3 " F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);\n" \
+    "    " V3 " spec;\n" \
+    "    if (ebAniso.w != 0.0) {\n" \
+    /* a different roughness along the grain (t) and across it (b) */ \
+    "        " V3 " t = ebAniso.xyz; t = normalize(t - N * dot(N, t)); " V3 " b = cross(N, t);\n" \
+    "        float at = max(a * (1.0 + ebAniso.w), 0.002), ab = max(a * (1.0 - ebAniso.w), 0.002), th = dot(t, H), bh = dot(b, H);\n" \
+    "        float dn = th * th / (at * at) + bh * bh / (ab * ab) + NdH * NdH; float D = 1.0 / (3.14159 * at * ab * dn * dn);\n" \
+    "        float lv = NdL * length(" V3 "(at * dot(t, V), ab * dot(b, V), NdV)), ll = NdV * length(" V3 "(at * dot(t, L), ab * dot(b, L), NdL));\n" \
+    "        spec = D * (0.5 / max(lv + ll, 1e-4)) * F;\n" \
+    "    } else {\n" \
+    "        float a2 = a * a; float dn = NdH * NdH * (a2 - 1.0) + 1.0; float D = a2 / (3.14159 * dn * dn);\n" \
+    "        float k = (rough + 1.0) * (rough + 1.0) / 8.0; float G = (NdV / (NdV * (1.0 - k) + k)) * (NdL / (NdL * (1.0 - k) + k));\n" \
+    "        spec = D * G * F / (4.0 * NdV * NdL + 1e-4);\n" \
+    "    }\n" \
+    "    spec *= 1.0 + F0 * (1.0 / max(1.0 - 0.55 * rough, 0.05) - 1.0);\n" \
+    "    " V3 " kd = (1.0 - F) * (1.0 - metallic);\n" \
+    "    return (kd * albedo + spec * 3.14159) * radiance * NdL;\n" \
+    "}\n" \
+    /* Cloth, velvet, dust: a soft rim of light where the surface turns away. Charlie's distribution (rough = how wide) with a simple visibility */ \
+    V3 " eb_sheen_light(" V3 " N, " V3 " V, " V3 " L, " V3 " radiance) {\n" \
+    "    float NdL = max(dot(N, L), 0.0); if (NdL <= 0.0) return " V3 "(0.0, 0.0, 0.0);\n" \
+    "    " V3 " H = normalize(V + L); float NdV = max(dot(N, V), 1e-4); float NdH = max(dot(N, H), 0.0);\n" \
+    "    float r = max(ebSheen.w, 0.07), inv = 1.0 / (r * r), sin2 = max(1.0 - NdH * NdH, 0.0078);\n" \
+    "    float D = (2.0 + inv) * pow(sin2, inv * 0.5) / 6.28318, Vis = 1.0 / (4.0 * (NdL + NdV - NdL * NdV));\n" \
+    "    return ebSheen.rgb * (D * Vis * 3.14159) * radiance * NdL;\n" \
+    "}\n"
 
 // A direction to the unit square
 #define OCT_FS \
@@ -282,7 +325,7 @@ Vector3 Environment_Decode(Vector2 at);
     "}\n" \
     /* occlusion: 1 = open, 0 = no light from around gets there. coat: a clear layer's strength and roughness, on the normal Ng */ \
     V3 " eb_ambient(" V3 " albedo, float metallic, float rough, " V3 " N, " V3 " P, " V3 " V, float occlusion, " V2 " coat, " V3 " Ng) {\n" \
-    "    " V3 " F0 = " V3 "(0.04, 0.04, 0.04) * (1.0 - metallic) + albedo * metallic; float NdV = clamp(dot(N, V), 0.0, 1.0);\n" \
+    "    " V3 " F0 = " V3 "(ebDielectric, ebDielectric, ebDielectric) * (1.0 - metallic) + albedo * metallic; float NdV = clamp(dot(N, V), 0.0, 1.0);\n" \
     "    " V3 " matte; " V3 " mirror; float rest = eb_around(N, P, V, rough, matte, mirror, Ng); " V3 " F = eb_give_back(F0, rough, NdV);\n" \
     "    float met = eb_screen(P, N, reflect(-V, N), rough, mirror);\n" \
     "    " V3 " flat_ = albedo * ebAmbient.rgb * (1.0 - 0.6 * metallic * (1.0 - met)) * (1.0 - metallic * met) + F0 * ebAmbient.rgb * ((1.2 - rough) * (1.0 - met));\n" \
@@ -293,6 +336,8 @@ Vector3 Environment_Decode(Vector2 at);
     "        float Fc = eb_give_back(" V3 "(0.04, 0.04, 0.04), coat.y, clamp(dot(Ng, V), 0.0, 1.0)).x * coat.x;\n" \
     "        rest = eb_around(Ng, P, V, coat.y, matte, mirror, Ng); rest *= 1.0 - eb_screen(P, Ng, reflect(-V, Ng), coat.y, mirror); c = c * (1.0 - Fc) + (mirror + ebAmbient.rgb * rest) * (Fc * hidden);\n" \
     "    }\n" \
+    /* fuzzy cloth: a soft rim of the light from all around where the surface turns away */ \
+    "    c += ebSheen.rgb * ebAmbient.rgb * (pow(1.0 - NdV, 3.0) * occlusion);\n" \
     "    return c;\n" \
     "}\n" \
     /* The light one lamp gives: eb_brdf, a clear layer over it, and light that comes through a thin thing from behind */ \
@@ -300,9 +345,10 @@ Vector3 Environment_Decode(Vector2 at);
     "    " V3 " c, through = albedo;\n" \
     "    if (ebSkin.w > 0.0) { c = eb_skin(albedo, rough, N, V, L, radiance, Ng); through *= ebSkin.rgb / max(max(ebSkin.r, max(ebSkin.g, ebSkin.b)), 1e-4); }\n" \
     "    else c = eb_brdf(albedo, metallic, rough, N, V, L, radiance);\n" \
+    "    c += eb_sheen_light(N, V, L, radiance);\n" \
     "    if (coat.x > 0.0) {\n" \
-    "        " V3 " black = " V3 "(0.0, 0.0, 0.0); float Fc = coat.x * (0.04 + 0.96 * pow(1.0 - max(dot(V, normalize(V + L)), 0.0), 5.0));\n" \
-    "        c = c * (1.0 - Fc) + eb_brdf(black, 0.0, coat.y, Ng, V, L, radiance) * coat.x;\n" \
+    "        " V3 " black = " V3 "(0.0, 0.0, 0.0); float Fc = coat.x * (0.04 + 0.96 * pow(1.0 - max(dot(V, normalize(V + L)), 0.0), 5.0)), grain = ebAniso.w; ebAniso.w = 0.0;\n" \
+    "        c = c * (1.0 - Fc) + eb_brdf(black, 0.0, coat.y, Ng, V, L, radiance) * coat.x; ebAniso.w = grain;\n" \
     "    }\n" \
     "    if (coat.z > 0.0) c += through * radiance * (coat.z * (1.0 - metallic) * max(-dot(N, L), 0.0));\n" \
     "    return c;\n" \

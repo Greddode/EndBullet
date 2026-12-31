@@ -80,6 +80,15 @@ typedef struct SurfaceMaterial {
     float   wind_flutter;                     // 0..1: how much it trembles: leaves. A tree's bark and leaves need the same wind, or they come apart
     float   refraction;                       // 0..1, Transparent: how strongly it bends what is behind it (0: plain blending)
     float   thickness;                        // metres of it the light goes through: more shifts the picture further
+    Color   absorption;                       // Transparent with refraction: the colour of light after going through absorption_distance of it (white: clear)
+    float   absorption_distance;              // metres
+    float   ior;                              // 1..3, index of refraction: how mirror-like a non-metal is straight on (1.5 glass, plastic, most things: 4%; water 1.33: 2%; diamond 2.4: 17%)
+    float   anisotropy;                       // -1..1: brushed metal, hair, vinyl: the highlight stretches along the texture's U direction (positive) or V (negative)
+    float   anisotropy_angle;                 // degrees: turns the grain
+    float   sheen;                            // 0..1: a soft fuzzy rim of light where it turns away (velvet, cloth, dust)
+    Color   sheen_color;
+    float   sheen_roughness;                  // 0..1: how wide the rim is
+    float   specular_aa;                      // 0..1: calms shimmering highlights on bumpy surfaces far away (0: off, 1: full)
     // A shader of the material's own (see docs/extension-points.md). Empty: the engine's lit shader.
     char    shader[MATERIAL_PATH_MAX];        // a .shadergraph file, or a project path without the extension: .glsl on OpenGL, .hlsl on Direct3D 11
     Vector4 param0, param1, param2, param3;   // the shader's userParam0..3
