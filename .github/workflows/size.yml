@@ -31,6 +31,14 @@ jobs:
           tag=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
           echo "Last release: $tag"
           gh release download "$tag" --pattern '*linux-x86_64.tar.gz' --dir last
+      - name: Review the plugin packages (automatic checks; nothing in a package is run except a test load, with no secrets here)
+        run: |
+          python3 packaging/store/test_review.py
+          fail=0
+          for f in dist/EndBullet-plugin-*.tar.gz; do
+            python3 packaging/store/review-plugin.py "$f" --manifest packaging/store/plugins.json --approved packaging/store/approved.json | tee -a "$GITHUB_STEP_SUMMARY" || fail=1
+          done
+          exit $fail
       - name: Compare
         run: |
           packaging/size-report.sh dist/EndBullet-0.0.0-size-linux-x86_64.tar.gz last/*.tar.gz report.md 2>&1 | tee warnings.txt

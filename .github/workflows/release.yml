@@ -134,8 +134,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: List the plugins of the store
-        run: python3 packaging/store/make-index.py dist > dist/store.json
+      - name: Review the plugin packages and list the approved ones in the store
+        run: |
+          for f in dist/EndBullet-plugin-*.tar.gz; do
+            python3 packaging/store/review-plugin.py "$f" --manifest packaging/store/plugins.json --approved packaging/store/approved.json
+          done
+          python3 packaging/store/make-index.py dist --approved packaging/store/approved.json > dist/store.json
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
