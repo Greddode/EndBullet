@@ -105,7 +105,7 @@ static bool floats(float *v, int n, float step, float min, float max) {
         if (n <= 3 || i < 3) {                                        // x red, y green, z blue (w quiet)
             const EdPal *pl = Pal();
             struct nk_color tint = i == 0 ? pl->red : i == 1 ? pl->green : i == 2 ? pl->blue : pl->overlay1;
-            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(cell.x + 8, cell.y + cell.h - 3, cell.w - 16, 2), 1, tint);
+            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(cell.x + 10, cell.y + cell.h - 3, cell.w - 20, 2), 1, Pal_Alpha(tint, 120));
         }
     }
     return changed;

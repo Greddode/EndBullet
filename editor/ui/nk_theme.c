@@ -130,6 +130,16 @@ void NkTheme_Apply(struct nk_context *ctx, int theme) {
     ctx->style.window.rounding = 0;
     ctx->style.tab.background = nk_style_item_color(pl->surface0);
     ctx->style.tab.border = 0;              ctx->style.tab.rounding = 4;
+    ctx->style.tab.border_color = none;       // (it is filled square under the rounded bar otherwise)
+    struct nk_style_button *fold[4] = { &ctx->style.tab.tab_minimize_button, &ctx->style.tab.tab_maximize_button,
+                                        &ctx->style.tab.node_minimize_button, &ctx->style.tab.node_maximize_button };
+    for (int i = 0; i < 4; i++) {            // the fold arrow: no box, small, quiet
+        fold[i]->normal = fold[i]->hover = fold[i]->active = nk_style_item_color(none);
+        fold[i]->border = 0;
+        fold[i]->padding = nk_vec2(3, 3);
+        fold[i]->text_normal = pl->overlay1; fold[i]->text_hover = pl->text; fold[i]->text_active = pl->accent;
+    }
+    ctx->style.combo.button.padding = nk_vec2(4, 4);
     ctx->style.tab.padding = nk_vec2(6, 4);
     struct nk_style_property *pr = &ctx->style.property;       // number boxes: soft, with quiet arrows
     pr->border = 0; pr->rounding = 4;
@@ -138,7 +148,7 @@ void NkTheme_Apply(struct nk_context *ctx, int theme) {
     for (int i = 0; i < 2; i++) {
         arrows[i]->normal = arrows[i]->hover = arrows[i]->active = nk_style_item_color(none);
         arrows[i]->border = 0;
-        arrows[i]->text_normal = pl->overlay0; arrows[i]->text_hover = pl->text; arrows[i]->text_active = pl->accent;
+        arrows[i]->text_normal = Pal_Alpha(pl->overlay0, 70); arrows[i]->padding = nk_vec2(3, 3); arrows[i]->text_hover = pl->text; arrows[i]->text_active = pl->accent;
     }
     ctx->style.checkbox.padding = nk_vec2(3, 3);
     ctx->style.checkbox.border = 1;

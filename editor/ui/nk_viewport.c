@@ -88,7 +88,18 @@ static void step_combo(struct nk_context *ctx, struct nk_rect r, const char *wha
     nk_layout_space_push(ctx, r);
     char label[48];
     snprintf(label, sizeof label, "%s %g%s", what, *value, unit);
-    if (nk_combo_begin_label(ctx, label, NkDropSize(ctx, r.w + 20, 24.0f * n + 8))) {
+    const EdPal *pl = Pal();                       // the same floating pill as the buttons beside it
+    struct nk_style_combo keep = ctx->style.combo;
+    ctx->style.combo.normal = nk_style_item_color(Pal_Alpha(pl->crust, 175));
+    ctx->style.combo.hover = nk_style_item_color(Pal_Alpha(pl->surface0, 225));
+    ctx->style.combo.active = ctx->style.combo.hover;
+    ctx->style.combo.label_normal = pl->subtext; ctx->style.combo.label_hover = pl->text; ctx->style.combo.label_active = pl->text;
+    ctx->style.combo.rounding = 5;
+    ctx->style.combo.button.normal = ctx->style.combo.button.hover = ctx->style.combo.button.active =
+        nk_style_item_color(nk_rgba(0, 0, 0, 0));
+    bool open = nk_combo_begin_label(ctx, label, NkDropSize(ctx, r.w + 20, 24.0f * n + 8));
+    ctx->style.combo = keep;
+    if (open) {
         nk_layout_row_dynamic(ctx, 22, 1);
         for (int i = 0; i < n; i++) {
             char item[24];
