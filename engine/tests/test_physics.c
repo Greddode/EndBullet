@@ -606,7 +606,7 @@ TEST(trees_follow_every_change) {
                 if (mesh) { col.shape = PHYS_SHAPE_MESH; strcpy(col.mesh, "cube.obj"); }
                 e[i] = add(s.w, s.ids, p, col);
                 if (mesh) place(&s, e[i])->scale = (Vector3){ 2 * half[i], 2 * half[i], 2 * half[i] };
-                if (what > 0.7f) { make_body(s.w, s.ids, e[i], what > 0.9f ? 0 : 1); rb_of(&s, e[i])->sleeping = true; }
+                if (what > 0.7f) { make_body(s.w, s.ids, e[i], what > 0.9f ? 0.0f : 1.0f); rb_of(&s, e[i])->sleeping = true; }
             } else if (what < 0.4f) { Scene_DestroyTree(s.w, e[i]); e[i] = ENTITY_NULL; }
             else if (what < 0.8f) place(&s, e[i])->position.x += frand(&seed, -2, 2);
             else if (what < 0.9f && World_GetRaw(s.w, e[i], s.ids.rigid_body)) World_Remove(s.w, e[i], s.ids.rigid_body);

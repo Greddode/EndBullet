@@ -682,9 +682,9 @@ static void prepare_rows(void *data, int begin, int end, int thread) {
             float round = fmaxf(pshape_is_round(sa) ? sa->r : 0, sb && pshape_is_round(sb) ? sb->r : 0);
             if (round > 0) {
                 const float *ia = a->iw, *ib = b->iw;
-                float k = ia[0] + ia[1] + ia[2] + (b->dynamic ? ib[0] + ib[1] + ib[2] : 0);
+                float turn = ia[0] + ia[1] + ia[2] + (b->dynamic ? ib[0] + ib[1] + ib[2] : 0);
                 c->roll = ROLLING * round;
-                c->mroll = k > 1e-12f ? 1 / k : 0;             // (at most the true one, so it cannot overshoot)
+                c->mroll = turn > 1e-12f ? 1 / turn : 0;             // (at most the true one, so it cannot overshoot)
             }
             c->push = fmaxf(PUSH_SPEED, 10 * f->m.depth);
             c->lead = f->lead;
