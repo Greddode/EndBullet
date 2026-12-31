@@ -6,6 +6,7 @@
 # replaced only when the new one is complete. The state ("working", "done" or "failed" and a line) goes to <folder>/.store/<id>.state.
 set -u
 URL=$1; ID=$2; SHA=$3; FOLDER=$4
+case "$ID" in ""|*[!a-z0-9_-]*) echo "bad plugin id" >&2; exit 2;; esac        # no dots, slashes or spaces: an id names a folder
 S=$FOLDER/.store
 mkdir -p "$S"
 state() { printf '%s\n%s\n' "$1" "$2" > "$S/$ID.state"; }

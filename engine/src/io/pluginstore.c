@@ -12,6 +12,12 @@
 #else
 #include <unistd.h>
 #endif
+#ifdef _WIN32
+#define remove_dir _rmdir
+#include <direct.h>
+#else
+#define remove_dir rmdir
+#endif
 
 static void copy(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s", src ? src : ""); }
 static bool safe_id(const char *id) {
@@ -162,10 +168,10 @@ bool PluginStore_Remove(const char *id) {
         for (int i = (int)all.count - 1; i >= 0; i--) {
             if (pass == 0 && !IsPathFile(all.paths[i])) continue;
             if (pass == 1 && IsPathFile(all.paths[i])) continue;
-            remove(all.paths[i]);
+            if (pass == 0) remove(all.paths[i]); else remove_dir(all.paths[i]);
         }
     UnloadDirectoryFiles(all);
-    remove(dir);
+    remove_dir(dir);
     return !DirectoryExists(dir);
 }
 
@@ -231,6 +237,7 @@ bool PluginStore_Fetch(const StorePlugin *plugin) {
 
 StoreState PluginStore_State(const char *id, char *message, size_t size) {
     if (message && size) message[0] = 0;
+    if (id && strcmp(id, "list") != 0 && !safe_id(id)) return STORE_IDLE;
     const char *file = TextFormat("%s/.store/%s.state", PluginStore_Folder(), id ? id : "list");
     char *text = FileExists(file) ? LoadFileText(file) : NULL;
     if (!text) return STORE_IDLE;

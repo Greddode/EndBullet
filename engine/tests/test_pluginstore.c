@@ -42,6 +42,33 @@ TEST(the_list_is_read_for_this_platform) {
     CHECK_EQ_INT(PluginStore_ParseList("not json", "", p, 8), -1);
 }
 
+TEST(an_id_that_is_not_a_plain_name_is_refused_everywhere) {
+    remove_tree(DIR);
+    setenv("EB_PLUGINS", DIR "/plugins", 1);
+    put_text(DIR "/keep/precious.txt", "do not delete");
+    put_text(DIR "/plugins/.hidden/plugin.json", "{\"id\":\"x\",\"version\":\"1\"}");
+    const char *bad[] = { "..", ".", ".hidden", "a/b", "a\\b", "../keep", "", "A", "a b", "-" "-x" };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        if (strcmp(bad[i], "--x") == 0) continue;                          // (a plain name: allowed)
+        CHECK(!PluginStore_Installed(bad[i], NULL, 0));
+        CHECK(PluginStore_FindFile(bad[i], "plugin.json")[0] == 0);
+        CHECK(!PluginStore_Remove(bad[i]));
+        StorePlugin p = { 0 };
+        snprintf(p.id, sizeof p.id, "%s", bad[i]);
+        snprintf(p.url, sizeof p.url, "file:///nonexistent");
+        CHECK(!PluginStore_Fetch(&p));
+        CHECK(PluginStore_State(bad[i], NULL, 0) == STORE_IDLE);
+    }
+    CHECK(FileExists(DIR "/keep/precious.txt"));
+    CHECK(FileExists(DIR "/plugins/.hidden/plugin.json"));
+#ifndef _WIN32
+    // the script refuses them as well, if it is ever started by hand with one
+    setenv("EB_STORE_SCRIPTS", TEST_SCRIPTS_DIR, 1);
+    CHECK(system("sh '" TEST_SCRIPTS_DIR "/get-plugin.sh' file:///x .. 00 '" DIR "/plugins' >/dev/null 2>&1") != 0);
+    CHECK(FileExists(DIR "/plugins/.hidden/plugin.json"));
+#endif
+}
+
 TEST(installed_plugins_are_found_and_removed) {
     remove_tree(DIR);
     setenv("EB_PLUGINS", DIR "/plugins", 1);
@@ -142,6 +169,7 @@ TEST(a_package_with_a_path_out_of_itself_is_refused) {
 
 int main(void) {
     RUN(the_list_is_read_for_this_platform);
+    RUN(an_id_that_is_not_a_plain_name_is_refused_everywhere);
     RUN(installed_plugins_are_found_and_removed);
 #ifndef _WIN32
     RUN(a_package_installs_only_when_it_is_right);

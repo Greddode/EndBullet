@@ -4,6 +4,7 @@
 # and the old copy is replaced only when the new one is complete. The state goes to <folder>\.store\<id>.state.
 param([string]$Url, [string]$Id, [string]$Sha, [string]$Folder)
 $ErrorActionPreference = "Stop"
+if ($Id -notmatch '^[a-z0-9_-]+$') { Write-Error "bad plugin id"; exit 2 }     # no dots, slashes or spaces: an id names a folder
 $S = Join-Path $Folder ".store"
 New-Item -ItemType Directory -Force -Path $S | Out-Null
 function State($s, $m) { Set-Content -LiteralPath (Join-Path $S "$Id.state") -Value "$s`n$m" }
