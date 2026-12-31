@@ -76,7 +76,19 @@ TEST(needs_a_manifest_to_pack) {
     CHECK(!FileExists("pack_test/bare.ebaddon"));
 }
 
+TEST(refuses_folder_names_as_id) {
+    char why[256] = "";
+    AddonPack_RemoveTree("id_test");
+    SaveFile_MakeFolder("id_test/project/addons");
+    write_text("id_test/project/keep.txt", "x");
+    write_text("id_test/dots.ebaddon", "EBADDON1\n62 addon.json\n{ \"id\": \"..\", \"name\": \"X\", \"version\": \"1\", \"script\": \"m.lua\" }\n3 m.lua\nhi\n\nend\n");
+    CHECK(!AddonPack_Install("id_test/dots.ebaddon", "id_test/project/addons", true, NULL, why, sizeof why));
+    CHECK(FileExists("id_test/project/keep.txt"));
+    AddonPack_RemoveTree("id_test");
+}
+
 int main(void) {
+    RUN(refuses_folder_names_as_id);
     RUN(round_trip);
     RUN(refuses_unsafe_and_damaged);
     RUN(needs_a_manifest_to_pack);
