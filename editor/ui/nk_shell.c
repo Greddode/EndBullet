@@ -215,11 +215,13 @@ static void menu_bar(float width) {
         if (IsKeyPressed(KEY_ESCAPE)) nk_menu_close(ctx);     // Escape closes an open menu
         nk_menu_end(ctx);
     }
-    if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(250, 350))) {
+    if (nk_menu_begin_label(ctx, "View", NK_TEXT_LEFT, nk_vec2(250, 410))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         menu_action("view.frame_terrain", NULL);
         menu_action("log.show", NULL);
         menu_action("profiler.show", NULL);
+        { bool on = ColliderView_ShownInPlay(); if (NkCheckbox(ctx, "Show colliders while playing", &on)) ColliderView_ShowInPlay(on); }
+        { bool on = NavEdit_ShownInPlay(); if (NkCheckbox(ctx, "Show navigation while playing", &on)) NavEdit_ShowInPlay(on); }
         menu_action("log.clear", NULL);
         for (int p = 0; p < NkDock_Count(); p++) {
             bool open = NkDock_IsOpen(p);

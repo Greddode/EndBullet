@@ -35,6 +35,8 @@ static bool entity_selected(void) { return editing() && Selection_Primary(); }
 
 static void save(void) { Editor_Save(); }
 static void upgrade(void) { MigrateEdit_Run(); }
+static void toggle_play_colliders(void) { ColliderView_ShowInPlay(!ColliderView_ShownInPlay()); }
+static void toggle_play_nav(void) { NavEdit_ShowInPlay(!NavEdit_ShownInPlay()); }
 static void create_entity(void) { SceneEdit_Create("Entity", ENTITY_NULL, Viewport_PlacePoint(), NULL); }
 static void create_camera(void) { SceneEdit_CreateCamera(Vector3Add(Viewport_PlacePoint(), (Vector3){ 0, 1.7f, 0 })); }
 
@@ -90,6 +92,8 @@ static const Action actions[] = {
     { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
     { "profiler.show",       "Show profiler",  NkProfiler_Show,             project,    { { KEY_P, CTRL | SHIFT }, NOKEY }, NULL },
     { "editor.palette",      "Command palette", NkPalette_Show,             NULL,       { { KEY_K, CTRL }, NOKEY }, NULL },
+    { "view.play_colliders", "Show colliders while playing", toggle_play_colliders, NULL, { { 0, 0 }, NOKEY }, NULL },
+    { "view.play_navigation", "Show navigation while playing", toggle_play_nav, NULL, { { 0, 0 }, NOKEY }, NULL },
     { "editor.settings",     "Settings",       NkSettings_Show,             NULL,       { { KEY_COMMA, CTRL }, NOKEY }, NULL },
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
     { "view.3d",             "3D view",        show_3d,                     project,    { { KEY_F2, CTRL }, NOKEY }, NULL },

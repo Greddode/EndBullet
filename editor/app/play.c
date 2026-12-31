@@ -16,6 +16,9 @@
 #include "app/project_template.h"
 #include "engine/export.h"
 #include "engine/log.h"
+#include <raymath.h>
+#include "engine/render.h"
+#include "engine/scene.h"
 #include <stdio.h>
 #include "engine/strategy.h"
 #include <stdlib.h>
@@ -462,6 +465,22 @@ void Play_Draw(int view_w, int view_h) {
     host.width = view_w;
     host.height = view_h;
     mod.api->draw(state, &host);
+    if (ColliderView_ShownInPlay() || NavEdit_ShownInPlay()) {      // View > Show colliders / navigation while playing
+        Camera3D cam;
+        if (ed.world && Scene_MainCamera(ed.world, &cam) && cam.projection == CAMERA_PERSPECTIVE) {
+            Matrix view = Render_View(), lens = Render_Projection();
+            RenderState before = Render_GetState(), over = before;
+            over.depth_test = false;                          // seen through what is in front
+            Render_SetState(over);
+            Render_SetView(MatrixLookAt(cam.position, cam.target, cam.up));
+            Render_SetProjection(MatrixPerspective(cam.fovy * DEG2RAD, (double)view_w / (double)(view_h > 0 ? view_h : 1), 0.1, 6000.0));
+            if (ColliderView_ShownInPlay()) ColliderView_Draw();
+            if (NavEdit_ShownInPlay()) NavEdit_Draw();
+            Render_SetState(before);
+            Render_SetView(view);
+            Render_SetProjection(lens);
+        }
+    }
     GameRuntime_DrawUI(&host);                            // the game's UI over its frame (gui.h)
 }
 

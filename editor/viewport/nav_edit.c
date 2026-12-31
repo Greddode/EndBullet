@@ -133,6 +133,10 @@ static void draw_obstacles(void) {
     }
 }
 
+static bool in_play;
+void NavEdit_ShowInPlay(bool on) { in_play = on; }
+bool NavEdit_ShownInPlay(void) { return in_play; }
+
 void NavEdit_Draw(void) {
     draw_obstacles();
     ComponentId id = World_FindComponent(ed.world, "NavSurface");
@@ -141,12 +145,13 @@ void NavEdit_Draw(void) {
     for (Query q = World_Query(ed.world, ids, 1); Query_Next(&q);) {
         const CNavSurface *s = q.data[0];
         bool selected = Selection_Has(q.entity);
-        if (!s->show && !selected) continue;
+        bool shown_now = s->show || (in_play && Play_IsPlaying());     // (the menu's "Show navigation while playing")
+        if (!shown_now && !selected) continue;
         if (selected) {
             Vector3 c = s->center, h = { s->size.x * 0.5f, s->size.y * 0.5f, s->size.z * 0.5f };
             Draw3D_WireBox((BoundingBox){ { c.x - h.x, c.y - h.y, c.z - h.z }, { c.x + h.x, c.y + h.y, c.z + h.z } }, (Color){ 90, 170, 255, 255 });
         }
-        if (!s->show) continue;
+        if (!shown_now) continue;
         load_shown(s);
         NavigationMesh_DrawDebug(shown, (Color){ 70, 190, 255, 255 }, (Color){ 255, 200, 80, 255 });
         if (shown) {                               // the cells the obstacles block, as they stand now

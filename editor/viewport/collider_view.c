@@ -73,6 +73,10 @@ static void draw_mesh(ModelCache *models, const CCollider *cc, const char *model
     }
 }
 
+static bool in_play;
+void ColliderView_ShowInPlay(bool on) { in_play = on; }
+bool ColliderView_ShownInPlay(void) { return in_play; }
+
 void ColliderView_Draw(void) {
     ComponentId col_id = World_FindComponent(ed.world, "Collider");
     if (!col_id) return;

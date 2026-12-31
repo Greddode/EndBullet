@@ -93,6 +93,8 @@ void Viewport_Render(Terrain *terrain);                 // the 3D scene into the
 void Viewport_FocusOn(Vector3 target);
 void Viewport_FrameSelection(void);              // glide to the selection, or the whole terrain
 void NavEdit_Register(void);                    // the NavSurface Bake button (Inspector)
+void NavEdit_ShowInPlay(bool on);              // draw the navigation mesh in the game view while playing (not saved)
+bool NavEdit_ShownInPlay(void);
 void NavEdit_Draw(void);                        // the NavSurface box and baked mesh (inside BeginMode3D)
 void NavEdit_Shutdown(void);
 void CellView_Draw(void);                       // the world-cell grid (inside BeginMode3D)
@@ -103,6 +105,8 @@ void LightBakeEdit_Frame(void);                 // works on what was asked for
 void LightBakeEdit_Cancel(void);
 void ProbeView_Draw(void);                      // reflection probes: a small ball, and the box of a selected one
 void JointView_Draw(void);                      // joints as orange drawings (inside BeginMode3D)
+void ColliderView_ShowInPlay(bool on);         // draw the colliders in the game view while playing (not saved)
+bool ColliderView_ShownInPlay(void);
 void ColliderView_Draw(void);                   // colliders as green wireframes (inside BeginMode3D)
 // spline_view.c: splines (engine/spline.h) in the viewport
 void SplineView_Draw(void);                     // curves, points and the selected point's handles (inside BeginMode3D)
