@@ -189,8 +189,8 @@ TEST(a_package_file_from_disk_installs_and_must_be_the_plugin_it_names) {
     CHECK(PluginStore_InstallFile(DIR "/EndBullet-plugin-handmade-1.0.0-linux-x86_64.tar.gz"));
     CHECK(PluginStore_InstallFile(DIR "/EndBullet-plugin-liar-1.0.0-linux-x86_64.tar.gz"));
     char v[24], msg[200];
-    for (int i = 0; i < 600 && PluginStore_State("handmade", msg, sizeof msg) == STORE_WORKING; i++) usleep(50000);   // it runs in the background
-    for (int i = 0; i < 600 && PluginStore_State("liar", msg, sizeof msg) == STORE_WORKING; i++) usleep(50000);
+    for (int i = 0; i < 600; i++) { StoreState st = PluginStore_State("handmade", msg, sizeof msg); if (st == STORE_DONE || st == STORE_FAILED) break; usleep(50000); }   // it runs in the background
+    for (int i = 0; i < 600; i++) { StoreState st = PluginStore_State("liar", msg, sizeof msg); if (st == STORE_DONE || st == STORE_FAILED) break; usleep(50000); }
     if (PluginStore_State("handmade", msg, sizeof msg) != STORE_DONE) fprintf(stderr, "handmade state: %s\n", msg);
     CHECK(PluginStore_Installed("handmade", v, sizeof v));
     CHECK(PluginStore_State("handmade", msg, sizeof msg) == STORE_DONE);

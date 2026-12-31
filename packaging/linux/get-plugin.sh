@@ -9,7 +9,7 @@ URL=$1; ID=$2; SHA=$3; FOLDER=$4
 case "$ID" in ""|*[!a-z0-9_-]*) echo "bad plugin id" >&2; exit 2;; esac        # no dots, slashes or spaces: an id names a folder
 S=$FOLDER/.store
 mkdir -p "$S"
-state() { printf '%s\n%s\n' "$1" "$2" > "$S/$ID.state"; }
+state() { printf '%s\n%s\n' "$1" "$2" > "$S/$ID.state.new" && mv "$S/$ID.state.new" "$S/$ID.state"; }   # whole or not at all: a reader never sees half
 fail() { state failed "$1"; rm -rf "$T"; exit 1; }
 T=$(mktemp -d) || exit 1
 state working "Downloading"
