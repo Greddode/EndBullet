@@ -1,0 +1,77 @@
+# Extension points: your own code and shaders
+
+Four openings let a game add what the engine does not have, without changing the engine. Header: `hooks.h`, `render.h`, `material.h`.
+
+## System hooks: your C code between the engine's steps
+
+```c
+static void Wind(World *w, float dt, void *user) { /* ... */ }
+Hooks_AddSystem(HOOK_AFTER_SCRIPTS, "wind", Wind, NULL);
+```
+
+A frame runs these stages in this order: `HOOK_FRAME_START` (before the UI's input and the scripts), `HOOK_AFTER_SCRIPTS`, then the game's `update()`, `HOOK_BEFORE_PHYSICS`, physics, navigation and characters, `HOOK_AFTER_PHYSICS`, and `HOOK_FRAME_END` (before what changed is sent to other players). Hooks of a stage run in the order they were added. Transforms are brought up to date before the physics hooks and after them. Costs show in the profiler as "Hooks".
+
+A hook has a name. Adding one with a name already in use replaces it, `Hooks_RemoveSystem(name)` takes it away. There is room for 32 of each kind.
+
+## Draw hooks: your drawing inside the renderer
+
+```c
+static void Rings(World *w, const DrawHookInfo *info, void *user) { Render_Draw(&d); }
+Hooks_AddDraw(DRAW_AFTER_MODELS, "rings", Rings, NULL);
+```
+
+| Stage | When |
+|---|---|
+| `DRAW_AFTER_TERRAIN` | `Terrain_Draw` has drawn the ground |
+| `DRAW_AFTER_MODELS` | `Scene_Draw` has drawn models, water, voxel worlds and sprites |
+| `DRAW_BEFORE_POST` | `PostFx_End` is called, so what you draw goes through the post-processing (it runs also when there is none) |
+| `DRAW_SHADOW_PASS` | inside every real-time shadow map: the sun's cascades and the point and spot lights' tiles |
+
+`info` has the view and projection being drawn with, the eye, and for shadow passes `shadow = true` and `depth_shader`, the id of the shader that writes the shadow map: draw your casters with a `RenderShader` whose `.id` is that, with the mesh's positions, so they cast shadows too. Draw hooks run on the render thread, inside the frame's pass, and should leave the render state as they found it.
+
+## Hot reload
+
+Hooks hold function pointers into your game library. Add them in `start()` AND in `reloaded()`. The editor removes every hook before it unloads the library, and the runtime removes them when the session ends.
+
+## Your own shader in a material
+
+A material (`.mat`) can name a shader:
+
+```json
+{ "shader": "assets/shaders/ripple", "param0": [0.2, 1, 0, 0], "map0": "assets/textures/noise.png" }
+```
+
+The file is `ripple.glsl` on OpenGL and `ripple.hlsl` on Direct3D 11 (write both to ship on both). It has two sections:
+
+```glsl
+//@vertex
+#version 330
+in vec3 vertexPosition; in vec2 vertexTexCoord; in vec3 vertexNormal;
+uniform mat4 mvp; uniform mat4 matModel;
+out vec2 uv; out vec3 world;
+void main() { uv = vertexTexCoord; world = (matModel * vec4(vertexPosition, 1.0)).xyz; gl_Position = mvp * vec4(vertexPosition, 1.0); }
+//@fragment
+#version 330
+in vec2 uv; in vec3 world;
+uniform sampler2D texture0;     // the material's albedo_map
+uniform sampler2D userMap0;     // map0 .. map3
+uniform vec4 userParam0;        // param0 .. param3
+uniform float userTime;         // seconds
+//@lighting                     // optional: the engine's lights (eb_lit, eb_fog), see below
+out vec4 finalColor;
+void main() { ... }
+```
+
+The shader gets what the engine's own gets, by name: `mvp`, `matModel`, `matView`, `matProjection`, `matNormal`, `colDiffuse` (the model's tint times the albedo), `texture0` (albedo map), `texture1` (roughness map), plus `userParam0..3`, `userMap0..3` and `userTime`. Vertex inputs are `vertexPosition`, `vertexTexCoord`, `vertexNormal`, `vertexColor`, `vertexTangent`, `vertexTexCoord2`. Declare only what you use. The line `//@lighting` inside the fragment section is replaced by the engine's lighting code, which declares the light uniforms (the engine fills them) and gives `vec3 eb_lit(vec3 albedo, float metallic, float rough, vec3 N, vec3 P)` (every light, ambient and shadows) and `vec3 eb_fog(vec3 color, vec3 P)`; leave it out for an unlit shader. In HLSL the same names apply (see `render.h` for the layout rules).
+
+Notes: a model with such a material is drawn one mesh at a time, not batched or skinned on the GPU. A shader that does not build, or is missing, is logged once and the model is drawn with the normal one. The file is read again when it changes (checked once a second). Shadows of the model still come from the standard depth shader.
+
+## Per-instance buffers and data images (`render.h`)
+
+`RenderDraw.instance_attrs` marks vertex attributes whose buffer holds one value per instance, not per vertex: give `instances = n`, the attribute buffers with n values, and the shader reads them as ordinary vertex inputs, one set per copy (a colour in `vertexColor`, an offset in `vertexTexCoord2`, a matrix in four attributes, and so on). A buffer changed with `Render_UpdateBuffer` streams again on the next draw.
+
+For big arrays of numbers a shader reads by index (what a storage buffer is for), make a data image with `Render_MakeDataImage` (RGBA32F; a sampler named `data...`, read with `texelFetch`) and change its numbers with `Render_UpdateDataImage(image, floats)`. Real storage buffers and compute shaders are not offered: OpenGL 3.3 and macOS lack them.
+
+## Checking it
+
+`bench_extensions` (needs a display; under Xvfb it runs on software OpenGL) draws a cube with a material shader, three instances from per-instance buffers, a data image that changes, and the hooks, and checks the pixels. The system hooks have a headless test (`test_hooks`). The Direct3D 11 side is compiled but has not been run.

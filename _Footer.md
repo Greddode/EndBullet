@@ -1,0 +1,1 @@
+EndBullet is free software under the [MPL-2.0](https://github.com/Greddode/EndBullet/blob/main/LICENSE). [Source](https://github.com/Greddode/EndBullet) · [Issues](https://github.com/Greddode/EndBullet/issues)
