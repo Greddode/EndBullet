@@ -89,6 +89,7 @@ static const Action actions[] = {
     { "view.frame_terrain",  "Frame terrain",  Editor_FrameTerrain,         project,    { NOKEY, NOKEY }, NULL },
     { "log.show",            "Show log",       NkLog_Show,                  NULL,       { { KEY_L, CTRL | SHIFT }, NOKEY }, NULL },
     { "profiler.show",       "Show profiler",  NkProfiler_Show,             project,    { { KEY_P, CTRL | SHIFT }, NOKEY }, NULL },
+    { "editor.palette",      "Command palette", NkPalette_Show,             NULL,       { { KEY_K, CTRL }, NOKEY }, NULL },
     { "editor.settings",     "Settings",       NkSettings_Show,             NULL,       { { KEY_COMMA, CTRL }, NOKEY }, NULL },
     { "log.clear",           "Clear log",      NkLog_Clear,                 NULL,       { NOKEY, NOKEY }, NULL },
     { "view.3d",             "3D view",        show_3d,                     project,    { { KEY_F2, CTRL }, NOKEY }, NULL },

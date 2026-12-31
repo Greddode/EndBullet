@@ -574,6 +574,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     if (ed.has_project) NkViewport_Menu(ctx);
     if (ed.has_project) NkScript_Window(ctx, w, h);
     NkSettings_Window(ctx, w, h);
+    NkPalette_Window(ctx, w, h);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (!ask_save && ed.has_project) recover_question(w, h);
     if (!ask_save && ed.has_project) NkAddons_TrustPrompt(ctx, w, h);
