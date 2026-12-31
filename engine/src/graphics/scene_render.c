@@ -1364,8 +1364,8 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
         }
         s->look[0] = Clamp(m->anisotropy, -1, 1); s->look[1] = m->anisotropy_angle * DEG2RAD; s->look[2] = Clamp(m->sheen_roughness, 0, 1); s->look[3] = Clamp(m->specular_aa, 0, 1);
         if (m->sheen > 0) {
-            float k = Clamp(m->sheen, 0, 1) / 255.0f;
-            s->sheen[0] = m->sheen_color.r * k; s->sheen[1] = m->sheen_color.g * k; s->sheen[2] = m->sheen_color.b * k;
+            float sh = Clamp(m->sheen, 0, 1) / 255.0f;
+            s->sheen[0] = m->sheen_color.r * sh; s->sheen[1] = m->sheen_color.g * sh; s->sheen[2] = m->sheen_color.b * sh;
         }
         if (fabsf(m->ior - 1.5f) > 0.001f) { float r = (Clamp(m->ior, 1, 3) - 1) / (Clamp(m->ior, 1, 3) + 1); s->sheen[3] = fmaxf(r * r, 1e-5f); }   // (0 would mean the usual 0.04)
         if (m->blend == MATERIAL_TRANSPARENT && m->refraction > 0 && (m->absorption.r < 255 || m->absorption.g < 255 || m->absorption.b < 255)) {
