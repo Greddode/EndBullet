@@ -6,7 +6,9 @@
 #include "engine/version.h"
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#define setenv(k, v, o) _putenv_s(k, v)
+#else
 #include <unistd.h>
 #endif
 

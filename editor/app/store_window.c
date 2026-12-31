@@ -8,7 +8,6 @@
 #include <string.h>
 #ifdef _WIN32
 #include <process.h>
-#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -16,7 +15,7 @@
 bool PluginStoreWindow_Open(const char *select_id) {
     char self[1024] = "";
 #ifdef _WIN32
-    GetModuleFileNameA(NULL, self, sizeof self);
+    snprintf(self, sizeof self, "%sebeditor.exe", GetApplicationDirectory());     // (windows.h clashes with raylib)
     char id[64];
     snprintf(id, sizeof id, "%s", select_id ? select_id : "");
     if (strpbrk(id, "\"&|<> ^%")) id[0] = 0;
