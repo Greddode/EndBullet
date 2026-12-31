@@ -275,11 +275,48 @@ def compose(parent, child):
     return {"pos": pos, "axes": axes}
 
 
-def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scatter, stats, depth=0, offset=None, prefix=""):
+def add_scatter(scene, proj, name, model, mat_path, items, stats):
+    rel = "scatter/%s_%s.scatter" % (proj.pack, clean(name))
+    data = b"ESCT" + struct.pack("<II", 1, len(items)) + b"".join(struct.pack("<5f", *i) for i in items)
+    with open(proj.full(rel), "wb") as f:
+        f.write(data)
+    proj.written.append(rel)
+    scene.add(name, {"Scatter": {"model": model["path"], "material": mat_path, "data": rel, "cull_distance": 300}})
+    stats["scatter"] += 1
+    stats["scatter_instances"] += len(items)
+
+
+def scatter_item(t):
+    p, q, s = convert_transform(t)
+    cols = [swap(x) for x in t["axes"]]
+    return (p[0], p[1], p[2], math.atan2(-cols[0][2], cols[0][0]), sum(abs(x) for x in s) / 3)
+
+
+def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scatter, stats, depth=0, offset=None, prefix="", repeats=0):
     def place(t):
         return compose(offset, t) if offset else t
 
-    for a in level["actors"]:
+    actors = level["actors"]
+    if repeats:
+        # The same model with the same materials placed many times: one Scatter, not an entity each
+        # (cheaper to draw; no collision, only turned around up, one size).
+        groups = {}
+        for a in actors:
+            if a.get("instances") is None and a["mesh"] in models:
+                groups.setdefault((a["mesh"], tuple(m or "" for m in a.get("materials", []))), []).append(a)
+        taken = set()
+        for (mesh, mats), group in groups.items():
+            if len(group) < repeats:
+                continue
+            model = models[mesh]
+            mat_path = mat_files.get(mats[0], "") if len(mats) == 1 and len(model["materials"]) == 1 and mats[0] else ""
+            add_scatter(scene, proj, prefix + level["name"] + "_" + mesh.split("/")[-1], model, mat_path,
+                        [scatter_item(place(a)) for a in group], stats)
+            stats["repeats_to_scatter"] += len(group)
+            taken.update(id(a) for a in group)
+        actors = [a for a in actors if id(a) not in taken]
+
+    for a in actors:
         model = models.get(a["mesh"])
         if not model:
             stats["skipped"] += 1
@@ -336,7 +373,7 @@ def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scat
             stats["missing_sublevels"] += 1
             continue
         build_level(target, levels_by_asset, scene, models, mat_files, proj, min_scatter, stats,
-                    depth + 1, place(sub), prefix + target["name"] + "/")
+                    depth + 1, place(sub), prefix + target["name"] + "/", repeats)
 
 
 def main():
@@ -347,6 +384,9 @@ def main():
     ap.add_argument("--flip-normals", choices=("field", "pixels"), default="field",
                     help="field: mark the .mat 'normal_directx' (the engine flips; needs a build that has it). "
                          "pixels: flip the green channel of the PNGs here (needs Pillow)")
+    ap.add_argument("--scatter-repeats", type=int, default=0, metavar="N",
+                    help="a model placed N or more times in a level becomes one Scatter (much cheaper to draw, "
+                         "but no collision and no tilt). 0 = off")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
                     help="instance lists at least this long become a Scatter, not one entity each")
     a = ap.parse_args()
@@ -358,7 +398,7 @@ def main():
     proj = Project(a.project_dir, pack)
     stats = dict(meshes=0, textures=0, materials=0, normals_flipped=0, normals_not_flipped=0,
                  entities=0, scatter=0, scatter_instances=0, tilted=0, lights=0, skipped=0,
-                 missing_sublevels=0, missing_files=0)
+                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0)
     # textures
     textures = {t["asset"]: t for t in man["textures"]}
     tex_files = {}
@@ -419,6 +459,7 @@ def main():
         stats["meshes"] += 1
     # levels
     levels_by_asset = {l["asset"]: l for l in man["levels"]}
+    best = (0, "")
     referenced = {s["asset"] for l in man["levels"] for s in l.get("sublevels", [])}
     for lv in man["levels"]:
         if lv["asset"] in referenced and len(man["levels"]) > 1 and not lv["actors"] and not lv["sublevels"]:
@@ -429,8 +470,15 @@ def main():
             scene.add("Sun", dict(tr([0, 10, 0], [-0.408218, 0.23457, 0.109382, 0.875426], [1, 1, 1]),
                                   Light={"type": "Directional", "intensity": 1.1}))
         scene.add("Sky", dict(tr([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), Sky={"mode": "Gradient", "light": 0.6}))
-        build_level(lv, levels_by_asset, scene, models, mat_files, proj, a.min_scatter, stats)
-        scene.save(proj, "scenes/%s_%s.scene" % (pack, clean(lv["name"])))
+        build_level(lv, levels_by_asset, scene, models, mat_files, proj, a.min_scatter, stats, repeats=a.scatter_repeats)
+        rel_scene = "scenes/%s_%s.scene" % (pack, clean(lv["name"]))
+        scene.save(proj, rel_scene)
+        if len(scene.entities) > best[0]:
+            best = (len(scene.entities), rel_scene)
+    pj = os.path.join(a.project_dir, "project.json")
+    if not os.path.exists(pj):           # so the editor can open the folder; the biggest level opens first
+        proj.write_json("project.json", {"format": 1, "name": pack, "version": "0.1.0", "main_terrain": "",
+                                         "main_scene": best[1]})
     print("Imported '%s' into %s" % (pack, a.project_dir))
     for k, v in stats.items():
         if v:

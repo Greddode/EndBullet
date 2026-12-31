@@ -28,9 +28,12 @@ Python 3 with nothing else installed is enough; Unreal normal maps point their g
 | Textures | `assets/<pack>/textures/*.png` |
 | Materials | `assets/<pack>/materials/*.mat`: colour, normal, roughness / metallic / occlusion (or the packed map), height and emission maps found from the texture and parameter names; two-sided, masked and translucent settings |
 | Scenes | `scenes/<pack>_<level>.scene`: every placed model with its place, turn and size, the level's lights, and a camera, sun and sky to start from |
+| Project file | `project.json` (if the folder has none), set to open the level with the most objects, so the editor can open the folder |
 | Forests | An instanced mesh list of 24 or more becomes a `Scatter` and its `.scatter` file (`--min-scatter` changes the number). Shorter lists become one entity each |
 
 Levels that include other levels (level instances, World Partition pieces) are put together into one scene. Positions are turned from Unreal's left-handed, centimetre, Z-up space into metres with Y up.
+
+`--scatter-repeats N` turns a model placed N or more times in one level into a Scatter (much cheaper to draw; no collision, no tilt, one size). Off by default.
 
 ## Limits
 

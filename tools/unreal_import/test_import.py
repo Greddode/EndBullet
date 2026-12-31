@@ -69,6 +69,15 @@ def main():
         data = open(pr + "/" + by["Trees"]["Scatter"]["data"], "rb").read()
         assert data[:4] == b"ESCT" and struct.unpack("<II", data[4:12]) == (1, 30) and len(data) == 12 + 30 * 20
         assert by["Sun"]["Light"]["type"] == "Directional"
+        assert json.load(open(pr + "/project.json"))["main_scene"] == "scenes/Test_L_Town.scene"
+        pr2 = os.path.join(tmp, "project2")
+        os.makedirs(pr2)
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr2, "--scatter-repeats", "2"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        sc2 = json.load(open(pr2 + "/scenes/Test_L_Town.scene"))
+        names = [e["components"]["Name"]["text"] for e in sc2["entities"]]
+        assert any("Scatter" in e["components"] for e in sc2["entities"]) and "Wall A" in names, names
         print("ok")
 
 
