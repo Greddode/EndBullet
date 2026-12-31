@@ -257,6 +257,28 @@ static void hills(int n) {
     Terrain_Free(t);
 }
 
+// n bodies asleep on terrain while a brush works on it, away from them
+static void brush(int n) {
+    Sim s = sim();
+    Terrain *t = Terrain_Create(512, 1);
+    Physics_SetTerrain(s.p, t, PHYS_LAYER_DEFAULT);
+    for (int i = 0; i < n; i++)
+        put(&s, i % 3, (Vector3){ 8 + (float)(i % 100) * 2.4f, 0.4f, 8 + (float)(i / 100) * 2.4f }, (Vector3){ 0.4f, 0.4f, 0.4f }, 1);
+    Scene_UpdateTransforms(s.w);
+    step(&s, 300);
+    double t0 = now_ms();
+    step(&s, 60);
+    double rest = (now_ms() - t0) / 60, edit = 0;
+    int asleep = n - Physics_GetStats(s.p).awake_bodies;
+    for (int i = 0; i < 60; i++) {
+        Terrain_SetSample(t, 500, 500, (float)i * 0.01f);
+        t0 = now_ms(); step(&s, 1); edit += (now_ms() - t0) / 60;
+    }
+    printf("%d bodies on terrain, %d asleep: %.2f ms a step, %.2f while the terrain is edited elsewhere, then %d asleep\n", n, asleep, rest, edit, n - Physics_GetStats(s.p).awake_bodies);
+    done(&s);
+    Terrain_Free(t);
+}
+
 // A ball of 'mass' on a chain of 20 links of 1 kg, 0.4 m each, swinging
 static void chain(float mass) {
     Sim s = sim();
@@ -294,6 +316,7 @@ int main(int argc, char **argv) {
         tiles(PHYS_SHAPE_BOX); tiles(PHYS_SHAPE_SPHERE);
         chain(1); chain(20); chain(100);
         hills(400);
+        brush(5000);
     }
     if (!only || !strcmp(only, "bullets"))
         for (int shape = 0; shape < 3; shape++) {

@@ -85,12 +85,33 @@ bool voxel_raycast(const ChunkMap *map, Vector3 o, Vector3 d, float max_dist, fl
     return true;
 }
 
-// A body at p, in a chunk that is not loaded but next to one that is, waits for it (as over streaming terrain)
+bool voxel_stamp(const ChunkMap *map, Vector3 mn, Vector3 mx, unsigned *stamp) {
+    *stamp = 0;
+    if (map->moved) grid_box(map, &mn, &mx);
+    int x0 = chunk_of(mn.x), x1 = chunk_of(mx.x), y0 = chunk_of(mn.y), y1 = chunk_of(mx.y), z0 = chunk_of(mn.z), z1 = chunk_of(mx.z);
+    if ((long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096) return true;
+    if (y0 < map->min_cy) y0 = map->min_cy;            // (there are no chunks above and below the world)
+    if (y1 > map->max_cy) y1 = map->max_cy;
+    bool loaded = true;
+    for (int cz = z0; cz <= z1; cz++)
+    for (int cy = y0; cy <= y1; cy++)
+    for (int cx = x0; cx <= x1; cx++) {
+        const Chunk *c = ChunkMap_Find(map, cx, cy, cz);
+        if (!c || c->ground == 0) loaded = false;
+        else if (c->ground > *stamp) *stamp = c->ground;
+    }
+    return loaded;
+}
+
+// A body at p, in a chunk that is not loaded but next to one that is, waits for it (as over streaming
+// terrain). So does one in a chunk whose ground is still being worked out.
 bool voxel_pending(const ChunkMap *map, Vector3 p) {
     if (!map) return false;
     p = ChunkMap_ToGrid(map, p);
     int cx = chunk_of(p.x), cy = chunk_of(p.y), cz = chunk_of(p.z);
-    if (cy < map->min_cy || cy > map->max_cy || ChunkMap_Find(map, cx, cy, cz)) return false;
+    if (cy < map->min_cy || cy > map->max_cy) return false;
+    const Chunk *here = ChunkMap_Find(map, cx, cy, cz);
+    if (here) return here->ground == 0;
     static const int N[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
     for (int i = 0; i < 6; i++) if (ChunkMap_Find(map, cx + N[i][0], cy + N[i][1], cz + N[i][2])) return true;
     return false;

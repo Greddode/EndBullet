@@ -223,6 +223,9 @@ void bodies_gather(PhysicsWorld *physics) {
         if (s->island && (!rb->sleeping || Vector3DistanceSqr(b->x, s->rest_x) > 1e-6f ||
                           fabsf(b->q.x * s->rest_q.x + b->q.y * s->rest_q.y + b->q.z * s->rest_q.z + b->q.w * s->rest_q.w) < 0.99999f))
             body_wake(physics, b);
+        bool known = s->ground[0].known || s->ground[1].known;
+        if (known && (!rb->sleeping || Vector3DistanceSqr(b->x, s->rest_x) > 1e-6f)) { ground_forget(s); known = false; }
+        if (rb->sleeping && !known) physics->ground_missed = true;
         physics->asleep += rb->sleeping;
     }
 }
@@ -241,6 +244,7 @@ void body_wake(PhysicsWorld *physics, PBody *b) {
     b->dynamic = b->inv_mass > 0;
     if (s->island) wake_island(physics, s->island);
     s->island = 0;
+    ground_forget(s);
 }
 
 static int cmp_u32(const void *x, const void *y) {
@@ -989,8 +993,8 @@ void Physics_Simulate(PhysicsWorld *physics, float dt) {
                 b->rb->sleeping = true;
                 b->v = b->w = (Vector3){ 0 };
                 slot->island = physics->last_island;
-                slot->rest_x = b->x;
                 slot->rest_q = b->q;
+                ground_remember(physics, b);          // (and rest_x)
             }
             b->rb->velocity = b->v;
             b->rb->angular_velocity = b->w;

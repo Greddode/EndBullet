@@ -78,6 +78,7 @@ typedef struct {
     bool          light_dirty;                        // density or a neighbour changed: sky is out of date
     float        *col;      // the ground's triangles in world space (9 floats each) for physics; NULL = none
     int           col_tris;
+    unsigned      ground;   // another number whenever col was worked out, and no two chunks share one; 0: not yet
     int           lod;      // 0: meshed from every sample; 1, 2, 3: from every 2nd, 4th, 8th (far away; ChunkMap_SetLod)
 } Chunk;
 

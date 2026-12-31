@@ -80,6 +80,8 @@ typedef struct {
     Vector3  moved;      // and how far it had gone
 } PCollider;
 
+enum { GROUND_TERRAIN, GROUND_VOXELS, GROUNDS };
+
 // What is remembered about an entity with a Collider from sync to sync. While nothing about it
 // changes, its colliders keep their place in cols and nothing is worked out again: a 200 000
 // triangle level costs nothing while it stands still.
@@ -99,6 +101,13 @@ typedef struct {
     uint32_t        island;         // the group it fell asleep with, 0 = awake
     Vector3         rest_x;         // where that was
     Quaternion      rest_q;
+    // The ground it sleeps on (physics_ground.c)
+    struct {
+        uint32_t    sum;            // its triangles
+        uint32_t    stamp;          // how new it was then
+        bool        known;          // it was looked at
+    } ground[GROUNDS];
+    Vector3         ground_mn, ground_mx;   // where
 } PSlot;
 
 typedef struct PBody {
@@ -154,6 +163,11 @@ struct PhysicsWorld {
     int           rebuilds, refits;
     BoundingBox  *disturbed;          // where something still changed: wakes who sleeps there
     int           disturbed_count, disturbed_cap;
+    // The ground when sleepers were last checked against it (physics_ground.c)
+    uint32_t      ground_stamp[GROUNDS];
+    Matrix        ground_xf;          // where the voxel grid was
+    bool          ground_other;       // Physics_SetTerrain or SetVoxels gave another one since
+    bool          ground_missed;      // some sleeper's ground is not remembered yet
 
     PBody        *bodies;
     ComponentId   joint_id;
@@ -195,6 +209,7 @@ void terrain_triangles(const Terrain *terrain, Vector3 mn, Vector3 mx, TriVisit 
 void voxel_triangles(const ChunkMap *map, Vector3 mn, Vector3 mx, TriVisit fn, void *user);
 bool voxel_raycast(const ChunkMap *map, Vector3 o, Vector3 dir_unit, float max_dist, float *dist, Vector3 *normal);
 bool voxel_pending(const ChunkMap *map, Vector3 p);
+bool voxel_stamp(const ChunkMap *map, Vector3 mn, Vector3 mx, unsigned *stamp);    // the newest Chunk.ground in the box; false: not all of it is loaded
 // Is ground not loaded yet at this point (terrain or voxels)? A body there holds still.
 static inline bool ground_pending(const PhysicsWorld *physics, Vector3 p) {
     return (physics->terrain && !Terrain_IsLoadedAt(physics->terrain, p.x, p.z)) || voxel_pending(physics->voxels, p);
@@ -253,5 +268,10 @@ void bodies_gather(PhysicsWorld *physics);    // after colliders: links bodies t
 void body_wake(PhysicsWorld *physics, PBody *b);      // and, once bodies_wake_islands runs, its group
 void wake_island(PhysicsWorld *physics, uint32_t island);
 int  bodies_wake_islands(PhysicsWorld *physics);      // returns how many woke
+
+// Sleeping bodies and the ground under them (physics_ground.c)
+void ground_remember(PhysicsWorld *physics, const PBody *b);    // it falls asleep here
+void ground_forget(PSlot *s);
+void ground_wake(PhysicsWorld *physics);                        // wakes those whose ground changed
 
 #endif

@@ -209,6 +209,7 @@ static void install(StreamWorld *sw, int rx, int rz, Terrain *terrain) {
     terrain->region_x = rx; terrain->region_z = rz;
     terrain->owner = sw;
     terrain->evict_lods = true;
+    terrain->version = terrain_next_version();     // ground that was not there before, for whoever looks at the newest version
     r->t = terrain;
     r->complete = false;
     if (terrain->min_h < sw->self->min_h) sw->self->min_h = terrain->min_h;
@@ -410,6 +411,23 @@ bool Terrain_IsLoadedAt(const Terrain *terrain, float x, float z) {
     StreamWorld *sw = terrain->sw;
     if (x < 0 || z < 0 || x > world_size(sw) || z > world_size(sw)) return true;      // outside: nothing to wait for
     return sw->reg[ridx(sw, rcoord(sw, x), rcoord(sw, z))].t != NULL;
+}
+
+bool terrain_stamp(const Terrain *terrain, float x0, float z0, float x1, float z1, unsigned *stamp) {
+    *stamp = terrain->version;
+    if (!terrain->sw) return true;
+    const StreamWorld *sw = terrain->sw;
+    float more = terrain->spacing;
+    *stamp = 0;
+    if (x1 < 0 || z1 < 0 || x0 > world_size(sw) || z0 > world_size(sw)) return true;     // beside the world: no ground
+    bool loaded = true;
+    for (int rz = rcoord(sw, z0 - more); rz <= rcoord(sw, z1 + more); rz++)
+        for (int rx = rcoord(sw, x0 - more); rx <= rcoord(sw, x1 + more); rx++) {
+            const Terrain *r = sw->reg[ridx(sw, rx, rz)].t;
+            if (!r) loaded = false;
+            else if (r->version > *stamp) *stamp = r->version;
+        }
+    return loaded;
 }
 
 int Terrain_Regions(const Terrain *terrain) { return terrain->sw ? terrain->sw->N : 1; }

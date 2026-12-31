@@ -6,7 +6,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 ## Unreleased
 
 - **Steadier physics.** Stacks stand still and boxes rest flat on each other, on ground of any fineness and on things narrower than they are. Contacts are remembered from step to step, bodies move in smaller steps, and boxes meet face to face instead of corner by corner. Things slide over the seams of a tiled floor without catching. Heavy things on light ones, and chains with a heavy end, hold much better.
-- **Bodies fall asleep and wake as a group.** A pile that touches rests as one, and costs nothing until something touches it. Bodies asleep now wake when the still thing under them moves or goes away, and when the game puts them somewhere else.
+- **Bodies fall asleep and wake as a group.** A pile that touches rests as one, and costs nothing until something touches it. Bodies asleep now wake when the still thing under them moves or goes away, and when the game puts them somewhere else. So do bodies on terrain or voxel ground that is dug, raised, cut open or undone under them.
+- Bodies and characters no longer drop through voxel ground that has loaded but is still being worked out in the background.
 - **Fast bodies stop at thin walls**, whatever their shape. They are swept along their way.
 - **Big levels cost less physics time.** Still colliders are kept apart from moving ones, so spawning a body or opening a door no longer works through the whole level.
 - A door or lift that a script moves pushes bodies along without them sinking in. (Give it a RigidBody with mass 0 and a velocity to also carry them sideways.)

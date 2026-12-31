@@ -1,5 +1,6 @@
 #include "engine/voxel.h"
 #include "engine/log.h"
+#include "world/chunkmap_internal.h"
 #include "world/mc_table.h"
 #include "graphics/model_draw.h"
 #include <raymath.h>
@@ -675,8 +676,12 @@ ChunkMesh *Chunk_BuildMesh(const Chunk *c) {
     return out;
 }
 
+static unsigned last_ground;
+unsigned Chunk_LastGround(void) { return last_ground; }
+
 // Copies the solid mesh's triangles (world space) into the chunk, for physics
 static void keep_collision(Chunk *c, const ChunkMesh *mesh) {
+    c->ground = ++last_ground;
     free(c->col);
     c->col = NULL;
     c->col_tris = 0;

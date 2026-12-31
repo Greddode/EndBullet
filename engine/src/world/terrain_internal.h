@@ -90,6 +90,9 @@ struct Terrain {
 
 // terrain.c, for the streaming code
 unsigned terrain_next_version(void);
+unsigned terrain_last_version(void);             // the newest version any terrain has: the same as before, and no ground changed
+// The newest version among what is in this rectangle (world x and z) and one sample beyond. False: some of it is not loaded.
+bool     terrain_stamp(const Terrain *terrain, float x0, float z0, float x1, float z1, unsigned *stamp);
 float   terrain_h(const Terrain *terrain, int ix, int iz);                    // clamped; beyond a region's edge: the neighbour's sample
 void    terrain_mark_rect(Terrain *terrain, int x0, int z0, int x1, int z1);  // meshes using these samples are out of date (clamped, no dirty flag)
 bool    terrain_write_file(const char *path, const void *data, size_t len);   // via "<path>.tmp" and a rename

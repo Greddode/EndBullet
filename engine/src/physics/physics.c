@@ -159,11 +159,13 @@ void Physics_Destroy(PhysicsWorld *physics) {
 World *Physics_World(const PhysicsWorld *physics) { return physics->world; }
 
 void Physics_SetTerrain(PhysicsWorld *physics, const Terrain *terrain, uint32_t layer) {
+    physics->ground_other |= physics->terrain != terrain || physics->terrain_layer != layer;
     physics->terrain = terrain;
     physics->terrain_layer = layer;
 }
 
 void Physics_SetVoxels(PhysicsWorld *physics, const ChunkMap *voxels, uint32_t layer) {
+    physics->ground_other |= physics->voxels != voxels || physics->voxel_layer != layer;
     physics->voxels = voxels;
     physics->voxel_layer = layer;
 }
@@ -728,6 +730,7 @@ static void sync_colliders(PhysicsWorld *physics) {
         bvh_query(physics, TREE_LOOSE, Vector3Subtract(physics->disturbed[i].min, near),
                   Vector3Add(physics->disturbed[i].max, near), wake_visit, physics);
     physics->disturbed_count = 0;
+    ground_wake(physics);
     bodies_wake_islands(physics);
 }
 
