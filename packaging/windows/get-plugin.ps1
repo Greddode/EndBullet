@@ -5,9 +5,9 @@
 param([string]$Url, [string]$Id, [string]$Sha, [string]$Folder)
 $ErrorActionPreference = "Stop"
 if ($Id -notmatch '^[a-z0-9_-]+$') { Write-Error "bad plugin id"; exit 2 }     # no dots, slashes or spaces: an id names a folder
-$S = Join-Path $Folder ".store"
-New-Item -ItemType Directory -Force -Path $S | Out-Null
-function State($s, $m) { Set-Content -LiteralPath (Join-Path $S "$Id.state") -Value "$s`n$m" }
+$StoreDir = Join-Path $Folder ".store"
+New-Item -ItemType Directory -Force -Path $StoreDir | Out-Null
+function State($word, $text) { Set-Content -LiteralPath (Join-Path $StoreDir "$Id.state") -Value "$word`n$text" }   # (PowerShell names are not case-sensitive: $s would be $S)
 $T = Join-Path ([IO.Path]::GetTempPath()) ("eb-plugin-" + [Guid]::NewGuid().ToString("N"))
 try {
     New-Item -ItemType Directory -Force -Path $T | Out-Null
@@ -18,8 +18,8 @@ try {
     if ($Id -eq "list") {
         $first = [IO.File]::ReadAllText($file).TrimStart()
         if (-not $first.StartsWith("{")) { throw "That is not a plugin list" }
-        Move-Item -Force -LiteralPath $file -Destination (Join-Path $S "store.json")
-        Set-Content -LiteralPath (Join-Path $S "address.txt") -Value $Url
+        Move-Item -Force -LiteralPath $file -Destination (Join-Path $StoreDir "store.json")
+        Set-Content -LiteralPath (Join-Path $StoreDir "address.txt") -Value $Url
         State "done" "List updated"
         return
     }
