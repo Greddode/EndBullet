@@ -111,6 +111,10 @@ if (WIN32 AND NOT MSVC)
     target_link_options(ebplayer PRIVATE -static $<$<CONFIG:Release>:-mwindows>)
     target_link_options(ebgame PRIVATE -static-libgcc)
 endif()
+if (NOT MSVC)
+    # The program Export ships: drop code nothing calls, and (Release) leave out the symbol table
+    target_link_options(ebplayer PRIVATE -Wl,--gc-sections $<$<CONFIG:Release>:-s>)
+endif()
 add_dependencies(ebeditor ebgame ebplayer)            # Play and Export use them
 if (TARGET ebscript_js)
     add_dependencies(ebeditor ebscript_js ebscript_py)            # the runtimes folder next to the editor's

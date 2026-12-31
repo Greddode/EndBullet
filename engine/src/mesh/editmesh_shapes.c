@@ -36,7 +36,7 @@ static void solid_outline(EditMesh *mesh, const Vector2 *pts, int n, float depth
     int base = mesh->vert_count;
     for (int i = 0; i < n; i++) { Vector3 p = map(pts[i].x, pts[i].y, -depth * 0.5f); V(mesh, p.x, p.y, p.z); }
     for (int i = 0; i < n; i++) { Vector3 p = map(pts[i].x, pts[i].y, depth * 0.5f); V(mesh, p.x, p.y, p.z); }
-    int front[512], back[512];
+    int front[512] = {0}, back[512] = {0};   // set below; the zeros keep -O2 from guessing otherwise
     if (n > 512) n = 512;
     for (int i = 0; i < n; i++) { front[i] = base + n + i; back[i] = base + n - 1 - i; }
     EditMesh_AddFace(mesh, front, n);
