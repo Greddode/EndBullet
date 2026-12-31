@@ -1,15 +1,15 @@
 // Joints: fixed, ball, hinge, slider, rope and spring, between two rigid bodies or a body and
-// the world. They are solved by the same sequential impulses as the contacts, in the same
-// iterations (joints first, so contacts have the last word), with the impulse of the last step
-// as the first guess (warm starting; it is kept in the Joint component). An error is closed
-// by a soft constraint (a spring that is stiff and damped) instead of a plain correction speed,
-// and a few iterations after the bodies have moved take that speed out again ("relax"): that
-// is what keeps long chains from pumping energy in. Nothing here runs when the scene has no Joint.
+// the world. They are solved with the contacts in the same small steps (joints first, so contacts
+// have the last word), with the impulse of the last one as the first guess (warm starting; it is
+// kept in the Joint component). An error is closed by a soft constraint (a spring that is stiff
+// and damped) instead of a plain correction speed, and more rounds after the bodies have moved
+// take that speed out again ("relax"): that is what keeps long chains from pumping energy in.
+// Nothing here runs when the scene has no Joint.
 //
 // A joint's place comes from its own entity (see physics.h): on first sight it is turned into
-// an anchor and a rotation in each body's space. Every step the world anchors are worked out
+// an anchor and a rotation in each body's space. Every small step the world anchors are worked out
 // from the bodies again, the two errors (apart, turned) are turned into a speed that closes
-// them in a few steps (Baumgarte), and the rows below are solved against the velocities.
+// them in a few steps, and the rows below are solved against the velocities.
 #include "physics/physics_internal.h"
 #include "engine/scene.h"
 #include <math.h>
@@ -17,9 +17,9 @@
 #include <string.h>
 
 #define JOINT_HERTZ   60.0f   // how stiffly an error is pulled shut (the soft constraint's frequency),
-                              // never above the step rate: stiffer than that blows up
-#define JOINT_DAMPING 2.0f    // and how much that is damped      // fraction of an error closed per step
-#define JOINT_RELAX   6       // relax iterations a step
+                              // never above a quarter of the small steps' rate: stiffer blows up
+#define JOINT_DAMPING 2.0f    // and how much that is damped
+#define JOINT_ROUNDS  2       // rounds over the joints in each small step
 #define LIMIT_REACH 0.5f      // limits are solved from this far (radians, metres) before they bite
 
 typedef struct { float m[9]; } Mat3;      // row-major
@@ -28,6 +28,7 @@ struct PJoint {
     Entity     e;
     CJoint    *j;
     PBody     *a, *b;                     // NULL: fixed in place (the world, or a static entity)
+    Vector3    la, lb;                    // the anchors in a's and b's space (when they are bodies)
     Vector3    pa, pb, ra, rb;            // anchors in the world, and from each body's centre
     Quaternion qa, qb;                    // the joint's frame as a and b see it
     Vector3    axis;                      // b's Y axis in the world (the reference)
@@ -136,21 +137,6 @@ static Mat3 ang_k(const PJoint *p) {
 
 // ---------- Entities to bodies ----------
 
-typedef struct { Entity e; int body; } Slot;
-
-static int slot_of(Entity e, int mask) { return (int)((e * 2654435761u) >> 7) & mask; }
-
-static bool grow(void **ptr, int *cap, int need, size_t size) {
-    if (need <= *cap) return true;
-    int c = *cap ? *cap : 16;
-    while (c < need) c *= 2;
-    void *n = realloc(*ptr, (size_t)c * size);
-    if (!n) return false;
-    *ptr = n;
-    *cap = c;
-    return true;
-}
-
 void joints_free(PhysicsWorld *physics) {
     free(physics->joints);
     free(physics->pairs);
@@ -176,12 +162,13 @@ bool joints_no_collide(const PhysicsWorld *physics, Entity a, Entity b) {
 // What a joint's side is: a body, or something that stays where it is (matrix m)
 typedef struct { PBody *body; Matrix m; bool alive; } Side;
 
-static Side find_side(const PhysicsWorld *physics, Entity e, const Slot *slots, int mask) {
+static Side find_side(const PhysicsWorld *physics, Entity e) {
     Side s = { NULL, MatrixIdentity(), true };
     if (!e) return s;
     if (!World_IsAlive(physics->world, e)) { s.alive = false; return s; }
-    for (int i = slot_of(e, mask); slots[i].e; i = (i + 1) & mask)
-        if (slots[i].e == e) { s.body = &physics->bodies[slots[i].body]; return s; }
+    const PSlot *slot = slot_find(physics, e);
+    int body = slot && slot->count == 1 ? physics->cols[slot->first].body : -1;
+    if (body >= 0) { s.body = &physics->bodies[body]; return s; }
     s.m = entity_matrix(physics, e);
     return s;
 }
@@ -223,38 +210,23 @@ void joints_gather(PhysicsWorld *physics) {
     World *world = physics->world;
     if (World_ComponentCount(world, physics->joint_id) == 0) return;
 
-    int mask = 16;
-    while (mask < physics->body_count * 2) mask *= 2;
-    Slot *slots = calloc((size_t)mask, sizeof *slots);
-    if (!slots) return;
-    mask--;
-    for (int i = 0; i < physics->body_count; i++) {
-        int k = slot_of(physics->bodies[i].e, mask);
-        while (slots[k].e) k = (k + 1) & mask;
-        slots[k] = (Slot){ physics->bodies[i].e, i };
-    }
-
     ComponentId ids[1] = { physics->joint_id };
     for (Query q = World_Query(world, ids, 1); Query_Next(&q);) {
         CJoint *j = q.data[0];
         if (!j->a && !j->b) continue;
-        Side a = find_side(physics, j->a, slots, mask), b = find_side(physics, j->b, slots, mask);
+        Side a = find_side(physics, j->a), b = find_side(physics, j->b);
         if (!a.alive || !b.alive) continue;
         if (j->broken) {                    // whatever hung on it falls; mended, it takes its place again
             Side *both[2] = { &a, &b };
             for (int k = 0; k < 2 && j->ready; k++)
-                if (both[k]->body && both[k]->body->inv_mass > 0) {
-                    both[k]->body->rb->sleeping = false;
-                    both[k]->body->rb->sleep_time = 0;
-                    both[k]->body->dynamic = true;
-                }
+                if (both[k]->body && both[k]->body->inv_mass > 0) body_wake(physics, both[k]->body);
             j->ready = false;
             continue;
         }
         if (!j->ready || j->seen_a != j->a || j->seen_b != j->b) capture(physics, j, q.entity, &a, &b);
-        if (!j->collide_connected && j->a && j->b && grow((void **)&physics->pairs, &physics->pair_cap, physics->pair_count + 1, sizeof(uint64_t)))
+        if (!j->collide_connected && j->a && j->b && phys_grow((void **)&physics->pairs, &physics->pair_cap, physics->pair_count + 1, sizeof(uint64_t)))
             physics->pairs[physics->pair_count++] = pair_key(j->a, j->b);
-        if (!grow((void **)&physics->joints, &physics->joint_cap, physics->joint_count + 1, sizeof(PJoint))) break;
+        if (!phys_grow((void **)&physics->joints, &physics->joint_cap, physics->joint_count + 1, sizeof(PJoint))) break;
         PJoint *p = &physics->joints[physics->joint_count++];
         memset(p, 0, sizeof *p);
         p->e = q.entity;
@@ -265,6 +237,8 @@ void joints_gather(PhysicsWorld *physics) {
         Vector3 la = j->local_a, lb = j->local_b;
         if (j->type == PHYS_JOINT_ROPE || j->type == PHYS_JOINT_SPRING)
             lb = b.body ? Vector3Subtract(j->anchor_b, b.body->off) : j->anchor_b;
+        p->la = la;
+        p->lb = lb;
         p->pa = side_anchor(&a, la);
         p->pb = side_anchor(&b, lb);
         p->ra = a.body ? Vector3Subtract(p->pa, a.body->x) : (Vector3){ 0 };
@@ -272,7 +246,6 @@ void joints_gather(PhysicsWorld *physics) {
         p->qa = QuaternionMultiply(side_rotation(&a), j->frame_a);
         p->qb = QuaternionMultiply(side_rotation(&b), j->frame_b);
     }
-    free(slots);
     if (physics->pair_count > 1) qsort(physics->pairs, (size_t)physics->pair_count, sizeof(uint64_t), cmp_u64);
 
     // Joined bodies sleep and wake together: one that is awake wakes the other; a
@@ -288,11 +261,7 @@ void joints_gather(PhysicsWorld *physics) {
         PBody *both[2] = { x, y };
         for (int k = 0; k < 2; k++) {
             PBody *o = both[k];
-            if (o && !o->dynamic && o->inv_mass > 0 && o->rb->sleeping) {
-                o->rb->sleeping = false;
-                o->rb->sleep_time = 0;
-                o->dynamic = true;
-            }
+            if (o && !o->dynamic && o->inv_mass > 0 && o->rb->sleeping) body_wake(physics, o);
         }
     }
 }
@@ -324,17 +293,37 @@ static void split(Vector3 v, Vector3 t1, Vector3 t2, float out[2]) {
     out[1] = Vector3DotProduct(v, t2);
 }
 
-void joints_prepare(PhysicsWorld *physics, float dt) {
-    for (int i = 0; i < physics->joint_count; i++) {
-        PJoint *p = &physics->joints[i];
+void joints_bodies(const PhysicsWorld *physics, int joint, PBody **a, PBody **b) {
+    *a = physics->joints[joint].a;
+    *b = physics->joints[joint].b;
+}
+
+// The anchors and frames, for where the bodies are now
+static void follow(PJoint *p) {
+    if (p->a) {
+        p->ra = Vector3RotateByQuaternion(p->la, p->a->q);
+        p->pa = Vector3Add(p->a->x, p->ra);
+        p->qa = QuaternionMultiply(p->a->q, p->j->frame_a);
+    }
+    if (p->b) {
+        p->rb = Vector3RotateByQuaternion(p->lb, p->b->q);
+        p->pb = Vector3Add(p->b->x, p->rb);
+        p->qb = QuaternionMultiply(p->b->q, p->j->frame_b);
+    }
+}
+
+void joints_prepare(PhysicsWorld *physics, const int *order, int n, float dt) {
+    for (int i = 0; i < n; i++) {
+        PJoint *p = &physics->joints[order[i]];
         CJoint *j = p->j;
         p->active = moves(p->a) || moves(p->b);
         if (!p->active) continue;
         // A body waiting for terrain to load holds still: so does what it is joined to
-        if ((p->a && ground_pending(physics, p->a->x)) || (p->b && ground_pending(physics, p->b->x))) {
+        if ((p->a && p->a->waits) || (p->b && p->b->waits)) {
             p->active = false;
             continue;
         }
+        follow(p);
         frame_axes(p);
         Vector3 d = Vector3Subtract(p->pb, p->pa);      // from a's anchor to b's
         p->err_lin = d;
@@ -532,19 +521,20 @@ static void solve_one(PJoint *p, float dt, Soft sf, bool relax) {
     }
 }
 
-void joints_solve(PhysicsWorld *physics, float dt) {
-    Soft sf = make_soft(fminf(JOINT_HERTZ, 1 / dt), JOINT_DAMPING, dt);
-    for (int i = 0; i < physics->joint_count; i++)
-        if (physics->joints[i].active) solve_one(&physics->joints[i], dt, sf, false);
+void joints_solve(PhysicsWorld *physics, const int *order, int n, float h) {
+    Soft sf = make_soft(fminf(JOINT_HERTZ, 0.25f / h), JOINT_DAMPING, h);
+    for (int it = 0; it < JOINT_ROUNDS; it++)
+        for (int i = 0; i < n; i++)
+            if (physics->joints[order[i]].active) solve_one(&physics->joints[order[i]], h, sf, false);
 }
 
 // After the bodies have moved: the same rows with no correction speed, which takes out the
 // speed that closing the errors put into them
-void joints_relax(PhysicsWorld *physics, float dt) {
+void joints_relax(PhysicsWorld *physics, const int *order, int n, float h) {
     Soft sf = { 0, 1, 0 };
-    for (int it = 0; it < JOINT_RELAX; it++)
-        for (int i = 0; i < physics->joint_count; i++)
-            if (physics->joints[i].active) solve_one(&physics->joints[i], dt, sf, true);
+    for (int it = 0; it < JOINT_ROUNDS; it++)
+        for (int i = 0; i < n; i++)
+            if (physics->joints[order[i]].active) solve_one(&physics->joints[order[i]], h, sf, true);
 }
 
 // ---------- After the solve ----------

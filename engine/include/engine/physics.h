@@ -88,7 +88,7 @@ typedef struct {
     float   gravity_scale;
     float   linear_damping;    // fraction of velocity lost per second
     float   angular_damping;
-    bool    sleeping;          // at rest: not simulated until something touches it
+    bool    sleeping;          // at rest, with all it touches: not simulated until something touches one of them
     float   sleep_time;        // seconds spent nearly still
 } CRigidBody;
 
@@ -264,8 +264,9 @@ void          Physics_Sync(PhysicsWorld *physics);
 
 typedef struct {
     int colliders, bodies, awake_bodies;
+    int settled;                  // still colliders in the tree that is not touched while they stay put
     int bvh_nodes, bvh_depth;
-    int rebuilds, refits;         // since Physics_Create
+    int rebuilds, refits;         // of the collider trees, since Physics_Create
     int contacts;                 // body contacts in the last step
     int joints;                   // joints that were solved in the last step
 } PhysicsStats;
@@ -349,8 +350,13 @@ bool     PhysicsCharacter_Fits(const PhysicsWorld *physics, const PhysicsCharact
 // ---------- Rigid bodies ----------
 
 // Simulates every RigidBody for one step of dt: gravity, contacts with static colliders, the
-// terrain and each other (sequential impulses), then writes their Transforms (and
-// WorldTransforms). Syncs first.
+// terrain and each other, then writes their Transforms (and WorldTransforms). Syncs first.
+//   - Bodies that touch or are joined fall asleep together once all are still, and wake together:
+//     when hit, when something still beside them moves or goes, or when the game moves one.
+//     (Terrain and voxel edits do not wake them: use Physics_WakeBody.)
+//   - A body that moves far for its size in one step is swept, so it cannot pass through a wall.
+//   - A collider the game moves (a door, a lift) pushes bodies ahead of it. To carry them
+//     sideways too, give it a RigidBody with mass 0 and set its velocity.
 void Physics_Simulate(PhysicsWorld *physics, float dt);
 // Fixed timestep: runs as many Physics_Simulate steps of 'step' as frame time has built up
 // (at most max_steps; the rest is dropped so a slow frame cannot snowball). Returns how many
