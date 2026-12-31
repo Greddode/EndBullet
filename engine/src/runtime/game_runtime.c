@@ -1,3 +1,4 @@
+#include "engine/plugin.h"
 #include "engine/voxelworld.h"
 #include "engine/worldcells.h"
 #include "engine/sprite2d.h"
@@ -1177,6 +1178,7 @@ static void timeline_audio(const char *sound, const char *bus, float volume, voi
 
 // The overhead camera and the fog of war, in real time (a paused game can be looked around in): after the scripts
 static void strategy_frame(GameHost *h, float real_dt) {
+    if (!Plugin_Enabled(h->project, "strategy")) return;
     PROFILE_ZONE(z, "Camera and fog");
     Profiler_Begin(z);
     OverheadCamera_Update(h->world, h->terrain, real_dt, (float)h->width, (float)h->height);

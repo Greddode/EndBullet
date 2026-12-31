@@ -15,6 +15,7 @@
 #include "engine/log.h"
 #include "core/path_util.h"
 #include "cJSON.h"
+#include "engine/plugin.h"
 #include <raylib.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -424,6 +425,20 @@ static bool pack_item(Job *j, PackWriter *w, Item *it) {
     bool ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
     if (f) fclose(f);
     if (!ok) { free(data); fail(j, "cannot read %s", it->disk); return false; }
+    if (strcmp(it->rel, PROJECT_FILE) == 0 && !Plugin_Listed(j->p)) {      // an older project: the exported copy lists the plugins it uses
+        size_t start = (size_t)n >= 3 && memcmp(data, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+        cJSON *doc = cJSON_ParseWithLength((const char *)data + start, (size_t)n - start);
+        if (cJSON_IsObject(doc)) {
+            const char *used[16];
+            int nused = Plugin_Detect(j->p, used, 16);
+            cJSON *list = cJSON_CreateArray();
+            for (int i = 0; i < nused; i++) cJSON_AddItemToArray(list, cJSON_CreateString(used[i]));
+            cJSON_AddItemToObject(doc, "plugins", list);
+            char *text = cJSON_Print(doc);
+            if (text) { free(data); data = (unsigned char *)text; n = (long)strlen(text); }
+        }
+        cJSON_Delete(doc);
+    }
     it->size = (uint64_t)n;
     bool compress = j->opt->compress && !already_compressed(it->rel);
 

@@ -5,6 +5,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## After 0.5 (unreleased)
 
+- **Plugins.** Features for one kind of game (strategy tools, the tile grid, inventory/dialogue/shop) can be switched off per project with a `"plugins"` list in `project.json`. A project without the list has them all on, so older projects run as before; exporting one lists the plugins it uses. See `docs/plugins.md`.
 - **Change stamps in the ECS.** Every component remembers when it was added and when it was last written. A system asks for only what is new since it last looked (`World_ChangeScan`, `World_QueryChanged`, `World_QueryAdded`) instead of checking everything. Writes through Lua component views and the editor's inspector and undo are stamped by themselves. See `docs/change-tracking.md`.
 - **Component events.** `World_Observe` calls a function when a component is added, is about to be removed (also when its entity is destroyed) or is announced as written (`World_Modified`).
 - **Shared scratch images for post effects.** Depth of field, motion blur, occlusion, sun rays and mist now take their working images from one small pool, sharing images of the same size and format, and give them back once an effect has been off for about 90 frames. `PostFx_ScratchBytes()` says how much they hold.
