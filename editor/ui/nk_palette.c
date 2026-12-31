@@ -1,8 +1,10 @@
 // The command palette: type a few letters, pick any editor action that can run now.
 #include "ui/nk_panels.h"
+#include "ui/nk_config.h"
 #include "app/actions.h"
 #include "app/palette.h"
-#include "rlcompat.h"
+#include "engine/app.h"
+#include <raylib.h>
 #include <stdio.h>
 #include <string.h>
 

@@ -40,6 +40,7 @@
 #include "engine/migrate.h"
 #include "cJSON.h"
 #include "engine/strategy.h"
+#include "engine/groups.h"
 #include <raymath.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,6 +195,7 @@ SceneIds Scene_Register(World *world) {
     World_RegisterComponent(world, &CSplineMeshType);
     Gui_Register(world);                                // UI elements (gui.h)
     Strategy_Register(world);                           // overhead camera, vision, map icons (strategy.h)
+    Groups_Register(world);                             // names an entity belongs to (groups.h)
     return ids;
 }
 
