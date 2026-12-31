@@ -74,7 +74,8 @@ def matrix_to_quat(m):
 # ---------- textures
 ROLES = [   # (role, words in the parameter or texture name), first match wins
     ("normal", ("normal", "nrm", "_n", "norm")),
-    ("packed", ("orm", "arm", "mrao", "rma", "occlusionroughnessmetallic", "packed", "masks", "mask")),
+    ("packed", ("orm", "arm", "mrao", "rma", "occlusionroughnessmetallic")),
+    ("ignore", ("ocg", "curvature", "grunge", "masks", "mask", "packed")),   # packs' own mask layouts: not occlusion/roughness/metallic
     ("height", ("height", "displacement", "disp", "parallax")),
     ("emission", ("emissive", "emission", "glow")),
     ("roughness", ("roughness", "rough", "_r")),
