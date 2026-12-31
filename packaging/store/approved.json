@@ -1,1 +1,16 @@
-{}
+{
+  "engine-source": {
+    "approved_by": "Greddode",
+    "touches": []
+  },
+  "javascript": {
+    "approved_by": "Greddode",
+    "touches": []
+  },
+  "python": {
+    "approved_by": "Greddode",
+    "touches": [
+      "files"
+    ]
+  }
+}
