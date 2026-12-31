@@ -353,7 +353,8 @@ bool     PhysicsCharacter_Fits(const PhysicsWorld *physics, const PhysicsCharact
 // terrain and each other, then writes their Transforms (and WorldTransforms). Syncs first.
 //   - Bodies that touch or are joined fall asleep together once all are still, and wake together:
 //     when hit, when something still beside them moves or goes, or when the game moves one.
-//     (Terrain and voxel edits do not wake them: use Physics_WakeBody.)
+//     They also wake when terrain or voxel ground under them changes, whoever changed it. Where
+//     ground is unloaded they sleep on, and wake if it is another when it is back.
 //   - A body that moves far for its size in one step is swept, so it cannot pass through a wall.
 //   - A collider the game moves (a door, a lift) pushes bodies ahead of it. To carry them
 //     sideways too, give it a RigidBody with mass 0 and set its velocity.

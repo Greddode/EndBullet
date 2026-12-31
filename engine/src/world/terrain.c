@@ -16,6 +16,7 @@
 #include "engine/render.h"
 #include <ctype.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -347,7 +348,9 @@ static const char *const default_surface[TERRAIN_LAYERS] = { "grass", "dirt", "r
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-unsigned terrain_next_version(void) { static unsigned last; return ++last; }
+static atomic_uint last_version;             // (regions are read on other threads)
+unsigned terrain_next_version(void) { return atomic_fetch_add(&last_version, 1) + 1; }
+unsigned terrain_last_version(void) { return atomic_load(&last_version); }
 
 Terrain *Terrain_Create(int cells, float spacing) {
     cells = clampi(cells, TERRAIN_MIN_CELLS, TERRAIN_MAX_CELLS);

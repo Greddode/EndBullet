@@ -4,6 +4,7 @@
 #include "engine/character.h"
 #include "engine/scene.h"
 #include "engine/voxelworld.h"
+#include "engine/jobs.h"
 #include <math.h>
 #include <string.h>
 #include <raymath.h>
@@ -100,6 +101,63 @@ TEST(a_ball_rests_on_the_outside_of_a_round_world) {
     VoxelWorlds_FreeAll();
     Physics_Destroy(physics);
     World_Destroy(world);
+}
+
+// Digging, filling and undoing wake who rests there; ground that is unloaded for a while does not
+static void check_sleepers(bool background) {
+    World *world = World_Create();
+    PhysicsWorld *physics = Physics_Create(world);
+    PhysicsIds ids = Physics_Register(world);
+    Scene_Register(world);
+    Entity g = make_ground(world, 16.6f, false);         // the surface is just under a chunk border: the balls are in another chunk than their ground
+    World_Get(world, g, CVoxelWorld, World_FindComponent(world, "VoxelWorld"))->background = background;
+    VoxelWorlds_SetPhysics(physics);
+    Vector3 eye = { 8, 18, 8 }, away = { 400, 18, 8 };
+    ComponentId tid = World_FindComponent(world, "Transform");
+    for (int i = 0; i < 400; i++) VoxelWorlds_Update(world, eye);
+    PhysicsHit hit;
+    CHECK(Physics_Raycast(physics, (Vector3){ 8, 30, 8 }, (Vector3){ 0, -1, 0 }, 30, NULL, &hit));
+    float top = hit.point.y;
+    Entity a = add_sphere(world, ids, (Vector3){ 8, top + 0.5f, 8 }, 0.5f);
+    Entity b = add_sphere(world, ids, (Vector3){ 28, top + 0.5f, 8 }, 0.5f);
+    Scene_UpdateTransforms(world);
+#define ASLEEP(e) World_Get(world, e, CRigidBody, ids.rigid_body)->sleeping
+#define Y(e) World_Get(world, e, CTransform, tid)->position.y
+#define GO(eye, n) for (int i_ = 0; i_ < (n); i_++) { VoxelWorlds_Update(world, eye); Physics_Simulate(physics, 1.0f / 60); }
+    GO(eye, 180);
+    CHECK(ASLEEP(a) && ASLEEP(b));
+    // Unloaded and back: they lie where they were
+    GO(away, 200);
+    CHECK(!Physics_Raycast(physics, (Vector3){ 12, 30, 8 }, (Vector3){ 0, -1, 0 }, 30, NULL, &hit));
+    CHECK(ASLEEP(a) && ASLEEP(b));
+    GO(eye, 400);
+    CHECK(ASLEEP(a) && ASLEEP(b));
+    CHECK_NEAR(Y(a), top + 0.5f, 0.05f);
+    // Dug away under one of them
+    VoxelWorld_Dig(world, g, 8, top - 1, 8, 4);
+    GO(eye, 20);
+    CHECK(!ASLEEP(a) && ASLEEP(b));
+    GO(eye, 300);
+    CHECK(Y(a) < top - 1.5f);
+    // Dug while nothing is loaded there: it falls once the ground is back, onto it and not through
+    GO(away, 200);
+    CHECK(ASLEEP(b));
+    VoxelWorld_Dig(world, g, 28, top - 1, 8, 4);
+    GO(away, 60);
+    CHECK_NEAR(Y(b), top + 0.5f, 0.05f);
+    GO(eye, 700);
+    CHECK(Y(b) < top - 1.5f && Y(b) > top - 7);
+    VoxelWorlds_SetPhysics(NULL);
+    VoxelWorlds_FreeAll();
+    Physics_Destroy(physics);
+    World_Destroy(world);
+}
+
+TEST(sleepers_notice_voxel_edits) {
+    check_sleepers(false);
+    Jobs_Init(2);
+    check_sleepers(true);
+    Jobs_Shutdown();
 }
 
 TEST(a_ball_rests_on_a_grid_that_was_moved) {
@@ -213,6 +271,7 @@ TEST(a_character_standing_on_a_moving_grid_goes_with_it) {
 int main(void) {
     RUN(a_ball_comes_to_rest_on_flat_voxel_ground);
     RUN(rays_and_overlaps_see_voxel_ground_and_digging_opens_it);
+    RUN(sleepers_notice_voxel_edits);
     RUN(a_ball_rests_on_a_grid_that_was_moved);
     RUN(a_ball_rests_on_the_outside_of_a_round_world);
     RUN(a_moving_grid_carries_what_stands_on_it);

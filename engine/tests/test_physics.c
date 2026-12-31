@@ -435,6 +435,67 @@ TEST(sleepers_notice_the_world) {
     sim_end(&s);
 }
 
+TEST(sleepers_notice_terrain_edits) {
+    Sim s = sim(false);
+    Terrain *t = Terrain_Create(64, 1);
+    Physics_SetTerrain(s.p, t, PHYS_LAYER_DEFAULT);
+    Vector3 half = { 0.3f, 0.3f, 0.3f };
+    Entity a = thing(&s, (Vector3){ 10.5f, 0.35f, 10.5f }, box(half), 1);
+    Entity on_a = thing(&s, (Vector3){ 10.5f, 0.96f, 10.5f }, box(half), 1);
+    Entity b = thing(&s, (Vector3){ 30.5f, 0.35f, 30.5f }, box(half), 1);
+    sim_run(&s, 2);
+    CHECK(rb_of(&s, a)->sleeping && rb_of(&s, on_a)->sleeping && rb_of(&s, b)->sleeping);
+    float ya = place(&s, a)->position.y;
+    // Dug away, with one that stands on it; the other one sleeps on
+    Terrain_BeginEdit(t);
+    for (int z = 8; z <= 13; z++) for (int x = 8; x <= 13; x++) Terrain_SetSample(t, x, z, -2);
+    TerrainUndo *undo = Terrain_EndEdit(t);
+    sim_run(&s, 1.0f / 60);
+    CHECK(!rb_of(&s, a)->sleeping && !rb_of(&s, on_a)->sleeping && rb_of(&s, b)->sleeping);
+    sim_run(&s, 3);
+    CHECK_NEAR(place(&s, a)->position.y, ya - 2, 0.05);
+    CHECK(rb_of(&s, a)->sleeping && rb_of(&s, on_a)->sleeping);
+    // Near it, but not under it
+    Terrain_SetSample(t, 14, 10, -1);
+    sim_run(&s, 1.0f / 60);
+    CHECK(rb_of(&s, a)->sleeping && rb_of(&s, b)->sleeping);
+    // Raised a little
+    for (int z = 30; z <= 31; z++) for (int x = 30; x <= 31; x++) Terrain_SetSample(t, x, z, 0.1f);
+    sim_run(&s, 2);
+    CHECK_NEAR(place(&s, b)->position.y, ya + 0.1f, 0.03);
+    CHECK(rb_of(&s, b)->sleeping);
+    // A hole
+    Terrain_SetHole(t, 30, 30, true);
+    sim_run(&s, 2);
+    CHECK(place(&s, b)->position.y < -5);
+    // Undone
+    Terrain_Undo(t, undo);
+    sim_run(&s, 1.0f / 60);
+    CHECK(!rb_of(&s, a)->sleeping);
+    Terrain_FreeUndo(undo);
+    sim_end(&s);
+    Terrain_Free(t);
+}
+
+TEST(sleepers_notice_another_terrain) {
+    Sim s = sim(false);
+    Terrain *t = Terrain_Create(64, 1), *same = Terrain_Create(64, 1);
+    Physics_SetTerrain(s.p, t, PHYS_LAYER_DEFAULT);
+    Entity a = thing(&s, (Vector3){ 10.5f, 0.35f, 10.5f }, box((Vector3){ 0.3f, 0.3f, 0.3f }), 1);
+    rb_of(&s, a)->sleeping = true;                           // (as a saved game has it)
+    sim_run(&s, 1);
+    CHECK(rb_of(&s, a)->sleeping);
+    Physics_SetTerrain(s.p, same, PHYS_LAYER_DEFAULT);
+    sim_run(&s, 1);
+    CHECK(rb_of(&s, a)->sleeping);                           // the same ground
+    Physics_SetTerrain(s.p, NULL, PHYS_LAYER_DEFAULT);
+    sim_run(&s, 1);
+    CHECK(place(&s, a)->position.y < -3);
+    sim_end(&s);
+    Terrain_Free(t);
+    Terrain_Free(same);
+}
+
 TEST(a_hit_wakes_and_pushes_at_once) {
     Sim s = sim(false);
     Physics_SetGravity(s.p, (Vector3){ 0 });
@@ -678,6 +739,8 @@ int main(void) {
     RUN(threads_match_one_thread);
     RUN(stacks_stand_and_sleep_together);
     RUN(sleepers_notice_the_world);
+    RUN(sleepers_notice_terrain_edits);
+    RUN(sleepers_notice_another_terrain);
     RUN(a_hit_wakes_and_pushes_at_once);
     RUN(fast_bodies_stop_at_thin_walls);
     RUN(seams_do_not_catch);

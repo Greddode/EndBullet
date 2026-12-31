@@ -457,6 +457,57 @@ TEST(an_8_km_world_stays_inside_its_budget) {
     remove_tree(DIR);
 }
 
+TEST(sleepers_wait_for_streamed_ground) {
+    remove_tree(DIR);
+    SaveFile_MakeFolder(DIR);
+    Terrain *terrain = small_world(3);
+    for (int z = 0; z <= 3 * RC; z++)
+        for (int x = 0; x <= 3 * RC; x++) Terrain_SetSample(terrain, x, z, 1.0f);
+    CHECK(Terrain_Save(terrain, DIR "/w.terrain"));
+    Terrain_Free(terrain);
+    terrain = Terrain_Load(DIR "/w.terrain");
+    Terrain_StreamSettings(terrain, 0, 1, 64, true);
+    Terrain_Stream(terrain, 150, 150);
+    Terrain_StreamWait(terrain);
+
+    World *world = World_Create();
+    PhysicsWorld *physics = Physics_Create(world);
+    PhysicsIds ids = Physics_Register(world);
+    ComponentId tid = World_FindComponent(world, "Transform");
+    Physics_SetTerrain(physics, terrain, PHYS_LAYER_DEFAULT);
+    Entity e = Scene_Create(world, "box", ENTITY_NULL);
+    World_Get(world, e, CTransform, tid)->position = (Vector3){ 150.5f, 1.35f, 150.5f };
+    *(CCollider *)World_AddRaw(world, e, ids.collider) = (CCollider){ .shape = PHYS_SHAPE_BOX, .half_extents = { 0.3f, 0.3f, 0.3f }, .layer = 1, .mask = PHYS_LAYER_ALL };
+    *(CRigidBody *)World_AddRaw(world, e, ids.rigid_body) = (CRigidBody){ .mass = 1, .friction = 0.6f, .gravity_scale = 1 };
+    Scene_UpdateTransforms(world);
+#define BOX World_Get(world, e, CRigidBody, ids.rigid_body)
+#define BOX_Y World_Get(world, e, CTransform, tid)->position.y
+    for (int i = 0; i < 120; i++) Physics_Simulate(physics, 1.0f / 60);
+    CHECK(BOX->sleeping);
+    // The ground goes and comes back as it was: nothing happens
+    for (int round = 0; round < 2; round++) {
+        Terrain_Stream(terrain, round ? 150.0f : 10.0f, round ? 150.0f : 10.0f);
+        Terrain_StreamWait(terrain);
+        CHECK(Terrain_IsLoadedAt(terrain, 150, 150) == (round == 1));
+        for (int i = 0; i < 60; i++) Physics_Simulate(physics, 1.0f / 60);
+        CHECK(BOX->sleeping);
+        CHECK_NEAR(BOX_Y, 1.3f, 0.02f);
+    }
+    // It goes, and is another when it is back
+    Terrain_Stream(terrain, 10, 10);
+    Terrain_StreamWait(terrain);
+    for (int i = 0; i < 10; i++) Physics_Simulate(physics, 1.0f / 60);
+    for (int z = 148; z <= 153; z++)
+        for (int x = 148; x <= 153; x++) Terrain_SetSample(terrain, x, z, 0.0f);
+    for (int i = 0; i < 120; i++) Physics_Simulate(physics, 1.0f / 60);
+    CHECK_NEAR(BOX_Y, 0.3f, 0.02f);
+    CHECK(BOX->sleeping);
+    Physics_Destroy(physics);
+    World_Destroy(world);
+    Terrain_Free(terrain);
+    remove_tree(DIR);
+}
+
 TEST(characters_wait_over_ground_that_is_not_loaded) {
     remove_tree(DIR);
     SaveFile_MakeFolder(DIR);
@@ -579,6 +630,7 @@ int main(void) {
     RUN(import_a_heightmap_over_a_world);
     RUN(an_8_km_world_stays_inside_its_budget);
     RUN(characters_wait_over_ground_that_is_not_loaded);
+    RUN(sleepers_wait_for_streamed_ground);
     RUN(a_map_is_unchanged);
     RUN(changes_are_saved_apart_from_the_files);
     return TEST_RESULT();
