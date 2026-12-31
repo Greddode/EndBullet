@@ -295,6 +295,153 @@ TEST(parking) {
     for (int i = 0; i < N * 5; i++) CHECK(World_CreateEntity(w) != e[22]);
 }
 
+// ---------- Change stamps and events ----------
+
+TEST(change_scan_sees_adds_and_writes) {
+    fresh();
+    Entity a = World_CreateEntity(w), b = World_CreateEntity(w), c = World_CreateEntity(w);
+    World_Add(w, a, Pos, POS); World_Add(w, b, Pos, POS); World_Add(w, c, Pos, POS);
+    uint32_t last = 0;
+    uint32_t since = World_ChangeScan(w, &last);
+    int seen = 0;
+    for (Query q = World_QueryChanged(w, &POS, 1, 0, since); Query_Next(&q); ) seen++;
+    CHECK_EQ_INT(seen, 3);                                  // the first scan sees everything
+    since = World_ChangeScan(w, &last);
+    seen = 0;
+    for (Query q = World_QueryChanged(w, &POS, 1, 0, since); Query_Next(&q); ) seen++;
+    CHECK_EQ_INT(seen, 0);                                  // nothing new
+    World_Get(w, b, Pos, POS)->x = 4;
+    World_Touch(w, b, POS);
+    Entity d = World_CreateEntity(w);
+    World_Add(w, d, Pos, POS);
+    since = World_ChangeScan(w, &last);
+    Entity found[4]; seen = 0;
+    for (Query q = World_QueryChanged(w, &POS, 1, 0, since); Query_Next(&q); ) if (seen < 4) found[seen++] = q.entity;
+    CHECK_EQ_INT(seen, 2);                                  // b was written, d was added
+    CHECK((found[0] == b && found[1] == d) || (found[0] == d && found[1] == b));
+    seen = 0;
+    for (Query q = World_QueryAdded(w, &POS, 1, 0, since); Query_Next(&q); ) { seen++; CHECK(q.entity == d); }
+    CHECK_EQ_INT(seen, 1);                                  // added: only d
+    CHECK(World_AddedSince(w, d, POS, since - 1));
+}
+
+TEST(two_scanners_stay_independent) {
+    fresh();
+    Entity a = World_CreateEntity(w);
+    World_Add(w, a, Pos, POS);
+    uint32_t l1 = 0, l2 = 0;
+    World_ChangeScan(w, &l1);
+    World_ChangeScan(w, &l2);
+    World_Touch(w, a, POS);
+    uint32_t s1 = World_ChangeScan(w, &l1);                 // sees the write
+    World_Touch(w, a, POS);
+    uint32_t s2 = World_ChangeScan(w, &l2);                 // sees both (one entity)
+    CHECK(World_ChangedSince(w, a, POS, s1));
+    CHECK(World_ChangedSince(w, a, POS, s2));
+    s1 = World_ChangeScan(w, &l1);                          // the second write came after l1's last scan began
+    CHECK(World_ChangedSince(w, a, POS, s1));
+    s1 = World_ChangeScan(w, &l1);
+    CHECK(!World_ChangedSince(w, a, POS, s1));
+    CHECK(!World_ChangedSince(w, ENTITY_NULL, POS, 0));
+}
+
+TEST(stamps_follow_swapped_removals) {
+    fresh();
+    Entity e[4];
+    for (int i = 0; i < 4; i++) { e[i] = World_CreateEntity(w); World_Add(w, e[i], Pos, POS); }
+    uint32_t last = 0;
+    World_ChangeScan(w, &last);
+    uint32_t since = World_ChangeScan(w, &last);
+    World_Touch(w, e[3], POS);                              // the last one is written...
+    World_Remove(w, e[0], POS);                             // ...then swapped into the hole
+    CHECK(World_ChangedSince(w, e[3], POS, since));
+    CHECK(!World_ChangedSince(w, e[1], POS, since));
+    CHECK(!World_ChangedSince(w, e[2], POS, since));
+    World *copy = World_Clone(w);
+    CHECK(World_ChangedSince(copy, e[3], POS, since));      // a clone keeps the stamps
+    CHECK(!World_ChangedSince(copy, e[1], POS, since));
+    World_Destroy(copy);
+}
+
+static int added_n, removed_n, set_n, any_n;
+static Entity last_event_entity;
+static float seen_x_on_remove;
+static void on_event(World *world, Entity e, ComponentId c, WorldEvent ev, void *user) {
+    (void)user;
+    last_event_entity = e;
+    any_n++;
+    if (ev == WORLD_ON_ADD) added_n++;
+    if (ev == WORLD_ON_SET) set_n++;
+    if (ev == WORLD_ON_REMOVE) { removed_n++; const Pos *p = World_GetRaw(world, e, c); seen_x_on_remove = p ? p->x : -1; }
+}
+
+TEST(observers_add_set_remove) {
+    fresh();
+    added_n = removed_n = set_n = any_n = 0;
+    int add_obs = World_Observe(w, POS, WORLD_ON_ADD, on_event, NULL);
+    int rem_obs = World_Observe(w, POS, WORLD_ON_REMOVE, on_event, NULL);
+    int set_obs = World_Observe(w, POS, WORLD_ON_SET, on_event, NULL);
+    CHECK(add_obs && rem_obs && set_obs && add_obs != rem_obs);
+    Entity a = World_CreateEntity(w);
+    World_Add(w, a, Pos, POS);
+    World_Add(w, a, Pos, POS);                              // already there: no event
+    World_Add(w, a, Vel, VEL);                              // another type: not heard
+    CHECK_EQ_INT(added_n, 1);
+    World_Get(w, a, Pos, POS)->x = 7;
+    World_Touch(w, a, POS);                                 // a stamp only
+    CHECK_EQ_INT(set_n, 0);
+    World_Modified(w, a, POS);
+    CHECK_EQ_INT(set_n, 1);
+    World_Modified(w, a, TAG);                              // not on the entity: nothing
+    CHECK_EQ_INT(set_n, 1);
+    World_Remove(w, a, POS);
+    CHECK_EQ_INT(removed_n, 1);
+    CHECK(seen_x_on_remove == 7);                           // still readable when it is announced
+    World_Remove(w, a, POS);                                // gone already: no event
+    CHECK_EQ_INT(removed_n, 1);
+    World_Add(w, a, Pos, POS);
+    World_DestroyEntity(w, a);                              // destroying announces every removed component
+    CHECK_EQ_INT(removed_n, 2);
+    World_Unobserve(w, add_obs);
+    Entity b = World_CreateEntity(w);
+    World_Add(w, b, Pos, POS);
+    CHECK_EQ_INT(added_n, 2);                               // (the second add was before the unobserve)
+    CHECK(last_event_entity == a || last_event_entity == b);
+}
+
+static int wild_n;
+static void count_wild(World *world, Entity e, ComponentId c, WorldEvent ev, void *user) { (void)world; (void)e; (void)c; (void)ev; (void)user; wild_n++; }
+static int self_id;
+static void remove_self(World *world, Entity e, ComponentId c, WorldEvent ev, void *user) {
+    (void)e; (void)c; (void)ev; (void)user;
+    World_Unobserve(world, self_id);
+    wild_n += 100;
+}
+static void adds_a_tag(World *world, Entity e, ComponentId c, WorldEvent ev, void *user) {
+    (void)c; (void)ev; (void)user;
+    World_Add(world, e, Tag, TAG);                          // an observer may change components
+}
+
+TEST(observers_wildcard_and_reentrancy) {
+    fresh();
+    wild_n = 0;
+    World_Observe(w, COMPONENT_NONE, WORLD_ON_ADD, count_wild, NULL);
+    Entity a = World_CreateEntity(w);
+    World_Add(w, a, Pos, POS);
+    World_Add(w, a, Vel, VEL);
+    CHECK_EQ_INT(wild_n, 2);                                // any component
+    self_id = World_Observe(w, COMPONENT_NONE, WORLD_ON_ADD, remove_self, NULL);
+    World_Add(w, a, Stats, STATS);
+    CHECK_EQ_INT(wild_n, 103);                              // the wildcard and the self-remover both ran once
+    World_Add(w, a, Tag, TAG);
+    CHECK_EQ_INT(wild_n, 104);                              // the self-remover is gone
+    Entity b = World_CreateEntity(w);
+    World_Observe(w, POS, WORLD_ON_ADD, adds_a_tag, NULL);
+    World_Add(w, b, Pos, POS);
+    CHECK(World_Has(w, b, TAG));
+    CHECK(World_Observe(w, POS, WORLD_ON_ADD, NULL, NULL) == 0);
+}
+
 int main(void) {
     RUN(registration);
     RUN(parking);
@@ -312,6 +459,11 @@ int main(void) {
     RUN(parallel_query);                                     // again, on every core
     Jobs_Shutdown();
     RUN(many_entities);
+    RUN(change_scan_sees_adds_and_writes);
+    RUN(two_scanners_stay_independent);
+    RUN(stamps_follow_swapped_removals);
+    RUN(observers_add_set_remove);
+    RUN(observers_wildcard_and_reentrancy);
     World_Destroy(w);
     return TEST_RESULT();
 }

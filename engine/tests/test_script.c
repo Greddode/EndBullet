@@ -96,6 +96,29 @@ TEST(world_and_views) {
     World_Destroy(world);
 }
 
+TEST(lua_writes_are_stamped) {
+    World *world = World_Create();
+    ScriptVM *vm = vm_new(world);
+    CHECK(ScriptVM_RunString(vm, "e = world:spawn('Rock')", "spawn"));
+    ComponentId tid = World_FindComponent(world, "Transform");
+    Entity e = 0;
+    CHECK(ScriptVM_RunString(vm, "function get_e() return e end", NULL));
+    CHECK(ScriptVM_Call(vm, "get_e", ">e", &e));
+    uint32_t last = 0;
+    World_ChangeScan(world, &last);
+    uint32_t since = World_ChangeScan(world, &last);
+    CHECK(!World_ChangedSince(world, e, tid, since));
+    CHECK(ScriptVM_RunString(vm, "world:get(e, 'Transform').position.x = 4", "write"));
+    CHECK(World_ChangedSince(world, e, tid, since));       // a write through a view is a change
+    since = World_ChangeScan(world, &last);
+    CHECK(World_ChangedSince(world, e, tid, since));        // (this scan reports the write)
+    CHECK(ScriptVM_RunString(vm, "local x = world:get(e, 'Transform').position.x", "read"));
+    since = World_ChangeScan(world, &last);
+    CHECK(!World_ChangedSince(world, e, tid, since));      // reading is not
+    ScriptVM_Destroy(vm);
+    World_Destroy(world);
+}
+
 TEST(entity_scripts_and_reload) {
     World *world = World_Create();
     ScriptVM *vm = vm_new(world);
@@ -242,6 +265,7 @@ int main(void) {
     MakeDirectory(DIR);
     RUN(run_and_call);
     RUN(world_and_views);
+    RUN(lua_writes_are_stamped);
     RUN(entity_scripts_and_reload);
     RUN(marked_files_reload);
     RUN(limits_and_sandbox);

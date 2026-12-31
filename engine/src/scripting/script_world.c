@@ -360,6 +360,7 @@ static int view_newindex(lua_State *L) {
         if (!f) return luaL_error(L, "%s has no field '%s'", v->type->name, key);
         char *p = view_ptr(L, v);
         write_field(L, 3, v->type, f, p, v->type->name);
+        World_Modified(Script_ContextWorld(L), v->e, v->cid);
         return 0;
     }
     case VIEW_ARRAY: {
@@ -370,6 +371,7 @@ static int view_newindex(lua_State *L) {
         snprintf(what, sizeof what, "%s.%s[%u]", v->root->name, v->field->name, (unsigned)i + 1);
         char *p = view_ptr(L, v);
         write_element(L, 3, v->kind, v->field, p + i * esize, what);
+        World_Modified(Script_ContextWorld(L), v->e, v->cid);
         return 0;
     }
     case VIEW_VALUE: {
@@ -382,6 +384,7 @@ static int view_newindex(lua_State *L) {
         char *p = view_ptr(L, v);
         if (v->kind == FIELD_COLOR) p[i] = (char)(unsigned char)(x < 0 ? 0 : x > 255 ? 255 : x + 0.5);
         else { float f = (float)x; memcpy(p + i * 4, &f, 4); }
+        World_Modified(Script_ContextWorld(L), v->e, v->cid);
         return 0;
     }
     }

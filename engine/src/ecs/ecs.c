@@ -13,6 +13,8 @@
 //            component, so a type few entities have costs little memory.
 //   dense    the entities that have it, packed
 //   data     their components, packed in the same order
+//   added    the world tick when each was added, packed in the same order
+//   changed  the world tick when each was last written (World_Touch / World_Modified)
 //
 // Removing swaps the last element into the hole, so the arrays stay packed.
 
@@ -30,8 +32,12 @@ typedef struct {
     uint32_t      **pages;            // PAGE_COUNT pointers, made on first use
     Entity         *dense;
     unsigned char  *data;
+    uint32_t       *added, *changed;  // change stamps (see World_ChangeScan), one per component
     uint32_t        count, cap;
 } Pool;
+
+// An observer (World_Observe). fn == NULL: removed while an event was being delivered
+typedef struct { int id; ComponentId component; WorldEvent event; WorldObserverFn fn; void *user; } Observer;
 
 struct World {
     Entity   *slots;                  // the live handle in each slot, 0 when free
@@ -49,6 +55,12 @@ struct World {
     atomic_flag pending_lock;
 
     WorldPark  *parks;                // World_Park: the ones that are not back yet
+
+    uint32_t    tick;                 // stamps written now; World_ChangeScan moves it on (starts at 1)
+    Observer   *observers;
+    int         observer_count, observer_cap, observer_next_id;
+    int         dispatching;          // depth of event delivery
+    bool        observers_dirty;      // some were removed during delivery
 };
 
 static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem) {
@@ -89,7 +101,7 @@ static uint32_t pool_find(const Pool *p, Entity entity) {
     return p->dense[*s - 1] == entity ? *s : 0;
 }
 
-static void *pool_add(Pool *p, Entity entity) {
+static void *pool_add(Pool *p, Entity entity, uint32_t tick) {
     uint32_t at = pool_find(p, entity);
     if (at) return p->data + (size_t)(at - 1) * p->size;
     uint32_t *s = sparse_slot_make(p, Entity_Index(entity));
@@ -98,9 +110,15 @@ static void *pool_add(Pool *p, Entity entity) {
     if (!grow((void **)&p->dense, &dcap, p->count + 1, sizeof *p->dense)) return NULL;
     uint32_t ccap = p->cap;
     if (!grow((void **)&p->data, &ccap, p->count + 1, p->size)) return NULL;
+    uint32_t acap = p->cap, hcap = p->cap;
+    if (!grow((void **)&p->added, &acap, p->count + 1, sizeof *p->added)) return NULL;
+    if (!grow((void **)&p->changed, &hcap, p->count + 1, sizeof *p->changed)) return NULL;
     p->cap = dcap < ccap ? dcap : ccap;
+    if (acap < p->cap) p->cap = acap;
+    if (hcap < p->cap) p->cap = hcap;
     uint32_t i = p->count++;
     p->dense[i] = entity;
+    p->added[i] = p->changed[i] = tick;
     *s = i + 1;
     void *c = p->data + (size_t)i * p->size;
     if (p->type->size) Reflect_SetDefaults(p->type, c);
@@ -116,6 +134,8 @@ static void pool_remove(Pool *p, Entity entity) {
         Entity moved = p->dense[last];
         p->dense[i] = moved;
         memcpy(p->data + (size_t)i * p->size, p->data + (size_t)last * p->size, p->size);
+        p->added[i] = p->added[last];
+        p->changed[i] = p->changed[last];
         *sparse_slot(p, Entity_Index(moved)) = i + 1;
     }
     *sparse_slot(p, Entity_Index(entity)) = 0;
@@ -132,6 +152,8 @@ static void pool_free(Pool *p) {
     free(p->pages);
     free(p->dense);
     free(p->data);
+    free(p->added);
+    free(p->changed);
     memset(p, 0, sizeof *p);
 }
 
@@ -164,9 +186,13 @@ static bool pool_copy(Pool *dst, const Pool *src) {
     dst->count = src->count;
     dst->dense = malloc((size_t)dst->cap * sizeof *dst->dense);
     dst->data  = malloc((size_t)dst->cap * dst->size);
+    dst->added = malloc((size_t)dst->cap * sizeof *dst->added);
+    dst->changed = malloc((size_t)dst->cap * sizeof *dst->changed);
     dst->pages = calloc(PAGE_COUNT, sizeof *dst->pages);
-    if (!dst->dense || !dst->data || !dst->pages) return false;
+    if (!dst->dense || !dst->data || !dst->added || !dst->changed || !dst->pages) return false;
     memcpy(dst->dense, src->dense, (size_t)src->count * sizeof *src->dense);
+    memcpy(dst->added, src->added, (size_t)src->count * sizeof *src->added);
+    memcpy(dst->changed, src->changed, (size_t)src->count * sizeof *src->changed);
     memcpy(dst->data, src->data, (size_t)src->count * src->size);
     for (uint32_t i = 0; i < PAGE_COUNT; i++) {
         if (!src->pages[i]) continue;
@@ -193,6 +219,7 @@ World *World_Create(void) {
     if (!grow((void **)&world->gens, &gcap, world->slot_cap, sizeof *world->gens)) { free(world->slots); free(world); return NULL; }
     world->slots[0] = ENTITY_NULL;
     world->gens[0] = 0;
+    world->tick = 1;
     return world;
 }
 
@@ -204,6 +231,7 @@ void World_Destroy(World *world) {
     free(world->gens);
     free(world->free_slots);
     free(world->pending);
+    free(world->observers);
     free(world);
 }
 
@@ -225,6 +253,7 @@ World *World_Clone(const World *src) {
     World *world = calloc(1, sizeof *world);
     if (!world) return NULL;
     atomic_flag_clear(&world->pending_lock);
+    world->tick = src->tick;                     // (observers are not copied)
     world->slot_count = world->slot_cap = src->slot_count;
     world->free_count = world->free_cap = src->free_count;
     world->alive = src->alive;
@@ -308,9 +337,52 @@ bool World_IsAlive(const World *world, Entity entity) {
     return entity != ENTITY_NULL && i < world->slot_count && world->slots[i] == entity;
 }
 
+// ---------- Events ----------
+
+// Calls the observers of this event. Observers added meanwhile hear the next event; one removed meanwhile is skipped.
+static void fire(World *world, Entity entity, ComponentId id, WorldEvent event) {
+    int n = world->observer_count;
+    world->dispatching++;
+    for (int i = 0; i < n; i++) {
+        Observer o = world->observers[i];
+        if (!o.fn || o.event != event || (o.component != COMPONENT_NONE && o.component != id)) continue;
+        o.fn(world, entity, id, event, o.user);
+    }
+    if (--world->dispatching == 0 && world->observers_dirty) {
+        int k = 0;
+        for (int i = 0; i < world->observer_count; i++) if (world->observers[i].fn) world->observers[k++] = world->observers[i];
+        world->observer_count = k;
+        world->observers_dirty = false;
+    }
+}
+
+int World_Observe(World *world, ComponentId component, WorldEvent event, WorldObserverFn fn, void *user) {
+    if (!fn || event < 0 || event >= WORLD_EVENT_COUNT) return 0;
+    if (world->observer_count == world->observer_cap) {
+        uint32_t cap = (uint32_t)world->observer_cap;
+        if (!grow((void **)&world->observers, &cap, cap + 1, sizeof *world->observers)) return 0;
+        world->observer_cap = (int)cap;
+    }
+    int id = ++world->observer_next_id;
+    world->observers[world->observer_count++] = (Observer){ id, component, event, fn, user };
+    return id;
+}
+
+void World_Unobserve(World *world, int observer) {
+    for (int i = 0; i < world->observer_count; i++) {
+        if (world->observers[i].id != observer || !world->observers[i].fn) continue;
+        if (world->dispatching) { world->observers[i].fn = NULL; world->observers_dirty = true; }
+        else world->observers[i] = world->observers[--world->observer_count];
+        return;
+    }
+}
+
 void World_DestroyEntity(World *world, Entity entity) {
     if (!World_IsAlive(world, entity)) return;
-    for (int i = 0; i < world->pool_count; i++) pool_remove(&world->pools[i], entity);
+    for (int i = 0; i < world->pool_count; i++) {
+        if (world->observer_count && pool_find(&world->pools[i], entity)) fire(world, entity, (ComponentId)i, WORLD_ON_REMOVE);
+        pool_remove(&world->pools[i], entity);
+    }
     uint32_t index = Entity_Index(entity);
     world->slots[index] = ENTITY_NULL;
     world->gens[index] = (uint16_t)((world->gens[index] + 1) & GEN_MASK);
@@ -438,7 +510,7 @@ bool World_Unpark(World *world, WorldPark *park) {
         Pool *p = &world->pools[from->id];
         for (uint32_t i = 0; i < from->count; i++) {
             if (!World_IsAlive(world, from->entities[i])) continue;
-            void *c = pool_add(p, from->entities[i]);
+            void *c = pool_add(p, from->entities[i], world->tick);
             if (c) memcpy(c, from->data + (size_t)i * from->size, from->size); else ok = false;
         }
     }
@@ -533,7 +605,10 @@ void *World_AddRaw(World *world, Entity entity, ComponentId id) {
         Log_Error("World_Add: %s entity or unknown component %u", World_IsAlive(world, entity) ? "live" : "dead", (unsigned)id);
         return NULL;
     }
-    return pool_add(p, entity);
+    bool had = world->observer_count && pool_find(p, entity);
+    void *c = pool_add(p, entity, world->tick);
+    if (c && world->observer_count && !had) fire(world, entity, id, WORLD_ON_ADD);
+    return c;
 }
 
 void *World_GetRaw(const World *world, Entity entity, ComponentId id) {
@@ -550,7 +625,9 @@ bool World_Has(const World *world, Entity entity, ComponentId id) {
 
 void World_Remove(World *world, Entity entity, ComponentId id) {
     Pool *p = pool_of(world, id);
-    if (p) pool_remove(p, entity);
+    if (!p) return;
+    if (world->observer_count && pool_find(p, entity)) fire(world, entity, id, WORLD_ON_REMOVE);
+    pool_remove(p, entity);
 }
 
 uint32_t World_ComponentCount(const World *world, ComponentId id) {
@@ -607,7 +684,13 @@ bool Query_Next(Query *q) {
     // Removals during the loop can shrink the set below where we are
     if (q->pos > (int64_t)d->count) q->pos = d->count;
     while (--q->pos >= 0) {
-        if (gather(q->world, q->ids, q->count, q->driver, (uint32_t)q->pos, &q->entity, q->data)) return true;
+        if (!gather(q->world, q->ids, q->count, q->driver, (uint32_t)q->pos, &q->entity, q->data)) continue;
+        if (q->filtered) {
+            const Pool *sp = &q->world->pools[q->ids[q->stamp_term]];
+            uint32_t at = pool_find(sp, q->entity);
+            if (!at || (q->added_only ? sp->added : sp->changed)[at - 1] <= q->since) continue;
+        }
+        return true;
     }
     q->entity = ENTITY_NULL;
     return false;
@@ -650,4 +733,60 @@ void World_QueueDestroy(World *world, Entity entity) {
 void World_Flush(World *world) {
     for (uint32_t i = 0; i < world->pending_count; i++) World_DestroyEntity(world, world->pending[i]);
     world->pending_count = 0;
+}
+
+// ---------- Change stamps ----------
+
+uint32_t World_Tick(const World *world) { return world->tick; }
+
+uint32_t World_ChangeScan(World *world, uint32_t *last) {
+    uint32_t since = *last;
+    *last = world->tick;
+    world->tick++;                         // writes from now on are newer than anything this scan saw
+    return since;
+}
+
+void World_Touch(World *world, Entity entity, ComponentId id) {
+    const Pool *p = pool_of(world, id);
+    if (!p) return;
+    uint32_t at = pool_find(p, entity);
+    if (at) p->changed[at - 1] = world->tick;
+}
+
+void World_Modified(World *world, Entity entity, ComponentId id) {
+    const Pool *p = pool_of(world, id);
+    if (!p) return;
+    uint32_t at = pool_find(p, entity);
+    if (!at) return;
+    p->changed[at - 1] = world->tick;
+    if (world->observer_count) fire(world, entity, id, WORLD_ON_SET);
+}
+
+bool World_AddedSince(const World *world, Entity entity, ComponentId id, uint32_t since) {
+    const Pool *p = pool_of(world, id);
+    uint32_t at = p ? pool_find(p, entity) : 0;
+    return at && p->added[at - 1] > since;
+}
+
+bool World_ChangedSince(const World *world, Entity entity, ComponentId id, uint32_t since) {
+    const Pool *p = pool_of(world, id);
+    uint32_t at = p ? pool_find(p, entity) : 0;
+    return at && p->changed[at - 1] > since;
+}
+
+Query World_QueryChanged(World *world, const ComponentId *ids, int count, int term, uint32_t since) {
+    Query q = World_Query(world, ids, count);
+    if (q.count && term >= 0 && term < count) { q.filtered = true; q.stamp_term = term; q.since = since; }
+    else q.count = 0;
+    return q;
+}
+
+Query World_QueryAdded(World *world, const ComponentId *ids, int count, int term, uint32_t since) {
+    Query q = World_QueryChanged(world, ids, count, term, since);
+    q.added_only = true;
+    return q;
+}
+
+void Query_Touch(const Query *q, int term) {
+    if (q->entity != ENTITY_NULL && term >= 0 && term < q->count) World_Touch(q->world, q->entity, q->ids[term]);
 }

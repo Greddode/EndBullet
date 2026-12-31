@@ -116,6 +116,10 @@ typedef struct {
     int64_t     pos;           // position in the driver's packed array (counts down)
     Entity      entity;        // the current entity
     void       *data[QUERY_MAX_TERMS];   // its components, in the order of ids
+    // World_QueryChanged / World_QueryAdded: only entities whose term 'stamp_term' is newer than 'since'
+    bool        filtered, added_only;
+    int         stamp_term;
+    uint32_t    since;
 } Query;
 
 Query World_Query(World *world, const ComponentId *ids, int count);
@@ -125,6 +129,41 @@ bool  Query_Next(Query *q);
 // fn may change the components it is given, nothing else in the world.
 typedef void (*QueryFn)(Entity e, void **data, void *user, int thread);
 void  World_QueryParallel(World *world, const ComponentId *ids, int count, QueryFn fn, void *user);
+
+// ---------- Change stamps ----------
+// Every component remembers the world tick at which it was added and at which it was last written, so a system can ask for
+// only what is new since it last looked instead of checking everything. Adding stamps by itself. A WRITE is only known if
+// whoever writes says so: World_Touch (a stamp only, fine inside World_QueryParallel for the entity being visited) or
+// World_Modified (a stamp, and the OnSet observers: main thread only). Lua writes through component views, scene loading,
+// the editor's inspector and undo do this already. A game's own C code that changes a component others watch should too.
+//
+//     static uint32_t last;                                   // per system, starts at 0: the first scan sees everything
+//     uint32_t since = World_ChangeScan(world, &last);
+//     for (Query q = World_QueryChanged(world, ids, 2, 0, since); Query_Next(&q); ) { ... }
+//
+// A scan moves the tick on, so it is exact however many systems scan and in whatever order, with no per-frame call. Scans are
+// for the main thread. Parked entities that come back count as added.
+uint32_t World_Tick(const World *world);
+uint32_t World_ChangeScan(World *world, uint32_t *last);   // what to pass as 'since'; *last remembers this scan
+void     World_Touch(World *world, Entity entity, ComponentId id);
+void     World_Modified(World *world, Entity entity, ComponentId id);
+bool     World_AddedSince(const World *world, Entity entity, ComponentId id, uint32_t since);
+bool     World_ChangedSince(const World *world, Entity entity, ComponentId id, uint32_t since);   // added or written
+// A query that skips entities whose component in position 'term' of ids is not newer than 'since' (written or, for Added, added).
+Query    World_QueryChanged(World *world, const ComponentId *ids, int count, int term, uint32_t since);
+Query    World_QueryAdded(World *world, const ComponentId *ids, int count, int term, uint32_t since);
+void     Query_Touch(const Query *q, int term);            // the current entity's component in position 'term' was written
+
+// ---------- Events ----------
+// Observers: functions called when a component is added, is about to be removed, or is announced as written
+// (World_Modified). Main thread only. ON_ADD runs after the component exists with its default value; ON_REMOVE runs while it can
+// still be read (also when its entity is destroyed). World_Clear, World_Clone and parking do not send events. An observer may add
+// or remove components, or remove itself. Cost with no observers: one integer test. For work that happens every frame, scan for
+// changes instead.
+typedef enum { WORLD_ON_ADD, WORLD_ON_REMOVE, WORLD_ON_SET, WORLD_EVENT_COUNT } WorldEvent;
+typedef void (*WorldObserverFn)(World *world, Entity entity, ComponentId component, WorldEvent event, void *user);
+int  World_Observe(World *world, ComponentId component, WorldEvent event, WorldObserverFn fn, void *user);   // COMPONENT_NONE: any; returns a handle (0: failed)
+void World_Unobserve(World *world, int observer);
 
 // ---------- Deferred changes ----------
 

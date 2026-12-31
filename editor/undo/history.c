@@ -85,7 +85,7 @@ typedef struct {
 
 static void value_put(const ValueEdit *v, const unsigned char *bytes) {
     void *data = World_GetRaw(ed.world, v->entity, v->component);
-    if (data) memcpy(data, bytes, v->size);
+    if (data) { memcpy(data, bytes, v->size); World_Modified(ed.world, v->entity, v->component); }
 }
 static bool value_redo(void *d) { value_put(d, ((ValueEdit *)d)->after); return true; }
 static void value_undo(void *d) { value_put(d, ((ValueEdit *)d)->before); }
@@ -105,6 +105,7 @@ static const CommandType value_cmd = { "Change", NULL, value_redo, value_undo, v
 static void values(Entity entity, ComponentId c, const void *before, const void *after, unsigned size, bool also) {
     if (!size || memcmp(before, after, size) == 0 || Play_IsPlaying()) return;
     Editor_MarkDirty();
+    World_Modified(ed.world, entity, c);
     const ValueEdit *last = Command_Last(&value_cmd);
     bool join = also || Command_InTransaction() ||
                 (last && ((last->press == press_id && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) || Editor_TextEditing()));   // one drag, or typing

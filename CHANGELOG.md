@@ -3,6 +3,11 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## After 0.5 (unreleased)
+
+- **Change stamps in the ECS.** Every component remembers when it was added and when it was last written. A system asks for only what is new since it last looked (`World_ChangeScan`, `World_QueryChanged`, `World_QueryAdded`) instead of checking everything. Writes through Lua component views and the editor's inspector and undo are stamped by themselves. See `docs/change-tracking.md`.
+- **Component events.** `World_Observe` calls a function when a component is added, is about to be removed (also when its entity is destroyed) or is announced as written (`World_Modified`).
+
 ## 0.5 (unreleased)
 
 - **Hidden things are not drawn.** Models, Scatter copies and grass behind walls, houses and hills are left out, by themselves and without baking. See `docs/hidden-objects.md`.
