@@ -750,6 +750,7 @@ static bool ping_images(int w, int h) {
 
 static bool no_lens;
 void PostFx_AllowLens(bool allow) { no_lens = !allow; }
+size_t PostFx_ScratchBytes(void) { return DepthFx_ScratchBytes(); }
 
 // The table of a colour lookup, or none
 static RenderImage table(const char *path, float amount, int *size) {
@@ -990,7 +991,7 @@ static void effect_pass(RenderImage src, const CPostEffect *e, float weight) {
 
 void PostFx_End(void) {
     Hooks_RunDrawNow(DRAW_BEFORE_POST);                 // (also with no post-processing: the same place in the frame)
-    if (!P.active) { Hooks_RunDrawNow(DRAW_AFTER_POST); return; }
+    if (!P.active) { DepthFx_EndFrame(); Hooks_RunDrawNow(DRAW_AFTER_POST); return; }
     P.active = false;
     Render_Flush();
     Render_SetShift((RenderImage){ 0 }, 0, 0);
@@ -1053,6 +1054,7 @@ void PostFx_End(void) {
         Render_SetView(P.cam_view);
         Render_SetProjection(P.depth.projection);
     }
+    DepthFx_EndFrame();
     Hooks_RunDrawNow(DRAW_AFTER_POST);
     Render_SetView(P.view);
     Render_SetProjection(P.projection);

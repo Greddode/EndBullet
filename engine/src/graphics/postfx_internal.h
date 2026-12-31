@@ -74,6 +74,9 @@ RenderImage postfx_flares(const DepthFrame *f, const CPostFx *fx, RenderImage di
 void postfx_flares_free_images(void);
 void postfx_flares_unload(void);
 
+// Takes the frame's scratch images back (see the pool in postfx_depth.c); call once a frame, after the last pass
+void DepthFx_EndFrame(void);
+size_t DepthFx_ScratchBytes(void);
 void DepthFx_FreeImages(void);
 void DepthFx_Unload(void);
 #endif

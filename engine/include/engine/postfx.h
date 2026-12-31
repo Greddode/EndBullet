@@ -167,6 +167,9 @@ void PostFx_End(void);
 RenderImage PostFx_Behind(void);
 // Off: no depth of field and motion blur, whatever the component says (the editor's own camera is not the game's)
 void PostFx_AllowLens(bool allow);
+// Bytes the effects' scratch images hold right now. They are shared between effects, and one that goes unused for
+// about 90 frames is freed, so this falls to nothing when the effects are switched off
+size_t PostFx_ScratchBytes(void);
 // Frees the images and shaders (the GPU is about to go)
 void PostFx_Unload(void);
 

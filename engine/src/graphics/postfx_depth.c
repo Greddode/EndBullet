@@ -335,14 +335,55 @@ static bool ready(const DepthFrame *f) {
     return X.distance.id != 0;
 }
 
+// Scratch images: handed out for a frame, taken back when it ends. One that nothing asks for in 90
+// frames is freed, so turning an effect off gives its memory back, and effects that need an image of
+// the same size and format use the same one in turn (the half-size ones, say, when the scene is 8-bit).
+#define POOL_MAX 16
+#define POOL_IDLE 90
+static struct { RenderImage image; int w, h; RenderFormat format; int idle; bool out; } pool[POOL_MAX];
+
+static RenderImage pool_take(int w, int h, RenderFormat format) {
+    int spare = -1;
+    for (int i = 0; i < POOL_MAX; i++) {
+        if (!pool[i].image.id) { if (spare < 0) spare = i; continue; }
+        if (!pool[i].out && pool[i].w == w && pool[i].h == h && pool[i].format == format) { pool[i].out = true; pool[i].idle = 0; return pool[i].image; }
+    }
+    if (spare < 0) return (RenderImage){ 0 };
+    RenderImage t = Render_MakeTarget(w, h, format);
+    if (!t.id) return t;
+    RenderSampling s = Render_GetSampling(t);
+    s.min = s.mag = RENDER_FILTER_LINEAR;                      // (bloom reads it at half size)
+    Render_SetSampling(t, s);
+    pool[spare].image = t; pool[spare].w = w; pool[spare].h = h; pool[spare].format = format; pool[spare].idle = 0; pool[spare].out = true;
+    return t;
+}
+
+static void pool_free(int i) { Render_FreeImage(pool[i].image); pool[i].image = (RenderImage){ 0 }; pool[i].w = pool[i].h = pool[i].idle = 0; pool[i].out = false; }
+
+size_t DepthFx_ScratchBytes(void) {
+    size_t n = 0;
+    for (int i = 0; i < POOL_MAX; i++) {
+        if (!pool[i].image.id) continue;
+        size_t px = pool[i].format == RENDER_FORMAT_RGBA16F ? 8 : pool[i].format == RENDER_FORMAT_RGBA32F ? 16 : 4;
+        n += (size_t)pool[i].w * (size_t)pool[i].h * px;
+    }
+    return n;
+}
+
+void DepthFx_EndFrame(void) {
+    X.shade[0] = X.shade[1] = X.soft[0] = X.soft[1] = X.out[0] = X.out[1] = (RenderImage){ 0 };
+    for (int i = 0; i < POOL_MAX; i++) {
+        if (!pool[i].image.id) continue;
+        if (pool[i].out) { pool[i].out = false; pool[i].idle = 0; }
+        else if (++pool[i].idle > POOL_IDLE) pool_free(i);
+    }
+}
+
 static bool half_images(RenderImage pair[2], RenderFormat format) {
     for (int i = 0; i < 2; i++) {
         if (pair[i].id) continue;
-        pair[i] = Render_MakeTarget(X.hw, X.hh, format);
+        pair[i] = pool_take(X.hw, X.hh, format);
         if (!pair[i].id) return false;
-        RenderSampling s = Render_GetSampling(pair[i]);
-        s.min = s.mag = RENDER_FILTER_LINEAR;
-        Render_SetSampling(pair[i], s);
     }
     return true;
 }
@@ -416,7 +457,7 @@ void DepthFx_Occlusion(const DepthFrame *f, const CPostFx *fx) {
 
 RenderImage DepthFx_Focus(const DepthFrame *f, const CPostFx *fx, RenderImage image, float focus) {
     if (!ready(f) || !half_images(X.soft, f->format)) return none;
-    if (!X.out[0].id) X.out[0] = smooth_target(X.w, X.h, f->format);
+    if (!X.out[0].id) X.out[0] = pool_take(X.w, X.h, f->format);
     if (!X.out[0].id) return none;
     // The setting is in pixels of a 1080-line picture, so that it looks the same at any size
     Vector4 a = { focus, fmaxf(fx->focus_range, 0) * 0.5f, fmaxf(fx->focus_falloff, 0.01f), Clamp(fx->focus_blur, 0, 40) * (float)X.hh / 1080.0f };
@@ -510,7 +551,7 @@ RenderImage DepthFx_Resolve(const DepthFrame *f, RenderImage image, Vector2 shif
 RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage image) {
     if (!ready(f)) return none;
     if (!X.tiles.id) X.tiles = Render_MakeTarget((X.w + TILE - 1) / TILE, (X.h + TILE - 1) / TILE, RENDER_FORMAT_RGBA16F);
-    if (!X.out[1].id) X.out[1] = smooth_target(X.w, X.h, f->format);
+    if (!X.out[1].id) X.out[1] = pool_take(X.w, X.h, f->format);
     if (!X.tiles.id || !X.out[1].id) return none;
     // In uv: how much of the motion, and the most (a tile and a half each way, which is as far as the tiles look)
     Vector4 a = { Clamp(fx->motion_blur_amount, 0, 1), 2.0f * TILE / (float)X.h, (float)TILE / (float)X.w, (float)TILE / (float)X.h };
@@ -522,7 +563,9 @@ RenderImage DepthFx_Motion(const DepthFrame *f, const CPostFx *fx, RenderImage i
 }
 
 void DepthFx_FreeImages(void) {
-    RenderImage *all[] = { &X.distance, &X.shade[0], &X.shade[1], &X.soft[0], &X.soft[1], &X.out[0], &X.out[1], &X.velocity, &X.tiles, &X.behind, &X.kept[0], &X.kept[1] };
+    for (int i = 0; i < POOL_MAX; i++) if (pool[i].image.id) pool_free(i);
+    X.shade[0] = X.shade[1] = X.soft[0] = X.soft[1] = X.out[0] = X.out[1] = (RenderImage){ 0 };
+    RenderImage *all[] = { &X.distance, &X.velocity, &X.tiles, &X.behind, &X.kept[0], &X.kept[1] };
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) { Render_FreeImage(*all[i]); *all[i] = none; }
     X.w = X.h = 0;
     X.kept_n = 0;

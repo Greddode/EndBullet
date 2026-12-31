@@ -62,3 +62,7 @@ float4 effect(float2 uv) {                 // colour drains away with distance
 ```
 
 The depth is worked out only when an effect uses it. The scene must be drawn with `Scene_Draw`, as the templates do.
+
+## Memory
+
+The working images these effects draw into (the half-size ones for occlusion, focus, sun rays and mist, and the full-size ones for focus and motion blur) come from one small pool. Effects that need the same size and format take turns with the same image, and an image that no effect has asked for in about 90 frames is freed, so switching an effect off gives its memory back. `PostFx_ScratchBytes()` reports what the pool holds. Images that must last from one frame to the next (the temporal anti-aliasing history, the velocity image, the distance image) are not in it.

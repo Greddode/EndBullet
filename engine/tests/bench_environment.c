@@ -889,7 +889,9 @@ static float contrast(Vector3 middle, float half) {     // between the lightest 
     }
     return hi - lo;
 }
+static size_t scratch_in_use;
 static Entity focus_target;
+static size_t scratch_in_use;
 static void focus_build(void) {                   // bars near, in focus and far, each as big on the screen
     sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
     stripes("bars.mat", (Vector3){ -0.9f, 0, -2 }, 0.7f);
@@ -909,6 +911,19 @@ static void focus_check(void) {
     CHECK(mid > 235, "bars in focus: contrast %.0f, wanted 255", mid);
     CHECK(near < 90, "bars too near: contrast %.0f, wanted a blur", near);
     CHECK(far < 90, "bars too far: contrast %.0f, wanted a blur", far);
+    scratch_in_use = PostFx_ScratchBytes();
+    CHECK(scratch_in_use > 0, "depth of field used no scratch images");
+}
+
+// Nothing switched on, for long enough that the scratch images the scene before it used are given back
+static void idle_build(void) {
+    sun(0, (Vector3){ 0, -1, 0 })->ambient = WHITE;
+    thing("gen:card", material("white_matte", WHITE, 0, 1), (Vector3){ 0, 0, -4 }, (Vector3){ 2, 2, 1 });
+    look((Vector3){ 0 }, (Vector3){ 0, 0, -1 }, 50);
+}
+static void idle_check(void) {
+    CHECK(scratch_in_use > 0, "the scene before held no scratch images to give back");
+    CHECK(PostFx_ScratchBytes() == 0, "%zu bytes of scratch images still held after 100 frames of nothing", PostFx_ScratchBytes());
 }
 
 static void depth_build(void) {                   // a Custom effect that shows the distance; an arm in front
@@ -1924,7 +1939,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "packs", packs_build, packs_check }, { "maps", maps_build, maps_check }, { "metal", metal_build, metal_check }, { "relief", relief_build, relief_check },
     { "coat", coat_build, coat_check }, { "grain", grain_build, grain_check }, { "leaf", leaf_build, leaf_check }, { "closed", closed_build, closed_check },
     { "open", open_build, open_check }, { "lamp", lamp_build, lamp_check }, { "sharp", sharp_build, sharp_check }, { "yard", yard_build, yard_check }, { "crease", crease_build, crease_check },
-    { "focus", focus_build, focus_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
+    { "focus", focus_build, focus_check }, { "idle", idle_build, idle_check }, { "depth", depth_build, depth_check }, { "mirror", mirror_build, mirror_check },
     { "rays", rays_build, rays_check }, { "moving", moving_build, moving_check }, { "turning", turning_build, turning_check }, 
     { "jagged", jagged_build, jagged_check }, { "edges", edges_build, edges_check }, { "frames", frames_build, frames_check }, { "trail", trail_build, trail_check }, { "spin", spin_build, spin_check },
     { "dim", dim_build, dim_check }, { "table", table_build, table_check }, { "bright", bright_build, dim_check }, { "area", area_build, area_check }, { "night", night_build, night_check },
@@ -2074,11 +2089,12 @@ static void on_draw(World *world) {
     Scene_Draw(w, models);
     Scene_DrawViewModels(w, models);
     EndMode3D();
-    if (passes) PostFx_End();
+    (void)passes;
+    PostFx_End();
     Render_Flush();
     }
     Material_WaitForPictures();
-    int frames = timing ? 60 : FRAMES;
+    int frames = timing ? 60 : scenes[scene_at].build == idle_build ? 100 : FRAMES;
     if (++frame < frames) return;
     W = GetScreenWidth(); H = GetScreenHeight();
     px = Render_ReadScreen(W, H);
