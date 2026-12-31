@@ -10,6 +10,9 @@ or paste it into the editor's Output Log (Cmd: Python) after setting sys.argv. A
     --root PATH   the content folder to export, e.g. /Game/ModularMedieval (default /Game)
     --levels      also export the levels (.umap) found under --root: placed meshes, instances, lights
     --no-textures skip texture files (a re-run for layout only)
+    --skip-file F assets listed in F are not exported (some HDR/mask textures crash Unreal's PNG exporter)
+    --current-file F  the asset being exported is written to F, so a restart loop can add a crasher to the skip file
+Files that already exist are not exported again, so a stopped run can be resumed.
 
 Writes DIR/manifest.json, DIR/meshes/*.fbx, DIR/textures/*.png. It only reads the project.
 Written without an editor at hand: it asks Unreal for everything through documented
@@ -41,7 +44,19 @@ def get(obj, name, default=None):
         return default
 
 
+SKIP = set()          # assets that crash Unreal's own exporter (an assertion a script cannot catch)
+CURRENT_FILE = None   # a wrapper that restarts after a crash reads this to learn which asset was in progress
+
+
 def export_object(obj, filename, exporter_cls=None):
+    if os.path.exists(filename) and os.path.getsize(filename) > 0:
+        return True       # written by an earlier run: resume
+    key = obj.get_path_name().split(".")[0]
+    if CURRENT_FILE:
+        with open(CURRENT_FILE, "w") as f:
+            f.write(key)
+    if key in SKIP:
+        return False
     task = unreal.AssetExportTask()
     task.object = obj
     task.filename = filename
@@ -254,11 +269,22 @@ def main(argv):
     p.add_argument("--root", default="/Game")
     p.add_argument("--levels", action="store_true")
     p.add_argument("--no-textures", action="store_true")
+    p.add_argument("--skip-file", help="text file of asset paths to skip (one per line or space separated)")
+    p.add_argument("--current-file", help="file that gets the path of the asset being exported (for a restart loop)")
     args = p.parse_args(argv)
+    global CURRENT_FILE
+    CURRENT_FILE = args.current_file
+    if args.skip_file and os.path.exists(args.skip_file):
+        SKIP.update(open(args.skip_file).read().split())
     pack = args.pack or args.root.rstrip("/").split("/")[-1]
     ex = Exporter(args.out, pack, args.root, not args.no_textures)
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    try:
+        registry.scan_paths_synchronous([args.root], True)    # copied content is not known until scanned
+    except Exception as e:
+        warn("scan_paths_synchronous: %s" % e)
     assets = registry.get_assets_by_path(args.root, recursive=True)
+    unreal.log("[export] registry sees %d assets" % len(assets))
     levels = []
     for ad in assets:
         cls = str(ad.asset_class_path.asset_name) if hasattr(ad, "asset_class_path") else str(ad.asset_class)
