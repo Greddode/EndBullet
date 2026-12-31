@@ -12,14 +12,14 @@
 
 static bool open_now, first;
 static char query[64];
-static int picked;
+static int picked, last_n = SHOWN;
 
-void NkPalette_Show(void) { open_now = true; first = true; query[0] = '\0'; picked = 0; }
+void NkPalette_Show(void) { open_now = true; first = true; query[0] = '\0'; picked = 0; last_n = SHOWN; }
 
 void NkPalette_Window(struct nk_context *ctx, float w, float h) {
     (void)h;
     if (!open_now) return;
-    float ww = 460, wh = 60 + SHOWN * 26;
+    float ww = 460, wh = 50 + (float)(last_n > 0 ? last_n : 1) * 26;      // (as tall as the last frame's list)
     const char *ids[SHOWN];
     const char *run = NULL;
     if (nk_begin(ctx, "Command palette", nk_rect(w / 2 - ww / 2, 70, ww, wh), NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
@@ -34,6 +34,7 @@ void NkPalette_Window(struct nk_context *ctx, float w, float h) {
         }
         if (strcmp(before, query)) picked = 0;
         int n = Palette_Search(query, ids, SHOWN);
+        last_n = n;
         if (picked >= n) picked = n ? n - 1 : 0;
         if (IsKeyPressed(KEY_DOWN) && picked < n - 1) picked++;
         if (IsKeyPressed(KEY_UP) && picked > 0) picked--;
