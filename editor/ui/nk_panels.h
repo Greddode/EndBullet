@@ -54,6 +54,9 @@ void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an E
 void NkTheme_Backdrop(int theme, unsigned char rgb[3]);      // the colour behind the panels
 void NkSettings_Show(void);                                  // nk_settings.c: the Settings window
 void NkSettings_Window(struct nk_context *ctx, float w, float h);
+void NkStore_Frame(struct nk_context *ctx, float w, float h);     // nk_store.c: the Plugin Store window
+void NkStore_Select(const char *id);
+void NkShell_StoreOnly(const char *select_id);                    // this program is the store window
 void NkPalette_Show(void);                                   // nk_palette.c: the command palette (Ctrl+K)
 void NkPalette_Window(struct nk_context *ctx, float w, float h);
 // nk_script.c: the built-in script editor, drawn in the Viewport panel's place in the Script

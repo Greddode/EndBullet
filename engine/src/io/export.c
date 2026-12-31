@@ -589,7 +589,7 @@ static bool copy_runtimes(Job *j, const char *out_dir) {
             if (FileExists(ship) && FileExists(source) && GetFileModTime(ship) + 10 >= GetFileModTime(source)) snprintf(source, sizeof source, "%s", ship);
         }
         if (runtime->native && !FileExists(source)) { fail(j, "the %s scripts are not built (%s, and there is no %s)", runtime->name, first, source); return false; }
-        if (!source[0]) { fail(j, "%s needs the %s runtime, which is not installed (%s next to the editor, in runtimes)", first, runtime->name, Script_RuntimeFileName(runtime)); return false; }
+        if (!source[0]) { fail(j, "%s needs the %s runtime, which is not installed: install it from Edit > Plugin Store in the editor (%s)", first, runtime->name, Script_RuntimeFileName(runtime)); return false; }
         if (!copy_file(j, source, library, false)) return false;
         snprintf(license, sizeof license, "%.*s-license.txt", (int)(strlen(source) - strlen(GetFileExtension(source))), source);
         if (FileExists(license) && !copy_file(j, license, notice, false)) return false;

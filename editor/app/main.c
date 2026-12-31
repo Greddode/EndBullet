@@ -29,6 +29,7 @@
 #include "engine/crash.h"
 #include "engine/profiler.h"
 #include "engine/version.h"
+#include "app/store_window.h"
 #include "app/prefs.h"
 #include "app/play_windows.h"
 #include "script/native_scripts.h"
@@ -67,6 +68,7 @@ Editor ed;
 
 static const char *start_folder;          // from the command line
 static const char *new_template;          // --new <template>: make the project there from a template, then open it
+static bool store_mode;                    // --store: this program is the Plugin Store window
 static const char *shot_file;             // --screenshot
 static int         shot_frame = 90;       // --screenshot-at
 static bool        crash_test;            // --crash-test
@@ -535,7 +537,8 @@ static void on_update(World *world, float dt) {
     History_Frame();
     shortcuts();
     if (ed.has_project) project_frame(dt);
-    update_title();
+    if (!store_mode) PluginStoreWindow_Poll();
+    if (!store_mode) update_title();
     static int frames;
     if (shot_file && frames + 3 == shot_frame) Material_WaitForPictures();      // not a picture of plain colours
     if (shot_file && ++frames == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
@@ -577,6 +580,7 @@ static bool on_close_requested(World *world) {
 
 static void on_shutdown(World *world) {
     (void)world;
+    if (store_mode) return;                          // the store window changes none of the editor's settings
     NkShell_Shutdown(&settings);
     Prefs_Write(Prefs(), &settings);
     Config_Save(&settings, settings_path, "EndBullet Editor settings");
@@ -656,6 +660,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];
         else if (strcmp(argv[i], "--screenshot-at") == 0 && i + 1 < argc) shot_frame = atoi(argv[++i]);
         else if (strcmp(argv[i], "--new") == 0 && i + 1 < argc) new_template = argv[++i];
+        else if (strcmp(argv[i], "--store") == 0) { NkShell_StoreOnly(i + 1 < argc ? argv[++i] : ""); store_mode = true; }
         else if (strcmp(argv[i], "--new-page") == 0) NkStart_ShowNew();
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
         else if (strcmp(argv[i], "--players") == 0 && i + 1 < argc) { int n = atoi(argv[++i]); *Play_Players() = n < 1 ? 1 : n > PLAY_WINDOWS_MAX + 1 ? PLAY_WINDOWS_MAX + 1 : n; }
@@ -675,10 +680,10 @@ int main(int argc, char **argv) {
     Config_Load(&settings, settings_path);
     Prefs_Read(Prefs(), &settings);
     AppConfig cfg = {
-        .title = EDITOR_NAME,
+        .title = store_mode ? "EndBullet Plugin Store" : EDITOR_NAME,
         .integrated_gpu = !Prefs()->dedicated_gpu,
-        .width = 1600, .height = 900, .target_fps = 120,
-        .resizable = true, .min_width = 1024, .min_height = 640,
+        .width = store_mode ? 1100 : 1600, .height = store_mode ? 720 : 900, .target_fps = store_mode ? 60 : 120,
+        .resizable = true, .min_width = store_mode ? 760 : 1024, .min_height = store_mode ? 480 : 640,
         .on_init = on_init, .on_update = on_update, .on_draw = on_draw,
         .on_shutdown = on_shutdown, .on_close_requested = on_close_requested,
         .on_event = NkShell_Event,

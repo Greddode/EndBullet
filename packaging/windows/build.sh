@@ -57,11 +57,11 @@ stage() {   # stage <gfx> <destination folder>
     cp "$(find "$b" -name libebengine.dll | head -n 1)" "$2/"
     cp "$b/editor/player/ebplayer.exe" "$2/player/"
     mkdir -p "$2/runtimes"                            # the script languages besides Lua, for Play and Export
-    cp "$b"/runtimes/*.dll "$b"/runtimes/*.txt "$b"/runtimes/*.ts "$b"/runtimes/*.pyi "$2/runtimes/"
+    # (JavaScript and Python are plugins of the store, made below from the build: packaging/store)
     cp -r "$b/runtimes/cpp" "$b/runtimes/rust" "$2/runtimes/"        # what a project's C++ and Rust scripts are built with
     cp "$ROOT"/editor/templates/*.in "$2/templates/"
     cp -r "$ROOT"/editor/templates/projects "$2/templates/"
-    for f in "$2"/*.exe "$2"/*.dll "$2"/player/*.exe "$2"/runtimes/*.dll; do check_imports "$f"; done
+    for f in "$2"/*.exe "$2"/*.dll "$2"/player/*.exe "$b"/runtimes/*.dll; do check_imports "$f"; done
     # The Lua API, from the end of script.h
     sed -n '/---------- The Lua API ----------/,/^#endif/p' "$ROOT/engine/include/engine/script.h" |
         sed -e '/^#endif/d' -e 's|^// \{0,1\}||' -e 's/$/\r/' > "$2/Lua-API.txt"
@@ -72,8 +72,10 @@ build gl
 rm -rf "$STAGE"
 stage gl "$STAGE"
 stage d3d11 "$STAGE/direct3d"
+"$ROOT/packaging/store/make-packages.sh" windows-x64 "$WORK/gl/runtimes" "$VERSION" "$DIST"
 mkdir -p "$STAGE/tools"                              # downloads the optional build tools
 sed -e 's/$/\r/' "$HERE/get-tools.ps1" > "$STAGE/tools/get-tools.ps1"
+sed -e 's/$/\r/' "$HERE/get-plugin.ps1" > "$STAGE/tools/get-plugin.ps1"    # installs plugins of the store (engine/pluginstore.h)
 
 crlf() { sed -e "s/@VERSION@/$VERSION/g" -e 's/$/\r/' "$1" > "$2"; }
 crlf "$HERE/README.txt" "$STAGE/README.txt"

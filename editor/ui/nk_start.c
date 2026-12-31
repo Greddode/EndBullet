@@ -5,6 +5,7 @@
 #include "app/editor.h"
 #include "app/folder_picker.h"
 #include "app/project_template.h"
+#include "app/store_window.h"
 #include "ui/nk_config.h"
 #include "engine/render.h"
 #include "sokol_app.h"
@@ -216,10 +217,8 @@ static void new_project_page(struct nk_context *ctx) {
         nk_layout_row_dynamic(ctx, ROW, 1);
         nk_label_colored(ctx, "C game code needs the engine's source, which is not installed", NK_TEXT_LEFT, dim);
         nk_layout_row_dynamic(ctx, ROW, 2);
-        if (Toolchains_CanDownloadSource()) {
-            if (nk_button_label(ctx, "Get the engine source")) Toolchains_DownloadSource(ProjectTemplate_SourceDownloadFolder());
-        } else if (nk_button_label(ctx, "Copy the steps")) SetClipboardText(ProjectTemplate_SourceHelp());
-        nk_label_colored(ctx, "it appears here when the download is done", NK_TEXT_LEFT, dim);
+        if (nk_button_label(ctx, "Get it from the Plugin Store")) PluginStoreWindow_Open("engine-source");
+        nk_label_colored(ctx, "Then press Create again", NK_TEXT_LEFT, dim);
     }
     if (c_code) {                                      // say so before Play fails for want of a tool
         static double checked = -1;

@@ -1,6 +1,5 @@
 #include "app/toolchains.h"
 #include "engine/log.h"
-#include "engine/version.h"
 #include "raylib.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,45 +144,11 @@ bool Toolchains_Download(Tool tool) {
     return false;
 }
 
-bool Toolchains_CanDownloadSource(void) { return script_path() != NULL; }
-
-bool Toolchains_DownloadSource(const char *folder) {
-    const char *script = script_path();
-    if (!script) return false;
-    char quoted[1100], dest[1100];
-    snprintf(quoted, sizeof quoted, "\"%s\"", script);
-    snprintf(dest, sizeof dest, "\"%s\"", folder);
-    const char *args[] = { "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", quoted,
-                           "-Tools", "source", "-Version", EB_VERSION_STRING, "-Destination", dest, "-Pause", NULL };
-    if (_spawnvp(_P_NOWAIT, args[0], args) != -1) return true;
-    Log_Error("Engine source: cannot start PowerShell");
-    return false;
-}
-
 #else
 
 void Toolchains_UseInstalled(void) {}
 bool Toolchains_CanDownload(void) { return false; }
 bool Toolchains_Download(Tool tool) { (void)tool; Log_Error("Build tools: install them with your package manager"); return false; }
-
-static const char *source_script(void) {
-    static char path[1024];
-    const char *rel[] = { "tools/get-source.sh", "../tools/get-source.sh" };
-    for (int i = 0; i < 2; i++) {
-        snprintf(path, sizeof path, "%s%s", GetApplicationDirectory(), rel[i]);
-        if (is_file(path)) return path;
-    }
-    return NULL;
-}
-bool Toolchains_CanDownloadSource(void) { return source_script() != NULL; }
-bool Toolchains_DownloadSource(const char *folder) {
-    const char *script = source_script();
-    if (!script || strchr(folder, '\'') || strchr(script, '\'')) return false;
-    char cmd[2300];
-    snprintf(cmd, sizeof cmd, "sh '%s' '%s' '%s' >\"${TMPDIR:-/tmp}/endbullet-get-source.log\" 2>&1 &", script, EB_VERSION_STRING, folder);
-    return system(cmd) == 0;
-}
-
 
 #endif
 

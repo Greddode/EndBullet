@@ -49,9 +49,8 @@ bool ProjectTemplate_Write(Project *project, const char *template_id, bool c_cod
 
 // True when the engine's source folder is there, so a project with C code can build.
 bool ProjectTemplate_CanWriteCode(void);
-// The engine's source is a download of its own (the release's engine-source file), not part of the program folder. Where this
-// version's copy goes, and what to tell a person who has none: the steps, for the log and the window.
-const char *ProjectTemplate_SourceDownloadFolder(void);
+// The engine's source is a plugin of the store (engine/pluginstore.h), not part of the program folder. What to tell a person
+// who has none: the steps, for the log and the window.
 const char *ProjectTemplate_SourceHelp(void);
 
 #endif

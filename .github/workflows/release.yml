@@ -51,6 +51,7 @@ jobs:
           test -s "dist/EndBullet-$v-windows-x64-setup.exe"
           test -s "dist/EndBullet-$v-windows-x64.zip"
           test -s dist/EndBullet-Getting-Started.pdf
+          test -s "dist/EndBullet-plugin-javascript-$v-windows-x64.tar.gz" && test -s "dist/EndBullet-plugin-python-$v-windows-x64.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -81,7 +82,7 @@ jobs:
           ebeditor --export smoke
           test -x "smoke/export/Smoke Test" && test -s "smoke/export/Smoke Test.pak"
           test -s "dist/EndBullet-$v-x86_64.AppImage" && test -s "dist/EndBullet-$v-linux-x86_64.tar.gz"
-          test -s "dist/EndBullet-$v-engine-source.tar.gz" && test -s "dist/EndBullet-$v-engine-source.tar.gz.sha256"
+          test -s "dist/EndBullet-plugin-engine-source-$v-any.tar.gz" && test -s "dist/EndBullet-plugin-javascript-$v-linux-x86_64.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -133,6 +134,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: List the plugins of the store
+        run: python3 packaging/store/make-index.py dist > dist/store.json
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}

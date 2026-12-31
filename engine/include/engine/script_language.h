@@ -255,6 +255,7 @@ const ScriptRuntime *Script_RuntimeOf(const char *path);     // by the extension
 // Where its library is ("" if it is not installed): next to the program, in its runtimes folder,
 // or, in a build tree, in the runtimes folder of the build. Of a native one: next to a shipped game.
 const char *Script_RuntimeLibrary(const ScriptRuntime *runtime);
+void        Script_RuntimeRescan(void);      // a runtime that failed to load may be tried again (a plugin was installed)
 // Where a project's native scripts are built to: <project>/build/native/ebnative_cpp.dll
 const char *Script_NativeLibrary(const ScriptRuntime *runtime, const char *project);
 

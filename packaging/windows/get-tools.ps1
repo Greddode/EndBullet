@@ -3,13 +3,10 @@
 # and the editor's Settings window both run this:
 #     get-tools.ps1 -Tools cpp          CMake and the LLVM-MinGW C/C++ compiler
 #     get-tools.ps1 -Tools rust         Rust (rustup and cargo), GNU toolchain
-#     get-tools.ps1 -Tools source -Version 0.6.0 [-Destination folder]
-#                                       the engine's source for games with their own C code (this release's
-#                                       engine-source file, checked against the .sha256 beside it)
 # Every download comes from the project's own release address and must match the SHA-256
 # below before it is opened. The system PATH is not changed: the editor finds the tools itself.
 # To update a tool, change its version, address and hash together.
-param([string]$Tools = "cpp", [string]$Version = "", [string]$Destination = "", [switch]$Pause)
+param([string]$Tools = "cpp", [switch]$Pause)
 
 $ErrorActionPreference = "Stop"
 
@@ -63,34 +60,6 @@ function Install-Zip($tool) {
     Write-Host "$($tool.name) $($tool.version) installed in $dest"
 }
 
-function Install-Source {
-    if (-not $Version) { throw "-Version is needed for the engine source" }
-    if (-not $Destination) { $Destination = Join-Path $env:LOCALAPPDATA "EndBullet\engine-source\$Version" }
-    $name = "EndBullet-$Version-engine-source.tar.gz"
-    $base = "https://github.com/Greddode/EndBullet/releases/download/v$Version"
-    $file = Join-Path $Downloads $name
-    Write-Host "Downloading $base/$name"
-    & curl.exe -L --fail --retry 3 --progress-bar -o $file "$base/$name"
-    if ($LASTEXITCODE -ne 0) { throw "the download failed: $base/$name" }
-    $sum = (& curl.exe -L --fail --retry 3 -s "$base/$name.sha256" | Out-String).Trim().Split(" ")[0]
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $sum.ToUpper()) {
-        Remove-Item -LiteralPath $file -Force
-        throw "the file is not the expected one (SHA-256 differs); it was deleted"
-    }
-    $unpack = Join-Path $Downloads "engine-source-unpacked"
-    if (Test-Path -LiteralPath $unpack) { Remove-Item -LiteralPath $unpack -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $unpack | Out-Null
-    & tar.exe -xzf $file -C $unpack
-    if ($LASTEXITCODE -ne 0) { throw "could not unpack $file" }
-    if (-not (Test-Path -LiteralPath (Join-Path $unpack "source\CMakeLists.txt"))) { throw "the engine source file is missing CMakeLists.txt" }
-    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    $target = Join-Path $Destination "source"
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-    Move-Item -LiteralPath (Join-Path $unpack "source") -Destination $target
-    Remove-Item -LiteralPath $unpack, $file -Recurse -Force
-    Write-Host "The engine source is in $target"
-}
-
 function Install-Rust {
     $init = Join-Path $Downloads "rustup-init.exe"
     Get-Verified $Rustup.url $Rustup.sha $init
@@ -110,7 +79,6 @@ try {
     foreach ($t in $Tools.Split(",")) {
         if ($t -eq "cpp") { Install-Zip $CMake; Install-Zip $Llvm }
         elseif ($t -eq "rust") { Install-Rust }
-        elseif ($t -eq "source") { Install-Source }
         else { throw "unknown tool: $t" }
     }
     Write-Host "Done."

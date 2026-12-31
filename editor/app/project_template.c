@@ -1,5 +1,5 @@
 #include "app/project_template.h"
-#include "engine/version.h"
+#include "engine/pluginstore.h"
 #include "engine/log.h"
 #include "engine/savefile.h"
 #include "engine/config.h"
@@ -45,35 +45,21 @@ static const char *template_dir(void) {
     return dir;
 }
 
-// Where this version's engine source goes when it is downloaded (no trailing slash; the files are in its "source" folder):
-// %LOCALAPPDATA%\EndBullet\engine-source\<version> on Windows, ~/.local/share/endbullet/engine-source/<version> elsewhere.
-const char *ProjectTemplate_SourceDownloadFolder(void) {
-    static char dir[1024];
-#ifdef _WIN32
-    const char *base = getenv("LOCALAPPDATA");
-    if (base && base[0]) snprintf(dir, sizeof dir, "%s\\EndBullet\\engine-source\\" EB_VERSION_STRING, base);
-#else
-    const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-    if (data && data[0]) snprintf(dir, sizeof dir, "%s/endbullet/engine-source/" EB_VERSION_STRING, data);
-    else if (home && home[0]) snprintf(dir, sizeof dir, "%s/.local/share/endbullet/engine-source/" EB_VERSION_STRING, home);
-#endif
-    return dir;
-}
-
 // The engine's source, which a game with its own code builds: "source" next to an installed editor (or a folder up, from
-// direct3d\), then the copy downloaded for this version, else the folder this editor was built from.
+// direct3d\), then the "engine-source" plugin of the store, else the folder this editor was built from.
 // With forward slashes, as CMake wants them.
 static const char *engine_dir(void) {
     static char dir[1024];
-    char downloaded[1100];
-    snprintf(downloaded, sizeof downloaded, "%s/source", ProjectTemplate_SourceDownloadFolder());
-    const char *shipped[] = { "source", "../source", NULL };
-    for (int i = 0; i < 4; i++) {
+    const char *shipped[] = { "source", "../source" };
+    for (int i = 0; i < 3; i++) {
         char top[1200];
         if (i < 2) snprintf(dir, sizeof dir, "%s%s", GetApplicationDirectory(), shipped[i]);
-        else if (i == 2) snprintf(dir, sizeof dir, "%s", ProjectTemplate_SourceDownloadFolder()[0] ? downloaded : "");
-        else break;
-        if (!dir[0]) continue;
+        else {
+            const char *found = PluginStore_FindFile("engine-source", "source/CMakeLists.txt");
+            if (!found[0]) break;
+            snprintf(dir, sizeof dir, "%s", found);
+            *strrchr(dir, '/') = 0;                  // CMakeLists.txt off the end
+        }
         snprintf(top, sizeof top, "%s/CMakeLists.txt", dir);
         if (FileExists(top)) {
             for (char *c = dir; *c; c++) if (*c == '\\') *c = '/';
@@ -85,15 +71,9 @@ static const char *engine_dir(void) {
 }
 
 const char *ProjectTemplate_SourceHelp(void) {
-    static char text[1500];
-    snprintf(text, sizeof text,
-        "C game code needs the engine's source, which is not installed. To get it:\n"
-        "  1. In the editor: Edit > Settings > Build tools > \"Get the engine source\" (needs an internet connection), or\n"
-        "  2. Download EndBullet-" EB_VERSION_STRING "-engine-source.tar.gz from https://github.com/Greddode/EndBullet/releases/tag/v" EB_VERSION_STRING "\n"
-        "     and unpack it so that the folder \"source\" holds CMakeLists.txt, into %s\n"
-        "Then you also need CMake and a C compiler (Settings > Build tools).",
-        ProjectTemplate_SourceDownloadFolder());
-    return text;
+    return "C game code needs the engine's source, which is not installed. In the editor, open the Plugin Store "
+           "(Edit > Plugin Store...) and install \"Engine source for C game code\" (needs an internet connection; it is a "
+           "download of about 4 MB, kept for all your projects). You also need CMake and a C compiler (Edit > Settings > Build tools).";
 }
 
 bool ProjectTemplate_CanWriteCode(void) {

@@ -19,9 +19,11 @@ mkdir -p "$DEST/player" "$DEST/templates"
 cp "$BUILD/editor/ebeditor" "$BUILD/editor/ebgame.so" "$DEST/"
 cp "$BUILD/engine/libebengine.so" "$DEST/"
 cp "$BUILD/editor/player/ebplayer" "$DEST/player/"
-cp -r "$BUILD/runtimes" "$DEST/"                      # the script languages besides Lua, for Play and Export
+# What C++ and Rust scripts are built with. JavaScript and Python are plugins of the store (packaging/store), not in here
+mkdir -p "$DEST/runtimes"
+cp -r "$BUILD/runtimes/cpp" "$BUILD/runtimes/rust" "$DEST/runtimes/"
 mkdir -p "$DEST/tools"
-cp "$ROOT/packaging/linux/get-source.sh" "$DEST/tools/"   # fetches the engine source (its own download) for games with their own C code
+cp "$ROOT/packaging/linux/get-plugin.sh" "$DEST/tools/"   # installs plugins of the store (engine/pluginstore.h)
 cp "$ROOT"/editor/templates/*.in "$DEST/templates/"
 cp -r "$ROOT"/editor/templates/projects "$DEST/templates/"
 sed -n '/---------- The Lua API ----------/,/^#endif/p' "$ROOT/engine/include/engine/script.h" |

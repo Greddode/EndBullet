@@ -22,9 +22,4 @@ void        Toolchains_UseInstalled(void);                // adds the downloaded
 bool        Toolchains_CanDownload(void);                 // an installed Windows editor
 bool        Toolchains_Download(Tool tool);               // starts it in its own window
 const char *Toolchains_InstallCommand(void);              // elsewhere: for the package manager
-// The engine's source, for games with their own C code, is a download of its own (a file of the release, checked against
-// its SHA-256). Starts the script that fetches this version's into 'folder' (Windows: PowerShell in its own window; elsewhere:
-// tools/get-source.sh in the background, its output in the editor's temp folder). False: no script next to the editor.
-bool        Toolchains_DownloadSource(const char *folder);
-bool        Toolchains_CanDownloadSource(void);
 #endif

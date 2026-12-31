@@ -10,8 +10,6 @@ What is in this folder
   libebengine.dll       the engine
   ebgame.dll, player\   the built-in game: Play runs it, Export ships it with your game
   templates\            the files a new project starts with
-  tools\get-tools.ps1   downloads the build tools, and the engine's source that games
-                        with their own C code build against
   Lua-API.txt           every Lua function scripts can use
   runtimes\             JavaScript and Python for scripts (Export adds them to games that
                         have .js or .py files), and what C++ and Rust scripts are built with

@@ -1,5 +1,6 @@
 // Script languages in libraries of their own (script_language.h): which there are, where their
 // libraries are, and loading one when the first of its files is run.
+#include "engine/pluginstore.h"
 #include "engine/script_language.h"
 #include "engine/log.h"
 #include "engine/pack.h"
@@ -67,6 +68,8 @@ const char *Script_RuntimeFileName(const ScriptRuntime *runtime) {
     return name;
 }
 
+void Script_RuntimeRescan(void) { memset(tried, 0, sizeof tried); }
+
 const char *Script_RuntimeLibrary(const ScriptRuntime *runtime) {
     static char path[1024];
     // The last two are for programs run from a build tree. A shipped game looks only at home.
@@ -75,6 +78,10 @@ const char *Script_RuntimeLibrary(const ScriptRuntime *runtime) {
     for (int i = 0; i < count; i++) {
         snprintf(path, sizeof path, "%s%s%s", GetApplicationDirectory(), places[i], Script_RuntimeFileName(runtime));
         if (FileExists(path)) return path;
+    }
+    if (!runtime->native && !Pack_MountedCount()) {          // installed from the plugin store (engine/pluginstore.h)
+        const char *file = PluginStore_FindFile(strcmp(runtime->id, "js") == 0 ? "javascript" : "python", Script_RuntimeFileName(runtime));
+        if (file[0]) { snprintf(path, sizeof path, "%s", file); return path; }
     }
     return "";
 }

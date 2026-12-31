@@ -14,6 +14,7 @@
 #include "engine/app.h"
 #include "engine/crash.h"
 #include "engine/version.h"
+#include "app/store_window.h"
 #include "engine/render.h"
 #include "ui_font.h"
 #include "ui/nk_config.h"
@@ -211,6 +212,7 @@ static void menu_bar(float width) {
             if (strncmp(id, "macro.", 6) == 0) menu_action(id, NULL);
         }
         if (nk_menu_item_label(ctx, "Reload shortcuts", NK_TEXT_LEFT)) EditorActions_Reload();
+        if (nk_menu_item_label(ctx, "Plugin Store...", NK_TEXT_LEFT)) PluginStoreWindow_Open("");
         menu_action("editor.settings", "Settings...");
         if (IsKeyPressed(KEY_ESCAPE)) nk_menu_close(ctx);     // Escape closes an open menu
         nk_menu_end(ctx);
@@ -542,6 +544,9 @@ static bool over_menu(void) {
     return bar && bar->popup.win && bar->popup.active && nk_input_is_mouse_hovering_rect(&ctx->input, bar->popup.win->bounds);
 }
 
+static bool store_only;
+void NkShell_StoreOnly(const char *select_id) { store_only = true; NkStore_Select(select_id); }
+
 NkSaveAnswer NkShell_Frame(bool ask_save) {
     apply_prefs();
     static bool was_playing;                        // Play shows the game: the 3D view
@@ -553,6 +558,12 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     unlock_top_window();
     drop_stale_fields();
     focus_on_right_click();
+    if (store_only) {                               // the Plugin Store's own window: nothing else of the editor
+        NkStore_Frame(ctx, w, h);
+        Render_BeginNative();
+        snk_render(sapp_width(), sapp_height());
+        return NK_SAVE_NONE;
+    }
     struct nk_window *keep = ctx->active;
     bool hide_mouse = over_menu();
     menu_bar(w);

@@ -1,0 +1,28 @@
+{
+  "plugins": [
+    {
+      "id": "javascript",
+      "name": "JavaScript scripting",
+      "kind": "runtime",
+      "category": "Scripting",
+      "description": "Write scripts in JavaScript (.js files). Adds the QuickJS engine to Play and to exported games that have .js scripts, with TypeScript declarations for editors. Install it if your project has .js scripts.",
+      "files": { "linux-x86_64": ["ebscript_js.so", "ebscript_js-license.txt", "endbullet.d.ts"], "windows-x64": ["ebscript_js.dll", "ebscript_js-license.txt", "endbullet.d.ts"] }
+    },
+    {
+      "id": "python",
+      "name": "Python scripting",
+      "kind": "runtime",
+      "category": "Scripting",
+      "description": "Write scripts in Python (.py files). Adds the PocketPy interpreter to Play and to exported games that have .py scripts, with type stubs for editors. Install it if your project has .py scripts.",
+      "files": { "linux-x86_64": ["ebscript_py.so", "ebscript_py-license.txt", "endbullet.pyi"], "windows-x64": ["ebscript_py.dll", "ebscript_py-license.txt", "endbullet.pyi"] }
+    },
+    {
+      "id": "engine-source",
+      "name": "Engine source for C game code",
+      "kind": "data",
+      "category": "Programming",
+      "description": "The engine's source code, which a game with its own C code builds against (New project > C game code). You also need CMake and a C compiler (Edit > Settings > Build tools). About 4 MB.",
+      "files": { "any": ["source"] }
+    }
+  ]
+}

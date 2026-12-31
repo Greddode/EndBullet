@@ -103,27 +103,15 @@ Section /o "C/C++ build tools (download)" SecCpp
   !insertmacro GetTools cpp "The C/C++ build tools"
 SectionEnd
 
-Section /o "Engine source for C game code (download)" SecSource
-  AddSize 17000
-  ClearErrors
-  DetailPrint "Downloading the engine source..."
-  ExecWait '"powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tools\get-tools.ps1" -Tools source -Version ${VERSION}' $0
-  ${If} ${Errors}
-  ${OrIf} $0 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The engine source could not be downloaded. EndBullet itself is installed; you can get it later from Edit > Settings in the editor." /SD IDOK
-  ${EndIf}
-SectionEnd
-
 Section /o "Rust (download)" SecRust
   AddSize 1000000
   !insertmacro GetTools rust "Rust"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "The editor, the engine, the built-in game and the Getting Started guide."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "The editor, the engine, the built-in game and the Getting Started guide. More (JavaScript, Python, the engine source for C games) comes from the Plugin Store in the editor."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "A shortcut to the editor on your desktop."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCpp} "CMake and the LLVM-MinGW compiler, for C++ scripts and games with C code. Downloads about 250 MB from their GitHub releases, about 950 MB once unpacked."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecSource} "The engine's source, which games with their own C code build against. Downloads about 4 MB from the release; the editor can also fetch it later."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecRust} "rustup and cargo from rust-lang.org, for scripts in Rust."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 

@@ -6,7 +6,6 @@
 #include "engine/scene.h"
 #include "engine/script.h"
 #include "test.h"
-#include "engine/version.h"
 #include "test_files.h"
 #include "app/project_template.h"
 
@@ -32,13 +31,9 @@ TEST(lua_only_project_runs_on_the_builtin_game) {
     remove_tree(DIR);
 }
 
-TEST(the_engine_source_has_a_place_and_steps_to_get_it) {
-    const char *dir = ProjectTemplate_SourceDownloadFolder();
-    CHECK(dir[0] != 0);
-    CHECK(strstr(dir, EB_VERSION_STRING) != NULL);
+TEST(the_engine_source_has_steps_to_get_it) {
     const char *help = ProjectTemplate_SourceHelp();
-    CHECK(strstr(help, "engine-source.tar.gz") != NULL);
-    CHECK(strstr(help, dir) != NULL);
+    CHECK(strstr(help, "Plugin Store") != NULL);
     CHECK(strstr(help, "CMake") != NULL);
 }
 
@@ -151,7 +146,7 @@ TEST(an_unknown_template_falls_back_to_the_default) {
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     RUN(lua_only_project_runs_on_the_builtin_game);
-    RUN(the_engine_source_has_a_place_and_steps_to_get_it);
+    RUN(the_engine_source_has_steps_to_get_it);
     RUN(c_project_gets_its_code);
     RUN(the_templates_are_found_and_each_one_writes_its_files);
     RUN(third_person_has_its_scripts_and_the_name_filled_in);

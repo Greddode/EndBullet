@@ -6,7 +6,8 @@ foreach(src ${ENGINE_TESTS})
     target_link_libraries(${name} PRIVATE engine)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/engine/src)   # (a few tests reach into an internal header)
     target_compile_definitions(${name} PRIVATE TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
-                               SCRIPT_API_JSON="${CMAKE_BINARY_DIR}/engine/generated/api.json")
+                               SCRIPT_API_JSON="${CMAKE_BINARY_DIR}/engine/generated/api.json"
+                               TEST_SCRIPTS_DIR="${PROJECT_SOURCE_DIR}/packaging/linux")
     if (MSVC)
         target_compile_options(${name} PRIVATE /W4)
     else()
