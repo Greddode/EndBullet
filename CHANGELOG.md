@@ -5,7 +5,6 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## 0.5 (unreleased)
 
-- **Import content made for Unreal.** `tools/unreal_import/` has an export script for the Unreal Editor and an importer (`docs/unreal-import.md`): models, textures, materials and the placed levels of a pack, with forests as Scatter. Nothing of Unreal's is included.
 - **Hidden things are not drawn.** Models, Scatter copies and grass behind walls, houses and hills are left out, by themselves and without baking. See `docs/hidden-objects.md`.
 - **Mirrored models look right.** A model scaled by a negative number was drawn inside out. Lighting is also right on models that are stretched unevenly and drawn many at once.
 - **Sharp baked shadows.** `LightVolume` has a **Detail**: a bake now also works out the light on the surfaces themselves, every 5 cm unless you change it, so baked lamps throw sharp shadows and things sit on the ground. Models need no extra UVs. Bake again to get it; it takes longer. Bakes also know the realistic sky. See `docs/baked-lighting.md`.

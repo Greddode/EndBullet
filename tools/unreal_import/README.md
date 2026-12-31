@@ -1,10 +1,12 @@
-# Importing Unreal Engine content
+# Unreal import
 
-Content made for Unreal (Fab packs, marketplace packs, your own) can be brought into a project in two steps. EndBullet does not read Unreal's `.uasset` files: they keep meshes and textures in a compression that belongs to Unreal. So the **Unreal Editor** exports the content once, and `tools/unreal_import/import_unreal.py` turns that export into models, textures, materials and scenes. Only use content you have the rights to use outside Unreal; check each pack's licence on its page.
+A standalone tool (not part of the EndBullet engine). Run the tests with `python3 -I test_import.py`.
+
+Content made for Unreal (Fab packs, marketplace packs, your own) can be brought into a project in two steps. EndBullet does not read Unreal's `.uasset` files: they keep meshes and textures in a compression that belongs to Unreal. So the **Unreal Editor** exports the content once, and `import_unreal.py` turns that export into models, textures, materials and scenes. Only use content you have the rights to use outside Unreal; check each pack's licence on its page.
 
 ## 1. Export (inside the Unreal Editor)
 
-Put the pack in an Unreal project (copy its `Content` folder) and run `tools/unreal_import/export_from_unreal.py` with the editor's Python (turn on the *Python Editor Script Plugin*):
+Put the pack in an Unreal project (copy its `Content` folder) and run `export_from_unreal.py` with the editor's Python (turn on the *Python Editor Script Plugin*):
 
 ```
 UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py --out /data/export/Pack --root /Game/Pack --levels"
@@ -15,7 +17,7 @@ UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py 
 ## 2. Import (no Unreal needed)
 
 ```
-python3 -I tools/unreal_import/import_unreal.py /data/export/Pack /path/to/project --pack Pack
+python3 -I import_unreal.py /data/export/Pack /path/to/project --pack Pack
 ```
 
 Python 3 with nothing else installed is enough; Unreal normal maps point their green channel down: the `.mat` gets `"normal_directx": true` (needs a build with that setting), or use `--flip-normals pixels` to flip the PNGs here instead (needs Pillow, `pip install pillow`). It writes, in the project:
