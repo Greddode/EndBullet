@@ -188,9 +188,15 @@ static void workspace_tabs(float width, float *used) {
         nk_layout_row_push(ctx, w[i]);
         bool on = now == which[i];
         if (!ed.has_project) nk_spacing(ctx, 1);
-        else if (nk_select_label(ctx, names[i], NK_TEXT_CENTERED, on) != on) {
-            if (which[i] == NK_WORKSPACE_3D) Viewport_Set2D(false);   // the 3D tab is the 3D view
-            NkShell_SetWorkspace(which[i]);
+        else {
+            struct nk_style_selectable keep = ctx->style.selectable;
+            NkTabStyle(ctx);
+            bool changed = nk_select_label(ctx, names[i], NK_TEXT_CENTERED, on) != on;
+            ctx->style.selectable = keep;
+            if (changed) {
+                if (which[i] == NK_WORKSPACE_3D) Viewport_Set2D(false);   // the 3D tab is the 3D view
+                NkShell_SetWorkspace(which[i]);
+            }
         }
         *used += w[i] + sx;
     }

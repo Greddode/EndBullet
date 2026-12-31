@@ -99,8 +99,14 @@ static bool floats(float *v, int n, float step, float min, float max) {
     for (int i = 0; i < n; i++) {
         nk_layout_row_push(ctx, 1.0f / (float)n);
         float before = v[i];
+        struct nk_rect cell = nk_widget_bounds(ctx);
         property(axis[i], min, &v[i], max, step, step * 0.5f);
         changed |= v[i] != before;
+        if (n <= 3 || i < 3) {                                        // x red, y green, z blue (w quiet)
+            const EdPal *pl = Pal();
+            struct nk_color tint = i == 0 ? pl->red : i == 1 ? pl->green : i == 2 ? pl->blue : pl->overlay1;
+            nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(cell.x + 8, cell.y + cell.h - 3, cell.w - 16, 2), 1, tint);
+        }
     }
     return changed;
 }
@@ -465,6 +471,8 @@ void NkInspector_Panel(struct nk_context *c, void *user) {
             removed = nk_button_label(ctx, "Remove");
         }
         nk_tree_pop(ctx);
+        nk_layout_row_dynamic(ctx, 6, 1);                              // air between components
+        nk_spacer(ctx);
         if (removed) {                                                 // from every selected one
             History_Begin("Remove component");
             for (int i = 0; i < picked_n; i++) SceneEdit_RemoveComponent(picked[i], id);

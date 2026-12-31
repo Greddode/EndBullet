@@ -139,7 +139,7 @@ static void row(struct nk_context *ctx, const LogEntry *e) {
     nk_layout_row_template_end(ctx);
     struct nk_rect first = nk_widget_bounds(ctx);
     struct nk_rect whole = nk_rect(first.x, first.y, nk_window_get_content_region(ctx).w, first.h);
-    nk_label_colored(ctx, when, NK_TEXT_LEFT, Pal()->overlay1);
+    nk_label_colored(ctx, when, NK_TEXT_LEFT, Pal()->overlay0);
     nk_label_colored(ctx, level_mark(e->level), NK_TEXT_CENTERED, level_color(e->level, Pal()->overlay1));
     nk_bool on = e->id == selected;
     struct nk_style_selectable old = ctx->style.selectable, *st = &ctx->style.selectable;

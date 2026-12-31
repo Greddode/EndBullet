@@ -50,6 +50,7 @@ void NkViewport_Panel(struct nk_context *ctx, void *user);   // nk_viewport.c
 void NkViewport_Render(void);                                // after Viewport_Render, before the UI
 void NkViewport_Shutdown(void);
 void NkViewport_Menu(struct nk_context *ctx);                // the view's right-click menu (a window)
+void NkTabStyle(struct nk_context *ctx);   // nk_theme.c: quiet tabs, the open one lifted and in the accent colour
 bool NkButtonTone(struct nk_context *ctx, const char *label, struct nk_color tone);   // nk_theme.c
 bool NkCheckbox(struct nk_context *ctx, const char *label, bool *active);   // nk_checkbox_label, plainer when on
 void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an EditorTheme

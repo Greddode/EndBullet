@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define BAR_H 30
+#define BAR_H 26
 
 static RenderImage shown;              // the view with its rows turned top first, as Nuklear samples
 static snk_image_t img;
@@ -49,15 +49,37 @@ void NkViewport_Shutdown(void) {
     shown.id = 0;
 }
 
+// Tool buttons float over the 3D view: a soft dark pill, the chosen one tinted with the accent
+static void tool_style(struct nk_context *ctx, struct nk_style_selectable *keep) {
+    const EdPal *p = Pal();
+    *keep = ctx->style.selectable;
+    struct nk_style_selectable *st = &ctx->style.selectable;
+    st->normal = nk_style_item_color(Pal_Alpha(p->crust, 175));
+    st->hover = nk_style_item_color(Pal_Alpha(p->surface0, 225));
+    st->pressed = st->hover;
+    st->normal_active = st->hover_active = st->pressed_active =
+        nk_style_item_color(Pal_Alpha(nk_rgb((p->accent.r + p->crust.r * 3) / 4, (p->accent.g + p->crust.g * 3) / 4, (p->accent.b + p->crust.b * 3) / 4), 235));
+    st->text_normal = p->subtext; st->text_hover = p->text;
+    st->rounding = 5;
+}
+
 static bool toggle(struct nk_context *ctx, struct nk_rect r, const char *label, bool on) {
     nk_layout_space_push(ctx, r);
-    return nk_select_label(ctx, label, NK_TEXT_CENTERED, on) && !on;
+    struct nk_style_selectable keep;
+    tool_style(ctx, &keep);
+    bool hit = nk_select_label(ctx, label, NK_TEXT_CENTERED, on) && !on;
+    ctx->style.selectable = keep;
+    return hit;
 }
 
 // A button that stays down while on: returns the new state
 static bool check_button(struct nk_context *ctx, struct nk_rect r, const char *label, bool on) {
     nk_layout_space_push(ctx, r);
-    return nk_select_label(ctx, label, NK_TEXT_CENTERED, on);
+    struct nk_style_selectable keep;
+    tool_style(ctx, &keep);
+    bool now = nk_select_label(ctx, label, NK_TEXT_CENTERED, on);
+    ctx->style.selectable = keep;
+    return now;
 }
 
 // One of a few step sizes in a dropdown (the pref may hold any other value: it is shown as is)

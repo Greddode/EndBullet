@@ -114,6 +114,32 @@ void NkTheme_Apply(struct nk_context *ctx, int theme) {
     ctx->style.window.spacing = nk_vec2(4, 3);
     ctx->style.edit.selected_normal = ctx->style.edit.selected_hover = pl->selection;
     ctx->style.edit.selected_text_normal = ctx->style.edit.selected_text_hover = pl->text;
+    // Shapes: rounder, fewer outlines. Levels of background separate things; an outline marks focus.
+    struct nk_color none = nk_rgba(0, 0, 0, 0);
+    ctx->style.button.border = 0;           ctx->style.button.rounding = 4;
+    ctx->style.contextual_button.rounding = 3;  ctx->style.menu_button.rounding = 3;
+    ctx->style.selectable.rounding = 4;
+    ctx->style.edit.rounding = 4;           ctx->style.edit.border_color = pl->surface0;
+    ctx->style.combo.symbol_normal = pl->overlay1; ctx->style.combo.symbol_hover = pl->text; ctx->style.combo.symbol_active = pl->accent;
+    ctx->style.combo.button.text_normal = pl->overlay1; ctx->style.combo.button.text_hover = pl->text; ctx->style.combo.button.text_active = pl->accent;
+    ctx->style.combo.rounding = 4;          ctx->style.combo.border = 0;
+    ctx->style.slider.rounding = 4;         ctx->style.slider.cursor_hover = ctx->style.slider.cursor_normal;
+    ctx->style.window.border_color = pl->mantle;
+    ctx->style.window.group_border_color = pl->surface0;
+    ctx->style.window.popup_border_color = pl->surface1;
+    ctx->style.window.rounding = 0;
+    ctx->style.tab.background = nk_style_item_color(pl->surface0);
+    ctx->style.tab.border = 0;              ctx->style.tab.rounding = 4;
+    ctx->style.tab.padding = nk_vec2(6, 4);
+    struct nk_style_property *pr = &ctx->style.property;       // number boxes: soft, with quiet arrows
+    pr->border = 0; pr->rounding = 4;
+    pr->normal = pr->hover = pr->active = nk_style_item_color(pl->mantle);
+    struct nk_style_button *arrows[2] = { &pr->inc_button, &pr->dec_button };
+    for (int i = 0; i < 2; i++) {
+        arrows[i]->normal = arrows[i]->hover = arrows[i]->active = nk_style_item_color(none);
+        arrows[i]->border = 0;
+        arrows[i]->text_normal = pl->overlay0; arrows[i]->text_hover = pl->text; arrows[i]->text_active = pl->accent;
+    }
     ctx->style.checkbox.padding = nk_vec2(3, 3);
     ctx->style.checkbox.border = 1;
     ctx->style.checkbox.border_color = box_outline;
@@ -141,4 +167,17 @@ bool NkButtonTone(struct nk_context *ctx, const char *label, struct nk_color ton
     bool pressed = nk_button_label(ctx, label);
     ctx->style.button = saved;
     return pressed;
+}
+
+// Tabs: quiet when closed, the open one lifted a level and in the accent colour (the caller keeps and restores selectable)
+void NkTabStyle(struct nk_context *ctx) {
+    const EdPal *p = Pal();
+    struct nk_style_selectable *st = &ctx->style.selectable;
+    st->normal = nk_style_item_color(nk_rgba(0, 0, 0, 0));
+    st->hover = nk_style_item_color(p->surface0);
+    st->pressed = st->hover;
+    st->normal_active = st->hover_active = st->pressed_active = nk_style_item_color(p->surface0);
+    st->text_normal = p->overlay1; st->text_hover = p->text; st->text_pressed = p->text;
+    st->text_normal_active = st->text_hover_active = st->text_pressed_active = p->accent;
+    st->rounding = 5;
 }

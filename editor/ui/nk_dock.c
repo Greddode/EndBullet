@@ -1,5 +1,6 @@
 #include "ui/nk_dock.h"
 #include "ui/nk_palette.h"
+#include "ui/nk_panels.h"
 #include "ui/nk_config.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -413,7 +414,12 @@ static void leaf_window(struct nk_context *ctx, int n) {
                 tab_pressed = nd->tabs[i];
             bool on = i == nd->active;
             struct nk_rect tb = nk_widget_bounds(ctx);
+            struct nk_style_selectable keep = ctx->style.selectable;
+            NkTabStyle(ctx);
             if (nk_selectable_label(ctx, title, NK_TEXT_CENTERED, &on) && on) nd->active = i;
+            ctx->style.selectable = keep;
+            if (i == nd->active)                                          // the open tab: an accent line under it
+                nk_fill_rect(nk_window_get_canvas(ctx), nk_rect(tb.x + 6, tb.y + tb.h - 2, tb.w - 12, 2), 1, Pal()->accent);
             tab_menu(ctx, n, nd->tabs[i], tb);
         }
         nk_layout_row_end(ctx);
