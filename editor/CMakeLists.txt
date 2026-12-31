@@ -130,7 +130,7 @@ function(eb_add_addon name)
     target_link_libraries(${name} PRIVATE engine_shared)
     set_target_properties(${name} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
     if (MSVC)
-        target_compile_options(${name} PRIVATE /W4)
+        target_compile_options(${name} PRIVATE /W4 /wd5287)      # 5287: the UI library compares different enums
     else()
         target_compile_options(${name} PRIVATE -Wall -Wextra)
     endif()
