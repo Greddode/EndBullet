@@ -5,6 +5,7 @@
 #include "app/editor.h"
 #include "app/external_editor.h"
 #include "app/toolchains.h"
+#include "app/project_template.h"
 #include "ui/nk_config.h"
 #include "rlcompat.h"
 #include <stdio.h>
@@ -49,6 +50,12 @@ static void build_tools(struct nk_context *ctx) {
         if (nk_button_label(ctx, "Copy install command")) SetClipboardText(Toolchains_InstallCommand());
         if (nk_button_label(ctx, "Check again")) check_tools();
     }
+    nk_layout_row_dynamic(ctx, 30, 2);
+    nk_label(ctx, ProjectTemplate_CanWriteCode() ? "Engine source (for C game code): installed" : "Engine source (for C game code): not installed", NK_TEXT_LEFT);
+    if (!ProjectTemplate_CanWriteCode()) {
+        if (Toolchains_CanDownloadSource()) { if (nk_button_label(ctx, "Get the engine source")) Toolchains_DownloadSource(ProjectTemplate_SourceDownloadFolder()); }
+        else if (nk_button_label(ctx, "Copy the steps")) SetClipboardText(ProjectTemplate_SourceHelp());
+    } else nk_spacing(ctx, 1);
     nk_layout_row_dynamic(ctx, 20, 1);
     nk_label_colored(ctx, Toolchains_CanDownload() ? "A download runs in its own window."
                                                    : Toolchains_InstallCommand(), NK_TEXT_LEFT, nk_rgb(140, 140, 140));

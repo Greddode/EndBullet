@@ -212,6 +212,14 @@ static void new_project_page(struct nk_context *ctx) {
         nk_bool on = c_code != 0;
         NkCheckbox(ctx, "C game code (needs CMake and a C compiler)", &on);
         c_code = on;
+    } else {                                             // the source is a download of its own
+        nk_layout_row_dynamic(ctx, ROW, 1);
+        nk_label_colored(ctx, "C game code needs the engine's source, which is not installed", NK_TEXT_LEFT, dim);
+        nk_layout_row_dynamic(ctx, ROW, 2);
+        if (Toolchains_CanDownloadSource()) {
+            if (nk_button_label(ctx, "Get the engine source")) Toolchains_DownloadSource(ProjectTemplate_SourceDownloadFolder());
+        } else if (nk_button_label(ctx, "Copy the steps")) SetClipboardText(ProjectTemplate_SourceHelp());
+        nk_label_colored(ctx, "it appears here when the download is done", NK_TEXT_LEFT, dim);
     }
     if (c_code) {                                      // say so before Play fails for want of a tool
         static double checked = -1;

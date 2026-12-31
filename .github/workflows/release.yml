@@ -81,6 +81,7 @@ jobs:
           ebeditor --export smoke
           test -x "smoke/export/Smoke Test" && test -s "smoke/export/Smoke Test.pak"
           test -s "dist/EndBullet-$v-x86_64.AppImage" && test -s "dist/EndBullet-$v-linux-x86_64.tar.gz"
+          test -s "dist/EndBullet-$v-engine-source.tar.gz" && test -s "dist/EndBullet-$v-engine-source.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: linux

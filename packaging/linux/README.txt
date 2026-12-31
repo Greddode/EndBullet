@@ -8,7 +8,8 @@ What is in this folder
   libebengine.so        the engine
   ebgame.so, player/    the built-in game: Play runs it, Export ships it with your game
   templates/            the files a new project starts with
-  source/               the engine's source, which games with their own C code build
+  tools/get-source.sh   fetches the engine's source, which games with their own C code build
+                        against (the editor runs it: Edit > Settings > Build tools)
   Lua-API.txt           every Lua function scripts can use
   runtimes/             JavaScript and Python for scripts (Export adds them to games that
                         have .js or .py files), and what C++ and Rust scripts are built with

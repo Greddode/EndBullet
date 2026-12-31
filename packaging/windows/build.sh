@@ -72,7 +72,6 @@ build gl
 rm -rf "$STAGE"
 stage gl "$STAGE"
 stage d3d11 "$STAGE/direct3d"
-"$ROOT/packaging/stage-source.sh" "$STAGE"           # the engine, for games with their own C code
 mkdir -p "$STAGE/tools"                              # downloads the optional build tools
 sed -e 's/$/\r/' "$HERE/get-tools.ps1" > "$STAGE/tools/get-tools.ps1"
 

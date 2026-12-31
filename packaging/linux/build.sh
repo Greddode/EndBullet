@@ -5,6 +5,7 @@
 #
 # Writes into dist/:
 #     EndBullet-<version>-linux-x86_64.tar.gz     the program folder, to unpack and run
+#     EndBullet-<version>-engine-source.tar.gz    the engine's source for games with C code (+ .sha256)
 #     endbullet_<version>_amd64.deb               for Debian, Ubuntu and their relatives
 #     EndBullet-<version>-x86_64.AppImage         one file for any distribution (when
 #                                                 appimagetool is installed, or APPIMAGETOOL names it)
@@ -40,6 +41,7 @@ rm -rf "$WORK/$NAME"
 TGZ=$DIST/$NAME-linux-x86_64.tar.gz
 tar -C "$WORK" -czf "$TGZ" --owner=0 --group=0 "$NAME"
 echo "Wrote $TGZ"
+"$ROOT/packaging/pack-source.sh" "$VERSION" "$DIST"       # the engine source, a download of its own (editor: Settings > Build tools)
 
 # The installed tree, as the .deb (and the PKGBUILD) lay it out
 tree() {   # tree <root>

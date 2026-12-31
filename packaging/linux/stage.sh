@@ -20,7 +20,8 @@ cp "$BUILD/editor/ebeditor" "$BUILD/editor/ebgame.so" "$DEST/"
 cp "$BUILD/engine/libebengine.so" "$DEST/"
 cp "$BUILD/editor/player/ebplayer" "$DEST/player/"
 cp -r "$BUILD/runtimes" "$DEST/"                      # the script languages besides Lua, for Play and Export
-"$ROOT/packaging/stage-source.sh" "$DEST"             # the engine, for games with their own C code
+mkdir -p "$DEST/tools"
+cp "$ROOT/packaging/linux/get-source.sh" "$DEST/tools/"   # fetches the engine source (its own download) for games with their own C code
 cp "$ROOT"/editor/templates/*.in "$DEST/templates/"
 cp -r "$ROOT"/editor/templates/projects "$DEST/templates/"
 sed -n '/---------- The Lua API ----------/,/^#endif/p' "$ROOT/engine/include/engine/script.h" |

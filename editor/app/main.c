@@ -612,7 +612,7 @@ static int export_only(const char *folder) {
 
 // --create: no window, a new project from a template ("c": with its own C code)
 static int create_only(const char *folder, const char *template_id, bool c_code) {
-    if (c_code && !ProjectTemplate_CanWriteCode()) { Log_Error("C game code needs the engine's source, which is missing"); return 1; }
+    if (c_code && !ProjectTemplate_CanWriteCode()) { Log_Error("%s", ProjectTemplate_SourceHelp()); return 1; }
     Project project;
     if (!Project_Create(&project, folder, GetFileName(folder))) { Log_Error("Cannot make a project at %s", folder); return 1; }
     bool ok = ProjectTemplate_Write(&project, template_id, c_code);
