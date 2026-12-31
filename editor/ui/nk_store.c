@@ -17,6 +17,7 @@ static int  count, selected = -1, category;            // category 0: all
 static char search[64];
 static char want[48];                                  // the plugin to show first (--store <id>)
 static bool loaded, asked_list;
+static char file_path[600];
 static double reloaded_at;
 static char cats[MAX_CATS][32];
 static int  cat_count;
@@ -74,7 +75,7 @@ static void actions(struct nk_context *ctx, const StorePlugin *p) {
     bool installed = PluginStore_Installed(p->id, have, sizeof have);
     StoreState st = PluginStore_State(p->id, msg, sizeof msg);
     bool working = st == STORE_WORKING;
-    bool update = installed && have[0] && p->version[0] && strcmp(have, p->version) != 0;
+    bool update = installed && have[0] && p->version[0] && PluginStore_Newer(p->version, have);
     nk_layout_row_dynamic(ctx, ROW + 4, 3);
     if (working) {
         nk_label_colored(ctx, msg[0] ? msg : "Working...", NK_TEXT_LEFT, nk_rgb(240, 200, 100));
@@ -96,7 +97,13 @@ void NkStore_Frame(struct nk_context *ctx, float w, float h) {
     char message[200];
     StoreState list_state = PluginStore_State(NULL, message, sizeof message);
     static StoreState last_list_state = STORE_IDLE;
-    if (!asked_list && count == 0 && list_state != STORE_WORKING) { asked_list = true; PluginStore_Fetch(NULL); }
+    // Looking for newer versions happens here and only here: when the store is open (the list is fetched when there is none, or it is a day old)
+    if (!asked_list && list_state != STORE_WORKING && (count == 0 || PluginStore_ListAgeHours() >= 24)) { asked_list = true; PluginStore_Fetch(NULL); }
+    int updates = 0;
+    for (int i = 0; i < count; i++) {
+        char have[24];
+        if (PluginStore_Installed(plugins[i].id, have, sizeof have) && have[0] && plugins[i].version[0] && PluginStore_Newer(plugins[i].version, have) && plugins[i].url[0]) updates++;
+    }
     if (list_state != last_list_state && list_state == STORE_DONE) reload();
     last_list_state = list_state;
     if (GetTime() - reloaded_at > 1.0) {                 // an install finished in this or another window
@@ -121,9 +128,23 @@ void NkStore_Frame(struct nk_context *ctx, float w, float h) {
             char text[320];
             snprintf(text, sizeof text, "Could not reach the store: %s%s", message, count ? " (showing the list from the last time)" : "");
             nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(240, 110, 110));
+        } else if (updates) {
+            char text[120];
+            snprintf(text, sizeof text, "%d update%s available", updates, updates == 1 ? "" : "s");
+            nk_layout_row_template_begin(ctx, 24);
+            nk_layout_row_template_push_static(ctx, 220);
+            nk_layout_row_template_push_static(ctx, 120);
+            nk_layout_row_template_end(ctx);
+            nk_label_colored(ctx, text, NK_TEXT_LEFT, nk_rgb(240, 200, 100));
+            if (nk_button_label(ctx, "Update all")) {
+                for (int i = 0; i < count; i++) {
+                    char have[24];
+                    if (PluginStore_Installed(plugins[i].id, have, sizeof have) && have[0] && PluginStore_Newer(plugins[i].version, have) && plugins[i].url[0]) PluginStore_Fetch(&plugins[i]);
+                }
+            }
         } else nk_label_colored(ctx, count ? "Plugins you install stay on this computer and work offline." : "No plugins listed yet.", NK_TEXT_LEFT, dim);
 
-        float body = h - (ROW + 6) - 20 - 40;
+        float body = h - (ROW + 6) - 24 - 40 - 44;
         nk_layout_row_template_begin(ctx, body);
         nk_layout_row_template_push_static(ctx, 170);
         nk_layout_row_template_push_dynamic(ctx);
@@ -178,6 +199,26 @@ void NkStore_Frame(struct nk_context *ctx, float w, float h) {
                 nk_label_colored(ctx, "Pick a plugin to see what it does.", NK_TEXT_LEFT, dim);
             }
             nk_group_end(ctx);
+        }
+        // a package file downloaded by hand, for a computer without internet
+        nk_layout_row_template_begin(ctx, 30);
+        nk_layout_row_template_push_static(ctx, 150);
+        nk_layout_row_template_push_dynamic(ctx);
+        nk_layout_row_template_push_static(ctx, 100);
+        nk_layout_row_template_end(ctx);
+        nk_label_colored(ctx, "Install from a file", NK_TEXT_LEFT, dim);
+        nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, file_path, sizeof file_path, nk_filter_default);
+        if (nk_button_label(ctx, "Install")) PluginStore_InstallFile(file_path);
+        const char *fname = GetFileName(file_path);
+        if (strncmp(fname, "EndBullet-plugin-", 17) == 0) {
+            char id[48], msg[200];
+            snprintf(id, sizeof id, "%s", fname + 17);
+            for (char *c = id; *c; c++) if (*c == '-' && c[1] >= '0' && c[1] <= '9') { *c = 0; break; }
+            StoreState fs = PluginStore_State(id, msg, sizeof msg);
+            if (fs != STORE_IDLE) {
+                nk_layout_row_dynamic(ctx, 20, 1);
+                nk_label_colored(ctx, msg, NK_TEXT_LEFT, fs == STORE_FAILED ? nk_rgb(240, 110, 110) : fs == STORE_DONE ? nk_rgb(110, 200, 130) : nk_rgb(240, 200, 100));
+            }
         }
     }
     nk_end(ctx);

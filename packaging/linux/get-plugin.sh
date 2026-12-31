@@ -20,16 +20,21 @@ if [ "$ID" = list ]; then
     state done "List updated"; rm -rf "$T"; exit 0
 fi
 state working "Checking"
-GOT=$(sha256sum "$T/file" | cut -d' ' -f1)
-[ "$GOT" = "$SHA" ] || fail "The file is not the one expected (checksum differs); nothing was installed"
+if [ "$SHA" = "-" ]; then       # a package file downloaded by hand: there is no list to check it against, so only a file on this computer
+    case "$URL" in file://*) ;; *) fail "A download needs its checksum";; esac
+else
+    GOT=$(sha256sum "$T/file" | cut -d' ' -f1)
+    [ "$GOT" = "$SHA" ] || fail "The file is not the one expected (checksum differs); nothing was installed"
+fi
 if tar -tzf "$T/file" | grep -qE '(^/|(^|/)\.\.(/|$))'; then fail "The package has a path outside itself; nothing was installed"; fi
 state working "Unpacking"
 mkdir -p "$T/new"
 tar -C "$T/new" -xzf "$T/file" || fail "Could not unpack the package"
 [ -s "$T/new/plugin.json" ] || fail "The package has no plugin.json"
+grep -q "\"id\": *\"$ID\"" "$T/new/plugin.json" || fail "The package is not the plugin $ID (its plugin.json names another)"
 rm -rf "$FOLDER/$ID.old"
 [ -d "$FOLDER/$ID" ] && mv "$FOLDER/$ID" "$FOLDER/$ID.old"
 mv "$T/new" "$FOLDER/$ID" || { [ -d "$FOLDER/$ID.old" ] && mv "$FOLDER/$ID.old" "$FOLDER/$ID"; fail "Could not install"; }
 rm -rf "$FOLDER/$ID.old"
-state done "Installed"
+if [ "$SHA" = "-" ]; then state done "Installed from a file (not checked against the store list)"; else state done "Installed"; fi
 rm -rf "$T"

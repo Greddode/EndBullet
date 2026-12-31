@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "engine/project.h"
 
 // THE PLUGIN STORE. Plugins that are not part of the main download (the JavaScript and Python runtimes, the engine's
 // source for games with C code, add-ons) are packages hosted online and installed on request, once, for every project.
@@ -46,4 +47,17 @@ int  PluginStore_Changes(void);                         // counts up when someth
 // Where the script is: tools/ next to the editor (EB_STORE_SCRIPTS overrides it). False: it could not be started.
 bool PluginStore_Fetch(const StorePlugin *plugin);
 StoreState PluginStore_State(const char *id, char *message, size_t size);   // id NULL: the list's
+
+// Which script runtime plugins this project needs and does not have: "javascript" for .js scripts, "python" for .py.
+// (The editor adds "engine-source" for a project with its own C code: it knows where the source may also be.)
+// Ids into ids[i] (48 bytes each), at most max; returns how many.
+int  PluginStore_Missing(const Project *project, char ids[][48], int max);
+// Installs a package file that was downloaded by hand (an offline computer): the id comes from the file name
+// (EndBullet-plugin-<id>-<version>-<platform>.tar.gz), and the same checks as for a download apply except the checksum, which
+// only a list can give: the state says "not checked against the store list". False: not a package file, or it could not start.
+bool PluginStore_InstallFile(const char *package_path);
+// Whether version a is newer than b (numbers separated by dots; anything else compares as text).
+bool PluginStore_Newer(const char *a, const char *b);
+// How old the kept list is in hours (-1: there is none)
+int  PluginStore_ListAgeHours(void);
 #endif

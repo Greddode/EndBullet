@@ -30,6 +30,7 @@
 #include "engine/profiler.h"
 #include "engine/version.h"
 #include "app/store_window.h"
+#include "engine/pluginstore.h"
 #include "app/prefs.h"
 #include "app/play_windows.h"
 #include "script/native_scripts.h"
@@ -614,6 +615,19 @@ static int export_only(const char *folder) {
     return ok ? 0 : 1;
 }
 
+// --install-plugin <package file>: no window; installs a plugin package downloaded by hand (an offline computer)
+static int install_plugin_only(const char *file) {
+    if (!PluginStore_InstallFile(file)) { Log_Error("Plugin: %s is not a plugin package (EndBullet-plugin-<id>-<version>-<platform>.tar.gz)", file); return 1; }
+    char id[48] = "", msg[200];
+    snprintf(id, sizeof id, "%s", GetFileName(file) + 17);
+    for (char *c = id; *c; c++) if (*c == '-' && c[1] >= '0' && c[1] <= '9') { *c = 0; break; }
+    StoreState st;
+    for (int i = 0; i < 600 && (st = PluginStore_State(id, msg, sizeof msg)) == STORE_WORKING; i++) WaitTime(0.1);
+    st = PluginStore_State(id, msg, sizeof msg);
+    printf("%s: %s\n", id, msg);
+    return st == STORE_DONE ? 0 : 1;
+}
+
 // --create: no window, a new project from a template ("c": with its own C code)
 static int create_only(const char *folder, const char *template_id, bool c_code) {
     if (c_code && !ProjectTemplate_CanWriteCode()) { Log_Error("%s", ProjectTemplate_SourceHelp()); return 1; }
@@ -655,6 +669,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--upgrade") == 0 && i + 1 < argc) return upgrade_only(argv[i + 1]);
         if (strcmp(argv[i], "--pack-addon") == 0 && i + 1 < argc) return pack_addon_only(argv[i + 1], i + 2 < argc ? argv[i + 2] : NULL);
         if (strcmp(argv[i], "--export") == 0 && i + 1 < argc) return export_only(argv[i + 1]);
+        if (strcmp(argv[i], "--install-plugin") == 0 && i + 1 < argc) return install_plugin_only(argv[i + 1]);
         if (strcmp(argv[i], "--create") == 0 && i + 2 < argc)
             return create_only(argv[i + 1], argv[i + 2], i + 3 < argc && strcmp(argv[i + 3], "c") == 0);
         if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) shot_file = argv[++i];

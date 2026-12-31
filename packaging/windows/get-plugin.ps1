@@ -24,7 +24,9 @@ try {
         return
     }
     State "working" "Checking"
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() -ne $Sha.ToLower()) { throw "The file is not the one expected (checksum differs); nothing was installed" }
+    if ($Sha -eq "-") {       # a package file downloaded by hand: there is no list to check it against, so only a file on this computer
+        if (-not $Url.StartsWith("file://")) { throw "A download needs its checksum" }
+    } elseif ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() -ne $Sha.ToLower()) { throw "The file is not the one expected (checksum differs); nothing was installed" }
     foreach ($entry in (& tar.exe -tzf $file)) { if ($entry -match '^(/|[A-Za-z]:)' -or $entry -match '(^|[/\\])\.\.([/\\]|$)') { throw "The package has a path outside itself; nothing was installed" } }
     State "working" "Unpacking"
     $new = Join-Path $T "new"
@@ -32,13 +34,14 @@ try {
     & tar.exe -xzf $file -C $new
     if ($LASTEXITCODE -ne 0) { throw "Could not unpack the package" }
     if (-not (Test-Path -LiteralPath (Join-Path $new "plugin.json"))) { throw "The package has no plugin.json" }
+    if ((Get-Content -Raw -LiteralPath (Join-Path $new "plugin.json")) -notmatch ('"id"\s*:\s*"' + [regex]::Escape($Id) + '"')) { throw "The package is not the plugin $Id (its plugin.json names another)" }
     $dest = Join-Path $Folder $Id
     $old = "$dest.old"
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
     if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $old }
     Move-Item -LiteralPath $new -Destination $dest
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
-    State "done" "Installed"
+    if ($Sha -eq "-") { State "done" "Installed from a file (not checked against the store list)" } else { State "done" "Installed" }
 } catch {
     State "failed" $_.Exception.Message
 } finally {

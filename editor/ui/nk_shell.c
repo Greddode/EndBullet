@@ -590,6 +590,7 @@ NkSaveAnswer NkShell_Frame(bool ask_save) {
     NkPalette_Window(ctx, w, h);
     NkSaveAnswer answer = ask_save ? save_question(w, h) : NK_SAVE_NONE;
     if (!ask_save && ed.has_project) recover_question(w, h);
+    if (!ask_save) NkPluginPrompt_Window(ctx, w, h);
     if (!ask_save && ed.has_project) NkAddons_TrustPrompt(ctx, w, h);
     if (hide_mouse) ctx->input.mouse = mouse;
     if (Render_Target().id) Render_SetTarget((RenderImage){ 0 });

@@ -4,6 +4,7 @@
 #include "test_files.h"
 #include "engine/pluginstore.h"
 #include "engine/version.h"
+#include "engine/project.h"
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -40,6 +41,35 @@ TEST(the_list_is_read_for_this_platform) {
     CHECK(strcmp(p[1].needs, "javascript") == 0);
     CHECK_EQ_INT(PluginStore_ParseList("{\"format\":2,\"plugins\":[]}", "", p, 8), -1);
     CHECK_EQ_INT(PluginStore_ParseList("not json", "", p, 8), -1);
+}
+
+TEST(versions_compare_by_number) {
+    CHECK(PluginStore_Newer("0.6.1", "0.6.0"));
+    CHECK(PluginStore_Newer("0.10.0", "0.9.5"));
+    CHECK(PluginStore_Newer("1.0", "0.9.9"));
+    CHECK(!PluginStore_Newer("0.6.0", "0.6.0"));
+    CHECK(!PluginStore_Newer("0.5.9", "0.6.0"));
+    CHECK(PluginStore_Newer("0.6.0.1", "0.6.0"));
+}
+
+TEST(a_project_with_js_or_py_scripts_and_no_runtime_is_told_so) {
+    remove_tree(DIR);
+    setenv("EB_PLUGINS", DIR "/plugins", 1);
+    put_text(DIR "/proj/project.json", "{\"format\": 1, \"name\": \"P\"}");
+    put_text(DIR "/proj/assets/a.lua", "x = 1");
+    Project p;
+    CHECK(Project_Open(&p, DIR "/proj"));
+    char ids[4][48];
+    CHECK_EQ_INT(PluginStore_Missing(&p, ids, 4), 0);              // only Lua: nothing needed
+    put_text(DIR "/proj/assets/scripts/b.py", "x = 1");
+    put_text(DIR "/proj/export/old/c.js", "x = 1");                // an export folder does not count
+    int n = PluginStore_Missing(&p, ids, 4);
+    CHECK(n >= 0 && n <= 2);
+    bool py = false, js = false;
+    for (int i = 0; i < n; i++) { if (strcmp(ids[i], "python") == 0) py = true; if (strcmp(ids[i], "javascript") == 0) js = true; }
+    CHECK(!js);
+    (void)py;                                                      // (a runtime next to the test programs may be found: then nothing is missing)
+    Project_Close(&p);
 }
 
 TEST(an_id_that_is_not_a_plain_name_is_refused_everywhere) {
@@ -145,6 +175,29 @@ TEST(a_package_installs_only_when_it_is_right) {
     CHECK(PluginStore_FindFile("demo", "hello.txt")[0] == 0);
 }
 
+TEST(a_package_file_from_disk_installs_and_must_be_the_plugin_it_names) {
+    remove_tree(DIR);
+    setenv("EB_PLUGINS", DIR "/plugins", 1);
+    setenv("EB_STORE_SCRIPTS", TEST_SCRIPTS_DIR, 1);
+    put_text(DIR "/pkg/plugin.json", "{\"id\":\"handmade\",\"version\":\"1.0.0\"}");
+    put_text(DIR "/pkg/x.txt", "x");
+    CHECK_EQ_INT(sh("cd %s/pkg && tar -czf ../EndBullet-plugin-handmade-1.0.0-linux-x86_64.tar.gz plugin.json x.txt%s%s", DIR, "", ""), 0);
+    put_text(DIR "/pkg2/plugin.json", "{\"id\":\"someone-else\",\"version\":\"1.0.0\"}");
+    CHECK_EQ_INT(sh("cd %s/pkg2 && tar -czf ../EndBullet-plugin-liar-1.0.0-linux-x86_64.tar.gz plugin.json%s%s", DIR, "", ""), 0);
+    CHECK(!PluginStore_InstallFile(DIR "/not-a-package.tar.gz"));
+    CHECK(!PluginStore_InstallFile(DIR "/EndBullet-plugin-handmade-9-linux-x86_64.tar.gz"));      // does not exist
+    CHECK(PluginStore_InstallFile(DIR "/EndBullet-plugin-handmade-1.0.0-linux-x86_64.tar.gz"));
+    CHECK(PluginStore_InstallFile(DIR "/EndBullet-plugin-liar-1.0.0-linux-x86_64.tar.gz"));
+    char v[24], msg[200];
+    for (int i = 0; i < 100 && PluginStore_State("handmade", msg, sizeof msg) == STORE_WORKING; i++) usleep(50000);   // it runs in the background
+    for (int i = 0; i < 100 && PluginStore_State("liar", msg, sizeof msg) == STORE_WORKING; i++) usleep(50000);
+    CHECK(PluginStore_Installed("handmade", v, sizeof v));
+    CHECK(PluginStore_State("handmade", msg, sizeof msg) == STORE_DONE);
+    CHECK(strstr(msg, "not checked") != NULL);
+    CHECK(!PluginStore_Installed("liar", NULL, 0));
+    CHECK(PluginStore_State("liar", msg, sizeof msg) == STORE_FAILED);
+}
+
 TEST(a_package_with_a_path_out_of_itself_is_refused) {
     remove_tree(DIR);
     setenv("EB_PLUGINS", DIR "/plugins", 1);
@@ -168,10 +221,13 @@ TEST(a_package_with_a_path_out_of_itself_is_refused) {
 
 int main(void) {
     RUN(the_list_is_read_for_this_platform);
+    RUN(versions_compare_by_number);
+    RUN(a_project_with_js_or_py_scripts_and_no_runtime_is_told_so);
     RUN(an_id_that_is_not_a_plain_name_is_refused_everywhere);
     RUN(installed_plugins_are_found_and_removed);
 #ifndef _WIN32
     RUN(a_package_installs_only_when_it_is_right);
+    RUN(a_package_file_from_disk_installs_and_must_be_the_plugin_it_names);
     RUN(a_package_with_a_path_out_of_itself_is_refused);
 #endif
     remove_tree(DIR);

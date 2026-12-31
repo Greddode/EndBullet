@@ -56,6 +56,7 @@ void NkSettings_Show(void);                                  // nk_settings.c: t
 void NkSettings_Window(struct nk_context *ctx, float w, float h);
 void NkStore_Frame(struct nk_context *ctx, float w, float h);     // nk_store.c: the Plugin Store window
 void NkStore_Select(const char *id);
+void NkPluginPrompt_Window(struct nk_context *ctx, float w, float h);   // nk_plugin_prompt.c: a project that needs plugins
 void NkShell_StoreOnly(const char *select_id);                    // this program is the store window
 void NkPalette_Show(void);                                   // nk_palette.c: the command palette (Ctrl+K)
 void NkPalette_Window(struct nk_context *ctx, float w, float h);

@@ -2,11 +2,15 @@
 #include "engine/pluginstore.h"
 #include "engine/version.h"
 #include "engine/log.h"
+#include "engine/savefile.h"
+#include "engine/project.h"
+#include "engine/script_language.h"
 #include "cJSON.h"
 #include "raylib.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -214,6 +218,12 @@ static bool start(const char *id, const char *url, const char *sha) {
     if (!scripts[0] || !PluginStore_Folder()[0]) { Log_Error("Plugin store: the download script is missing (tools/get-plugin next to the editor)"); return false; }
     if (strpbrk(url, "'\"`$\\ \n") || strpbrk(sha, "'\"`$\\ \n") || strpbrk(scripts, "'\"`$\n")) return false;
     const char *folder = PluginStore_Folder();
+    {   // "working" at once, so a window shows it before the script has started (and a wait does not see "nothing yet")
+        const char *store = TextFormat("%s/.store", folder);
+        SaveFile_MakeFolder(store);
+        FILE *f = fopen(TextFormat("%s/%s.state", store, id), "wb");
+        if (f) { fputs("working\nStarting\n", f); fclose(f); }
+    }
 #ifdef _WIN32
     char script[1200], f[1100], a[800], b[200], c[100];
     snprintf(script, sizeof script, "\"%s/get-plugin.ps1\"", scripts);
@@ -241,9 +251,72 @@ StoreState PluginStore_State(const char *id, char *message, size_t size) {
     const char *file = TextFormat("%s/.store/%s.state", PluginStore_Folder(), id ? id : "list");
     char *text = FileExists(file) ? LoadFileText(file) : NULL;
     if (!text) return STORE_IDLE;
-    StoreState st = strncmp(text, "working", 7) == 0 ? STORE_WORKING : strncmp(text, "done", 4) == 0 ? STORE_DONE : strncmp(text, "failed", 6) == 0 ? STORE_FAILED : STORE_IDLE;
-    const char *nl = strchr(text, '\n');
+    bool stale = strncmp(text, "working", 7) == 0 && time(NULL) - (time_t)GetFileModTime(file) > 600;      // the script died
+    StoreState st = stale ? STORE_FAILED : strncmp(text, "working", 7) == 0 ? STORE_WORKING : strncmp(text, "done", 4) == 0 ? STORE_DONE : strncmp(text, "failed", 6) == 0 ? STORE_FAILED : STORE_IDLE;
+    const char *nl = stale ? "\nInterrupted: try again" : strchr(text, '\n');
     if (nl && message && size) { copy(message, size, nl + 1); char *e = strchr(message, '\n'); if (e) *e = 0; }
     UnloadFileText(text);
     return st;
+}
+
+// ---------- What a project needs ----------
+
+static bool has_file_with(const char *dir, const char *extensions, int depth) {
+    FilePathList list = LoadDirectoryFiles(dir);
+    bool found = false;
+    for (unsigned i = 0; i < list.count && !found; i++) {
+        const char *path = list.paths[i];
+        const char *name = GetFileName(path);
+        if (name[0] == '.') continue;
+        if (DirectoryExists(path)) {
+            if (depth < 10 && strcmp(name, "export") != 0 && strcmp(name, "build") != 0 && strcmp(name, "node_modules") != 0) found = has_file_with(path, extensions, depth + 1);
+        } else if (IsFileExtension(path, extensions)) found = true;
+    }
+    UnloadDirectoryFiles(list);
+    return found;
+}
+
+int PluginStore_Missing(const Project *project, char ids[][48], int max) {
+    int n = 0;
+    if (!project || !project->root[0]) return 0;
+    const ScriptRuntime *js = Script_RuntimeOf("a.js"), *py = Script_RuntimeOf("a.py");
+    if (js && n < max && !Script_RuntimeLibrary(js)[0] && has_file_with(project->root, ".js;.mjs", 0)) copy(ids[n++], 48, "javascript");
+    if (py && n < max && !Script_RuntimeLibrary(py)[0] && has_file_with(project->root, ".py", 0)) copy(ids[n++], 48, "python");
+    return n;
+}
+
+// ---------- A package file downloaded by hand ----------
+
+bool PluginStore_InstallFile(const char *path) {
+    const char *name = GetFileName(path ? path : "");
+    const char *prefix = "EndBullet-plugin-";
+    if (!path || strncmp(name, prefix, strlen(prefix)) != 0 || !FileExists(path)) return false;
+    char id[48];
+    copy(id, sizeof id, name + strlen(prefix));
+    // the id ends where the version starts: "-" and a digit
+    for (char *c = id; *c; c++) if (*c == '-' && c[1] >= '0' && c[1] <= '9') { *c = 0; break; }
+    if (!safe_id(id) || strspn(id, "0123456789") == strlen(id)) return false;
+    char full[1100], url[1200];
+    snprintf(full, sizeof full, "%s", path);
+    if (!IsPathFile(full)) return false;
+    const char *abs = full[0] == '/' || (full[0] && full[1] == ':') ? full : TextFormat("%s/%s", GetWorkingDirectory(), full);
+    for (char *c = (char *)abs; *c; c++) if (*c == '\\') *c = '/';
+    snprintf(url, sizeof url, "file://%s%s", abs[0] == '/' ? "" : "/", abs);
+    return start(id, url, "-");
+}
+
+bool PluginStore_Newer(const char *a, const char *b) {
+    while (*a || *b) {
+        long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (x != y) return x > y;
+        if (*a == '.') a++; else if (*a) break;
+        if (*b == '.') b++; else if (*b) break;
+    }
+    return false;
+}
+
+int PluginStore_ListAgeHours(void) {
+    if (!FileExists(PluginStore_ListFile())) return -1;
+    long age = (long)(time(NULL) - (time_t)GetFileModTime(PluginStore_ListFile()));
+    return age < 0 ? 0 : (int)(age / 3600);
 }
