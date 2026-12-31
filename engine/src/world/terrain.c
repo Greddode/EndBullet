@@ -531,7 +531,11 @@ TerrainWeights Terrain_GetWeights(const Terrain *terrain, int ix, int iz) {
     if (ix < 0 || iz < 0 || ix > terrain->cells || iz > terrain->cells) return TERRAIN_FIRST_LAYER;
     return terrain->splat[iz * terrain->n + ix];
 }
-int Terrain_GetWeight(const Terrain *terrain, int ix, int iz, int layer) { return layer < 0 || layer >= TERRAIN_LAYERS ? 0 : Terrain_GetWeights(terrain, ix, iz).w[layer]; }
+int Terrain_GetWeight(const Terrain *terrain, int ix, int iz, int layer) {
+    if (layer < 0 || layer >= TERRAIN_LAYERS) return 0;
+    const TerrainWeights t = Terrain_GetWeights(terrain, ix, iz);
+    return t.w[layer];
+}
 Color Terrain_GetSplat(const Terrain *terrain, int ix, int iz) {
     TerrainWeights t = Terrain_GetWeights(terrain, ix, iz);
     return (Color){ t.w[0], t.w[1], t.w[2], t.w[3] };

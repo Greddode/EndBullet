@@ -287,7 +287,7 @@ TEST(save_only_changed_regions_and_round_trip) {
     Color c = Terrain_GetSplat(terrain, 30, 30);
     CHECK(c.g == 255 && c.r == 0);
     TerrainWeights k = Terrain_GetWeights(terrain, RC + 9, 31);
-    CHECK(k.w[0] == 55 && k.w[6] == 200 && Terrain_GetWeights(terrain, RC + 10, 31).w[6] == 0);
+    CHECK(k.w[0] == 55 && k.w[6] == 200 && Terrain_GetWeight(terrain, RC + 10, 31, 6) == 0);
     CHECK(Terrain_Ground(terrain).cliffs == 1);
     Terrain_Free(terrain);
 

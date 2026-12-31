@@ -1557,7 +1557,7 @@ static void draw_mesh_instanced(const Model *model, int i, const Matrix *mats, i
     Wind_Apply(inst_shader, &inst_wind, s->wind);
     const bool mirrored = is_mirrored(mats[0]);                    // (all are, or none: draw_batched)
     RenderState saved = Render_GetState();
-    if (s->tiling[2] > 0.5f || mirrored) { RenderState st = saved; st.cull = s->tiling[2] > 0.5f ? RENDER_CULL_NONE : other_side(st.cull); Render_SetState(st); }
+    if (s->tiling[2] > 0.5f || mirrored) { RenderState st = saved; st.cull = (uint8_t)(s->tiling[2] > 0.5f ? RENDER_CULL_NONE : other_side(st.cull)); Render_SetState(st); }
     Render_Draw(&d);
     if (s->tiling[2] > 0.5f || mirrored) Render_SetState(saved);
 }

@@ -66,7 +66,7 @@ float Water_WaveAt(const World *world, float x, float z) {
 }
 
 const CWater *Water_Around(const World *world, Vector3 p, float *depth) {
-    float level;
+    float level = 0;
     const CWater *w = world ? highest(world, p.x, p.z, &level) : NULL;
     if (!w || w->clarity <= 0 || p.y >= level + w->waves) return NULL;
     level = Water_WaveAt(world, p.x, p.z);
