@@ -3,7 +3,9 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
-## 0.5 (unreleased)
+## 0.5.0 (2026-12-31, pre-release)
+
+**Known limit:** nothing in 0.5 has been tried on a real Windows PC yet. Direct3D 11 has only run under Wine and its shaders are compiled in CI. If you test on Windows, please report what you see.
 
 - **Smaller exported games.** The program an export ships is about a third smaller (6.2 MB to 4.0 MB on Linux; 2.8 to 1.8 MB compressed): code a game never calls is left out, the symbol table is stripped, and Release builds use `-O2`, which ran no slower in the CPU benchmarks. No feature, look or speed changed.
 - **Security fix: add-on packages.** In versions 0.3.0 to 0.4.4, installing or updating an add-on package (`.ebaddon`) that had been made with a harmful name could delete the project folder it was installed into. Add-on names that are folder names are now refused. If you use an affected version, install add-on packages only from people you trust until you update.
