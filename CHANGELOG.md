@@ -5,6 +5,7 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## After 0.5 (unreleased)
 
+- **Plugin Store.** Edit > Plugin Store opens a window of its own where plugins are installed, updated and removed. JavaScript, Python and the engine's source for C game code are no longer in the main download (about 5 MB less): install them from the store when a project needs them. Packages are checked against their SHA-256 and work offline once installed. See `docs/plugin-store.md`.
 - **Plugins.** Features for one kind of game (strategy tools, the tile grid, inventory/dialogue/shop) can be switched off per project with a `"plugins"` list in `project.json`. A project without the list has them all on, so older projects run as before; exporting one lists the plugins it uses. See `docs/plugins.md`.
 - **Change stamps in the ECS.** Every component remembers when it was added and when it was last written. A system asks for only what is new since it last looked (`World_ChangeScan`, `World_QueryChanged`, `World_QueryAdded`) instead of checking everything. Writes through Lua component views and the editor's inspector and undo are stamped by themselves. See `docs/change-tracking.md`.
 - **Component events.** `World_Observe` calls a function when a component is added, is about to be removed (also when its entity is destroyed) or is announced as written (`World_Modified`).
