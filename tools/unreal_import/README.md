@@ -6,7 +6,7 @@ Content made for Unreal (Fab packs, marketplace packs, your own) can be brought 
 
 ## 1. Export (inside the Unreal Editor)
 
-Put the pack in an Unreal project (copy its `Content` folder) and run `export_from_unreal.py` with the editor's Python (turn on the *Python Editor Script Plugin*):
+Put the pack in an Unreal project (copy its `Content` folder contents so that the pack's own folder, e.g. `/Game/CastleTown`, keeps its name: the files refer to each other by that path, and under another name every mesh, material and level reference breaks and the export comes out empty) and run `export_from_unreal.py` with the editor's Python (turn on the *Python Editor Script Plugin*):
 
 ```
 UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py --out /data/export/Pack --root /Game/Pack --levels"
