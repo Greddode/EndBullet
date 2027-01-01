@@ -1,0 +1,36 @@
+{
+	"format":	1,
+	"kind":	"animation",
+	"variables":	[{
+			"name":	"speed",
+			"type":	"float",
+			"value":	"0"
+		}],
+	"nodes":	[{
+			"id":	1,
+			"type":	"anim.entry",
+			"x":	0,
+			"y":	0
+		}, {
+			"id":	2,
+			"type":	"anim.blend",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip_a":	"walk",
+				"clip_b":	"run",
+				"param":	"speed",
+				"min":	"2",
+				"max":	"6",
+				"speed":	"1",
+				"loop":	"true"
+			}
+		}],
+	"links":	[{
+			"from":	1,
+			"from_pin":	"out",
+			"to":	2,
+			"to_pin":	"in"
+		}]
+}

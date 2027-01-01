@@ -1,0 +1,70 @@
+{
+	"format":	1,
+	"kind":	"animation",
+	"variables":	[{
+			"name":	"speed",
+			"type":	"float",
+			"value":	"5"
+		}],
+	"nodes":	[{
+			"id":	1,
+			"type":	"anim.entry",
+			"x":	0,
+			"y":	0
+		}, {
+			"id":	2,
+			"type":	"anim.state",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip":	"a",
+				"speed":	"1",
+				"loop":	"true"
+			}
+		}, {
+			"id":	3,
+			"type":	"anim.state",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip":	"b",
+				"speed":	"1",
+				"loop":	"true"
+			}
+		}, {
+			"id":	4,
+			"type":	"anim.state",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip":	"c",
+				"speed":	"1",
+				"loop":	"true"
+			}
+		}],
+	"links":	[{
+			"from":	1,
+			"from_pin":	"out",
+			"to":	2,
+			"to_pin":	"in"
+		}, {
+			"from":	2,
+			"from_pin":	"out",
+			"to":	3,
+			"to_pin":	"in",
+			"props":	{
+				"when":	"nosuchparam > 1"
+			}
+		}, {
+			"from":	2,
+			"from_pin":	"out",
+			"to":	4,
+			"to_pin":	"in",
+			"props":	{
+				"when":	"speed > 1 & speed < 10 and !speed == 0"
+			}
+		}]
+}

@@ -1284,9 +1284,8 @@ static bool see_through(const Shade *s) { return s->blend == MATERIAL_TRANSPAREN
 
 // What a material with its own shader draws with: kept for the frame (the material cache may move its entries meanwhile)
 typedef struct { char shader[MATERIAL_PATH_MAX]; Vector4 param[4]; unsigned map[4]; } CustomRef;
-#define MAX_CUSTOM 64
-static CustomRef custom_refs[MAX_CUSTOM];
-static int       custom_n;
+static CustomRef *custom_refs;               // the custom shaders used this frame; grows as needed
+static int       custom_n, custom_cap;
 
 static int custom_of(const LoadedMaterial *lm) {
     CustomRef r = { 0 };
@@ -1294,7 +1293,12 @@ static int custom_of(const LoadedMaterial *lm) {
     r.param[0] = lm->m.param0; r.param[1] = lm->m.param1; r.param[2] = lm->m.param2; r.param[3] = lm->m.param3;
     for (int k = 0; k < 4; k++) r.map[k] = lm->map[k].id;
     for (int i = 0; i < custom_n; i++) if (memcmp(&custom_refs[i], &r, sizeof r) == 0) return i + 1;
-    if (custom_n >= MAX_CUSTOM) return 0;
+    if (custom_n == custom_cap) {
+        int cap = custom_cap ? custom_cap * 2 : 64;
+        CustomRef *grown = realloc(custom_refs, sizeof *grown * (size_t)cap);
+        if (!grown) return 0;
+        custom_refs = grown; custom_cap = cap;
+    }
     custom_refs[custom_n] = r;
     return ++custom_n;
 }

@@ -1,0 +1,100 @@
+{
+	"format":	1,
+	"kind":	"animation",
+	"variables":	[{
+			"name":	"speed",
+			"type":	"float",
+			"value":	"0"
+		}, {
+			"name":	"attack",
+			"type":	"trigger",
+			"value":	"0"
+		}],
+	"nodes":	[{
+			"id":	1,
+			"type":	"anim.entry",
+			"x":	0,
+			"y":	0
+		}, {
+			"id":	2,
+			"type":	"anim.any",
+			"x":	0,
+			"y":	0
+		}, {
+			"id":	3,
+			"type":	"anim.state",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip":	"idle",
+				"speed":	"1",
+				"loop":	"true"
+			}
+		}, {
+			"id":	4,
+			"type":	"anim.state",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip":	"walk",
+				"speed":	"1.5",
+				"loop":	"true"
+			}
+		}, {
+			"id":	5,
+			"type":	"anim.state",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"name":	"",
+				"clip":	"attack",
+				"speed":	"1",
+				"loop":	"false"
+			}
+		}],
+	"links":	[{
+			"from":	1,
+			"from_pin":	"out",
+			"to":	3,
+			"to_pin":	"in"
+		}, {
+			"from":	2,
+			"from_pin":	"out",
+			"to":	5,
+			"to_pin":	"in",
+			"props":	{
+				"when":	"attack",
+				"fade":	"0.1"
+			}
+		}, {
+			"from":	5,
+			"from_pin":	"out",
+			"to":	3,
+			"to_pin":	"in",
+			"props":	{
+				"when":	"",
+				"fade":	"0.2",
+				"min_time":	"0.5"
+			}
+		}, {
+			"from":	3,
+			"from_pin":	"out",
+			"to":	4,
+			"to_pin":	"in",
+			"props":	{
+				"when":	"speed > 0.1",
+				"fade":	"0.2"
+			}
+		}, {
+			"from":	4,
+			"from_pin":	"out",
+			"to":	3,
+			"to_pin":	"in",
+			"props":	{
+				"when":	"speed <= 0.1",
+				"fade":	"0.2"
+			}
+		}]
+}

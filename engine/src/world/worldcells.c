@@ -188,7 +188,7 @@ typedef struct {
     int          follow_tick;
 } Layer;
 
-#define MAX_LAYERS 8
+#define MAX_LAYERS 16
 static Layer *layers[MAX_LAYERS];
 static int n_layers;
 
@@ -643,7 +643,12 @@ void WorldCells_Update(World *world, const char *root, float dt) {
     for (Query q = World_Query(world, &cid, 1); cid != COMPONENT_NONE && Query_Next(&q);) {
         bool known = false;
         for (int i = 0; i < n_layers; i++) known = known || layers[i]->owner == q.entity;
-        if (known || n_layers == MAX_LAYERS) continue;
+        if (known) continue;
+        if (n_layers == MAX_LAYERS) {                      // said once per component, not every frame
+            static Entity warned;
+            if (warned != q.entity) { warned = q.entity; Log_Error("WorldCells: at most %d layers work at once; this one is left out", MAX_LAYERS); }
+            continue;
+        }
         Layer *l = layer_new(q.entity, q.data[0]);
         if (l) { layers[n_layers++] = l; fresh = true; }
     }

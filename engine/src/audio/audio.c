@@ -69,7 +69,6 @@ float Audio_Pan(Vector3 listener, Vector3 right, Vector3 source) {
 // ---------- State ----------
 
 #define MAX_VOICES 48
-#define MAX_SOUNDS 96
 #define MAX_SOURCES 128
 
 typedef struct {
@@ -99,8 +98,8 @@ static struct {
     bool        init;
     Voice       voices[MAX_VOICES];
     unsigned    next_gen;
-    CachedSound sounds[MAX_SOUNDS];
-    int         sound_n;
+    CachedSound *sounds;                  // grows with the different sounds a game uses
+    int         sound_n, sound_cap;
     SourceState sources[MAX_SOURCES];
     int         source_n;
     MusicSlot   music, old_music;
@@ -229,8 +228,13 @@ static void device(void) {
 
 static CachedSound *sound_for(const char *rel) {
     for (int i = 0; i < A.sound_n; i++) if (strcmp(A.sounds[i].path, rel) == 0) return A.sounds[i].ok ? &A.sounds[i] : NULL;
-    if (A.sound_n >= MAX_SOUNDS) { Log_Error("Audio: too many different sounds"); return NULL; }
     if (App_IsHeadless()) return NULL;       // a server has no speakers: sounds are accepted and ignored
+    if (A.sound_n == A.sound_cap) {
+        int cap = A.sound_cap ? A.sound_cap * 2 : 128;
+        CachedSound *grown = realloc(A.sounds, sizeof *grown * (size_t)cap);
+        if (!grown) { Log_Error("Audio: out of memory for another sound"); return NULL; }
+        A.sounds = grown; A.sound_cap = cap;
+    }
     device();
     CachedSound *c = &A.sounds[A.sound_n++];
     memset(c, 0, sizeof *c);
@@ -489,6 +493,7 @@ void Audio_StopAll(void) {
     slot_free(&A.old_music);
     for (int i = 0; i < A.sound_n; i++) if (A.sounds[i].ok) UnloadSound(A.sounds[i].snd);
     A.sound_n = 0;
+    free(A.sounds); A.sounds = NULL; A.sound_cap = 0;
     A.source_n = 0;
 }
 
