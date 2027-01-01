@@ -314,6 +314,8 @@ def main(argv):
     p.add_argument("--levels", action="store_true")
     p.add_argument("--no-textures", action="store_true")
     p.add_argument("--far-list")
+    p.add_argument("--far-only", action="store_true",
+                   help="only make the simpler copies of --far-list and write manifest_far.json (the full manifest is not touched)")
     p.add_argument("--far-ratio", type=float, default=0.1)
     p.add_argument("--skip-file", help="text file of asset paths to skip (one per line or space separated)")
     p.add_argument("--current-file", help="file that gets the path of the asset being exported (for a restart loop)")
@@ -324,6 +326,19 @@ def main(argv):
         SKIP.update(open(args.skip_file).read().split())
     pack = args.pack or args.root.rstrip("/").split("/")[-1]
     ex = Exporter(args.out, pack, args.root, not args.no_textures)
+    if args.far_only:
+        for line in open(args.far_list).read().split():
+            key = line.strip()
+            e = ex.meshes.setdefault(key, {"asset": key, "file": "meshes/" + safe_name(key) + ".fbx", "materials": [], "lod_count": 1})
+            if not os.path.exists(os.path.join(args.out, e["file"])):
+                warn("far %s: its full mesh is not exported yet" % key)
+                continue
+            ex.far(key, args.far_ratio)
+        far = {k: v["far"] for k, v in ex.meshes.items() if "far" in v}
+        with open(os.path.join(args.out, "manifest_far.json"), "w") as f:
+            json.dump({"version": 1, "far": far, "warnings": warnings}, f, indent=1)
+        unreal.log("[export] %d simpler copies, %d warnings" % (len(far), len(warnings)))
+        return
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     try:
         registry.scan_paths_synchronous([args.root], True)    # copied content is not known until scanned

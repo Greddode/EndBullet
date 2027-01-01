@@ -617,6 +617,13 @@ def main():
     opts = a
     with open(os.path.join(a.export_dir, "manifest.json")) as f:
         man = json.load(f)
+    far_file = os.path.join(a.export_dir, "manifest_far.json")          # made by export --far-only, merged in
+    if os.path.exists(far_file):
+        with open(far_file) as f:
+            far = json.load(f).get("far", {})
+        for m in man["meshes"]:
+            if m["asset"] in far and "far" not in m:
+                m["far"] = far[m["asset"]]
     if man.get("version") != 1:
         sys.exit("manifest version %r is not supported" % man.get("version"))
     pack = clean(a.pack or man["pack"])

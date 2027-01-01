@@ -16,6 +16,8 @@ UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py 
 
 By default only the assets are wanted, so leave `--levels` out of the export (it is the slow part) and the importer makes the materials, models, textures and a catalog scene. Levels are an option: export with `--levels`, then import with `--levels`.
 
+**Simpler copies.** Unreal keeps simpler levels of detail of most models, but the FBX export only holds the full one. `--far-list list.txt` (mesh asset paths, one per line) also exports a simpler copy of each as `<name>_far.fbx` (first level with at most `--far-ratio` of the vertices, default 0.1). If the full export is already done, `--far-only` makes just those copies and writes `manifest_far.json`, which the importer merges in. The importer then sets `ModelLod` on catalog and level models and `simpler` on Scatters (`--far-distance M`, default about 8 times the model's size, at least 40 m).
+
 ## 2. Import (no Unreal needed)
 
 ```
