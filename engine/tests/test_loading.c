@@ -3,6 +3,8 @@
 #include "engine/loading.h"
 #include "engine/scene.h"
 #include "engine/ecs.h"
+#include "engine/assets.h"
+#include "engine/savefile.h"
 #include <stdio.h>
 
 #define FILE_NAME "loading_test.scene"
@@ -94,7 +96,28 @@ TEST(loading_state) {
     Loading_Draw(100, 100, 0.016f);             // not active: draws nothing, needs no window
 }
 
+TEST(assets_open_on_a_thread) {
+    SaveFile_MakeFolder("loading_proj/assets");
+    for (int i = 0; i < 40; i++) {
+        char path[128];
+        snprintf(path, sizeof path, "loading_proj/assets/f%d.txt", i);
+        SaveFileText(path, "data");
+    }
+    AssetDatabase *plain = AssetDatabase_Open("loading_proj");
+    CHECK(plain != NULL);
+    AssetOpen *o = AssetDatabase_OpenAsync("loading_proj");
+    CHECK(o != NULL);
+    float f = 0;
+    for (int i = 0; i < 100000 && !AssetDatabase_OpenProgress(o, &f); i++) CHECK(f >= 0 && f <= 1);
+    AssetDatabase *threaded = AssetDatabase_OpenFinish(o);
+    CHECK(threaded != NULL);
+    CHECK_EQ_INT(AssetDatabase_Count(threaded), AssetDatabase_Count(plain));
+    AssetDatabase_Close(threaded);
+    AssetDatabase_Close(plain);
+}
+
 int main(void) {
+    RUN(assets_open_on_a_thread);
     RUN(sliced_load_matches_plain_load);
     RUN(end_finishes_what_is_left);
     RUN(cancel_and_missing_file);

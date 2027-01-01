@@ -650,6 +650,56 @@ const Model *ModelCache_Get(ModelCache *c, const char *path) {
     return &c->placeholder;
 }
 
+// ---- Loading every model a scene uses, in slices (scene_render.h) ----
+struct ModelWarm {
+    ModelCache *cache;
+    char (*paths)[128];
+    int count, next;
+};
+
+static int warm_cmp(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+ModelWarm *ModelWarm_Begin(World *world, ModelCache *c) {
+    ComponentId cid = World_FindComponent(world, "Model");
+    if (cid == COMPONENT_NONE || !c) return NULL;
+    ModelWarm *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    w->cache = c;
+    int cap = 0;
+    for (Query q = World_Query(world, &cid, 1); Query_Next(&q);) {
+        const CModel *m = q.data[0];
+        if (!m->path[0]) continue;
+        if (w->count == cap) {
+            cap = cap ? cap * 2 : 256;
+            char (*grown)[128] = realloc(w->paths, (size_t)cap * sizeof *w->paths);
+            if (!grown) break;
+            w->paths = grown;
+        }
+        snprintf(w->paths[w->count++], sizeof w->paths[0], "%s", m->path);
+    }
+    qsort(w->paths, (size_t)w->count, sizeof w->paths[0], warm_cmp);
+    int k = 0;                                           // each path once
+    for (int i = 0; i < w->count; i++)
+        if (k == 0 || strcmp(w->paths[k - 1], w->paths[i]) != 0) memmove(w->paths[k++], w->paths[i], sizeof w->paths[0]);
+    w->count = k;
+    if (!w->count) { free(w->paths); free(w); return NULL; }
+    return w;
+}
+
+bool ModelWarm_Step(ModelWarm *w, double budget_ms) {
+    if (!w) return true;
+    double end = GetTime() + budget_ms / 1000.0;
+    while (w->next < w->count) {
+        ModelCache_Get(w->cache, w->paths[w->next++]);
+        if (budget_ms >= 0 && GetTime() >= end) break;
+    }
+    return w->next >= w->count;
+}
+
+float ModelWarm_Progress(const ModelWarm *w) { return w && w->count ? (float)w->next / (float)w->count : 1.0f; }
+int   ModelWarm_Count(const ModelWarm *w) { return w ? w->count : 0; }
+void  ModelWarm_End(ModelWarm *w) { if (w) { free(w->paths); free(w); } }
+
 BoundingBox ModelCache_Bounds(ModelCache *c, const char *path) {
     CacheEntry *e = entry_of(c, path);
     return e ? e->bounds : UNIT_CUBE;

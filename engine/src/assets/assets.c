@@ -4,6 +4,8 @@
 #include "engine/log.h"
 #include "assets/asset_import.h"
 #include "engine/jobs.h"
+#include "engine/thread.h"
+#include <stdatomic.h>
 #include "core/path_util.h"
 #include "cJSON.h"
 #include <raylib.h>
@@ -41,6 +43,8 @@ struct AssetDatabase {
     int           task_count, task_cap;
     struct Later { char guid[ASSET_GUID_LEN + 1]; AssetEvent ev; } *later;
     int           later_count, later_cap;
+    // How far a scan is (AssetDatabase_OpenAsync): files looked at, and imports run of those queued
+    atomic_int    scan_done, scan_total, imp_done, imp_total;
 };
 
 // ---------- Small helpers ----------
@@ -413,12 +417,15 @@ static void import_batch(void *data, int begin, int end, int thread) {
     for (int i = begin; i < end; i++) {
         struct ImportTask *t = &database->tasks[i];
         t->info.imported = AssetImport_Run(t->info.type, t->full, database->root, t->data, t->size, &t->info, t->err, sizeof t->err);
+        atomic_fetch_add(&database->imp_done, 1);
     }
 }
 
 // Runs the batched imports (in parallel), stores what they found, then sends the events
 // that waited for them
 static void flush_imports(AssetDatabase *database) {
+    atomic_store(&database->imp_done, 0);
+    atomic_store(&database->imp_total, database->task_count);
     Jobs_ParallelFor(database->task_count, 1, import_batch, database);
     for (int i = 0; i < database->task_count; i++) {
         struct ImportTask *t = &database->tasks[i];
@@ -573,7 +580,9 @@ static int scan(AssetDatabase *database, bool report_events) {
             files.v[k++] = t;
         }
 
+    atomic_store(&database->scan_total, files.n);
     for (int i = 0; i < files.n; i++) {
+        atomic_store(&database->scan_done, i);
         const char *rel = files.v[i];
         snprintf(meta_rel, sizeof meta_rel, "%s.meta", rel);
         if (!list_has(&metas, meta_rel)) { list_add(&pending, rel); continue; }
@@ -736,7 +745,7 @@ static bool open_runtime(AssetDatabase *database) {
     return true;
 }
 
-AssetDatabase *AssetDatabase_Open(const char *root) {
+static AssetDatabase *open_new(const char *root) {
     AssetDatabase *database = calloc(1, sizeof *database);
     if (!database) return NULL;
     if (!Path_Normalize(root && root[0] ? root : ".", database->root, sizeof database->root)) {
@@ -744,6 +753,10 @@ AssetDatabase *AssetDatabase_Open(const char *root) {
         free(database);
         return NULL;
     }
+    return database;
+}
+
+static AssetDatabase *open_work(AssetDatabase *database) {
     if (open_runtime(database)) {
         Log_Info("Assets: %d assets from the packed index", database->count);
         return database;
@@ -752,6 +765,56 @@ AssetDatabase *AssetDatabase_Open(const char *root) {
     scan(database, false);
     Log_Info("Assets: %d assets in %s/assets (%d imported, the rest from the cache)", database->count, database->root, database->imports);
     return database;
+}
+
+AssetDatabase *AssetDatabase_Open(const char *root) {
+    AssetDatabase *database = open_new(root);
+    return database ? open_work(database) : NULL;
+}
+
+// ---- Opening on a thread of its own, so a loading screen can show how far it is ----
+struct AssetOpen {
+    AssetDatabase *database;
+    Thread thread;
+    atomic_bool done;
+    bool started;
+};
+
+static void open_thread(void *arg) {
+    struct AssetOpen *o = arg;
+    open_work(o->database);
+    atomic_store(&o->done, true);
+}
+
+AssetOpen *AssetDatabase_OpenAsync(const char *root) {
+    struct AssetOpen *o = calloc(1, sizeof *o);
+    if (!o) return NULL;
+    o->database = open_new(root);
+    if (!o->database) { free(o); return NULL; }
+    o->started = Thread_Create(&o->thread, open_thread, o);
+    if (!o->started) { open_thread(o); }                 // no thread: done here, with no progress
+    return o;
+}
+
+bool AssetDatabase_OpenProgress(const AssetOpen *o, float *fraction) {
+    if (!o) { *fraction = 1; return true; }
+    if (atomic_load(&o->done)) { *fraction = 1; return true; }
+    const AssetDatabase *d = o->database;
+    int total = atomic_load(&d->scan_total), done = atomic_load(&d->scan_done);
+    int it = atomic_load(&d->imp_total), id = atomic_load(&d->imp_done);
+    float reading = total > 0 ? (float)done / (float)total : 0.0f;
+    float importing = it > 0 ? (float)id / (float)it : 0.0f;
+    // reading and hashing the files is the first third; the queued imports are the rest
+    *fraction = it > 0 ? 0.3f + 0.7f * importing : 0.3f * reading;
+    return false;
+}
+
+AssetDatabase *AssetDatabase_OpenFinish(AssetOpen *o) {
+    if (!o) return NULL;
+    if (o->started) Thread_Join(&o->thread);
+    AssetDatabase *d = o->database;
+    free(o);
+    return d;
 }
 
 void AssetDatabase_Close(AssetDatabase *database) {

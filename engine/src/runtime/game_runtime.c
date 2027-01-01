@@ -990,14 +990,29 @@ static char level_scene_path[512];
 static void level_finish(GameHost *h, bool resuming, bool built, bool loaded, int saved, const char *path);
 
 // One slice of a level being read. True while it goes on.
+static ModelWarm *level_warm;                  // then the level's models are loaded, a few a frame
+static bool level_scene_ok, level_warming;
+
 static bool level_step(GameHost *h) {
     if (!level_scene) return false;
-    bool done = Scene_LoadStep(level_scene, 30.0);
-    Loading_Update(Scene_LoadProgress(level_scene), Scene_LoadDetail(level_scene));
-    if (!done) return true;
-    bool ok = Scene_LoadEnd(level_scene, NULL);
+    if (!level_warming) {
+        bool done = Scene_LoadStep(level_scene, 30.0);
+        Loading_Update(0.7f * Scene_LoadProgress(level_scene), Scene_LoadDetail(level_scene));
+        if (!done) return true;
+        level_scene_ok = Scene_LoadEnd(level_scene, NULL);
+        level_warm = level_scene_ok ? ModelWarm_Begin(h->world, h->models) : NULL;
+        level_warming = true;
+        return true;
+    }
+    if (level_warm && !ModelWarm_Step(level_warm, 30.0)) {
+        Loading_Update(0.7f + 0.3f * ModelWarm_Progress(level_warm), "Loading models and textures");
+        return true;
+    }
+    ModelWarm_End(level_warm);
+    level_warm = NULL;
+    level_warming = false;
     level_scene = NULL;
-    level_finish(h, false, false, ok, 0, level_scene_path);
+    level_finish(h, false, false, level_scene_ok, 0, level_scene_path);
     Loading_End();
     return false;
 }
@@ -1409,7 +1424,12 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
 }
 
 void GameRuntime_Stop(GameHost *h) {
-    if (level_scene) { Scene_LoadEnd(level_scene, NULL); level_scene = NULL; Loading_End(); }
+    if (level_scene) {
+        if (!level_warming) Scene_LoadCancel(level_scene);
+        ModelWarm_End(level_warm);
+        level_warm = NULL; level_warming = false; level_scene = NULL;
+        Loading_End();
+    }
     Hooks_Clear();                                         // they point into the game
     Hooks_SetWorld(NULL);
     pick_host = NULL;

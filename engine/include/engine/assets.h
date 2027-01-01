@@ -73,6 +73,13 @@ typedef struct AssetDatabase AssetDatabase;
 // Opens (scanning and importing as needed) the assets of the project folder 'root'.
 // NULL only when out of memory.
 AssetDatabase    *AssetDatabase_Open(const char *root);
+// The same on a thread of its own, for a loading screen: OpenAsync starts it; OpenProgress says how far it is (0 to 1)
+// and returns true when it has finished; OpenFinish waits if it has not and returns the database. Use no other
+// assets.h function meanwhile.
+typedef struct AssetOpen AssetOpen;
+AssetOpen        *AssetDatabase_OpenAsync(const char *root);
+bool              AssetDatabase_OpenProgress(const AssetOpen *open, float *fraction);
+AssetDatabase    *AssetDatabase_OpenFinish(AssetOpen *open);
 void        AssetDatabase_Close(AssetDatabase *database);           // writes the cache
 bool        AssetDatabase_IsRuntime(const AssetDatabase *database); // read from a packed asset_index.json
 const char *AssetDatabase_Root(const AssetDatabase *database);

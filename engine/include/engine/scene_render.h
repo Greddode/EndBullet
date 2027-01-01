@@ -37,6 +37,18 @@ void         ModelCache_Destroy(ModelCache *c);              // unloads every mo
 // when gpu = false. The pointer stays valid until the cache is destroyed (a reload
 // changes the Model it points at, not the pointer).
 const Model *ModelCache_Get(ModelCache *c, const char *path);
+
+// Loads every model the scene uses, a few at a time, so a loading screen can show how far it is (loading.h). Without
+// it each model loads when first drawn, which makes the first frames slow in a scene with hundreds of them.
+//   ModelWarm *w = ModelWarm_Begin(world, cache);
+//   while (!ModelWarm_Step(w, 30)) { ... Loading_Update(ModelWarm_Progress(w), "Loading models") ... a frame ... }
+//   ModelWarm_End(w);
+typedef struct ModelWarm ModelWarm;
+ModelWarm *ModelWarm_Begin(World *world, ModelCache *c);       // NULL when there is nothing to load
+bool       ModelWarm_Step(ModelWarm *w, double budget_ms);     // true when all are loaded
+float      ModelWarm_Progress(const ModelWarm *w);             // 0 to 1
+int        ModelWarm_Count(const ModelWarm *w);                // distinct models
+void       ModelWarm_End(ModelWarm *w);                        // NULL is fine
 // Local-space bounds (the model's own transform included); a 1 m cube centred on the
 // origin for "", missing and bad files.
 BoundingBox  ModelCache_Bounds(ModelCache *c, const char *path);

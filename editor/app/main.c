@@ -277,8 +277,8 @@ static void on_asset_change(AssetEvent ev, const AssetInfo *a, void *user) {
     ModelCache_Reload(ed.models, a->path);
 }
 
-static void open_scene_assets(void) {
-    ed.assets = AssetDatabase_Open(ed.project.root);
+static void open_scene_assets_from(AssetDatabase *database) {
+    ed.assets = database;
     Assets_SetCurrent(ed.assets);         // scenes name models by "guid:..."
     AssetDatabase_SetCallback(ed.assets, on_asset_change, NULL);
     ed.models = ModelCache_Create(ed.project.root, true);
@@ -301,14 +301,19 @@ static void open_scene_finish(void) {
     if (ed.terrain && !legacy_terrain) Viewport_FocusOn(Terrain_Center(ed.terrain));
 }
 
+static void open_scene_assets(void) { open_scene_assets_from(AssetDatabase_Open(ed.project.root)); }
+
 static void open_scene(void) {
     open_scene_assets();
     SceneEdit_Open();
     open_scene_finish();
 }
 
-// Opening a project over several frames (Editor_OpenProjectSliced): 1 the asset database, 2 the scene, 3 the rest
+// Opening a project over several frames (Editor_OpenProjectSliced): 1 the asset database (on its own thread), 2 the
+// scene, 3 the models it uses, 4 the rest
 static int open_stage;
+static AssetOpen *opening_assets;
+static ModelWarm *opening_models;
 
 static bool open_project_head(const char *folder) {
     Editor_CloseProject();
@@ -348,18 +353,41 @@ void Editor_OpeningFrame(void) {
     const char *detail;
     switch (open_stage) {
     case 1:
-        open_scene_assets();
+        if (!opening_assets) {
+            opening_assets = AssetDatabase_OpenAsync(ed.project.root);
+            break;
+        }
+        if (!AssetDatabase_OpenProgress(opening_assets, &fraction)) {         // importing models and textures
+            Loading_Update(0.02f + 0.38f * fraction, "Importing models and textures");
+            break;
+        }
+        open_scene_assets_from(AssetDatabase_OpenFinish(opening_assets));
+        opening_assets = NULL;
         SceneEdit_OpenBegin();
-        Loading_Update(0.2f, "Reading the scene file");
+        Loading_Update(0.4f, "Reading the scene file");
         open_stage = 2;
         break;
     case 2:
         if (SceneEdit_OpenStep(30.0, &fraction, &detail)) open_stage = 3;
-        Loading_Update(0.2f + 0.7f * fraction, detail);
+        Loading_Update(0.4f + 0.2f * fraction, detail);
         break;
     case 3:
         SceneEdit_OpenEnd();
+        opening_models = ModelWarm_Begin(ed.world, ed.models);
+        open_stage = 4;
+        Loading_Update(0.6f, "Loading models and textures");
+        break;
+    case 4:
+        if (!ModelWarm_Step(opening_models, 30.0)) {
+            Loading_Update(0.6f + 0.35f * ModelWarm_Progress(opening_models), "Loading models and textures");
+            break;
+        }
+        ModelWarm_End(opening_models);
+        opening_models = NULL;
         Loading_Update(0.95f, "Setting up the editor");
+        open_stage = 5;
+        break;
+    case 5:
         open_scene_finish();
         recent_add(ed.project.root);
         AutosaveEdit_ProjectOpened();
@@ -403,7 +431,13 @@ bool Editor_CreateProject(const char *folder, const char *name, const char *temp
 }
 
 void Editor_CloseProject(void) {
-    if (open_stage) { open_stage = 0; Loading_End(); }
+    if (open_stage) {
+        open_stage = 0;
+        if (opening_assets) { AssetDatabase_Close(AssetDatabase_OpenFinish(opening_assets)); opening_assets = NULL; }
+        ModelWarm_End(opening_models);
+        opening_models = NULL;
+        Loading_End();
+    }
     Editor_PruneRecent();                               // the start page shows the list next
     Thumbs_Clear();
     MaterialPreview_Clear();
@@ -621,7 +655,7 @@ static void on_draw(World *world) {
     if (open_stage) {
         Editor_OpeningDraw(GetScreenWidth(), GetScreenHeight());
         static int drawn;
-        if (loading_shot && shot_file && open_stage == 2 && ++drawn == 6) { TakeScreenshot(shot_file); App_RequestQuit(); }
+        if (loading_shot && shot_file && open_stage >= 1 && ++drawn == shot_frame) { TakeScreenshot(shot_file); App_RequestQuit(); }
         return;
     }
     if (ed.has_project) {
