@@ -93,10 +93,18 @@ void r_apply_uniforms(RShader *s, Matrix model, Matrix view, Matrix projection, 
     for (int b = 0; b < s->nblocks; b++) sg_apply_uniforms(b, &(sg_range){ s->blob + s->block_off[b], (size_t)s->block_size[b] });
 }
 
+static int phase_now;
+static RenderPhaseStats phase_stats[8];
+void             Render_SetPhase(int phase) { phase_now = phase >= 0 && phase < 8 ? phase : 0; }
+RenderPhaseStats Render_PhaseStats(int phase) { return phase >= 0 && phase < 8 ? phase_stats[phase] : (RenderPhaseStats){ 0 }; }
+void             Render_ResetPhaseStats(void) { for (int i = 0; i < 8; i++) phase_stats[i] = (RenderPhaseStats){ 0 }; }
+
 void Render_Draw(const RenderDraw *d) {
     RShader *s = d ? r_shader(d->shader.id) : NULL;
     RBuf *pos = d ? r_buffer(d->attrs[RENDER_ATTR_POSITION].id) : NULL;
     if (!s || !pos || d->count <= 0) return;
+    phase_stats[phase_now].draws++;
+    phase_stats[phase_now].triangles += (long)(d->count / 3) * (d->instances > 1 ? d->instances : 1);
     r_batch_flush();                            // what was drawn before stays before
     r_pass_ensure();
     RTarget t = r_target();

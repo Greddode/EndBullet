@@ -5,7 +5,7 @@
 //   ./bench_stress [--stress 10000,50000,200000] [--frames 300] [--report out.json]
 //                  [--load 1000,5000,10000,20000] [--window] [--dir folder] [--threads n]
 //                  [--draw-distance metres] [--cards metres] [--lod] [--no-batching]
-//                  [--scene city|battle] [--max-ms limit]
+//                  [--scene city|battle|town] [--max-ms limit]
 //
 // --scene city: 5,000 props, 200 walkers and a sortable 10,000-row table. --scene battle: 1,000 animated soldiers
 // in 40 squads crossing a map with 300 obstacles. Each runs headless on its own, and with --max-ms the program
@@ -28,6 +28,7 @@
 #include "engine/render.h"
 #include "engine/scene.h"
 #include "engine/scene_render.h"
+#include "engine/scatter.h"
 #include "engine/terrain.h"
 #include <raylib.h>
 #include "rlcompat.h"
@@ -287,6 +288,8 @@ static void write_project(void) {
     write_ball("small.obj", 4, 6);
     write_ball("medium.obj", 8, 12);
     write_ball("large.obj", 16, 24);
+    if (scene && strcmp(scene, "town") == 0)                              // 300 different kit pieces, 40 to 1,500 triangles
+        for (int k = 0; k < 300; k++) { char name[32]; snprintf(name, sizeof name, "kit%d.obj", k); write_ball(name, 3 + k % 15, 6 + k % 20); }
     write_animated();
     write_text("stress.lua", SCRIPT);
     write_terrain();
@@ -313,7 +316,8 @@ static void fill(World *w, int n, Mix *mix) {
         t->position = (Vector3){ px, ground(px, pz), pz };
         unsigned role = ((unsigned)i * 2654435761u >> 8) % 1000u;
         CModel *m = add(w, e, "Model");
-        snprintf(m->path, sizeof m->path, "%s", role >= 15 && role < 20 ? "anim.gltf" : models[i % 3]);
+        if (scene && strcmp(scene, "town") == 0 && role >= 20) snprintf(m->path, sizeof m->path, "kit%d.obj", (int)(((unsigned)i * 40503u >> 4) % 300u));
+        else snprintf(m->path, sizeof m->path, "%s", role >= 15 && role < 20 ? "anim.gltf" : models[i % 3]);
         m->tint = WHITE;
         mix->models++;
         if (lods && i % 3 && !(role >= 15 && role < 20)) {             // the medium and large balls
@@ -470,6 +474,25 @@ static bool build(Stress *s, int n) {
             na->speed = 4; na->group = squad + 1; na->radius = 0.3f; na->stopping_distance = 0.5f;
             na->slot = (Vector2){ (float)(i % 5 - 2) * 0.8f, (float)((i % 25) / 5) * -0.8f };
             s->mix.animated++; s->mix.agents++;
+        }
+    }
+    if (scene && strcmp(scene, "town") == 0) {                         // 2 million scatter copies in 20 files, as an imported town has
+        Scatter_SetRoot(dir);
+        for (int f = 0; f < 20; f++) {
+            char name[64];
+            snprintf(name, sizeof name, "town%d", f);
+            CScatter *sc = add(w, Scene_Create(w, name, ENTITY_NULL), "Scatter");
+            *sc = *(const CScatter *)CScatterType.defaults;
+            snprintf(sc->model, sizeof sc->model, "%s", f % 2 ? "medium.obj" : "small.obj");
+            snprintf(sc->data, sizeof sc->data, "%s.scatter", name);
+            sc->cull_distance = 200;
+            ScatterSet *set = Scatter_Get(dir, sc->data);
+            unsigned r = 12345u + (unsigned)f;
+            for (int k = 0; k < 100000; k++) {
+                r = r * 1664525u + 1013904223u; float x = (float)(r >> 8) / 16777216.0f * AREA;
+                r = r * 1664525u + 1013904223u; float z = (float)(r >> 8) / 16777216.0f * AREA;
+                ScatterSet_Add(set, (ScatterInstance){ x, ground(x, z), z, (float)(r & 255) * 0.0246f, 0.6f + (float)(k % 7) * 0.2f });
+            }
         }
     }
     if (scene && strcmp(scene, "city") == 0) {                         // a table of 10,000 rows, open
@@ -733,11 +756,16 @@ static void on_draw(World *w) {
     Camera3D cam = view_of(&shown);
     ClearBackground((Color){ 150, 185, 220, 255 });
     BeginMode3D(cam);
+    Render_ResetPhaseStats();
     Scene_Lighting(w, shown.host.models, shown.terrain, cam.position);
     Terrain_Draw(shown.terrain, cam.position);
     Scene_Draw(w, shown.host.models);
     last_drawn = Scene_CullStats().drawn;
     last_calls = Scene_DrawCalls();
+    if (shown.frame == WARMUP + frames / 2) {
+        static const char *const names[] = { "other", "models", "scatter", "shadow passes", "far pictures" };
+        for (int ph = 1; ph < 5; ph++) { RenderPhaseStats st = Render_PhaseStats(ph); printf("  %-14s %7ld draw calls %10ld triangles\n", names[ph], st.draws, st.triangles); }
+    }
     if (shown.frame == WARMUP + frames / 2) printf("Frame %d: %d models drawn in %d mesh draw calls, %d animated copies skinned on the GPU\n", shown.frame, last_drawn, last_calls, Scene_GpuSkinned());
     Particles_Draw(w, cam, dir);
     EndMode3D();
@@ -793,7 +821,8 @@ int main(int argc, char **argv) {
     if (scene) {
         if (strcmp(scene, "city") == 0) { counts[0] = 5000; agents_override = 200; }
         else if (strcmp(scene, "battle") == 0) { counts[0] = 300; agents_override = 0; }
-        else { printf("--scene is city or battle\n"); return 1; }
+        else if (strcmp(scene, "town") == 0) { counts[0] = 40000; agents_override = 0; }
+        else { printf("--scene is city, battle or town\n"); return 1; }
         count_n = 1; load_n = 0;
     }
     if (frames < 1) frames = 1;

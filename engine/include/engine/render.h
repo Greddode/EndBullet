@@ -213,6 +213,13 @@ typedef struct {
 // A mesh, with the current view, projection, target and state
 void Render_Draw(const RenderDraw *d);
 
+// What Render_Draw was given, counted by phase (a number 0..7 the caller sets; 0 at the start). For finding out where a frame's
+// drawing goes: draw calls and triangles (copies counted).
+typedef struct { long draws, triangles; } RenderPhaseStats;
+void             Render_SetPhase(int phase);
+RenderPhaseStats Render_PhaseStats(int phase);
+void             Render_ResetPhaseStats(void);
+
 // The immediate batch: lines and triangles in the current view, projection and state,
 // recorded and drawn in order with the meshes (on flush, before a mesh, at the pass's end).
 typedef struct { float x, y, z, u, v; uint8_t r, g, b, a; } RenderVertex;

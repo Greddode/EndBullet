@@ -33,6 +33,7 @@
 #include "graphics/water_draw.h"
 #include "graphics/wind.h"
 #include "graphics/cards.h"
+enum { PHASE_MODELS = 1, PHASE_SCATTER = 2, PHASE_SHADOWS = 3, PHASE_CARDS = 4 };     // Render_SetPhase, counted for bench_stress
 #include "assets/material_cache.h"
 #include "graphics/light_volume.h"
 #include "graphics/lighting_internal.h"
@@ -1258,8 +1259,10 @@ void Scene_Lighting(const World *world, ModelCache *c, Terrain *terrain, Vector3
     if (c && c->gpu) Environment_Update(world, c, c->root, terrain, eye);    // the sky's light, and the reflection probes that are due
     if (c && c->gpu) {
         Profiler_Begin(z_shadow);
+        Render_SetPhase(PHASE_SHADOWS);
         Shadows_Render(world, c, terrain, eye);
         LocalShadows_Render(world, c, terrain, eye);
+        Render_SetPhase(0);
         Profiler_End(z_shadow);
     }
     else { Shadows_Off(); LocalShadows_Off(); }
@@ -2491,6 +2494,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (!c || !c->gpu) return 0;
     Vector3 eye = view_eye();
     model_root = c->root;
+    if (!view_models) Render_SetPhase(PHASE_MODELS);
     if (!view_models) custom_n = 0;
     if (!view_models) {       // (the first-person pass keeps the lights the world was drawn with)
         if (!lighting_ready) { Lighting_Collect(w, eye); Shadows_Off(); LocalShadows_Off(); Lighting_Upload(); }
@@ -2639,11 +2643,13 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (batch_n) draw_batched(batch, batch_n, eye);
     if (skin_n) draw_skinned(skinq, skin_n, eye);
     batch_n = skin_n = 0;
-    if (cards_n) { mesh_draw_calls += draw_card_copies(cards_at, cards_n, eye); cards_n = 0; }
+    if (cards_n) { Render_SetPhase(PHASE_CARDS); mesh_draw_calls += draw_card_copies(cards_at, cards_n, eye); Render_SetPhase(PHASE_MODELS); cards_n = 0; }
     if (part == 0 && !view_models) {
         scatter_stats = (SceneCullStats){ 0 };
         if (lit) {
+            Render_SetPhase(PHASE_SCATTER);
             draw_scatter(w, c, &view, eye, NULL);
+            Render_SetPhase(PHASE_MODELS);
             mesh_draw_calls += Grass_Draw(w, c, ground_now, &view, eye);
         }
         stats.drawn += scatter_stats.drawn;
@@ -2655,6 +2661,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     }
     }
     Decals_Free(&decals);
+    Render_SetPhase(0);
     free(cards_at);
     free(batch);
     free(skinq);
