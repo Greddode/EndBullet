@@ -131,6 +131,24 @@ def flip_green(path):
     return True
 
 
+def downscale(path, limit):
+    """Shrinks a PNG so its longest side is at most 'limit' (needs Pillow). True when it did, or it was small enough."""
+    if Image is None:
+        return False
+    try:
+        im = Image.open(path)
+        w, h = im.size
+        if max(w, h) <= limit:
+            return True
+        k = limit / max(w, h)
+        if im.mode in ("I;16", "I", "F", "P", "LA", "PA"):
+            im = im.convert("RGBA" if "A" in im.mode or im.mode == "P" else "L" if im.mode != "F" else "F")
+        im.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS).save(path)
+        return True
+    except Exception:
+        return False
+
+
 # ---------- project layout
 class Project:
     def __init__(self, root, pack):
@@ -567,7 +585,7 @@ def main():
     ap.add_argument("--scatter-cards", type=float, default=0, metavar="M",
                     help="Scatter copies further than this are drawn as flat pictures of the model (much cheaper; 60-100 is typical)")
     ap.add_argument("--texture-max-size", type=int, default=0, metavar="PX",
-                    help="write a .meta that caps every imported texture at this size (512, 1024, 2048...)")
+                    help="make every imported texture at most this big on its longest side (512, 1024, 2048...): the PNG is shrunk (needs Pillow) and a .meta cap is written")
     ap.add_argument("--levels", action="store_true",
                     help="also build scenes from the exported levels (off by default: the assets are imported, "
                          "plus a catalog scene that lays every model out to browse)")
@@ -585,7 +603,7 @@ def main():
     proj = Project(a.project_dir, pack)
     stats = dict(meshes=0, textures=0, materials=0, normals_flipped=0, normals_not_flipped=0,
                  entities=0, scatter=0, scatter_instances=0, tilted=0, lights=0, skipped=0,
-                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0, cells=0)
+                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0, cells=0, textures_shrunk=0, textures_not_shrunk=0)
     # textures
     textures = {t["asset"]: t for t in man["textures"]}
     tex_files = {}
@@ -608,6 +626,10 @@ def main():
             else:
                 stats["normals_not_flipped"] += 1
         if a.texture_max_size:
+            if downscale(proj.full(rel), a.texture_max_size):
+                stats["textures_shrunk"] += 1
+            else:
+                stats["textures_not_shrunk"] += 1
             proj.meta(rel, "texture", {"max_size": a.texture_max_size})
         tex_files[t["asset"]] = rel
         stats["textures"] += 1
@@ -679,6 +701,9 @@ def main():
     if stats["normals_not_flipped"]:
         print("  Pillow is missing, so %d normal maps still have Unreal's green direction. "
               "Run: pip install pillow, then import again." % stats["normals_not_flipped"])
+    if stats["textures_not_shrunk"]:
+        print("  %d textures were not made smaller: Pillow is missing (pip install pillow). The .meta size cap is written, "
+              "but it may not limit what an editor or player loads; use the graphics quality 'texture_size' too." % stats["textures_not_shrunk"])
     if stats["tilted"]:
         print("  %d scattered instances are tilted; a Scatter only turns around the up axis, "
               "so they stand upright." % stats["tilted"])

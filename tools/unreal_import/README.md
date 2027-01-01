@@ -47,7 +47,7 @@ Options for big scenes (a town of tens of thousands of objects):
 | `--draw-distance M` | Models further than this are not drawn |
 | `--scatter-cull M` | Scatter copies further than this are not drawn (default 300) |
 | `--scatter-cards M` | Scatter copies further than this are drawn as flat pictures that turn to the camera (60 to 100 is typical) |
-| `--texture-max-size PX` | Caps every imported texture at this size (a `.meta` setting) |
+| `--texture-max-size PX` | Makes every imported texture at most this big on its longest side: the PNG is shrunk (needs Pillow, `pip install pillow`) and a `.meta` cap is written |
 
 ## Limits
 
