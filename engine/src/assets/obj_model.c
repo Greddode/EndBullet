@@ -72,6 +72,20 @@ static bool keyword(const char *line, const char *word, const char **rest) {
     return true;
 }
 
+// Up to max numbers from the start of s, like sscanf("%f %f %f"), but with strtof: sscanf measures the whole rest of the
+// text first, so a file of 500,000 triangles in one buffer took time by the square of its size
+static int read_floats(const char *s, float *out, int max) {
+    int n = 0;
+    while (n < max) {
+        char *end;
+        float f = strtof(s, &end);
+        if (end == s) break;
+        out[n++] = f;
+        s = end;
+    }
+    return n;
+}
+
 static unsigned char unit_byte(float v) { return (unsigned char)(Clamp(v, 0, 1) * 255.0f + 0.5f); }
 
 static void read_mtl(Materials *ms, const char *path) {
@@ -163,16 +177,16 @@ Model ObjModel_Load(const char *path) {
         const char *r;
         if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
             float p[3] = { 0, 0, 0 };
-            sscanf(line + 2, "%f %f %f", &p[0], &p[1], &p[2]);
+            read_floats(line + 2, p, 3);
             push(&v, p, 3);
         } else if (keyword(line, "vt", &r)) {
             float t[2] = { 0, 0 };
-            sscanf(r, "%f %f", &t[0], &t[1]);
+            read_floats(r, t, 2);
             t[1] = 1.0f - t[1];                              // OBJ's V runs up
             push(&vt, t, 2);
         } else if (keyword(line, "vn", &r)) {
             float n[3] = { 0, 1, 0 };
-            sscanf(r, "%f %f %f", &n[0], &n[1], &n[2]);
+            read_floats(r, n, 3);
             push(&vn, n, 3);
         } else if (keyword(line, "mtllib", &r)) {
             char word[PATH_UTIL_MAX], full[PATH_UTIL_MAX * 2];
