@@ -1,0 +1,12 @@
+{
+	"format":	1,
+	"kind":	"script",
+	"variables":	[],
+	"nodes":	[{
+			"id":	1,
+			"type":	"event.update",
+			"x":	0,
+			"y":	0
+		}],
+	"links":	[]
+}

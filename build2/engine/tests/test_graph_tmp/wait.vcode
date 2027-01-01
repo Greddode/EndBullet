@@ -1,0 +1,40 @@
+{
+	"format":	1,
+	"kind":	"script",
+	"variables":	[],
+	"nodes":	[{
+			"id":	1,
+			"type":	"event.start",
+			"x":	0,
+			"y":	0
+		}, {
+			"id":	2,
+			"type":	"flow.wait",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"seconds":	"0.5"
+			}
+		}, {
+			"id":	3,
+			"type":	"ecs.set",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"component":	"Transform",
+				"field":	"position.y",
+				"value":	"7"
+			}
+		}],
+	"links":	[{
+			"from":	1,
+			"from_pin":	"then",
+			"to":	2,
+			"to_pin":	"in"
+		}, {
+			"from":	2,
+			"from_pin":	"then",
+			"to":	3,
+			"to_pin":	"in"
+		}]
+}

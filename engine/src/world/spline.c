@@ -1,4 +1,5 @@
 // Splines (spline.h): the curve, a measured copy of it, and the functions scripts use
+#include "engine/log.h"
 #include "engine/spline.h"
 #include "engine/scene.h"
 #include <raymath.h>
@@ -92,7 +93,8 @@ uint32_t Spline_Hash(const CSpline *s) {
 // ---------- Editing ----------
 
 bool SplineData_Insert(CSpline *s, int index, Vector3 p) {
-    if (!s || s->count >= SPLINE_MAX_POINTS || index < 0 || index > s->count) return false;
+    if (s && s->count >= SPLINE_MAX_POINTS) { Log_Warning("Spline: a spline holds at most %d points; use a second spline for more", SPLINE_MAX_POINTS); return false; }
+    if (!s || index < 0 || index > s->count) return false;
     for (int i = s->count; i > index; i--) {
         s->points[i] = s->points[i - 1];
         s->handles[i] = s->handles[i - 1];

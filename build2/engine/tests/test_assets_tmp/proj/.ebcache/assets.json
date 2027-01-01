@@ -1,0 +1,128 @@
+{
+	"version":	1,
+	"importer":	2,
+	"assets":	{
+		"962a920ba093f246a18b28c45823ae83":	{
+			"path":	"assets/notes.txt",
+			"size":	5,
+			"mtime":	1798831352,
+			"hash":	"40906c71b95bdbaa",
+			"settings":	"08f44b07b5901a25",
+			"type":	"data",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+			},
+			"deps":	[]
+		},
+		"e72f55a21c7c29825bb534b2762a850a":	{
+			"path":	"assets/textures/stone.png",
+			"size":	81,
+			"mtime":	1798831352,
+			"hash":	"cbe85786df450320",
+			"settings":	"08f44b07b5901a25",
+			"type":	"texture",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+				"width":	4,
+				"height":	2,
+				"channels":	4,
+				"has_alpha":	true
+			},
+			"deps":	[]
+		},
+		"033cf7b4e95ba46397c208d62afc51a5":	{
+			"path":	"assets/sfx/hit.wav",
+			"size":	4454,
+			"mtime":	1798831352,
+			"hash":	"c3dc722e8a005bda",
+			"settings":	"08f44b07b5901a25",
+			"type":	"audio",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+				"channels":	1,
+				"sample_rate":	22050,
+				"sample_size":	16,
+				"frames":	2205,
+				"seconds":	0.10000000149011612
+			},
+			"deps":	[]
+		},
+		"576d40ea1e9cafee0ece1a3c76083e09":	{
+			"path":	"assets/box.bin",
+			"size":	48,
+			"mtime":	1798831352,
+			"hash":	"74028390c8f8d332",
+			"settings":	"08f44b07b5901a25",
+			"type":	"data",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+			},
+			"deps":	[]
+		},
+		"63fb7abdeef7656ab7394fcc35dd7b86":	{
+			"path":	"assets/new.txt",
+			"size":	3,
+			"mtime":	1798831352,
+			"hash":	"2138d5192571b731",
+			"settings":	"08f44b07b5901a25",
+			"type":	"data",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+			},
+			"deps":	[]
+		},
+		"588de259bda3a254088d89393f268664":	{
+			"path":	"assets/box.gltf",
+			"size":	336,
+			"mtime":	1798831352,
+			"hash":	"dce55e4be8151a66",
+			"settings":	"08f44b07b5901a25",
+			"type":	"model",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+				"meshes":	1,
+				"primitives":	1,
+				"nodes":	1,
+				"vertices":	3,
+				"triangles":	1
+			},
+			"deps":	["assets/box.bin"]
+		},
+		"c05d508c5a9bf2824e2438d242ab36b6":	{
+			"path":	"assets/bad.png",
+			"size":	19,
+			"mtime":	1798831352,
+			"hash":	"4b53fb53a9d3594a",
+			"settings":	"08f44b07b5901a25",
+			"type":	"texture",
+			"imported":	false,
+			"error":	"not a readable image (unknown image type)",
+			"info":	{
+			},
+			"deps":	[]
+		},
+		"2d0e1c13d4614ec912f9aac150591e41":	{
+			"path":	"assets/textures/copy.png",
+			"size":	81,
+			"mtime":	1798831352,
+			"hash":	"cbe85786df450320",
+			"settings":	"08f44b07b5901a25",
+			"type":	"texture",
+			"imported":	true,
+			"error":	"",
+			"info":	{
+				"width":	4,
+				"height":	2,
+				"channels":	4,
+				"has_alpha":	true
+			},
+			"deps":	[]
+		}
+	}
+}

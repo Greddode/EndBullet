@@ -9,8 +9,8 @@ What the engine still counts in fixed numbers, and why. Lists that only grow wit
 | Lights drawn at once | 1024 | The lighting data is one array on the graphics card. |
 | Images in one draw | 16, 14 samplers | Graphics card limit; the shadow maps share one sampler. |
 | Sounds playing at once | 48 voices | The quietest one-shot is taken over when all are busy; looping and entity-owned sounds are not. |
-| Spline points | 64 per `Spline` | The points live inside the component. Use several splines for a longer road. |
-| Terrain decals | 64 per terrain | They are passed to the terrain shader as an array. |
+| Spline points | 64 per `Spline` | The points live inside the component. Use several splines for a longer road. Adding a 65th logs a warning. |
+| Terrain decals | 64 per terrain | They are passed to the terrain shader as an array. More are logged and not drawn. |
 | World-cell layers | 16 | One per `WorldCells` component. More are logged and ignored. |
 | Voxel worlds at once | 8 | Each runs its own streaming. |
 | Grass tufts in a cell | 2048 | A density limit: it keeps one cell from costing a frame. |

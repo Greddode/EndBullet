@@ -1,0 +1,48 @@
+{
+	"format":	1,
+	"kind":	"script",
+	"variables":	[{
+			"name":	"speed",
+			"type":	"number",
+			"value":	"3"
+		}],
+	"nodes":	[{
+			"id":	1,
+			"type":	"event.update",
+			"x":	0,
+			"y":	0
+		}, {
+			"id":	2,
+			"type":	"ecs.set",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"component":	"Transform",
+				"field":	"position.y"
+			}
+		}, {
+			"id":	3,
+			"type":	"math.mul",
+			"x":	0,
+			"y":	0,
+			"props":	{
+				"b":	"4"
+			}
+		}],
+	"links":	[{
+			"from":	1,
+			"from_pin":	"then",
+			"to":	2,
+			"to_pin":	"in"
+		}, {
+			"from":	1,
+			"from_pin":	"dt",
+			"to":	3,
+			"to_pin":	"a"
+		}, {
+			"from":	3,
+			"from_pin":	"r",
+			"to":	2,
+			"to_pin":	"value"
+		}]
+}
