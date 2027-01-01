@@ -232,6 +232,27 @@ TEST(wind_blows_its_way) {
     World_Destroy(world);
 }
 
+// A town of thousands of scatters has thousands of files: every one is found again by its path
+TEST(thousands_of_files) {
+    Scatter_FreeAll();
+    enum { N = 3000 };
+    static ScatterSet *sets[N];
+    char path[64];
+    for (int i = 0; i < N; i++) {
+        snprintf(path, sizeof path, "many/s%d.scatter", i);
+        sets[i] = Scatter_Get(DIR, path);
+        CHECK(sets[i] != NULL);
+        if (sets[i]) ScatterSet_Add(sets[i], (ScatterInstance){ (float)i, 0, 0, 0, 1 });
+    }
+    for (int i = 0; i < N; i += 7) {
+        snprintf(path, sizeof path, "many/s%d.scatter", i);
+        CHECK(Scatter_Get(DIR, path) == sets[i]);
+        CHECK_EQ_INT(ScatterSet_Count(sets[i]), 1);
+    }
+    CHECK(Scatter_Get("other_root", "many/s5.scatter") != sets[5]);      // the same path in another project is another set
+    Scatter_FreeAll();
+}
+
 int main(void) {
     RUN(fill_is_repeatable_and_dense_enough);
     RUN(rules_slope_height_spacing_and_scale);
@@ -241,5 +262,6 @@ int main(void) {
     RUN(component_registered_and_lua_functions_by_entity);
     RUN(grass_grows_where_it_may);
     RUN(wind_blows_its_way);
+    RUN(thousands_of_files);
     return TEST_RESULT();
 }
