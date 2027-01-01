@@ -1503,6 +1503,42 @@ static void cards_check(void) {
     }
 }
 
+// A texture with a .meta that caps it at 32 pixels must show up blurred; the same picture without a .meta shows its squares
+static void maxsize_build(void) {
+    sun(1, (Vector3){ 0, -0.3f, -1 })->ambient = (Color){ 120, 120, 120, 255 };
+    for (int k = 0; k < 2; k++) {
+        char path[640];
+        Image im = GenImageChecked(4096, 4096, 64, 64, BLACK, WHITE);
+        snprintf(path, sizeof path, "%s/%s.png", dir, k ? "capped" : "full");
+        ExportImage(im, path);
+        UnloadImage(im);
+        if (k) {
+            snprintf(path, sizeof path, "%s/capped.png.meta", dir);
+            SaveFileText(path, (char *)"{ \"settings\": { \"max_size\": 32 } }");
+        }
+        SurfaceMaterial m = matte();
+        snprintf(m.albedo_map, sizeof m.albedo_map, "%s.png", k ? "capped" : "full");
+        card(k ? "capped" : "full", &m, (Vector3){ k ? 1.2f : -1.2f, 0, 0 });
+    }
+    look((Vector3){ 0, 0, 4 }, (Vector3){ 0, 0, 0 }, 45);
+}
+static void maxsize_check(void) {
+    float spread[2];
+    for (int k = 0; k < 2; k++) {
+        float sum = 0, sq = 0;
+        int n = 0;
+        for (float y = -0.8f; y <= 0.8f; y += 0.04f)
+            for (float x = -0.8f; x <= 0.8f; x += 0.04f, n++) {
+                Vector3 c = at((Vector3){ (k ? 1.2f : -1.2f) + x, y, 0 });
+                sum += c.x; sq += c.x * c.x;
+            }
+        float mean = sum / (float)n;
+        spread[k] = sqrtf(fmaxf(sq / (float)n - mean * mean, 0));
+    }
+    CHECK(spread[0] > 20, "the picture without a .meta shows no squares (spread %.1f)", spread[0]);
+    CHECK(spread[1] < spread[0] * 0.4f, "a max_size of 32 in the .meta did not blur the picture: spread %.1f, %.1f without", spread[1], spread[0]);
+}
+
 static void hills(int cells, float high) {        // bare earth on the left half, the layer for grass on the right
     ground = Terrain_Create(cells, 1);
     float mid = (float)cells * 0.5f;
@@ -1883,7 +1919,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
     { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
-    { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
+    { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "maxsize", maxsize_build, maxsize_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
     { "eight", eight_build, eight_check }, { "meet", meet_build, meet_check }, { "cliff", cliff_build, cliff_check }, { "tilt", tilt_build, tilt_check }, { "valley", valley_build, show_check },
     { "noon", noon_build, noon_check }, { "dusk", dusk_build, dusk_check }, { "late", late_build, late_check }, { "grey", grey_build, grey_check },
     { "shore", shore_build, shore_check }, { "mirrored", mirrored_build, mirrored_check }, { "behind", behind_build, behind_check }, { "depths", depths_build, depths_check }, { "sea", sea_build, show_check }, { "below", below_build, below_check },
