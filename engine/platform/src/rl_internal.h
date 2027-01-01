@@ -9,6 +9,9 @@
 
 static inline char tolower_ascii(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 
+// the line gap SetTextLineSpacing set (the text code's)
+int rlc_text_line_spacing(void);
+
 // rl_core.c: sokol's log lines go through TraceLog
 void rlc_sokol_log(const char *tag, uint32_t level, uint32_t item, const char *message,
                    uint32_t line, const char *file, void *user);

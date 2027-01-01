@@ -911,6 +911,8 @@ int GetGlyphIndex(Font font, int codepoint)
 
 
 
+int rlc_text_line_spacing(void) { return textLineSpacing; }
+
 void SetTextLineSpacing(int spacing)
 {
     textLineSpacing = spacing;
