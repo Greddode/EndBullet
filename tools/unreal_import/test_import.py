@@ -19,6 +19,43 @@ def ident():
     return {"pos": [0, 0, 0], "axes": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}
 
 
+def fbx_node(name, props=b"", nprops=0, children=b""):
+    """A binary FBX 7.4 node (32-bit offsets); 'children' end with the null record when present."""
+    def build(start):
+        hdr = 13 + len(name)
+        body = props
+        end = start + hdr + len(body) + (len(children) + 13 if children else 0)
+        return struct.pack("<IIIB", end, nprops, len(props), len(name)) + name + body
+    # the end offset is absolute: the caller fixes it by nesting through fbx_file
+    return (name, props, nprops, children)
+
+
+def enc(node, start):
+    name, props, nprops, children = node
+    hdr = 13 + len(name)
+    child_bytes = b""
+    pos = start + hdr + len(props)
+    if children:
+        for c in children:
+            b = enc(c, pos)
+            child_bytes += b
+            pos += len(b)
+        child_bytes += b"\0" * 13
+        pos += 13
+    return struct.pack("<IIIB", pos, nprops, len(props), len(name)) + name + props + child_bytes
+
+
+def fbx_file(vertices):
+    arr = struct.pack("<III", len(vertices), 0, len(vertices) * 8) + struct.pack("<%dd" % len(vertices), *vertices)
+    vert = (b"Vertices", b"d" + arr, 1, [])
+    geo = (b"Geometry", b"", 0, [vert])
+    objs = (b"Objects", b"", 0, [geo])
+    out = b"Kaydara FBX Binary  \x00\x1a\x00" + struct.pack("<I", 7400)
+    pos = len(out)
+    b = enc(objs, pos)
+    return out + b + b"\0" * 13
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp0:
         tmp = os.environ.get("KEEP") or tmp0
@@ -26,7 +63,7 @@ def main():
         os.makedirs(ex + "/meshes"); os.makedirs(ex + "/textures"); os.makedirs(pr)
         for n in ("T_Wall_BaseColor", "T_Wall_Normal", "T_Wall_ORM"):
             png(ex + "/textures/%s.png" % n)
-        open(ex + "/meshes/SM_Wall.fbx", "wb").write(b"fake")
+        open(ex + "/meshes/SM_Wall.fbx", "wb").write(fbx_file([-100, -50, 0, 100, -50, 0, 100, 50, 300]))
         open(ex + "/meshes/SM_Tree.fbx", "wb").write(b"fake")
         tex = lambda n, c="TC_Default": {"asset": "/Game/T/" + n, "file": "textures/%s.png" % n, "srgb": True, "compression": c}
         yaw90 = {"pos": [100, 200, 300], "axes": [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]}
@@ -98,6 +135,14 @@ def main():
         assert not os.path.exists(pr4 + "/scenes/Test_L_Town.scene")          # no levels unless asked
         cat = json.load(open(pr4 + "/scenes/Test_catalog.scene"))
         assert sum("Model" in e["components"] for e in cat["entities"]) == 2
+        sys.path.insert(0, HERE)
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("iu", os.path.join(HERE, "import_unreal.py"))
+        iu = importlib.util.module_from_spec(sp); sp.loader.exec_module(iu)
+        lo, hi = iu.fbx_bounds(ex + "/meshes/SM_Wall.fbx")
+        assert [round(v, 3) for v in lo + hi] == [-1, 0, -0.5, 1, 3, 0.5], (lo, hi)        # engine frame: metres, Y up
+        wall = [e for e in cat["entities"] if e["components"]["Name"]["text"] == "SM_Wall"][0]
+        assert abs(wall["components"]["Transform"]["position"][0] - 4.0) < 1e-3 and abs(wall["components"]["Transform"]["position"][2] - 0.5) < 1e-3, wall   # after the unsized tree (3 m), moved so its left edge sits there
         assert json.load(open(pr4 + "/project.json"))["main_scene"] == "scenes/Test_catalog.scene"
         print("ok")
 

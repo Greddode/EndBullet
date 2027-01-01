@@ -20,6 +20,7 @@ import re
 import shutil
 import struct
 import sys
+import zlib
 
 try:
     from PIL import Image, ImageOps  # optional
@@ -429,6 +430,75 @@ def cut_into_cells(scene, proj, rel_scene, size, stats):
     stats["cells"] += len(cells)
 
 
+# ---------- model sizes (to lay the catalog out)
+def fbx_bounds(path):
+    """(min, max) of every vertex of a binary FBX in metres, in the engine's frame (Y up), or None.
+    Reads only the node tree and the 'Vertices' arrays. UE writes centimetres, Z up, right handed."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if data[:20] != b"Kaydara FBX Binary  ":
+        return None
+    version = struct.unpack_from("<I", data, 23)[0]
+    wide = version >= 7500
+    hdr = 25 if wide else 13
+    lo, hi = [1e30] * 3, [-1e30] * 3
+    found = [False]
+
+    def read_props(pos, count):
+        props = []
+        for _ in range(count):
+            t = chr(data[pos]); pos += 1
+            if t in "dfilb":
+                n, enc, clen = struct.unpack_from("<III", data, pos); pos += 12
+                raw = data[pos:pos + clen]; pos += clen
+                props.append((t, n, enc, raw))
+            elif t in "SR":
+                n = struct.unpack_from("<I", data, pos)[0]; pos += 4 + n
+                props.append((t,))
+            else:
+                pos += {"Y": 2, "C": 1, "I": 4, "F": 4, "D": 8, "L": 8}[t]
+                props.append((t,))
+        return pos, props
+
+    def walk(pos, end, in_geometry):
+        while pos < end:
+            if wide:
+                node_end, nprops, plen, nlen = struct.unpack_from("<QQQB", data, pos)
+            else:
+                node_end, nprops, plen, nlen = struct.unpack_from("<IIIB", data, pos)
+            if node_end == 0:
+                return
+            name = data[pos + hdr:pos + hdr + nlen]
+            body = pos + hdr + nlen
+            if name == b"Vertices" and in_geometry:
+                _, props = read_props(body, nprops)
+                t, n, enc, raw = props[0]
+                if t == "d":
+                    buf = zlib.decompress(raw) if enc else raw
+                    vals = struct.unpack("<%dd" % n, buf)
+                    for i in range(0, n - 2, 3):
+                        for k in range(3):
+                            v = vals[i + k]
+                            if v < lo[k]: lo[k] = v
+                            if v > hi[k]: hi[k] = v
+                    found[0] = True
+            elif body + plen < node_end:
+                walk(body + plen, node_end, in_geometry or name == b"Geometry")
+            pos = node_end
+
+    try:
+        walk(27, len(data), False)
+    except (struct.error, zlib.error, KeyError, IndexError):
+        return None
+    if not found[0]:
+        return None
+    # file frame (x, y, z) cm, Z up -> engine (x, z, -y) m
+    return ([lo[0] * CM, lo[2] * CM, -hi[1] * CM], [hi[0] * CM, hi[2] * CM, -lo[1] * CM])
+
+
 def make_catalog(proj, models, spacing):
     """A scene with every model in a grid, in name order, each named after its asset: to look through a pack
     and pick pieces (copy them into your own scene)."""
@@ -438,10 +508,26 @@ def make_catalog(proj, models, spacing):
                           Light={"type": "Directional", "intensity": 1.1}))
     scene.add("Sky", dict(tr([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), Sky={"mode": "Gradient", "light": 0.35}))
     items = sorted(models.items(), key=lambda kv: kv[0].split("/")[-1].lower())
-    cols = max(1, int(math.ceil(math.sqrt(len(items)))))
-    for i, (asset, m) in enumerate(items):
-        x, z = (i % cols) * spacing, (i // cols) * spacing
-        scene.add(asset.split("/")[-1], dict(tr([x, 0, z], [0, 0, 0, 1], [1, 1, 1]), Model={"path": m["path"], "material": ""}))
+    row_width = max(60.0, spacing * 30)          # metres: a row ends when the next model would pass this
+    x = z = row_depth = 0.0
+    for asset, m in items:
+        bb = fbx_bounds(os.path.join(proj.root, m["path"]))
+        if bb:
+            (x0, y0, z0), (x1, y1, z1) = bb
+            w, d = max(x1 - x0, 0.1), max(z1 - z0, 0.1)
+            if x > 0 and x + w > row_width:
+                x, z, row_depth = 0.0, z + row_depth + spacing, 0.0
+            pos = [x - x0, 0, z - z0]
+            x += w + spacing
+            row_depth = max(row_depth, d)
+            m["size"] = [x1 - x0, y1 - y0, z1 - z0]
+        else:                                     # size unknown: a fixed cell
+            if x > 0 and x + spacing > row_width:
+                x, z, row_depth = 0.0, z + row_depth + spacing, 0.0
+            pos = [x, 0, z]
+            x += spacing
+            row_depth = max(row_depth, spacing)
+        scene.add(asset.split("/")[-1], dict(tr(pos, [0, 0, 0, 1], [1, 1, 1]), Model={"path": m["path"], "material": ""}))
     scene.save(proj, "scenes/%s_catalog.scene" % proj.pack)
 
 
@@ -468,7 +554,7 @@ def main():
     ap.add_argument("--levels", action="store_true",
                     help="also build scenes from the exported levels (off by default: the assets are imported, "
                          "plus a catalog scene that lays every model out to browse)")
-    ap.add_argument("--catalog-spacing", type=float, default=12, metavar="M", help="distance between models in the catalog scene")
+    ap.add_argument("--catalog-spacing", type=float, default=3, metavar="M", help="gap between models in the catalog scene (they are laid out by their real size)")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
                     help="instance lists at least this long become a Scatter, not one entity each")
     a = ap.parse_args()
