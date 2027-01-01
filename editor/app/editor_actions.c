@@ -2,6 +2,7 @@
 #include "app/actions.h"
 #include "app/prefs.h"
 #include "ui/nk_panels.h"
+#include "script/script_ide.h"
 #include "assets/files.h"
 #include "ui/nk_shell.h"
 #include "engine/log.h"
@@ -63,6 +64,7 @@ static void create_camera_2d(void) { SceneEdit_CreateCamera2D(Viewport_PlacePoin
 static void show_script(void) { NkShell_SetWorkspace(NK_WORKSPACE_SCRIPT); }
 static void show_ui(void) { NkShell_SetWorkspace(NK_WORKSPACE_UI); }
 static bool script_keys(void) { return NkScript_Focused(); }
+static bool script_debugging(void) { return NkScript_Focused() && ScriptIde_DebugStopped(); }
 
 #define NOKEY { 0, 0 }
 #define CTRL ACTION_CTRL
@@ -147,6 +149,10 @@ static const Action actions[] = {
     { "script.rename",       "Rename name",    NkScript_Rename,             script_keys,     { { KEY_F2, 0 }, NOKEY }, "script" },
     { "script.back",         "Back to where I was", NkScript_Back,          script_keys,     { { KEY_LEFT, ACTION_ALT }, NOKEY }, "script" },
     { "script.toggle_breakpoint", "Toggle breakpoint", NkScript_ToggleBreakpoint, script_keys, { { KEY_F9, 0 }, NOKEY }, "script" },
+    { "script.debug_continue", "Continue (debugger)", NkScript_DebugContinue, script_debugging, { { KEY_F8, 0 }, NOKEY }, "script" },
+    { "script.debug_into",   "Step into",      NkScript_DebugInto,          script_debugging, { { KEY_F11, 0 }, NOKEY }, "script" },
+    { "script.debug_over",   "Step over",      NkScript_DebugOver,          script_debugging, { { KEY_F10, 0 }, NOKEY }, "script" },
+    { "script.debug_out",    "Step out",       NkScript_DebugOut,           script_debugging, { { KEY_F11, SHIFT }, NOKEY }, "script" },
     { "script.next_tab",     "Next script",    NkScript_NextTab,            script_keys,     { { KEY_TAB, CTRL }, { KEY_PAGE_DOWN, CTRL } }, "script" },
     { "script.prev_tab",     "Previous script", NkScript_PrevTab,           script_keys,     { { KEY_TAB, CTRL | SHIFT }, { KEY_PAGE_UP, CTRL } }, "script" },
 };

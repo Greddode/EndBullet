@@ -3,6 +3,8 @@
 #include "app/editor.h"
 #include "app/prefs.h"
 #include "engine/log.h"
+#include "engine/script.h"
+#include "ui/nk_panels.h"
 #include <raylib.h>
 #include "ui/nk_config.h"
 #include "api_json.h"
@@ -543,6 +545,7 @@ int ScriptIde_Rename(ScriptDoc *d, size_t offset, const char *new_name, char *er
 
 static struct { char rel[256]; int line; } breaks[MAX_BREAKS];
 static int break_n;
+static unsigned break_version = 1;
 
 static int break_find(const char *rel, int line) {
     for (int i = 0; i < break_n; i++) if (breaks[i].line == line && strcmp(breaks[i].rel, rel) == 0) return i;
@@ -551,6 +554,7 @@ static int break_find(const char *rel, int line) {
 bool ScriptIde_HasBreakpoint(const char *rel, int line) { return break_find(rel, line) >= 0; }
 void ScriptIde_ToggleBreakpoint(const char *rel, int line) {
     int i = break_find(rel, line);
+    break_version++;
     if (i >= 0) { breaks[i] = breaks[--break_n]; return; }
     if (break_n == MAX_BREAKS) return;
     snprintf(breaks[break_n].rel, sizeof breaks[break_n].rel, "%s", rel);
@@ -562,4 +566,59 @@ bool ScriptIde_Breakpoint(int i, char *rel, int size, int *line) {
     snprintf(rel, (size_t)size, "%s", breaks[i].rel);
     *line = breaks[i].line;
     return true;
+}
+
+// ---------- The debugger ----------
+
+static struct { bool active; ScriptDebugStop stop; char rel[256]; const struct ScriptVM *vm; unsigned synced; } dbg;
+
+void ScriptIde_DebugSync(struct ScriptVM *vm) {
+    if (!vm) return;
+    if (dbg.vm == vm && dbg.synced == break_version) return;
+    const char *scripts[MAX_BREAKS];
+    int lines[MAX_BREAKS];
+    for (int i = 0; i < break_n; i++) { scripts[i] = breaks[i].rel; lines[i] = breaks[i].line; }
+    ScriptDebug_SetBreakpoints(vm, scripts, lines, break_n);
+    dbg.vm = vm;
+    dbg.synced = break_version;
+}
+
+// The project's script a loaded name stands for ("assets/x.lua", or the path with the project's folder before it)
+static bool project_script(const char *loaded, char *rel, int size) {
+    size_t a = strlen(loaded);
+    for (int i = 0; i < ScriptEdit_Count(); i++) {
+        const char *r = ScriptEdit_At(i);
+        size_t b = strlen(r);
+        if (b <= a && strcmp(loaded + (a - b), r) == 0 && (a == b || loaded[a - b - 1] == '/' || loaded[a - b - 1] == '\\')) { snprintf(rel, (size_t)size, "%s", r); return true; }
+    }
+    snprintf(rel, (size_t)size, "%s", loaded);
+    return false;
+}
+
+bool ScriptIde_DebugPoll(struct ScriptVM *vm) {
+    if (!vm || dbg.active) return false;
+    ScriptDebugStop st;
+    if (!ScriptDebug_TakeStop(vm, &st)) return false;
+    dbg.stop = st;
+    dbg.active = true;
+    project_script(st.script, dbg.rel, sizeof dbg.rel);
+    char msg[160];
+    snprintf(msg, sizeof msg, "Stopped at line %d", st.line);
+    NkScript_Open(dbg.rel, st.line, NULL);
+    snprintf(note, sizeof note, "%s", msg);
+    return true;
+}
+
+void ScriptIde_DebugEnd(void) { dbg.active = false; dbg.vm = NULL; }
+bool ScriptIde_DebugStopped(void) { return dbg.active; }
+const ScriptDebugStop *ScriptIde_DebugStop(void) { return &dbg.stop; }
+int  ScriptIde_DebugLine(const char *rel) { return dbg.active && strcmp(rel, dbg.rel) == 0 ? dbg.stop.line : 0; }
+
+void ScriptIde_DebugResume(ScriptIdeDebugAction action) {
+    if (!dbg.active) return;
+    struct ScriptVM *vm = Play_Scripts();
+    dbg.active = false;
+    note[0] = 0;
+    if (vm) ScriptDebug_Step(vm, action == DEBUG_INTO ? SCRIPT_STEP_INTO : action == DEBUG_OVER ? SCRIPT_STEP_OVER : action == DEBUG_OUT ? SCRIPT_STEP_OUT : SCRIPT_STEP_NONE);
+    if (Play_IsPaused()) Play_TogglePause();
 }

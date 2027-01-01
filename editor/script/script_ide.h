@@ -6,6 +6,7 @@
 // The text area (script_view.c) and the workspace (nk_script.c) call it.
 #include "script/script_docs.h"
 #include "script/lua_ide.h"
+#include "engine/script.h"
 #include <stdbool.h>
 struct nk_context;
 struct nk_rect;
@@ -38,6 +39,19 @@ int  ScriptIde_Uses(ScriptDoc *d, size_t offset, ScriptIdeSpot *out, int max);  
 int  ScriptIde_Rename(ScriptDoc *d, size_t offset, const char *new_name, char *error, int error_size);
 bool ScriptIde_NameAt(ScriptDoc *d, size_t offset, char *name, int size);
 const char *ScriptIde_Note(void);                           // the last thing to tell in the status line ("" for none)
+
+// ---------- The debugger (Play, with Lua scripts) ----------
+// Breakpoints are sent to the playing game's script VM. A stop is noted while the frame runs; Play
+// pauses right after it, and the script editor shows the line, the values and the calls.
+struct ScriptVM;
+void ScriptIde_DebugSync(struct ScriptVM *vm);      // Play, before an update: the breakpoints reach the VM
+bool ScriptIde_DebugPoll(struct ScriptVM *vm);      // Play, after an update: true when it stopped (Play then pauses)
+void ScriptIde_DebugEnd(void);                      // Play ended
+bool ScriptIde_DebugStopped(void);
+const ScriptDebugStop *ScriptIde_DebugStop(void);
+int  ScriptIde_DebugLine(const char *rel);          // the line it stopped at in this script (1-based), else 0
+typedef enum { DEBUG_CONTINUE, DEBUG_INTO, DEBUG_OVER, DEBUG_OUT } ScriptIdeDebugAction;
+void ScriptIde_DebugResume(ScriptIdeDebugAction action);   // goes on (Play is resumed)
 
 // Breakpoints, by script and line (1-based)
 bool ScriptIde_HasBreakpoint(const char *rel, int line);

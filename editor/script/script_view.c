@@ -416,7 +416,8 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
     for (int l = first; l <= last; l++) {
         float y = oy + (float)l * line_h;
         size_t a = TextBuffer_LineStart(t, l), z = TextBuffer_LineEnd(t, l);
-        if (marks && l + 1 == marks->error_line) nk_fill_rect(cv, nk_rect(tr.x, y, tr.w, line_h), 0, p.err_bg);
+        if (ide && l + 1 == ScriptIde_DebugLine(d->rel)) nk_fill_rect(cv, nk_rect(tr.x, y, tr.w, line_h), 0, nk_rgba(230, 190, 60, 80));
+        else if (marks && l + 1 == marks->error_line) nk_fill_rect(cv, nk_rect(tr.x, y, tr.w, line_h), 0, p.err_bg);
         else if (l == cur_line && from == to) nk_fill_rect(cv, nk_rect(tr.x, y, tr.w, line_h), 0, p.line);
         if (from < to && to >= a && from <= z) {
             size_t sa = from > a ? from : a, sz = to < z ? to : z;
@@ -467,7 +468,8 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
         float w = width(num, n);
         bool err = marks && l + 1 == marks->error_line;
         if (err) nk_fill_rect(cv, nk_rect(r.x + 3, y + 3, 4, line_h - 6), 2, p.err);
-        if (ide && ScriptIde_HasBreakpoint(d->rel, l + 1)) nk_fill_circle(cv, nk_rect(r.x + 3, y + (line_h - 10) * 0.5f, 10, 10), nk_rgb(225, 70, 60));
+        if (ide && l + 1 == ScriptIde_DebugLine(d->rel)) nk_fill_triangle(cv, r.x + 4, y + 3, r.x + 4, y + line_h - 3, r.x + 13, y + line_h * 0.5f, nk_rgb(230, 190, 60));
+        else if (ide && ScriptIde_HasBreakpoint(d->rel, l + 1)) nk_fill_circle(cv, nk_rect(r.x + 3, y + (line_h - 10) * 0.5f, 10, 10), nk_rgb(225, 70, 60));
         else if (ide && over && mx < r.x + 16 && mline == l) nk_fill_circle(cv, nk_rect(r.x + 3, y + (line_h - 10) * 0.5f, 10, 10), nk_rgba(225, 70, 60, 90));
         nk_draw_text(cv, nk_rect(r.x + gw - 8 - w, y + ty, w + 1, font->height), num, n, font, nk_rgba(0, 0, 0, 0),
                      err ? p.err : l == cur_line ? p.number_cur : p.number);

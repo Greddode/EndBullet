@@ -259,6 +259,50 @@ TEST(syntax_check) {
     CHECK(!Script_CheckSyntax("x = = 1", NULL, NULL, 0));
 }
 
+TEST(debugger_breakpoints_and_steps) {
+    World *world = World_Create();
+    ScriptVM *vm = vm_new(world);
+    put("dbg.lua", "function f(a)\n  local b = a * 2\n  local t = { x = 1, y = 'two' }\n  local c = b + 1\n  return c\nend\n");
+    CHECK(ScriptVM_RunFile(vm, "dbg.lua"));
+    double r = 0;
+    ScriptDebugStop st;
+    CHECK(!ScriptDebug_TakeStop(vm, &st));
+    // a breakpoint: the call finishes, and the stop has the values at that line
+    const char *scripts[] = { "dbg.lua" };
+    int lines[] = { 4 };
+    ScriptDebug_SetBreakpoints(vm, scripts, lines, 1);
+    CHECK(ScriptVM_Call(vm, "f", "n>n", 2.0, &r));
+    CHECK_NEAR(r, 5, 1e-9);
+    CHECK(ScriptDebug_TakeStop(vm, &st));
+    CHECK_EQ_INT(st.line, 4);
+    CHECK(strstr(st.function, "function (line 1)") != NULL);
+    CHECK_EQ_INT(st.var_count, 3);
+    CHECK(strcmp(st.vars[0].name, "a") == 0 && strcmp(st.vars[0].value, "2") == 0);
+    CHECK(strcmp(st.vars[1].name, "b") == 0 && strcmp(st.vars[1].value, "4") == 0);
+    CHECK(strcmp(st.vars[2].name, "t") == 0 && strstr(st.vars[2].value, "x=1") && strstr(st.vars[2].value, "y=\"two\""));
+    CHECK(st.stack_count >= 1);
+    // while a stop waits, no more are noted; a step goes on and stops at the next line (INTO: any)
+    CHECK(ScriptVM_Call(vm, "f", "n>n", 3.0, &r));
+    CHECK(ScriptDebug_TakeStop(vm, &st) && st.var_count == 3 && strcmp(st.vars[0].value, "2") == 0);     // still the first stop
+    ScriptDebug_Step(vm, SCRIPT_STEP_INTO);
+    CHECK(!ScriptDebug_TakeStop(vm, &st));
+    CHECK(ScriptVM_Call(vm, "f", "n>n", 3.0, &r));
+    CHECK(ScriptDebug_TakeStop(vm, &st));
+    CHECK_EQ_INT(st.line, 2);                       // the first line that runs
+    CHECK(strcmp(st.vars[0].value, "3") == 0);
+    // Continue (no step): goes on to the breakpoint
+    ScriptDebug_Step(vm, SCRIPT_STEP_NONE);
+    CHECK(ScriptVM_Call(vm, "f", "n>n", 10.0, &r));
+    CHECK(ScriptDebug_TakeStop(vm, &st) && st.line == 4 && strcmp(st.vars[1].value, "20") == 0);
+    // no breakpoints: nothing is noted
+    ScriptDebug_Step(vm, SCRIPT_STEP_NONE);
+    ScriptDebug_SetBreakpoints(vm, NULL, NULL, 0);
+    CHECK(ScriptVM_Call(vm, "f", "n>n", 1.0, &r));
+    CHECK(!ScriptDebug_TakeStop(vm, &st));
+    ScriptVM_Destroy(vm);
+    World_Destroy(world);
+}
+
 int main(void) {
     SetTraceLogLevel(LOG_WARNING);
     Log_SetHook(hook, NULL);
@@ -271,6 +315,8 @@ int main(void) {
     RUN(limits_and_sandbox);
     RUN(bindings);
     RUN(syntax_check);
+    RUN(debugger_breakpoints_and_steps);
+    remove(DIR "/dbg.lua");
     remove(DIR "/spin.lua");
     remove(DIR "/bad.lua");
     return TEST_RESULT();

@@ -17,11 +17,21 @@
 #define MODULES_KEY "eb.modules"     // registry: path -> module table
 #define HOOK_STEP   1000             // instructions between limit checks
 
+typedef struct { char script[128]; int line; } DebugBreak;
+
 typedef struct {
     lua_State *L;
     ScriptVM  *vm;
     size_t     mem, mem_limit;
     uint32_t   instr_limit, instr_used;
+    // The script debugger (ScriptDebug_*): lines to stop at, stepping, and the last stop
+    DebugBreak *breaks;
+    int        break_count;
+    ScriptStepKind step;
+    int        step_depth;          // how deep the last stop was
+    bool       stopped;             // a stop is waiting to be taken (no more are looked for until then)
+    ScriptDebugStop stop;
+    int        stop_depth;
 } LuaRuntime;
 
 static LuaRuntime *runtime_of(lua_State *L) { return *(LuaRuntime **)lua_getextraspace(L); }
@@ -60,11 +70,20 @@ static void *l_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     return n;
 }
 
-static void count_hook(lua_State *L, lua_Debug *ar) {
-    (void)ar;
+static void debug_line(lua_State *L, lua_Debug *ar);
+
+// One hook for both: the instruction budget (count) and the debugger (line)
+static void hook(lua_State *L, lua_Debug *ar) {
     LuaRuntime *rt = runtime_of(L);
+    if (ar->event == LUA_HOOKLINE) { debug_line(L, ar); return; }
     rt->instr_used += HOOK_STEP;
     if (rt->instr_used >= rt->instr_limit) luaL_error(L, "instruction limit reached (endless loop?)");
+}
+
+static void set_hook(LuaRuntime *rt) {
+    int mask = rt->instr_limit ? LUA_MASKCOUNT : 0;
+    if (!rt->stopped && (rt->break_count || rt->step != SCRIPT_STEP_NONE)) mask |= LUA_MASKLINE;
+    lua_sethook(rt->L, mask ? hook : NULL, mask, HOOK_STEP);
 }
 
 // Reports the error on top of the stack and pops it
@@ -194,6 +213,148 @@ static void open_keys(lua_State *L) {
     lua_setglobal(L, "Bind");
 }
 
+// ---------- The debugger ----------
+
+static int tostring_protected(lua_State *L) { luaL_tolstring(L, 1, NULL); return 1; }
+
+// A value as a short text for the debugger's list (idx: on the stack)
+static void describe(lua_State *L, int idx, char *out, int size) {
+    idx = lua_absindex(L, idx);
+    switch (lua_type(L, idx)) {
+    case LUA_TNIL: snprintf(out, (size_t)size, "nil"); return;
+    case LUA_TBOOLEAN: snprintf(out, (size_t)size, lua_toboolean(L, idx) ? "true" : "false"); return;
+    case LUA_TNUMBER:
+        if (lua_isinteger(L, idx)) snprintf(out, (size_t)size, "%lld", (long long)lua_tointeger(L, idx));
+        else snprintf(out, (size_t)size, "%.6g", lua_tonumber(L, idx));
+        return;
+    case LUA_TSTRING: {
+        size_t n;
+        const char *str = lua_tolstring(L, idx, &n);
+        snprintf(out, (size_t)size, "\"%.*s%s\"", n > 60 ? 60 : (int)n, str, n > 60 ? "..." : "");
+        return;
+    }
+    case LUA_TFUNCTION: snprintf(out, (size_t)size, "function"); return;
+    case LUA_TTABLE: {
+        if (!luaL_getmetafield(L, idx, "__tostring")) {          // a plain table: its first names and values
+            int n = 0, used = 0;
+            used += snprintf(out, (size_t)size, "{");
+            lua_pushnil(L);
+            while (lua_next(L, idx)) {
+                int kt = lua_type(L, -2), vt = lua_type(L, -1);
+                if (n < 4 && used < size - 24 && (kt == LUA_TSTRING || kt == LUA_TNUMBER) && vt != LUA_TTABLE && vt != LUA_TFUNCTION && vt != LUA_TUSERDATA) {
+                    char v[40];
+                    describe(L, -1, v, sizeof v);
+                    if (kt == LUA_TSTRING) used += snprintf(out + used, (size_t)(size - used), "%s%s=%s", n ? ", " : "", lua_tostring(L, -2), v);
+                    else used += snprintf(out + used, (size_t)(size - used), "%s%s", n ? ", " : "", v);
+                }
+                n++;
+                lua_pop(L, 1);
+            }
+            snprintf(out + used, (size_t)(size - used), "%s}", n > 4 ? ", ..." : "");
+            return;
+        }
+        lua_pop(L, 1);
+        goto own_text;
+    }
+    default:
+    own_text:
+        lua_pushcfunction(L, tostring_protected);
+        lua_pushvalue(L, idx);
+        if (lua_pcall(L, 1, 1, 0) == LUA_OK) { snprintf(out, (size_t)size, "%s", lua_tostring(L, -1)); lua_pop(L, 1); }
+        else { snprintf(out, (size_t)size, "%s", lua_typename(L, lua_type(L, idx))); lua_pop(L, 1); }
+    }
+}
+
+static int stack_depth(lua_State *L) {
+    lua_Debug d;
+    int n = 0;
+    while (lua_getstack(L, n, &d)) n++;
+    return n;
+}
+
+static bool same_script(const char *chunk, const char *script) {     // one may be the other's end ("assets/x.lua" and "/home/p/assets/x.lua")
+    if (chunk[0] == '@' || chunk[0] == '=') chunk++;
+    size_t a = strlen(chunk), b = strlen(script);
+    if (a >= b) return strcmp(chunk + (a - b), script) == 0 && (a == b || chunk[a - b - 1] == '/' || chunk[a - b - 1] == '\\');
+    return strcmp(script + (b - a), chunk) == 0 && script[b - a - 1] == '/';
+}
+
+static void take_stop(lua_State *L, lua_Debug *ar, LuaRuntime *rt, int depth) {
+    ScriptDebugStop *st = &rt->stop;
+    memset(st, 0, sizeof *st);
+    lua_getinfo(L, "nSl", ar);
+    snprintf(st->script, sizeof st->script, "%s", ar->source[0] == '@' ? ar->source + 1 : ar->short_src);
+    st->line = ar->currentline;
+    if (ar->name) snprintf(st->function, sizeof st->function, "%s", ar->name);
+    else if (strcmp(ar->what, "main") == 0) snprintf(st->function, sizeof st->function, "(main chunk)");
+    else snprintf(st->function, sizeof st->function, "function (line %d)", ar->linedefined);
+    for (int i = 1; st->var_count < 32; i++) {
+        const char *name = lua_getlocal(L, ar, i);
+        if (!name) break;
+        if (name[0] != '(') {
+            ScriptDebugVar *v = &st->vars[st->var_count++];
+            snprintf(v->name, sizeof v->name, "%s", name);
+            describe(L, -1, v->value, sizeof v->value);
+        }
+        lua_pop(L, 1);
+    }
+    lua_Debug up;
+    for (int level = 0; level < 10 && lua_getstack(L, level, &up); level++) {
+        lua_getinfo(L, "nSl", &up);
+        snprintf(st->stack[st->stack_count++], sizeof st->stack[0], "%s  (%s:%d)", up.name ? up.name : strcmp(up.what, "main") == 0 ? "(main chunk)" : "function", up.short_src, up.currentline);
+    }
+    rt->stopped = true;
+    rt->stop_depth = depth;
+    rt->step = SCRIPT_STEP_NONE;
+    set_hook(rt);
+}
+
+static void debug_line(lua_State *L, lua_Debug *ar) {
+    LuaRuntime *rt = runtime_of(L);
+    if (rt->stopped) return;
+    bool hit = false;
+    int depth = 0;
+    if (rt->step != SCRIPT_STEP_NONE) {
+        lua_getinfo(L, "S", ar);
+        depth = stack_depth(L);
+        if (ar->source[0] != '@') return;                     // the engine's own Lua, not a script of the game
+        hit = rt->step == SCRIPT_STEP_INTO || (rt->step == SCRIPT_STEP_OVER && depth <= rt->step_depth) || (rt->step == SCRIPT_STEP_OUT && depth < rt->step_depth);
+    }
+    if (!hit && rt->break_count) {
+        lua_getinfo(L, "S", ar);
+        for (int i = 0; i < rt->break_count && !hit; i++)
+            hit = rt->breaks[i].line == ar->currentline && same_script(ar->source, rt->breaks[i].script);
+    }
+    if (hit) take_stop(L, ar, rt, depth ? depth : stack_depth(L));
+}
+
+void ScriptDebug_SetBreakpoints(ScriptVM *vm, const char *const *scripts, const int *lines, int count) {
+    LuaRuntime *rt = runtime_of(vm->L);
+    free(rt->breaks);
+    rt->breaks = count > 0 ? calloc((size_t)count, sizeof *rt->breaks) : NULL;
+    rt->break_count = rt->breaks ? count : 0;
+    for (int i = 0; i < rt->break_count; i++) {
+        snprintf(rt->breaks[i].script, sizeof rt->breaks[i].script, "%s", scripts[i]);
+        rt->breaks[i].line = lines[i];
+    }
+    set_hook(rt);
+}
+
+void ScriptDebug_Step(ScriptVM *vm, ScriptStepKind kind) {
+    LuaRuntime *rt = runtime_of(vm->L);
+    rt->step = kind;
+    rt->step_depth = rt->stop_depth;
+    rt->stopped = false;
+    set_hook(rt);
+}
+
+bool ScriptDebug_TakeStop(ScriptVM *vm, ScriptDebugStop *out) {
+    LuaRuntime *rt = runtime_of(vm->L);
+    if (!rt->stopped) return false;
+    if (out) *out = rt->stop;
+    return true;         // it stays taken until ScriptDebug_Step (Continue is a step of kind NONE)
+}
+
 // ---------- Life ----------
 
 static void *l_create(ScriptVM *vm, const ScriptVMOptions *limits) {
@@ -211,13 +372,14 @@ static void *l_create(ScriptVM *vm, const ScriptVMOptions *limits) {
     open_keys(L);
     lua_newtable(L);
     lua_setfield(L, LUA_REGISTRYINDEX, MODULES_KEY);
-    if (rt->instr_limit) lua_sethook(L, count_hook, LUA_MASKCOUNT, HOOK_STEP);
+    set_hook(rt);
     return rt;
 }
 
 static void l_destroy(void *state) {
     LuaRuntime *rt = state;
     lua_close(rt->L);
+    free(rt->breaks);
     free(rt);
 }
 

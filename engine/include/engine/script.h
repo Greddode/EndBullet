@@ -95,6 +95,30 @@ int       ScriptVM_ReloadChanged(ScriptVM *vm);
 // within a second). Nothing happens for a file the VM does not watch.
 void      ScriptVM_MarkChanged(ScriptVM *vm, const char *path);
 
+// ---------- Debugger (breakpoints and stepping for Lua scripts) ----------
+// Lines to stop at. The game is not halted inside the line: the stop is noted (the values then) and
+// the frame finishes, so the editor pauses Play right after it. ScriptDebug_TakeStop says once that
+// there was a stop, and ScriptDebug_Step ends it (SCRIPT_STEP_NONE: Continue).
+
+typedef struct { char name[40]; char value[96]; } ScriptDebugVar;
+typedef struct {
+    char script[128];               // as the script was loaded
+    int  line;
+    char function[48];
+    ScriptDebugVar vars[32];        // the function's locals at the stop
+    int  var_count;
+    char stack[10][160];            // "function  (file:line)", the innermost first
+    int  stack_count;
+} ScriptDebugStop;
+typedef enum { SCRIPT_STEP_NONE, SCRIPT_STEP_INTO, SCRIPT_STEP_OVER, SCRIPT_STEP_OUT } ScriptStepKind;
+
+// Replaces the breakpoints: scripts[i] (its path, or the end of it) and lines[i] (1-based)
+void ScriptDebug_SetBreakpoints(ScriptVM *vm, const char *const *scripts, const int *lines, int count);
+// Goes on; stops at the next line of the kind (INTO: any; OVER: this function's or a caller's; OUT: a caller's) or breakpoint
+void ScriptDebug_Step(ScriptVM *vm, ScriptStepKind kind);
+// A stop waits: fills out, true until the next ScriptDebug_Step
+bool ScriptDebug_TakeStop(ScriptVM *vm, ScriptDebugStop *out);
+
 // ---------- Entity scripts ----------
 
 // Once a frame: starts the script of each new enabled Script entity (start(self)), calls

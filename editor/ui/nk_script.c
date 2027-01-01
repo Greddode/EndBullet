@@ -290,6 +290,12 @@ void NkScript_ToggleBreakpoint(void) {
     if (d && ScriptIde_Enabled(d)) ScriptIde_ToggleBreakpoint(d->rel, TextBuffer_LineOf(d->text, TextBuffer_Cursor(d->text)) + 1);
 }
 
+static void debug_go(ScriptIdeDebugAction a) { ScriptIde_DebugResume(a); }
+void NkScript_DebugContinue(void) { debug_go(DEBUG_CONTINUE); }
+void NkScript_DebugInto(void) { debug_go(DEBUG_INTO); }
+void NkScript_DebugOver(void) { debug_go(DEBUG_OVER); }
+void NkScript_DebugOut(void) { debug_go(DEBUG_OUT); }
+
 void NkScript_Rename(void) {
     ScriptDoc *d = doc();
     if (!d || !ScriptIde_Enabled(d)) return;
@@ -614,6 +620,49 @@ static void uses_panel(struct nk_context *ctx) {
     if (close) uses_n = 0;
 }
 
+// While a script is stopped at a breakpoint: the buttons, the calls and the values
+static void debug_panel(struct nk_context *ctx) {
+    const ScriptDebugStop *st = ScriptIde_DebugStop();
+    nk_layout_row_dynamic(ctx, USES_H + 30, 1);
+    if (!nk_group_begin(ctx, "script_debug", NK_WINDOW_BORDER)) return;
+    nk_layout_row_template_begin(ctx, 26);
+    nk_layout_row_template_push_static(ctx, 150);
+    nk_layout_row_template_push_static(ctx, 120);
+    nk_layout_row_template_push_static(ctx, 120);
+    nk_layout_row_template_push_static(ctx, 130);
+    nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_end(ctx);
+    if (nk_button_label(ctx, TextFormat("Continue  %s", Actions_KeyText("script.debug_continue")))) NkScript_DebugContinue();
+    if (nk_button_label(ctx, TextFormat("Step in  %s", Actions_KeyText("script.debug_into")))) NkScript_DebugInto();
+    if (nk_button_label(ctx, TextFormat("Step over  %s", Actions_KeyText("script.debug_over")))) NkScript_DebugOver();
+    if (nk_button_label(ctx, TextFormat("Step out  %s", Actions_KeyText("script.debug_out")))) NkScript_DebugOut();
+    char head[200];
+    snprintf(head, sizeof head, "Stopped in %s, line %d (the game paused after the frame)", st->function, st->line);
+    nk_label_colored(ctx, head, NK_TEXT_LEFT, nk_rgb(230, 190, 90));
+    nk_layout_row_dynamic(ctx, USES_H - 10, 2);
+    if (nk_group_begin(ctx, "debug_values", 0)) {
+        nk_layout_row_dynamic(ctx, 20, 1);
+        nk_label_colored(ctx, "Values", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+        if (!st->var_count) nk_label(ctx, "(no local values here)", NK_TEXT_LEFT);
+        for (int i = 0; i < st->var_count; i++) {
+            nk_layout_row_template_begin(ctx, 20);
+            nk_layout_row_template_push_static(ctx, 140);
+            nk_layout_row_template_push_dynamic(ctx);
+            nk_layout_row_template_end(ctx);
+            nk_label(ctx, st->vars[i].name, NK_TEXT_LEFT);
+            nk_label_colored(ctx, st->vars[i].value, NK_TEXT_LEFT, nk_rgb(120, 180, 255));
+        }
+        nk_group_end(ctx);
+    }
+    if (nk_group_begin(ctx, "debug_stack", 0)) {
+        nk_layout_row_dynamic(ctx, 20, 1);
+        nk_label_colored(ctx, "Calls", NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+        for (int i = 0; i < st->stack_count; i++) nk_label(ctx, st->stack[i], NK_TEXT_LEFT);
+        nk_group_end(ctx);
+    }
+    nk_group_end(ctx);
+}
+
 void NkScript_Panel(struct nk_context *ctx) {
     drawn_frame = NkShell_FrameNumber();
     snprintf(window, sizeof window, "%s", ctx->current->name_string);
@@ -635,7 +684,8 @@ void NkScript_Panel(struct nk_context *ctx) {
     if (find_mode != FIND_NONE) used += find_bar(ctx, d);
     d = doc();                                       // (a bar may have changed it)
     if (!d) return;
-    float uh = uses_n ? USES_H + sp : 0;
+    bool stopped = ScriptIde_DebugStopped();
+    float uh = stopped ? USES_H + 30 + sp : uses_n ? USES_H + sp : 0;
     float text_h = area.h - used - STATUS_H - 2 * sp - uh;
     if (text_h < 40) text_h = 40;
     nk_layout_row_dynamic(ctx, text_h, 1);
@@ -654,7 +704,8 @@ void NkScript_Panel(struct nk_context *ctx) {
         if (ScriptView_TakeGoto(&at)) goto_definition_at(at);
         context_menu(ctx, r);
     }
-    if (uses_n) uses_panel(ctx);
+    if (stopped) debug_panel(ctx);
+    else if (uses_n) uses_panel(ctx);
     status_bar(ctx, d);
 }
 

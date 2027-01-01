@@ -11,6 +11,7 @@
 #include "engine/network.h"
 #include "app/toolchains.h"
 #include "script/graph_edit.h"
+#include "script/script_ide.h"
 #include "script/timeline_edit.h"
 #include "app/game_module.h"
 #include "app/project_template.h"
@@ -176,6 +177,7 @@ static void session_end(bool call_stop) {
     host = (GameHost){ 0 };
     playing = paused = step_once = false;
     GraphEdit_ClearBreak();
+    ScriptIde_DebugEnd();
     History_SetRecording(true);
     EnableCursor();
     if (scene_before) {                                   // the scene as it was
@@ -451,10 +453,12 @@ void Play_Frame(float dt, int view_w, int view_h) {
         Rectangle view;                                   // the UI measures the mouse from the view's corner
         if (Viewport_ScreenRect(&view)) Gui_SetViewArea(view);
         GraphEdit_SyncBreakpoints(host.scripts);          // visual scripts' breakpoints
+        ScriptIde_DebugSync(host.scripts);                // written scripts' breakpoints
         GameRuntime_PreUpdate(&host, dt);                 // scripts (and their hot reload)
         mod.api->update(state, &host, dt * GameSpeed_FrameScale());   // the game's time: slowed, sped up or paused (strategy.h)
         GameRuntime_PostUpdate(&host, dt);                // physics
         if (GraphEdit_PollBreak(host.scripts) && !paused) Play_TogglePause();   // a breakpoint ran
+        if (ScriptIde_DebugPoll(host.scripts) && !paused) Play_TogglePause();   // a written script reached a breakpoint
         if (quit_asked) session_end(true);
         else ed.world = host.world;                       // in case the game swapped its world
     }
