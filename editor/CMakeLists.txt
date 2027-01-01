@@ -37,6 +37,7 @@ endif()
 # module it tests: test_<module>.c builds with <module>.c, and with the modules listed in
 # EDITOR_TEST_USES_<module>, found in whichever folder holds them).
 set(EDITOR_TEST_USES_palette actions.c)
+set(EDITOR_TEST_USES_lua_ide lua_api.c)
 set(EDITOR_TEST_USES_entity_delta entity_record.c)
 set(EDITOR_TEST_USES_scene_cmd command.c entity_record.c)
 set(EDITOR_TEST_USES_addon_trust addon_pack.c addon_loader.c)
