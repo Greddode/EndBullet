@@ -127,11 +127,14 @@ static LuaIdeDoc *fresh(ScriptDoc *d) {
 static struct { bool open; int start; LuaIdeItem items[MAX_ITEMS]; int n, sel, top; } pop;
 static struct nk_rect pop_rect, tip_rect;
 
+static void breaks_follow(ScriptDoc *d);
+
 void ScriptIde_Frame(ScriptDoc *d) {
     index_refresh();
     if (!ScriptIde_Enabled(d)) { LuaIde_Free(ana); ana = NULL; ana_text = NULL; pop.open = false; return; }
-    if (ana_text != d->text) { pop.open = false; note[0] = 0; analyze_now(d); return; }
+    if (ana_text != d->text) { pop.open = false; note[0] = 0; analyze_now(d); breaks_follow(d); return; }
     if (ana_ver == TextBuffer_Version(d->text)) return;
+    breaks_follow(d);
     // a slow analysis is not redone at every key
     if (ana_cost > 0.008 && GetTime() < ana_due) return;
     ana_due = GetTime() + 0.3;
@@ -544,7 +547,7 @@ int ScriptIde_Rename(ScriptDoc *d, size_t offset, const char *new_name, char *er
 
 // ---------- Breakpoints ----------
 
-static struct { char rel[256]; int line; } breaks[MAX_BREAKS];
+static struct { char rel[256]; int line; char text[120]; bool known; } breaks[MAX_BREAKS];   // text: the line as it was, to find it again after edits
 static int break_n;
 static unsigned break_version = 1;
 
@@ -559,6 +562,8 @@ void ScriptIde_ToggleBreakpoint(const char *rel, int line) {
     if (i >= 0) { breaks[i] = breaks[--break_n]; return; }
     if (break_n == MAX_BREAKS) return;
     snprintf(breaks[break_n].rel, sizeof breaks[break_n].rel, "%s", rel);
+    breaks[break_n].text[0] = 0;
+    breaks[break_n].known = false;
     breaks[break_n++].line = line;
 }
 int ScriptIde_BreakpointCount(void) { return break_n; }
@@ -567,6 +572,46 @@ bool ScriptIde_Breakpoint(int i, char *rel, int size, int *line) {
     snprintf(rel, (size_t)size, "%s", breaks[i].rel);
     *line = breaks[i].line;
     return true;
+}
+
+// A breakpoint stays on its line of code when lines are added or removed above it: the line's text is
+// remembered, and after an edit the nearest line with the same text is where it goes
+static void line_text(ScriptDoc *d, int line, char *out, int size) {     // line 1-based
+    TextBuffer *t = d->text;
+    out[0] = 0;
+    if (line < 1 || line > TextBuffer_LineCount(t)) return;
+    size_t a = TextBuffer_LineStart(t, line - 1), z = TextBuffer_LineEnd(t, line - 1);
+    while (a < z && (TextBuffer_Text(t)[a] == ' ' || TextBuffer_Text(t)[a] == '\t')) a++;
+    while (z > a && (TextBuffer_Text(t)[z - 1] == ' ' || TextBuffer_Text(t)[z - 1] == '\t' || TextBuffer_Text(t)[z - 1] == '\r')) z--;
+    snprintf(out, (size_t)size, "%.*s", (int)(z - a), TextBuffer_Text(t) + a);
+}
+
+static void breaks_follow(ScriptDoc *d) {
+    int lines = TextBuffer_LineCount(d->text);
+    for (int i = 0; i < break_n; i++) {
+        if (strcmp(breaks[i].rel, d->rel) != 0) continue;
+        char now[120];
+        line_text(d, breaks[i].line, now, sizeof now);
+        if (!breaks[i].known) { snprintf(breaks[i].text, sizeof breaks[i].text, "%s", now); breaks[i].known = true; continue; }
+        if (strcmp(now, breaks[i].text) == 0 || !breaks[i].text[0]) continue;
+        for (int dist = 1; dist < 300; dist++) {
+            int cand[2] = { breaks[i].line - dist, breaks[i].line + dist };
+            bool moved = false;
+            for (int k = 0; k < 2 && !moved; k++) {
+                if (cand[k] < 1 || cand[k] > lines) continue;
+                char txt[120];
+                line_text(d, cand[k], txt, sizeof txt);
+                if (strcmp(txt, breaks[i].text) != 0 || break_find(d->rel, cand[k]) >= 0) continue;
+                breaks[i].line = cand[k];
+                break_version++;
+                moved = true;
+            }
+            if (moved) break;
+        }
+        if (strcmp(now, breaks[i].text) == 0) continue;
+        // not found: the line itself was changed; keep the place and remember what it says now
+        line_text(d, breaks[i].line, breaks[i].text, sizeof breaks[i].text);
+    }
 }
 
 // ---------- The debugger ----------
