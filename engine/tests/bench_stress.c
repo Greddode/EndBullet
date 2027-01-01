@@ -21,6 +21,7 @@
 #include "engine/jobs.h"
 #include "engine/lighting.h"
 #include "engine/log.h"
+#include "engine/material.h"
 #include "engine/navmesh.h"
 #include "engine/particles.h"
 #include "engine/physics.h"
@@ -290,6 +291,24 @@ static void write_project(void) {
     write_ball("large.obj", 16, 24);
     if (scene && strcmp(scene, "town") == 0)                              // 300 different kit pieces, 40 to 1,500 triangles
         for (int k = 0; k < 300; k++) { char name[32]; snprintf(name, sizeof name, "kit%d.obj", k); write_ball(name, 3 + k % 15, 6 + k % 20); }
+    if (scene && strcmp(scene, "town") == 0) {                            // 200 materials over 50 noisy 512 px pictures, as a pack has
+        for (int k = 0; k < 50; k++) {
+            Image im = GenImageWhiteNoise(512, 512, 0.5f);
+            char p[700];
+            snprintf(p, sizeof p, "%s/tex%d.png", dir, k);
+            ExportImage(im, p);
+            UnloadImage(im);
+        }
+        for (int k = 0; k < 200; k++) {
+            SurfaceMaterial m;
+            Material_Defaults(&m);
+            m.albedo = (Color){ (unsigned char)(90 + k * 7 % 160), (unsigned char)(90 + k * 13 % 160), (unsigned char)(90 + k * 29 % 160), 255 };
+            snprintf(m.albedo_map, sizeof m.albedo_map, "tex%d.png", k % 50);
+            char p[700];
+            snprintf(p, sizeof p, "%s/kit%d.mat", dir, k);
+            Material_Save(&m, p);
+        }
+    }
     write_animated();
     write_text("stress.lua", SCRIPT);
     write_terrain();
@@ -318,6 +337,7 @@ static void fill(World *w, int n, Mix *mix) {
         CModel *m = add(w, e, "Model");
         if (scene && strcmp(scene, "town") == 0 && role >= 20) snprintf(m->path, sizeof m->path, "kit%d.obj", (int)(((unsigned)i * 40503u >> 4) % 300u));
         else snprintf(m->path, sizeof m->path, "%s", role >= 15 && role < 20 ? "anim.gltf" : models[i % 3]);
+        if (scene && strcmp(scene, "town") == 0 && role >= 20) snprintf(m->material, sizeof m->material, "kit%d.mat", (int)(((unsigned)i * 2654435761u >> 12) % 200u));
         m->tint = WHITE;
         mix->models++;
         if (lods && i % 3 && !(role >= 15 && role < 20)) {             // the medium and large balls
