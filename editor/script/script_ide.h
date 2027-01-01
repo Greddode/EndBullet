@@ -11,7 +11,8 @@
 struct nk_context;
 struct nk_rect;
 
-bool ScriptIde_Enabled(const ScriptDoc *d);                 // Lua scripts
+bool ScriptIde_Enabled(const ScriptDoc *d);                 // Lua, JavaScript and Python scripts (the others of the project get no help)
+bool ScriptIde_Debuggable(const ScriptDoc *d);              // Lua: breakpoints, stepping and renaming work
 void ScriptIde_Frame(ScriptDoc *d);                         // once a frame, before drawing: keeps the analysis up to date
 const LuaApi *ScriptIde_Api(void);                          // everything scripts can call (NULL if the list is not there)
 

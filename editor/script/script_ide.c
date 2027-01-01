@@ -33,7 +33,9 @@ const LuaApi *ScriptIde_Api(void) {
     return api;
 }
 
-bool ScriptIde_Enabled(const ScriptDoc *d) { return d && IsFileExtension(d->rel, ".lua"); }
+bool ScriptIde_Enabled(const ScriptDoc *d) { return d && IsFileExtension(d->rel, ".lua;.js;.mjs;.py"); }
+bool ScriptIde_Debuggable(const ScriptDoc *d) { return d && IsFileExtension(d->rel, ".lua"); }
+static LuaIdeLang lang_of(const ScriptDoc *d) { return IsFileExtension(d->rel, ".py") ? LUAIDE_PYTHON : IsFileExtension(d->rel, ".js;.mjs") ? LUAIDE_JS : LUAIDE_LUA; }
 
 // ---------- The project's globals (other scripts' names are not "unknown") ----------
 
@@ -111,7 +113,7 @@ static void analyze_now(ScriptDoc *d) {
     LuaIde_Free(ana);
     collect_extras(d->rel);
     bool addon = strstr(d->rel, "addons/") || strstr(d->rel, "addons\\");      // an add-on's script uses the editor's functions: no names to check
-    ana = LuaIde_AnalyzeWith(TextBuffer_Text(d->text), (int)TextBuffer_Length(d->text), addon ? NULL : ScriptIde_Api(), extras, extras_n);
+    ana = LuaIde_AnalyzeLang(TextBuffer_Text(d->text), (int)TextBuffer_Length(d->text), addon ? NULL : ScriptIde_Api(), extras, extras_n, lang_of(d));
     ana_text = d->text;
     ana_ver = TextBuffer_Version(d->text);
     snprintf(ana_rel, sizeof ana_rel, "%s", d->rel);
@@ -432,7 +434,7 @@ bool ScriptIde_Definition(ScriptDoc *d, size_t offset, char *rel, int size, int 
         *col = col_of(TextBuffer_Text(d->text), def);
         return true;
     }
-    if (global) {
+    if (global && ScriptIde_Debuggable(d)) {
         for (int i = 0; i < index_n; i++) {
             if (strcmp(index_files[i].rel, d->rel) == 0) continue;
             bool has = false;
@@ -503,7 +505,7 @@ static void apply_spans(TextBuffer *t, const LuaIdeSpan *spans, int count, const
 
 int ScriptIde_Rename(ScriptDoc *d, size_t offset, const char *new_name, char *error, int error_size) {
     LuaIdeDoc *a = fresh(d);
-    if (!a) { snprintf(error, (size_t)error_size, "Only Lua scripts can be renamed this way"); return 0; }
+    if (!a || !ScriptIde_Debuggable(d)) { snprintf(error, (size_t)error_size, "Renaming works in Lua scripts only"); return 0; }
     char name[64];
     bool global = false;
     int count = 0;

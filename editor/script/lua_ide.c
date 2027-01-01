@@ -78,13 +78,35 @@ static int long_end(const char *s, int n, int i, int level, int *lines) {    // 
     return n;
 }
 
-static void tokenize(const char *s, int n, Toks *t) {
+static void tokenize(const char *s, int n, Toks *t, int lang) {
     int i = 0, line = 1;
     while (i < n) {
         char c = s[i];
         if (c == '\n') { line++; i++; continue; }
         if (isspace((unsigned char)c)) { i++; continue; }
-        if (c == '-' && i + 1 < n && s[i + 1] == '-') {
+        if (lang == LUAIDE_JS && c == '/' && i + 1 < n && (s[i + 1] == '/' || s[i + 1] == '*')) {
+            if (s[i + 1] == '/') { while (i < n && s[i] != '\n') i++; }
+            else { i += 2; while (i + 1 < n && !(s[i] == '*' && s[i + 1] == '/')) { if (s[i] == '\n') line++; i++; } i = i + 2 < n ? i + 2 : n; }
+            continue;
+        }
+        if (lang == LUAIDE_PYTHON && c == '#') { while (i < n && s[i] != '\n') i++; continue; }
+        if (lang == LUAIDE_PYTHON && (c == '"' || c == '\'') && i + 2 < n && s[i + 1] == c && s[i + 2] == c) {     // a triple-quoted text
+            int st = i, sl = line;
+            i += 3;
+            while (i + 2 < n && !(s[i] == c && s[i + 1] == c && s[i + 2] == c)) { if (s[i] == '\n') line++; i++; }
+            i = i + 3 <= n ? i + 3 : n;
+            push_tok(t, st, i - st, sl, T_STRING);
+            continue;
+        }
+        if (lang == LUAIDE_JS && c == '`') {
+            int st = i, sl = line;
+            i++;
+            while (i < n && s[i] != '`') { if (s[i] == '\\') i++; else if (s[i] == '\n') line++; i++; }
+            i = i < n ? i + 1 : n;
+            push_tok(t, st, i - st, sl, T_STRING);
+            continue;
+        }
+        if (lang == LUAIDE_LUA && c == '-' && i + 1 < n && s[i + 1] == '-') {
             int level = long_level(s, n, i + 2);
             if (level >= 0) i = long_end(s, n, i + 2, level, &line);
             else while (i < n && s[i] != '\n') i++;
@@ -96,7 +118,7 @@ static void tokenize(const char *s, int n, Toks *t) {
             char word[32];
             int len = i - start;
             bool kw = false;
-            if (len < (int)sizeof word) { memcpy(word, s + start, (size_t)len); word[len] = 0; kw = LuaIde_IsKeyword(word); }
+            if (lang == LUAIDE_LUA && len < (int)sizeof word) { memcpy(word, s + start, (size_t)len); word[len] = 0; kw = LuaIde_IsKeyword(word); }
             push_tok(t, start, len, startline, kw ? T_KEYWORD : T_NAME);
         } else if (isdigit((unsigned char)c) || (c == '.' && i + 1 < n && isdigit((unsigned char)s[i + 1]))) {
             bool hex = c == '0' && i + 1 < n && (s[i + 1] == 'x' || s[i + 1] == 'X');
@@ -116,7 +138,7 @@ static void tokenize(const char *s, int n, Toks *t) {
             while (i < n && s[i] != c && s[i] != '\n') { if (s[i] == '\\' && i + 1 < n) { i++; if (s[i] == '\n') line++; } i++; }
             if (i < n && s[i] == c) i++;
             push_tok(t, start, i - start, startline, T_STRING);
-        } else if (c == '[' && long_level(s, n, i) >= 0) {
+        } else if (lang == LUAIDE_LUA && c == '[' && long_level(s, n, i) >= 0) {
             i = long_end(s, n, i, long_level(s, n, i), &line);
             push_tok(t, start, i - start, startline, T_STRING);
         } else {
@@ -159,6 +181,7 @@ struct LuaIdeDoc {
     Occ *occ; int occ_n, occ_cap;
     LuaIdeDiag *diag; int diag_n, diag_cap;
     const char *text;
+    int lang;
     char (*extra)[NAME_MAX_LEN]; int extra_n;    // globals other scripts of the project define
 };
 
@@ -510,6 +533,23 @@ static void walk_tokens(LuaIdeDoc *d) {
     free(w);
 }
 
+// Other languages: every name the script writes is a name of the script (there are no scopes here); the engine's own
+// names stay what they are, so that their members and calls can be checked
+static void walk_light(LuaIdeDoc *d) {
+    for (int i = 0; i < d->toks.n; i++) {
+        const Tok *t = &d->toks.v[i];
+        if (t->kind != T_NAME || (i > 0 && tok_is(d, i - 1, "."))) continue;
+        char name[NAME_MAX_LEN];
+        tok_text(d, i, name, sizeof name);
+        int s = find_global(d, name);
+        if (s < 0) s = new_sym(d, name, t->len, true);
+        Sym *g = &d->syms[s];
+        bool engine = d->api && (LuaApi_IsOwner(d->api, name, NULL) || LuaApi_Find(d->api, "", name));
+        if (!engine && !g->defined) { g->defined = true; g->decl_off = t->off; g->decl_len = t->len; }
+        add_occ(d, t->off, t->len, s, g->decl_off == t->off);
+    }
+}
+
 // ---------- Warnings ----------
 
 static int tok_index_at(const LuaIdeDoc *d, int off) {       // the token that starts at off, or -1
@@ -558,7 +598,7 @@ static void check_names(LuaIdeDoc *d) {
                 check_member(d, s->type, ti + 2, tok_is(d, ti + 1, ":") || tok_is(d, ti + 3, "("));
             continue;
         }
-        if (s->defined || in_list(lua_globals, s->name) || !d->api) continue;
+        if (s->defined || (d->lang == LUAIDE_LUA && in_list(lua_globals, s->name)) || !d->api) continue;
         bool other = false;
         for (int e = 0; e < d->extra_n; e++) if (strcmp(d->extra[e], s->name) == 0) other = true;
         if (other) continue;
@@ -581,6 +621,7 @@ static void check_names(LuaIdeDoc *d) {
             continue;
         }
         if (LuaApi_Find(d->api, "hooks", s->name) || LuaApi_Find(d->api, "events", s->name)) continue;
+        if (d->lang != LUAIDE_LUA) continue;              // no scopes to tell what is unknown
         char hint[96];
         suggest(d, w, s->name, hint, sizeof hint);
         add_diag(d, t->off, t->len, t->line, LUAIDE_WARNING, "Unknown name '%s'.%s", s->name, hint);
@@ -607,6 +648,10 @@ int LuaIde_Globals(const LuaIdeDoc *d, char (*names)[64], int max) {
 }
 
 LuaIdeDoc *LuaIde_AnalyzeWith(const char *text, int len, const LuaApi *api, const char *const *extra, int extra_count) {
+    return LuaIde_AnalyzeLang(text, len, api, extra, extra_count, LUAIDE_LUA);
+}
+
+LuaIdeDoc *LuaIde_AnalyzeLang(const char *text, int len, const LuaApi *api, const char *const *extra, int extra_count, LuaIdeLang lang) {
     LuaIdeDoc *d = calloc(1, sizeof *d);
     if (extra_count > 0) {
         d->extra = calloc((size_t)extra_count, sizeof *d->extra);
@@ -619,8 +664,9 @@ LuaIdeDoc *LuaIde_AnalyzeWith(const char *text, int len, const LuaApi *api, cons
     memcpy(copy, text, (size_t)len);
     copy[len] = 0;
     d->text = copy;
-    tokenize(copy, len, &d->toks);
-    walk_tokens(d);
+    d->lang = lang;
+    tokenize(copy, len, &d->toks, lang);
+    if (lang == LUAIDE_LUA) walk_tokens(d); else walk_light(d);
     qsort(d->occ, (size_t)d->occ_n, sizeof *d->occ, cmp_occ);
     check_names(d);
     qsort(d->diag, (size_t)d->diag_n, sizeof *d->diag, cmp_diag);
@@ -655,7 +701,9 @@ static bool in_comment_or_string(const LuaIdeDoc *d, int offset) {
         char c = d->text[i];
         if (quote) { if (c == '\\') i++; else if (c == quote) quote = 0; }
         else if (c == '"' || c == '\'') quote = c;
-        else if (c == '-' && i + 1 < offset && d->text[i + 1] == '-') return true;
+        else if (d->lang == LUAIDE_LUA && c == '-' && i + 1 < offset && d->text[i + 1] == '-') return true;
+        else if (d->lang == LUAIDE_JS && c == '/' && i + 1 < offset && d->text[i + 1] == '/') return true;
+        else if (d->lang == LUAIDE_PYTHON && c == '#') return true;
     }
     return false;
 }
@@ -670,7 +718,7 @@ static void owner_of(const LuaIdeDoc *d, const char *name, int offset, char *out
         if (!s->global && strcmp(s->name, name) == 0 && s->decl_off < offset && offset <= s->scope_end && (best < 0 || s->decl_off > d->syms[best].decl_off)) best = i;
     }
     if (best >= 0) { snprintf(out, (size_t)size, "%s", d->syms[best].type); return; }
-    if (in_list(lua_globals, name)) { snprintf(out, (size_t)size, "%s", name); *lua_lib = true; return; }
+    if (d->lang == LUAIDE_LUA && in_list(lua_globals, name)) { snprintf(out, (size_t)size, "%s", name); *lua_lib = true; return; }
     LuaApiOwnerKind kind;
     if (LuaApi_IsOwner(d->api, name, &kind)) { snprintf(out, (size_t)size, "%s", name); return; }
     const LuaApiItem *g = LuaApi_Find(d->api, "", name);
@@ -739,7 +787,7 @@ int LuaIde_Complete(const LuaIdeDoc *d, int offset, LuaIdeItem *out, int max, in
     Cand *v = NULL;
     int n = 0, cap = 0;
     char sig[256];
-    char member = s > 0 && (d->text[s - 1] == '.' || d->text[s - 1] == ':') ? d->text[s - 1] : 0;
+    char member = s > 0 && (d->text[s - 1] == '.' || (d->text[s - 1] == ':' && d->lang == LUAIDE_LUA)) ? d->text[s - 1] : 0;
     if (s > 1 && d->text[s - 1] == '.' && d->text[s - 2] == '.') member = 0;           // the .. operator
     if (member) {
         int e = s - 1, b = e;
@@ -782,7 +830,7 @@ int LuaIde_Complete(const LuaIdeDoc *d, int offset, LuaIdeItem *out, int max, in
             }
         }
     } else {
-        for (int i = 0; keywords[i]; i++) put(&v, &n, &cap, prefix, keywords[i], "keyword", NULL, LUAIDE_ITEM_KEYWORD, false);
+        if (d->lang == LUAIDE_LUA) for (int i = 0; keywords[i]; i++) put(&v, &n, &cap, prefix, keywords[i], "keyword", NULL, LUAIDE_ITEM_KEYWORD, false);
         // locals in scope (the innermost of a name wins)
         for (int i = d->sym_n - 1; i >= 0; i--) {
             const Sym *sy = &d->syms[i];
@@ -794,7 +842,7 @@ int LuaIde_Complete(const LuaIdeDoc *d, int offset, LuaIdeItem *out, int max, in
             if (!sy->global || !sy->defined || sy->decl_off >= s) continue;
             put(&v, &n, &cap, prefix, sy->name, sy->sig[0] ? sy->sig : "global", NULL, LUAIDE_ITEM_VARIABLE, sy->is_function);
         }
-        for (int i = 0; lua_globals[i]; i++) put(&v, &n, &cap, prefix, lua_globals[i], "Lua", NULL, LUAIDE_ITEM_MODULE, false);
+        if (d->lang == LUAIDE_LUA) for (int i = 0; lua_globals[i]; i++) put(&v, &n, &cap, prefix, lua_globals[i], "Lua", NULL, LUAIDE_ITEM_MODULE, false);
         for (int i = 0; i < LuaApi_Count(d->api); i++) {
             const LuaApiItem *it = LuaApi_At(d->api, i);
             if (it->owner_kind == API_OWNER_GLOBAL) {

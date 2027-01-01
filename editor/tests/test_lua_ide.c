@@ -167,6 +167,32 @@ int main(void) {
         CHECK(LuaIde_Uses(d, at(src, "v = 2", 0), sp, 8) == 2);
         LuaIde_Free(d);
     }
+    // JavaScript and Python: the engine names are checked and offered, the script's own names are offered
+    {
+        const char *js = "// Phyisics.raycast(1)\nconst speed = 3;\nfunction jump(h, t) { return h * t; }\nlet r = Physics.raycast(a, b, 5, 6);\nlet q = Physics.raycastt(1, 2);\nlet s = `Physics.nothing`;\nPhys\nPhysics.\nspe\n";
+        LuaIdeDoc *d = LuaIde_AnalyzeLang(js, (int)strlen(js), api, NULL, 0, LUAIDE_JS);
+        CHECK(has_diag(d, "raycast takes at most 3 values, but is given 4"));
+        CHECK(has_diag(d, "Physics has no 'raycastt'. Did you mean 'raycast'?"));
+        CHECK(!has_diag(d, "Unknown name"));
+        CHECK(!has_diag(d, "nothing") && !has_diag(d, "Phyisics"));
+        LuaIdeItem it[64];
+        int start;
+        int n = LuaIde_Complete(d, at(js, "Phys\n", 4), it, 64, &start);
+        CHECK(n >= 1 && strcmp(it[0].label, "Physics") == 0);
+        n = LuaIde_Complete(d, at(js, "spe\n", 3), it, 64, &start);
+        CHECK(has_item(it, n, "speed") && !has_item(it, n, "function") && !has_item(it, n, "math"));
+        n = LuaIde_Complete(d, at(js, "Physics.\n", 8), it, 64, &start);
+        CHECK(n == 1 && strcmp(it[0].label, "raycast") == 0);
+        int active;
+        const char *doc;
+        CHECK(LuaIde_Signature(d, at(js, "raycast(a, b, ", 14), sig, sizeof sig, &active, &doc) && active == 2);
+        LuaIde_Free(d);
+        const char *py = "# Physics.nothing(1)\nx = Physics.raycast(1)\ndef area(w, h):\n    \"\"\"Physics.bad\"\"\"\n    return w * h\ny = Physics.raycast(1, 2, 3)\n";
+        d = LuaIde_AnalyzeLang(py, (int)strlen(py), api, NULL, 0, LUAIDE_PYTHON);
+        CHECK(has_diag(d, "raycast needs at least 2 values, but is given 1"));
+        CHECK(LuaIde_DiagCount(d) == 1);
+        LuaIde_Free(d);
+    }
     LuaApi_Free(api);
     return TEST_RESULT();
 }

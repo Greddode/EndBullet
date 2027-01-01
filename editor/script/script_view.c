@@ -325,7 +325,7 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
     bool any_press = over && (pressed(in, NK_BUTTON_LEFT) || pressed(in, NK_BUTTON_RIGHT));
     bool ide = ScriptIde_Enabled(d);
     bool on_popup = ScriptIde_PopupHit(mx, my);
-    bool gutter_click = ide && over && !on_popup && pressed(in, NK_BUTTON_LEFT) && mx < r.x + 16;
+    bool gutter_click = ScriptIde_Debuggable(d) && over && !on_popup && pressed(in, NK_BUTTON_LEFT) && mx < r.x + 16;
     bool ctrl_click = ide && over && !on_popup && pressed(in, NK_BUTTON_LEFT) && mx >= tr.x && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
     if (gutter_click) ScriptIde_ToggleBreakpoint(d->rel, mline + 1);
     else if (ctrl_click) { goto_asked = true; goto_at = pos_at(t, mline, mx - ox); }

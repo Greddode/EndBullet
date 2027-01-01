@@ -287,7 +287,7 @@ void NkScript_FindUses(void) {
 
 void NkScript_ToggleBreakpoint(void) {
     ScriptDoc *d = doc();
-    if (d && ScriptIde_Enabled(d)) ScriptIde_ToggleBreakpoint(d->rel, TextBuffer_LineOf(d->text, TextBuffer_Cursor(d->text)) + 1);
+    if (d && ScriptIde_Debuggable(d)) ScriptIde_ToggleBreakpoint(d->rel, TextBuffer_LineOf(d->text, TextBuffer_Cursor(d->text)) + 1);
 }
 
 static void debug_go(ScriptIdeDebugAction a) { ScriptIde_DebugResume(a); }
@@ -298,7 +298,7 @@ void NkScript_DebugOut(void) { debug_go(DEBUG_OUT); }
 
 void NkScript_Rename(void) {
     ScriptDoc *d = doc();
-    if (!d || !ScriptIde_Enabled(d)) return;
+    if (!d || !ScriptIde_Debuggable(d)) return;
     size_t from, to;
     TextBuffer_Selection(d->text, &from, &to);
     rename_at = TextBuffer_Cursor(d->text);
@@ -588,8 +588,10 @@ static void context_menu(struct nk_context *ctx, struct nk_rect r) {
     if (ScriptIde_Enabled(doc())) {
         menu_item(ctx, "Go to definition", "script.goto_definition", NkScript_GotoDefinition);
         menu_item(ctx, "Find uses", "script.find_uses", NkScript_FindUses);
-        menu_item(ctx, "Rename", "script.rename", NkScript_Rename);
-        menu_item(ctx, "Toggle breakpoint", "script.toggle_breakpoint", NkScript_ToggleBreakpoint);
+        if (ScriptIde_Debuggable(doc())) {
+            menu_item(ctx, "Rename", "script.rename", NkScript_Rename);
+            menu_item(ctx, "Toggle breakpoint", "script.toggle_breakpoint", NkScript_ToggleBreakpoint);
+        }
     }
     menu_item(ctx, "Save", "script.save", NkScript_Save);
     nk_contextual_end(ctx);
