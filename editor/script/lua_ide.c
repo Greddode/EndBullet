@@ -158,7 +158,8 @@ struct LuaIdeDoc {
     Sym *syms; int sym_n, sym_cap;
     Occ *occ; int occ_n, occ_cap;
     LuaIdeDiag *diag; int diag_n, diag_cap;
-    const char *text;              // only valid during Analyze
+    const char *text;
+    char (*extra)[NAME_MAX_LEN]; int extra_n;    // globals other scripts of the project define
 };
 
 static int new_sym(LuaIdeDoc *d, const char *name, int len, bool global) {
@@ -275,6 +276,7 @@ static void infer_type(LuaIdeDoc *d, Walk *w, int i, char *out, int size) {
         if (it && it->is_function && !tok_is(d, i + 3, "(")) return;
         if (it && !it->is_function && tok_is(d, i + 3, "(")) return;
     } else {
+        if (tok_is(d, i + 1, ".") || tok_is(d, i + 1, ":") || tok_is(d, i + 1, "[")) return;     // a member of it: not known
         it = LuaApi_Find(d->api, "", base);
         if (it && it->is_function != tok_is(d, i + 1, "(")) return;
     }
@@ -287,18 +289,24 @@ static void infer_type(LuaIdeDoc *d, Walk *w, int i, char *out, int size) {
     if (LuaApi_IsOwner(d->api, ty, &tk) && (tk == API_OWNER_CLASS || tk == API_OWNER_RECORD)) snprintf(out, (size_t)size, "%s", ty);
 }
 
-// Where the call whose "(" is at token i ends, counting its arguments
+// A call's values: the commas of its own, not those of a function written inside it
 static int count_args(const LuaIdeDoc *d, int open, int *last_may_expand) {
-    int depth = 0, commas = 0, close = -1;
-    bool any = false;
+    int depth = 0, commas = 0, close = -1, nest = 0;
+    bool any = false, pending_do = false;
     for (int i = open; i < d->toks.n; i++) {
         const Tok *t = &d->toks.v[i];
         if (t->kind == T_EOF) return -1;
+        if (t->kind == T_KEYWORD) {
+            if (tok_is(d, i, "function") || tok_is(d, i, "if") || tok_is(d, i, "repeat")) nest++;
+            else if (tok_is(d, i, "while") || tok_is(d, i, "for")) { nest++; pending_do = true; }
+            else if (tok_is(d, i, "do")) { if (pending_do) pending_do = false; else nest++; }
+            else if (tok_is(d, i, "end") || tok_is(d, i, "until")) nest--;
+        }
         if (t->kind == T_OP && t->len == 1) {
             char c = d->text[t->off];
             if (c == '(' || c == '[' || c == '{') { depth++; if (i > open) any = true; continue; }
             if (c == ')' || c == ']' || c == '}') { depth--; if (depth == 0) { close = i; break; } continue; }
-            if (c == ',' && depth == 1) { commas++; continue; }
+            if (c == ',' && depth == 1 && nest == 0) { commas++; continue; }
         }
         if (i > open) any = true;
     }
@@ -518,6 +526,7 @@ static int tok_index_at(const LuaIdeDoc *d, int off) {       // the token that s
 static void check_member(LuaIdeDoc *d, const char *owner, int member_tok, bool call) {
     char m[NAME_MAX_LEN];
     tok_text(d, member_tok, m, sizeof m);
+    if (m[0] == '_') return;                      // private to the engine, not listed
     const LuaApiItem *it = LuaApi_Find(d->api, owner, m);
     const Tok *t = &d->toks.v[member_tok];
     if (it) { if (call) check_call(d, member_tok, it, m); return; }
@@ -550,6 +559,9 @@ static void check_names(LuaIdeDoc *d) {
             continue;
         }
         if (s->defined || in_list(lua_globals, s->name) || !d->api) continue;
+        bool other = false;
+        for (int e = 0; e < d->extra_n; e++) if (strcmp(d->extra[e], s->name) == 0) other = true;
+        if (other) continue;
         LuaApiOwnerKind kind;
         if (LuaApi_IsOwner(d->api, s->name, &kind)) {
             if (tok_is(d, ti + 1, ".") && tok_name(d, ti + 2)) check_member(d, s->name, ti + 2, tok_is(d, ti + 3, "("));
@@ -585,8 +597,22 @@ static void check_names(LuaIdeDoc *d) {
 static int cmp_occ(const void *a, const void *b) { return ((const Occ *)a)->off - ((const Occ *)b)->off; }
 static int cmp_diag(const void *a, const void *b) { return ((const LuaIdeDiag *)a)->offset - ((const LuaIdeDiag *)b)->offset; }
 
-LuaIdeDoc *LuaIde_Analyze(const char *text, int len, const LuaApi *api) {
+LuaIdeDoc *LuaIde_Analyze(const char *text, int len, const LuaApi *api) { return LuaIde_AnalyzeWith(text, len, api, NULL, 0); }
+
+int LuaIde_Globals(const LuaIdeDoc *d, char (*names)[64], int max) {
+    int n = 0;
+    for (int i = 0; d && i < d->sym_n && n < max; i++)
+        if (d->syms[i].global && d->syms[i].defined) snprintf(names[n++], 64, "%s", d->syms[i].name);
+    return n;
+}
+
+LuaIdeDoc *LuaIde_AnalyzeWith(const char *text, int len, const LuaApi *api, const char *const *extra, int extra_count) {
     LuaIdeDoc *d = calloc(1, sizeof *d);
+    if (extra_count > 0) {
+        d->extra = calloc((size_t)extra_count, sizeof *d->extra);
+        for (int i = 0; i < extra_count; i++) snprintf(d->extra[i], NAME_MAX_LEN, "%s", extra[i]);
+        d->extra_n = extra_count;
+    }
     d->api = api;
     d->text_len = len;
     char *copy = malloc((size_t)len + 1);
@@ -603,7 +629,7 @@ LuaIdeDoc *LuaIde_Analyze(const char *text, int len, const LuaApi *api) {
 
 void LuaIde_Free(LuaIdeDoc *d) {
     if (!d) return;
-    free((char *)d->text); free(d->toks.v); free(d->syms); free(d->occ); free(d->diag); free(d);
+    free((char *)d->text); free(d->extra); free(d->toks.v); free(d->syms); free(d->occ); free(d->diag); free(d);
 }
 
 int LuaIde_DiagCount(const LuaIdeDoc *d) { return d ? d->diag_n : 0; }
@@ -788,21 +814,28 @@ int LuaIde_Complete(const LuaIdeDoc *d, int offset, LuaIdeItem *out, int max, in
 
 bool LuaIde_Signature(const LuaIdeDoc *d, int offset, char *sig, int size, int *active, const char **doc) {
     if (!d || offset < 0 || offset > d->text_len || in_comment_or_string(d, offset)) return false;
-    // the last token before the cursor
-    int k = -1;
-    for (int i = 0; i < d->toks.n && d->toks.v[i].kind != T_EOF; i++) { if (d->toks.v[i].off < offset) k = i; else break; }
-    int depth = 0, commas = 0, open = -1;
-    for (int i = k; i >= 0; i--) {
+    // read forward to the cursor, keeping what is open: brackets, and the blocks of functions written in an argument
+    struct { int tok; int commas; char kind; } stack[256];
+    int sp = 0;
+    bool pending_do = false;
+    for (int i = 0; i < d->toks.n && d->toks.v[i].kind != T_EOF && d->toks.v[i].off < offset; i++) {
         const Tok *t = &d->toks.v[i];
-        if (t->kind != T_OP || t->len != 1) continue;
-        char c = d->text[t->off];
-        if (c == ')' || c == ']' || c == '}') depth++;
-        else if (c == '(' || c == '[' || c == '{') {
-            if (depth > 0) { depth--; continue; }
-            if (c == '(') { open = i; break; }
-            commas = 0;                       // inside a table or an index: the commas there are not the call's
-        } else if (c == ',' && depth == 0) commas++;
+        if (t->kind == T_KEYWORD) {
+            bool block = false;
+            if (tok_is(d, i, "function") || tok_is(d, i, "if") || tok_is(d, i, "repeat")) block = true;
+            else if (tok_is(d, i, "while") || tok_is(d, i, "for")) { block = true; pending_do = true; }
+            else if (tok_is(d, i, "do")) { if (pending_do) pending_do = false; else block = true; }
+            else if (tok_is(d, i, "end") || tok_is(d, i, "until")) { while (sp > 0 && stack[sp - 1].kind != 'b') sp--; if (sp > 0) sp--; }
+            if (block && sp < 256) { stack[sp].tok = i; stack[sp].commas = 0; stack[sp++].kind = 'b'; }
+        } else if (t->kind == T_OP && t->len == 1) {
+            char c = d->text[t->off];
+            if ((c == '(' || c == '[' || c == '{') && sp < 256) { stack[sp].tok = i; stack[sp].commas = 0; stack[sp++].kind = c; }
+            else if ((c == ')' || c == ']' || c == '}') && sp > 0 && stack[sp - 1].kind != 'b') sp--;
+            else if (c == ',' && sp > 0) stack[sp - 1].commas++;
+        }
     }
+    int open = -1, commas = 0;
+    if (sp > 0 && stack[sp - 1].kind == '(') { open = stack[sp - 1].tok; commas = stack[sp - 1].commas; }
     if (open < 1 || !tok_name(d, open - 1)) return false;
     int name = open - 1;
     char fn[NAME_MAX_LEN];

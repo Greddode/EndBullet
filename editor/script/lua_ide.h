@@ -32,6 +32,10 @@ typedef struct { int offset, len; bool declaration; } LuaIdeSpan;
 
 // Reads the text. api may be NULL (then only Lua's own names are known and the API warnings are off).
 LuaIdeDoc *LuaIde_Analyze(const char *text, int len, const LuaApi *api);
+// The same, told the globals that other scripts of the project define, so that they are not "unknown"
+LuaIdeDoc *LuaIde_AnalyzeWith(const char *text, int len, const LuaApi *api, const char *const *extra, int extra_count);
+// The globals this text defines (functions and assigned names), for that list. Returns how many (at most max).
+int LuaIde_Globals(const LuaIdeDoc *d, char (*names)[64], int max);
 void LuaIde_Free(LuaIdeDoc *d);
 
 int LuaIde_DiagCount(const LuaIdeDoc *d);
