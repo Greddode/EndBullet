@@ -3,7 +3,11 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
-## Unreleased
+## 0.5.1 (2027-01-01)
+
+- **A new editor look.** Catppuccin Mocha is the default theme, Dracula is new, and Dark, Darker and Light stay. Every colour comes from one palette, so a theme is one table. Widgets are rounder, tabs are quiet with an accent line, number fields have small arrows and coloured X/Y/Z, the tools float as pills, the status bar shows the state, and the default font is smaller and clearer (13 px; 10 to 22 in the settings). The themes are credited in `docs/third-party-notices.md`.
+- **More than 64 `.scatter` files.** A project can hold thousands of scatter sets; the rest used to be dropped.
+- **Large OBJ models load in seconds instead of minutes.** A 500,000-triangle file took 13 minutes, because reading its numbers got slower the bigger the file was.
 
 - **Fewer fixed limits.** Several lists stopped at a fixed size and dropped the rest without a word; they now grow: trigger volumes (were 128) and the bodies inside one (32), `Physics.overlap` results (256), touch pairs between bodies (1024), children of a UI container (256) and grid columns (64), and raised table columns from 16 to 64, `Navigation.find` path points (512), navigation tiles (64), different sounds (96), localisation keys (2048), data widgets (256) and custom-shader materials drawn in a frame (64). A 17th world-cell layer, a 65th spline point, more than 64 terrain decals, more than 64 table columns and a grass cell that wants more than 2048 tufts now log a warning instead of being dropped silently. The limits that remain, and why, are in `docs/limits.md`.
 
