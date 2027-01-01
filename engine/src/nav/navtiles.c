@@ -4,17 +4,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_TILES 64
-#define BORDER_MAX 8192
-
 typedef struct { NavigationMesh *mesh; Vector3 min, max; } Tile;
-static Tile tiles[MAX_TILES];
-static int n_tiles;
+static Tile *tiles;                                        // grows as tiles come in: there is no fixed number
+static int n_tiles, tile_cap;
 static uint32_t generation;
 
 bool NavTiles_Add(NavigationMesh *m) {
     if (!m) return false;
-    if (n_tiles == MAX_TILES) { NavigationMesh_Free(m); return false; }
+    if (n_tiles == tile_cap) {
+        int cap = tile_cap ? tile_cap * 2 : 64;
+        Tile *grown = realloc(tiles, sizeof *grown * (size_t)cap);
+        if (!grown) { NavigationMesh_Free(m); return false; }
+        tiles = grown; tile_cap = cap;
+    }
     Tile *t = &tiles[n_tiles++];
     t->mesh = m;
     NavigationMesh_Bounds(m, &t->min, &t->max);
@@ -35,6 +37,7 @@ void NavTiles_Take(NavigationMesh *m) {
 void NavTiles_Clear(void) {
     for (int i = 0; i < n_tiles; i++) NavigationMesh_Free(tiles[i].mesh);
     n_tiles = 0;
+    free(tiles); tiles = NULL; tile_cap = 0;
     generation++;
 }
 
@@ -93,9 +96,15 @@ static int by_cost(const void *x, const void *y) {
 
 // Where a path can cross from tile a to its neighbour b: floor points p on a's edge with the matching floor q in b, cheapest
 // first for a way from 'prev' to 'goal'. Returns how many.
-static int crossings(const Tile *a, const Tile *b, int side, Vector3 prev, Vector3 goal, Cross *out, int max) {
-    static Vector3 edge[BORDER_MAX];
-    int n = NavigationMesh_Border(a->mesh, side, edge, BORDER_MAX);
+// The list is allocated here and is the caller's to free.
+static int crossings(const Tile *a, const Tile *b, int side, Vector3 prev, Vector3 goal, Cross **list) {
+    *list = NULL;
+    int n = NavigationMesh_Border(a->mesh, side, NULL, 0);          // how long the edge is
+    Vector3 *edge = n > 0 ? malloc(sizeof *edge * (size_t)n) : NULL;
+    Cross *out = n > 0 ? malloc(sizeof *out * (size_t)n) : NULL;
+    if (!edge || !out) { free(edge); free(out); return 0; }
+    n = NavigationMesh_Border(a->mesh, side, edge, n);
+    int max = n;
     float cell = NavigationMesh_Settings(a->mesh).cell, rise = NavigationMesh_MaxRise(a->mesh);
     int found = 0;
     for (int i = 0; i < n && found < max; i++) {
@@ -107,6 +116,8 @@ static int crossings(const Tile *a, const Tile *b, int side, Vector3 prev, Vecto
         out[found++] = (Cross){ edge[i], hit, flat(prev, edge[i]) + flat(hit, goal) };
     }
     qsort(out, (size_t)found, sizeof *out, by_cost);
+    free(edge);
+    *list = out;
     return found;
 }
 
@@ -116,9 +127,11 @@ typedef struct { int a, b; } Pair;
 
 // Tiles from 'from' to 'to' over touching tiles, skipping pairs known to have no crossing. Returns the count (0: none).
 static int tile_route(int from, int to, const Pair *banned, int n_banned, int *route) {
-    float dist[MAX_TILES];
-    int prev[MAX_TILES];
-    bool done[MAX_TILES] = { 0 };
+    float *dist = malloc(sizeof *dist * (size_t)n_tiles);
+    int *prev = malloc(sizeof *prev * (size_t)n_tiles);
+    bool *done = calloc((size_t)n_tiles, sizeof *done);
+    int *tmp = malloc(sizeof *tmp * (size_t)n_tiles);
+    if (!dist || !prev || !done || !tmp) { free(dist); free(prev); free(done); free(tmp); return 0; }
     for (int i = 0; i < n_tiles; i++) { dist[i] = 1e30f; prev[i] = -1; }
     dist[from] = 0;
     for (;;) {
@@ -137,10 +150,12 @@ static int tile_route(int from, int to, const Pair *banned, int n_banned, int *r
             if (d < dist[v]) { dist[v] = d; prev[v] = u; }
         }
     }
-    if (dist[to] > 1e29f) return 0;
-    int tmp[MAX_TILES], n = 0;
-    for (int t = to; t >= 0; t = prev[t]) tmp[n++] = t;
-    for (int i = 0; i < n; i++) route[i] = tmp[n - 1 - i];
+    int n = 0;
+    if (dist[to] < 1e29f) {
+        for (int t = to; t >= 0; t = prev[t]) tmp[n++] = t;
+        for (int i = 0; i < n; i++) route[i] = tmp[n - 1 - i];
+    }
+    free(dist); free(prev); free(done); free(tmp);
     return n;
 }
 
@@ -167,11 +182,11 @@ static int tiles_find_path(Vector3 from, Vector3 to, bool partial, Vector3 *out,
     }
     Pair banned[16];
     int n_banned = 0;
-    static Cross cand[BORDER_MAX];
+    int *route = malloc(sizeof *route * (size_t)n_tiles);
+    if (!route) return 0;
     for (int attempt = 0; attempt < 16; attempt++) {
-        int route[MAX_TILES];
         int rn = tile_route(tf, tt, banned, n_banned, route);
-        if (rn < 2) return 0;
+        if (rn < 2) { free(route); return 0; }
         int n = 0, bad = -1;
         Vector3 start = from;
         for (int i = 0; i < rn && bad < 0; i++) {
@@ -184,7 +199,8 @@ static int tiles_find_path(Vector3 from, Vector3 to, bool partial, Vector3 *out,
                 break;
             }
             const Tile *a = &tiles[route[i]], *b = &tiles[route[i + 1]];
-            int nc = crossings(a, b, touching(a, b), start, to, cand, BORDER_MAX);
+            Cross *cand;
+            int nc = crossings(a, b, touching(a, b), start, to, &cand);
             int tries = 0;
             bool crossed = false;
             for (int c = 0; c < nc && tries < 12 && !crossed; c++) {
@@ -199,12 +215,14 @@ static int tiles_find_path(Vector3 from, Vector3 to, bool partial, Vector3 *out,
                 start = cand[c].q;
                 crossed = true;
             }
+            free(cand);
             if (!crossed) bad = i;
         }
-        if (bad < 0) return n;
-        if (bad < 0 || n_banned == 16) return 0;
+        if (bad < 0) { free(route); return n; }
+        if (n_banned == 16) { free(route); return 0; }
         banned[n_banned++] = (Pair){ route[bad], route[bad + 1] };
     }
+    free(route);
     return 0;
 }
 

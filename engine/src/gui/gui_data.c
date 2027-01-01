@@ -13,7 +13,6 @@
 #define CELL_BYTES   64
 #define MAX_COLUMNS  16
 #define MAX_WINDOW   512
-#define MAX_STORES   256
 
 typedef struct {
     Entity   e;
@@ -36,8 +35,8 @@ typedef struct {
     Color    color[GUI_CHART_SERIES];
 } Store;
 
-static Store *stores[MAX_STORES];
-static int    store_n;
+static Store **stores;                       // one per data widget; grows as needed
+static int    store_n, store_cap;
 static const World *state_world;
 
 static void free_store(Store *s) {
@@ -61,7 +60,12 @@ static Store *store_get(World *world, Entity e) {
     if (world != state_world) { GuiData_Reset(); state_world = world; }
     Store *s = store_find(e);
     if (s) return s;
-    if (store_n == MAX_STORES) return NULL;
+    if (store_n == store_cap) {
+        int cap = store_cap ? store_cap * 2 : 64;
+        Store **grown = realloc(stores, sizeof *grown * (size_t)cap);
+        if (!grown) return NULL;
+        stores = grown; store_cap = cap;
+    }
     s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->e = e;

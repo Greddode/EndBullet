@@ -47,11 +47,33 @@
 
 #define STEP        (1.0f / 60.0f)
 #define MAX_STEPS   4
-#define MAX_TOUCHES 1024
 
-// Touch pairs of the last frame, so on_collision fires when a touch starts
-typedef struct { PhysicsTouch now[MAX_TOUCHES], before[MAX_TOUCHES]; int n_now, n_before; } Touches;
+// Touch pairs of the last frame, so on_collision fires when a touch starts. The lists grow to fit
+// however many pairs there are.
+typedef struct { PhysicsTouch *now, *before; int n_now, n_before, cap; } Touches;
 static Touches touches;                   // one game runs at a time
+
+static void touches_reserve(Touches *t, int cap) {
+    if (cap <= t->cap) return;
+    PhysicsTouch *a = realloc(t->now, sizeof *a * (size_t)cap);
+    if (a) t->now = a;
+    PhysicsTouch *b = realloc(t->before, sizeof *b * (size_t)cap);
+    if (b) t->before = b;
+    if (a && b) t->cap = cap;
+}
+static void touches_drop(Touches *t) { free(t->now); free(t->before); *t = (Touches){0}; }
+static void touches_reset(Touches *t) { t->n_now = t->n_before = 0; }
+// a copy that owns its own lists (for a parked level)
+static Touches *touches_clone(const Touches *t) {
+    Touches *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    touches_reserve(c, t->cap > 0 ? t->cap : 1);
+    if (c->cap < t->n_now || c->cap < t->n_before) { touches_drop(c); free(c); return NULL; }
+    memcpy(c->now, t->now, sizeof *c->now * (size_t)t->n_now);
+    memcpy(c->before, t->before, sizeof *c->before * (size_t)t->n_before);
+    c->n_now = t->n_now; c->n_before = t->n_before;
+    return c;
+}
 static double  next_reload;
 
 // ---------- Lua ----------
@@ -195,15 +217,20 @@ static int l_sweep(lua_State *L) {
 
 // Physics.overlap(shape [, opts]) -> array of the entities the shape touches (the terrain is not listed;
 // opts.terrain = true adds a second result: whether it touches the ground)
-#define OVERLAP_MAX 256
 static int l_overlap(lua_State *L) {
     PhysicsShape s = read_shape(L, 1);
     PhysicsFilter f = read_filter(L, 2);
-    Entity out[OVERLAP_MAX];
-    int n = Physics_Overlap(phys(L), &s, &f, out, OVERLAP_MAX);
-    if (n > OVERLAP_MAX) n = OVERLAP_MAX;
+    Entity small[256], *out = small;
+    int room = 256;
+    int n = Physics_Overlap(phys(L), &s, &f, out, room);
+    if (n > room) {                                        // more than the first guess: ask again with room for all
+        Entity *big = malloc(sizeof *big * (size_t)n);
+        if (big) { out = big; room = n; n = Physics_Overlap(phys(L), &s, &f, out, room); }
+    }
+    if (n > room) n = room;
     lua_createtable(L, n, 0);
     for (int i = 0; i < n; i++) { Script_PushEntity(L, out[i]); lua_rawseti(L, -2, i + 1); }
+    if (out != small) free(out);
     lua_pushboolean(L, !(f.flags & PHYS_QUERY_NO_TERRAIN) && Physics_OverlapTerrain(phys(L), &s));
     return 2;
 }
@@ -280,63 +307,102 @@ static void open_prefab(ScriptVM *vm, World *world, const char *root) {
 // script, and on the other entity's script too (the trigger is the argument there). "Other" is any
 // non-trigger collider that overlaps it and is on a layer the trigger's mask lists.
 
-#define MAX_TRIGGERS  128
-#define TRIGGER_IN    32
-typedef struct { Entity trigger; int n; Entity in[TRIGGER_IN]; } TriggerState;
-static TriggerState trig_old[MAX_TRIGGERS], trig_new[MAX_TRIGGERS];
-static int trig_old_n, trig_new_n;
+// Who is inside each trigger. Both lists grow as needed: any number of triggers, any number inside.
+typedef struct { Entity trigger; int n, off; } TriggerState;    // off: where its entities start in the pool
+typedef struct { TriggerState *list; int n, cap; Entity *pool; int pool_n, pool_cap; } TriggerSet;
+static TriggerSet trig_old, trig_new;
 
-static bool trigger_has(const TriggerState *t, Entity entity) {
-    for (int i = 0; i < t->n; i++) if (t->in[i] == entity) return true;
+static const Entity *trig_in(const TriggerSet *set, const TriggerState *t) { return set->pool + t->off; }
+static void trigset_clear(TriggerSet *set) { set->n = set->pool_n = 0; }
+static void trigset_drop(TriggerSet *set) { free(set->list); free(set->pool); *set = (TriggerSet){0}; }
+static bool trigset_add(TriggerSet *set, Entity trigger, const Entity *in, int n) {
+    if (set->n == set->cap) {
+        int cap = set->cap ? set->cap * 2 : 64;
+        TriggerState *l = realloc(set->list, sizeof *l * (size_t)cap);
+        if (!l) return false;
+        set->list = l; set->cap = cap;
+    }
+    if (set->pool_n + n > set->pool_cap) {
+        int cap = set->pool_cap ? set->pool_cap : 256;
+        while (cap < set->pool_n + n) cap *= 2;
+        Entity *p = realloc(set->pool, sizeof *p * (size_t)cap);
+        if (!p) return false;
+        set->pool = p; set->pool_cap = cap;
+    }
+    if (n) memcpy(set->pool + set->pool_n, in, sizeof *in * (size_t)n);
+    set->list[set->n++] = (TriggerState){ trigger, n, set->pool_n };
+    set->pool_n += n;
+    return true;
+}
+static bool trigset_copy(TriggerSet *to, const TriggerSet *from) {
+    trigset_clear(to);
+    for (int i = 0; i < from->n; i++)
+        if (!trigset_add(to, from->list[i].trigger, trig_in(from, &from->list[i]), from->list[i].n)) return false;
+    return true;
+}
+static bool trigger_has(const TriggerSet *set, const TriggerState *t, Entity entity) {
+    const Entity *in = trig_in(set, t);
+    for (int i = 0; i < t->n; i++) if (in[i] == entity) return true;
     return false;
+}
+// the state of one trigger in a set, by entity
+static const TriggerState *trig_find(const TriggerSet *set, Entity trigger) {
+    for (int i = 0; i < set->n; i++) if (set->list[i].trigger == trigger) return &set->list[i];
+    return NULL;
 }
 
 static void update_triggers(GameHost *h) {
     World *world = h->world;
     ComponentId cid = World_FindComponent(world, "Collider");
-    trig_new_n = 0;
+    trigset_clear(&trig_new);
     if (cid != COMPONENT_NONE) {
-        for (Query q = World_Query(world, &cid, 1); Query_Next(&q) && trig_new_n < MAX_TRIGGERS;) {
+        static Entity *room;
+        static int room_cap;
+        if (!room) { room = malloc(sizeof *room * 256); room_cap = room ? 256 : 0; }
+        for (Query q = World_Query(world, &cid, 1); Query_Next(&q);) {
             const CCollider *c = q.data[0];
-            if (!c->is_trigger || c->shape == PHYS_SHAPE_MESH) continue;
-            TriggerState *t = &trig_new[trig_new_n++];
-            t->trigger = q.entity;
+            if (!c->is_trigger || c->shape == PHYS_SHAPE_MESH || !room) continue;
             PhysicsShape s = Physics_ColliderShape(c, Scene_WorldMatrix(world, q.entity));
             PhysicsFilter f = { c->mask ? c->mask : PHYS_LAYER_ALL, q.entity, PHYS_QUERY_NO_TERRAIN };
-            Entity out[TRIGGER_IN];
-            int n = Physics_Overlap(h->physics, &s, &f, out, TRIGGER_IN);
-            t->n = n < TRIGGER_IN ? n : TRIGGER_IN;
-            memcpy(t->in, out, sizeof(Entity) * (size_t)t->n);
+            int n = Physics_Overlap(h->physics, &s, &f, room, room_cap);
+            if (n > room_cap) {                            // more inside than the buffer holds: grow it and ask again
+                Entity *bigger = realloc(room, sizeof *room * (size_t)n);
+                if (!bigger) n = room_cap;
+                else { room = bigger; room_cap = n; n = Physics_Overlap(h->physics, &s, &f, room, room_cap); }
+            }
+            trigset_add(&trig_new, q.entity, room, n < room_cap ? n : room_cap);
         }
     }
     // Compare with last frame, then keep this frame's as the new "old" before calling scripts
     // (a script may destroy things or load a level).
-    static TriggerState before[MAX_TRIGGERS];
-    int before_n = trig_old_n;
-    memcpy(before, trig_old, sizeof(TriggerState) * (size_t)before_n);
-    memcpy(trig_old, trig_new, sizeof(TriggerState) * (size_t)trig_new_n);
-    trig_old_n = trig_new_n;
+    static TriggerSet before;
+    TriggerSet spare = before;                               // three lists turn round: no copying
+    before = trig_old; trig_old = trig_new; trig_new = spare;
     if (!h->scripts) return;
-    for (int i = 0; i < trig_old_n; i++) {                   // entered
-        const TriggerState *now = &trig_old[i], *was = NULL;
-        for (int k = 0; k < before_n; k++) if (before[k].trigger == now->trigger) { was = &before[k]; break; }
+    for (int i = 0; i < trig_old.n; i++) {                   // entered
+        const TriggerState *now = &trig_old.list[i], *was = NULL;
+        if (i < before.n && before.list[i].trigger == now->trigger) was = &before.list[i];   // usually where it was
+        else was = trig_find(&before, now->trigger);
+        const Entity *in = trig_in(&trig_old, now);
         for (int k = 0; k < now->n; k++) {
-            if (was && trigger_has(was, now->in[k])) continue;
-            GameCore_EmitEntities("trigger.enter", now->trigger, now->in[k]);
-            ScriptVM_CallMethod(h->scripts, now->trigger, "on_trigger_enter", now->in[k]);
-            ScriptVM_CallMethod(h->scripts, now->in[k], "on_trigger_enter", now->trigger);
+            if (was && trigger_has(&before, was, in[k])) continue;
+            GameCore_EmitEntities("trigger.enter", now->trigger, in[k]);
+            ScriptVM_CallMethod(h->scripts, now->trigger, "on_trigger_enter", in[k]);
+            ScriptVM_CallMethod(h->scripts, in[k], "on_trigger_enter", now->trigger);
         }
     }
-    for (int i = 0; i < before_n; i++) {                     // left
-        const TriggerState *was = &before[i], *now = NULL;
-        for (int k = 0; k < trig_old_n; k++) if (trig_old[k].trigger == was->trigger) { now = &trig_old[k]; break; }
+    for (int i = 0; i < before.n; i++) {                     // left
+        const TriggerState *was = &before.list[i], *now = NULL;
+        if (i < trig_old.n && trig_old.list[i].trigger == was->trigger) now = &trig_old.list[i];
+        else now = trig_find(&trig_old, was->trigger);
         if (!World_IsAlive(world, was->trigger)) continue;
+        const Entity *in = trig_in(&before, was);
         for (int k = 0; k < was->n; k++) {
-            if (now && trigger_has(now, was->in[k])) continue;
-            if (!World_IsAlive(world, was->in[k])) continue;
-            GameCore_EmitEntities("trigger.exit", was->trigger, was->in[k]);
-            ScriptVM_CallMethod(h->scripts, was->trigger, "on_trigger_exit", was->in[k]);
-            ScriptVM_CallMethod(h->scripts, was->in[k], "on_trigger_exit", was->trigger);
+            if (now && trigger_has(&trig_old, now, in[k])) continue;
+            if (!World_IsAlive(world, in[k])) continue;
+            GameCore_EmitEntities("trigger.exit", was->trigger, in[k]);
+            ScriptVM_CallMethod(h->scripts, was->trigger, "on_trigger_exit", in[k]);
+            ScriptVM_CallMethod(h->scripts, in[k], "on_trigger_exit", was->trigger);
         }
     }
 }
@@ -344,9 +410,10 @@ static void update_triggers(GameHost *h) {
 static int l_inside(lua_State *L) {
     Entity entity = Script_CheckEntity(L, 1);
     lua_newtable(L);
-    for (int i = 0; i < trig_old_n; i++) {
-        if (trig_old[i].trigger != entity) continue;
-        for (int k = 0; k < trig_old[i].n; k++) { Script_PushEntity(L, trig_old[i].in[k]); lua_rawseti(L, -2, k + 1); }
+    const TriggerState *t = trig_find(&trig_old, entity);
+    if (t) {
+        const Entity *in = trig_in(&trig_old, t);
+        for (int k = 0; k < t->n; k++) { Script_PushEntity(L, in[k]); lua_rawseti(L, -2, k + 1); }
     }
     return 1;
 }
@@ -377,7 +444,7 @@ static int level_build_ref = LUA_NOREF;     // Level.load's build function, run 
 // keep their objects in memory, so all variables of every language are there again. What the engine's parts know about the level
 // (its cells, ground, navigation, squads, timers, who touches whom) is set aside with it.
 #define LEVEL_PARKED 8
-typedef struct { int n; TriggerState list[]; } TriggersKept;
+typedef TriggerSet TriggersKept;
 typedef struct {
     char key[64], name[512], terrain_path[256];
     WorldPark *entities;
@@ -408,8 +475,8 @@ static void parked_free(ParkedLevel *p) {
     WorldCells_ParkedFree(p->cells);
     Navigation_FreeGroups(p->squads);
     Fog_FreeKept(p->fog);
-    free(p->touches);
-    free(p->triggers);
+    if (p->touches) { touches_drop(p->touches); free(p->touches); }
+    if (p->triggers) { trigset_drop(p->triggers); free(p->triggers); }
     Physics2D_FreeTouches(p->touches_2d);
     Terrain_Free(p->terrain);
     NavigationMesh_Free(p->navigation);
@@ -603,10 +670,9 @@ static bool park_current(GameHost *h) {
     slot->squads = Navigation_TakeGroups();
     slot->fog = Fog_Take(world);
     slot->touches_2d = Physics2D_TakeTouches();
-    slot->touches = malloc(sizeof *slot->touches);
-    if (slot->touches) *slot->touches = touches;
-    slot->triggers = malloc(sizeof *slot->triggers + sizeof(TriggerState) * (size_t)trig_old_n);
-    if (slot->triggers) { slot->triggers->n = trig_old_n; memcpy(slot->triggers->list, trig_old, sizeof(TriggerState) * (size_t)trig_old_n); }
+    slot->touches = touches_clone(&touches);
+    slot->triggers = calloc(1, sizeof *slot->triggers);
+    if (slot->triggers) trigset_copy(slot->triggers, &trig_old);
     snprintf(slot->key, sizeof slot->key, "%s", level_park_key);
     snprintf(slot->name, sizeof slot->name, "%s", level_current);
     snprintf(slot->terrain_path, sizeof slot->terrain_path, "%s", terrain_path);
@@ -639,11 +705,11 @@ static void unpark(GameHost *h, ParkedLevel *p) {
     free(back);
     WorldCells_LevelReturn(p->cells);
     Physics2D_SetTouches(p->touches_2d);
-    if (p->touches) touches = *p->touches;
-    if (p->triggers) { trig_old_n = p->triggers->n; memcpy(trig_old, p->triggers->list, sizeof(TriggerState) * (size_t)trig_old_n); }
+    if (p->touches) { touches_drop(&touches); touches = *p->touches; *p->touches = (Touches){0}; }
+    if (p->triggers) trigset_copy(&trig_old, p->triggers);
     Gui_Focus(world, World_IsAlive(world, p->focused) ? p->focused : ENTITY_NULL);
-    free(p->touches);
-    free(p->triggers);
+    free(p->touches);                                      // (its lists now belong to the game)
+    if (p->triggers) { trigset_drop(p->triggers); free(p->triggers); }
     snprintf(level_current, sizeof level_current, "%s", p->name);
     snprintf(level_pending_name, sizeof level_pending_name, "%s", p->name);
     memset(p, 0, sizeof *p);
@@ -722,13 +788,15 @@ static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
     lua_newtable(L);
     for (int i = 0; i < n; i++) { add_number(L, pairs[i].a); add_number(L, pairs[i].b); add_number(L, pairs[i].trigger); }
     lua_setfield(L, level, "touches_2d");
-    const TriggerState *in = p ? (p->triggers ? p->triggers->list : NULL) : trig_old;
-    n = p ? (p->triggers ? p->triggers->n : 0) : trig_old_n;
+    const TriggerSet *set = p ? p->triggers : &trig_old;
+    n = set ? set->n : 0;
     lua_newtable(L);
     for (int i = 0; i < n; i++) {
-        add_number(L, in[i].trigger);
-        add_number(L, in[i].n);
-        for (int k = 0; k < in[i].n; k++) add_number(L, in[i].in[k]);
+        const TriggerState *t = &set->list[i];
+        const Entity *in = trig_in(set, t);
+        add_number(L, t->trigger);
+        add_number(L, t->n);
+        for (int k = 0; k < t->n; k++) add_number(L, in[k]);
     }
     lua_setfield(L, level, "triggers");
     push_ground(L, h, p, level);
@@ -860,10 +928,13 @@ static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
     free(fog);
     lua_settop(L, top);
     p->touches = calloc(1, sizeof *p->touches);
-    if (lua_getfield(L, level, "touches") == LUA_TTABLE && p->touches)
-        for (int i = 1; i + 2 <= (int)lua_rawlen(L, at) && p->touches->n_before < MAX_TOUCHES; i += 3)
+    if (lua_getfield(L, level, "touches") == LUA_TTABLE && p->touches) {
+        int pairs_n = (int)lua_rawlen(L, at) / 3;
+        touches_reserve(p->touches, pairs_n > 0 ? pairs_n : 1);
+        for (int i = 1; p->touches->cap >= pairs_n && i + 2 <= (int)lua_rawlen(L, at); i += 3)
             p->touches->before[p->touches->n_before++] = (PhysicsTouch){ (Entity)number_at(L, at, i), (Entity)number_at(L, at, i + 1), number_at(L, at, i + 2) != 0 };
-    if (p->touches) { p->touches->n_now = p->touches->n_before; memcpy(p->touches->now, p->touches->before, sizeof p->touches->now); }
+    }
+    if (p->touches && p->touches->cap) { p->touches->n_now = p->touches->n_before; memcpy(p->touches->now, p->touches->before, sizeof *p->touches->now * (size_t)p->touches->n_before); }
     lua_settop(L, top);
     if (lua_getfield(L, level, "touches_2d") == LUA_TTABLE) {
         n = (int)lua_rawlen(L, at) / 3;
@@ -873,13 +944,17 @@ static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
         free(pairs);
     }
     lua_settop(L, top);
-    p->triggers = calloc(1, sizeof *p->triggers + sizeof(TriggerState) * MAX_TRIGGERS);
+    p->triggers = calloc(1, sizeof *p->triggers);
     if (lua_getfield(L, level, "triggers") == LUA_TTABLE && p->triggers)
-        for (int i = 1, size = (int)lua_rawlen(L, at); i + 1 <= size && p->triggers->n < MAX_TRIGGERS;) {
-            TriggerState *t = &p->triggers->list[p->triggers->n++];
-            t->trigger = (Entity)number_at(L, at, i++);
+        for (int i = 1, size = (int)lua_rawlen(L, at); i + 1 <= size;) {
+            Entity trigger = (Entity)number_at(L, at, i++);
             int in = (int)number_at(L, at, i++);
-            for (int k = 0; k < in && i <= size; k++, i++) if (t->n < TRIGGER_IN) t->in[t->n++] = (Entity)number_at(L, at, i);
+            if (in < 0 || in > size) break;
+            Entity *list = malloc(sizeof *list * (size_t)(in + 1));
+            int got = 0;
+            for (int k = 0; list && k < in && i <= size; k++, i++) list[got++] = (Entity)number_at(L, at, i);
+            if (list) trigset_add(p->triggers, trigger, list, got);
+            free(list);
         }
     lua_settop(L, top);
     size_t size = 0;
@@ -1005,8 +1080,8 @@ static void apply_level(GameHost *h) {
     if (!was_parked && (resuming || !level_saved)) { Fog_Clear(world); Fog_ClearGround(h->terrain); }        // the level's own, like its squads
     level_saved = false;
     Network_LevelGone();
-    memset(&touches, 0, sizeof touches);
-    trig_old_n = 0;                                        // new level: everything entering counts as new
+    touches_reset(&touches);
+    trigset_clear(&trig_old);                              // new level: everything entering counts as new
     Gui_Focus(world, ENTITY_NULL);
     char path[512], key[64];
     snprintf(path, sizeof path, "%s", level_pending);
@@ -1094,8 +1169,8 @@ static bool in_project(const GameHost *h) { return h->in_editor || Project_Playe
 void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     Hooks_SetWorld(h->world);
     pick_host = h;
-    memset(&touches, 0, sizeof touches);
-    trig_old_n = trig_new_n = 0;
+    touches_reset(&touches);
+    trigset_clear(&trig_old); trigset_clear(&trig_new);
     level_current[0] = 0;
     next_reload = 0;
     snprintf(terrain_path, sizeof terrain_path, "%s", Scene_TerrainPath(h->world, NULL));
@@ -1281,10 +1356,17 @@ static void step_world(GameHost *h, float dt) {
     Profiler_Begin(z_cb);
     update_triggers(h);
     if (steps == 0 || !h->scripts) { Profiler_End(z_cb); return; }
-    memcpy(touches.before, touches.now, sizeof touches.now);
+    touches_reserve(&touches, 256);
+    if (!touches.cap) { Profiler_End(z_cb); return; }
+    PhysicsTouch *swap = touches.before;                   // last frame's list becomes "before"
+    touches.before = touches.now; touches.now = swap;
     touches.n_before = touches.n_now;
-    int n = Physics_Touches(h->physics, touches.now, MAX_TOUCHES);
-    touches.n_now = n < MAX_TOUCHES ? n : MAX_TOUCHES;
+    int n = Physics_Touches(h->physics, touches.now, touches.cap);
+    if (n > touches.cap) {                                 // more pairs than room: grow, ask again
+        touches_reserve(&touches, n + n / 4);
+        if (touches.cap >= n) n = Physics_Touches(h->physics, touches.now, touches.cap);
+    }
+    touches.n_now = n < touches.cap ? n : touches.cap;
     for (int i = 0; i < touches.n_now; i++) {
         PhysicsTouch t = touches.now[i];
         if (touched_before(t)) continue;

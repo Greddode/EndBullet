@@ -13,7 +13,6 @@
 // Quotes hold commas and new lines; "" is a quote; \n in a cell is a new line.
 
 #define MAX_LANGS 16
-#define MAX_KEYS 2048
 
 static char *dup_str(const char *s) {
     size_t n = strlen(s);
@@ -46,7 +45,6 @@ static Row *find_row(const char *key) {
 static Row *new_row(const char *key) {
     Row *r = find_row(key);
     if (r) return r;
-    if (row_n >= MAX_KEYS) return NULL;
     if (row_n == row_cap) {
         int cap = row_cap ? row_cap * 2 : 64;
         Row *n = realloc(rows, (size_t)cap * sizeof *n);

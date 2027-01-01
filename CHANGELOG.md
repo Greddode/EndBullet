@@ -3,6 +3,10 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+- **Fewer fixed limits.** Several lists stopped at a fixed size and dropped the rest without a word; they now grow: trigger volumes (were 128) and the bodies inside one (32), `Physics.overlap` results (256), touch pairs between bodies (1024), children of a UI container (256) and grid columns (64), `Navigation.find` path points (512), navigation tiles (64), different sounds (96), localisation keys (2048), data widgets (256) and custom-shader materials drawn in a frame (64). A 17th world-cell layer now logs an error instead of being ignored. The limits that remain, and why, are in `docs/limits.md`.
+
 ## 0.5.0 (2026-12-31, pre-release)
 
 **Known limit:** nothing in 0.5 has been tried on a real Windows PC yet. Direct3D 11 has only run under Wine and its shaders are compiled in CI. If you test on Windows, please report what you see.

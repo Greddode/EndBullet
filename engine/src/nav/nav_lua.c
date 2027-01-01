@@ -6,22 +6,30 @@
 #include "engine/script.h"
 #include "scripting/script_internal.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static PhysicsWorld *phys;
 static char root_dir[1024];
 
-#define PATH_MAX_POINTS 512
-
 // Navigation.find(from, to [, partial]) -> array of points {x, y, z}, or nil when there is no path
 static int l_find(lua_State *L) {
     Vector3 a = Script_CheckVector3(L, 1), b = Script_CheckVector3(L, 2);
     if (!Navigation_Ready()) { lua_pushnil(L); return 1; }
-    static Vector3 pts[PATH_MAX_POINTS];
-    int n = Navigation_FindPath(a, b, lua_toboolean(L, 3), pts, PATH_MAX_POINTS, NULL);
-    if (n < 1) { lua_pushnil(L); return 1; }
+    int cap = 512;                                         // a path that fills the room is asked for again with twice as much
+    Vector3 *pts = malloc(sizeof *pts * (size_t)cap);
+    int n = 0;
+    while (pts) {
+        n = Navigation_FindPath(a, b, lua_toboolean(L, 3), pts, cap, NULL);
+        if (n < cap || cap >= (1 << 20)) break;
+        Vector3 *bigger = realloc(pts, sizeof *pts * (size_t)cap * 2);
+        if (!bigger) break;
+        pts = bigger; cap *= 2;
+    }
+    if (!pts || n < 1) { free(pts); lua_pushnil(L); return 1; }
     lua_createtable(L, n, 0);
     for (int i = 0; i < n; i++) { Script_PushVector3(L, pts[i]); lua_rawseti(L, -2, i + 1); }
+    free(pts);
     return 1;
 }
 
