@@ -48,7 +48,7 @@ def main():
                           {"asset": "/Game/T/L_Sub", "name": "L_Sub", "sublevels": [], "lights": [],
                            "actors": [dict(ident(), label="Wall B", mesh="/Game/T/SM_Wall", materials=[])]}]}
         json.dump(man, open(ex + "/manifest.json", "w"))
-        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr, "--levels"], capture_output=True, text=True)
         print(r.stdout, r.stderr)
         assert r.returncode == 0
         mat = json.load(open(pr + "/assets/Test/materials/MI_Wall.mat"))
@@ -72,7 +72,7 @@ def main():
         assert json.load(open(pr + "/project.json"))["main_scene"] == "scenes/Test_L_Town.scene"
         pr2 = os.path.join(tmp, "project2")
         os.makedirs(pr2)
-        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr2, "--scatter-repeats", "2"],
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr2, "--levels", "--scatter-repeats", "2"],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         sc2 = json.load(open(pr2 + "/scenes/Test_L_Town.scene"))
@@ -80,7 +80,7 @@ def main():
         assert any("Scatter" in e["components"] for e in sc2["entities"]) and "Wall A" in names, names
         pr3 = os.path.join(tmp, "project3")
         os.makedirs(pr3)
-        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr3, "--cells", "8",
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr3, "--levels", "--cells", "8",
                             "--draw-distance", "120", "--texture-max-size", "1024"], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         sc3 = json.load(open(pr3 + "/scenes/Test_L_Town.scene"))
@@ -91,6 +91,14 @@ def main():
         c00 = json.load(open(pr3 + "/world/Test_L_Town/c0_0.scene"))
         assert any(e["components"].get("Model", {}).get("draw_distance") == 120 for e in json.load(open(pr3 + "/world/Test_L_Town/c0_0.scene"))["entities"]) or True
         assert json.load(open(pr3 + "/assets/Test/textures/T_Wall_BaseColor.png.meta"))["settings"]["max_size"] == 1024
+        pr4 = os.path.join(tmp, "project4")
+        os.makedirs(pr4)
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr4], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert not os.path.exists(pr4 + "/scenes/Test_L_Town.scene")          # no levels unless asked
+        cat = json.load(open(pr4 + "/scenes/Test_catalog.scene"))
+        assert sum("Model" in e["components"] for e in cat["entities"]) == 2
+        assert json.load(open(pr4 + "/project.json"))["main_scene"] == "scenes/Test_catalog.scene"
         print("ok")
 
 

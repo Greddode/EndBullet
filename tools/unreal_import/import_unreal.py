@@ -429,6 +429,22 @@ def cut_into_cells(scene, proj, rel_scene, size, stats):
     stats["cells"] += len(cells)
 
 
+def make_catalog(proj, models, spacing):
+    """A scene with every model in a grid, in name order, each named after its asset: to look through a pack
+    and pick pieces (copy them into your own scene)."""
+    scene = Scene()
+    scene.add("Camera", dict(tr([0, 15, 40], [0, 0, 0, 1], [1, 1, 1]), Camera={"fov": 60, "main": True}))
+    scene.add("Sun", dict(tr([0, 10, 0], [-0.408218, 0.23457, 0.109382, 0.875426], [1, 1, 1]),
+                          Light={"type": "Directional", "intensity": 1.1}))
+    scene.add("Sky", dict(tr([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), Sky={"mode": "Gradient", "light": 0.35}))
+    items = sorted(models.items(), key=lambda kv: kv[0].split("/")[-1].lower())
+    cols = max(1, int(math.ceil(math.sqrt(len(items)))))
+    for i, (asset, m) in enumerate(items):
+        x, z = (i % cols) * spacing, (i // cols) * spacing
+        scene.add(asset.split("/")[-1], dict(tr([x, 0, z], [0, 0, 0, 1], [1, 1, 1]), Model={"path": m["path"], "material": ""}))
+    scene.save(proj, "scenes/%s_catalog.scene" % proj.pack)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("export_dir")
@@ -449,6 +465,10 @@ def main():
                     help="Scatter copies further than this are drawn as flat pictures of the model (much cheaper; 60-100 is typical)")
     ap.add_argument("--texture-max-size", type=int, default=0, metavar="PX",
                     help="write a .meta that caps every imported texture at this size (512, 1024, 2048...)")
+    ap.add_argument("--levels", action="store_true",
+                    help="also build scenes from the exported levels (off by default: the assets are imported, "
+                         "plus a catalog scene that lays every model out to browse)")
+    ap.add_argument("--catalog-spacing", type=float, default=12, metavar="M", help="distance between models in the catalog scene")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
                     help="instance lists at least this long become a Scatter, not one entity each")
     a = ap.parse_args()
@@ -524,11 +544,13 @@ def main():
         models[m["asset"]] = dict(m, path=rel)
         stats["meshes"] += 1
     # levels
-    levels_by_asset = {l["asset"]: l for l in man["levels"]}
+    levels = man["levels"] if a.levels else []
+    levels_by_asset = {l["asset"]: l for l in levels}
     best = (0, "")
-    referenced = {s["asset"] for l in man["levels"] for s in l.get("sublevels", [])}
-    for lv in man["levels"]:
-        if lv["asset"] in referenced and len(man["levels"]) > 1 and not lv["actors"] and not lv["sublevels"]:
+    referenced = {s["asset"] for l in levels for s in l.get("sublevels", [])}
+    make_catalog(proj, models, a.catalog_spacing)
+    for lv in levels:
+        if lv["asset"] in referenced and len(levels) > 1 and not lv["actors"] and not lv["sublevels"]:
             continue
         scene = Scene(a.cells)
         scene.add("Camera", dict(tr([0, 10, 20], [0, 0, 0, 1], [1, 1, 1]), Camera={"fov": 60, "main": True}))
@@ -546,7 +568,7 @@ def main():
     pj = os.path.join(a.project_dir, "project.json")
     if not os.path.exists(pj):           # so the editor can open the folder; the biggest level opens first
         proj.write_json("project.json", {"format": 1, "name": pack, "version": "0.1.0", "main_terrain": "",
-                                         "main_scene": best[1]})
+                                         "main_scene": best[1] or "scenes/%s_catalog.scene" % pack})
     print("Imported '%s' into %s" % (pack, a.project_dir))
     for k, v in stats.items():
         if v:

@@ -14,6 +14,8 @@ UnrealEditor-Cmd MyProject.uproject -ExecutePythonScript="export_from_unreal.py 
 
 `--root` is the pack's content folder, `--levels` also exports the placed layout of every level in it, `--no-textures` skips the pictures for a second run. The export folder gets `manifest.json`, `meshes/*.fbx` and `textures/*.png`. Use a new folder, not the pack's own.
 
+By default only the assets are wanted, so leave `--levels` out of the export (it is the slow part) and the importer makes the materials, models, textures and a catalog scene. Levels are an option: export with `--levels`, then import with `--levels`.
+
 ## 2. Import (no Unreal needed)
 
 ```
@@ -27,7 +29,8 @@ Python 3 with nothing else installed is enough; Unreal normal maps point their g
 | Models | `assets/<pack>/models/*.fbx`, each with its material slots set in its `.meta` |
 | Textures | `assets/<pack>/textures/*.png` |
 | Materials | `assets/<pack>/materials/*.mat`: colour, normal, roughness / metallic / occlusion (or the packed map), height and emission maps found from the texture and parameter names; two-sided, masked and translucent settings |
-| Scenes | `scenes/<pack>_<level>.scene`: every placed model with its place, turn and size, the level's lights, and a camera, sun and sky to start from |
+| Catalog | `scenes/<pack>_catalog.scene`: every model in a grid, in name order, named after its asset, to look through the pack and copy pieces into your own scene (`--catalog-spacing`) |
+| Level scenes (`--levels`) | `scenes/<pack>_<level>.scene`: every placed model with its place, turn and size, the level's lights, and a camera, sun and sky to start from |
 | Project file | `project.json` (if the folder has none), set to open the level with the most objects, so the editor can open the folder |
 | Forests | An instanced mesh list of 24 or more becomes a `Scatter` and its `.scatter` file (`--min-scatter` changes the number). Shorter lists become one entity each |
 
