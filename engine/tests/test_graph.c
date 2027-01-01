@@ -713,6 +713,48 @@ TEST(functions_and_events_may_wait) {
     Graph_Free(g);
 }
 
+TEST(locals_and_dispatchers) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    // Function Count3 -> r: local n (starts at 0), n = n + 1 three times (a For), Return n
+    int def = node(g, "func.define", "name", "Count3", "returns", "r:n", "locals", "n:n", NULL);
+    int fo = node(g, "flow.for", "last", "3", NULL);
+    int lget = node(g, "local.get", "name", "n", NULL);
+    int add = node(g, "math.add", "b", "1", NULL);
+    int lset = node(g, "local.set", "name", "n", NULL);
+    int lget2 = node(g, "local.get", "name", "n", NULL);
+    int ret = node(g, "func.return", "of", "Count3", NULL);
+    CHECK(Graph_Connect(g, def, "then", fo, "in"));
+    CHECK(Graph_Connect(g, fo, "body", lset, "in"));
+    CHECK(Graph_Connect(g, lget, "value", add, "a"));
+    CHECK(Graph_Connect(g, add, "r", lset, "value"));
+    CHECK(Graph_Connect(g, fo, "done", ret, "in"));
+    CHECK(Graph_Connect(g, lget2, "value", ret, "r"));
+    // Custom event Add(amount): y = y + amount. Start: bind Add twice-called dispatcher; call it with 5
+    int ev = node(g, "event.custom", "name", "AddY", "params", "amount:n", NULL);
+    int get = node(g, "ecs.get", NULL);
+    int sum = node(g, "math.add", NULL);
+    int set = node(g, "ecs.set", NULL);
+    CHECK(Graph_Connect(g, ev, "then", set, "in"));
+    CHECK(Graph_Connect(g, get, "value", sum, "a"));
+    CHECK(Graph_Connect(g, ev, "amount", sum, "b"));
+    CHECK(Graph_Connect(g, sum, "r", set, "value"));
+    int st = node(g, "event.start", NULL);
+    int bind = node(g, "dispatch.bind", "dispatcher", "Done", "event", "AddY", NULL);
+    int call = node(g, "func.call", "fn", "Count3", NULL);
+    int fire = node(g, "dispatch.call", "dispatcher", "Done", "params", "amount:n", NULL);
+    CHECK(Graph_Connect(g, st, "then", bind, "in"));
+    CHECK(Graph_Connect(g, bind, "then", call, "in"));
+    CHECK(Graph_Connect(g, call, "then", fire, "in"));
+    CHECK(Graph_Connect(g, call, "r", fire, "amount"));           // 3
+    GraphIssue issues[4];
+    CHECK_EQ_INT(Graph_Validate(g, issues, 4), 0);
+    CHECK_NEAR(run_graph(g, "locals.vcode", 2), 3.0, 1e-6);
+    Graph_RenameUser(g, "event.custom", "AddY", "AddUp");
+    CHECK(strcmp(Graph_Prop(Graph_FindNode(g, bind), "event"), "AddUp") == 0);
+    Graph_Free(g);
+}
+
 int main(void) {
     RUN(shader_graph_text);
     RUN(shader_graph_mistakes);
@@ -736,5 +778,6 @@ int main(void) {
     RUN(copy_and_paste_nodes);
     RUN(broken_nodes_are_found);
     RUN(functions_and_events_may_wait);
+    RUN(locals_and_dispatchers);
     return TEST_RESULT();
 }

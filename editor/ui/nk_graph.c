@@ -962,7 +962,7 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
 // A text field for value (edited in a copy: true when it changed, the new text in value)
 static bool edit_text(struct nk_context *ctx, char *value, size_t size, nk_plugin_filter filter) {
     char buf[96];
-    snprintf(buf, sizeof buf, "%s", value);
+    snprintf(buf, sizeof buf, "%.95s", value);
     int len = (int)strlen(buf);
     nk_edit_string(ctx, NK_EDIT_FIELD, buf, &len, (int)(size < sizeof buf ? size : sizeof buf) - 1, filter);
     buf[len] = 0;
@@ -979,6 +979,70 @@ static bool field_row(struct nk_context *ctx, const char *label, float label_w, 
     nk_layout_row_template_end(ctx);
     nk_label(ctx, label, NK_TEXT_LEFT);
     return edit_text(ctx, value, size, filter);
+}
+
+// A list of pins written as "name:kind name:kind": one row each, a kind menu and a button to remove it
+static bool is_spec_key(const char *k) {
+    return !strcmp(k, "params") || !strcmp(k, "returns") || !strcmp(k, "inputs") || !strcmp(k, "outputs") || !strcmp(k, "fields") || !strcmp(k, "locals");
+}
+
+static bool spec_editor(struct nk_context *ctx, const char *label, char *value, size_t size) {
+    static const char kinds[] = "nbse3aLMS";
+    static const char *kind_names[] = { "number", "true/false", "text", "entity", "vector", "anything", "array", "map", "struct" };
+    struct { char name[24]; char kind; } pins[12];
+    int n = 0;
+    bool changed = false;
+    char buf[160];
+    snprintf(buf, sizeof buf, "%s", value);
+    for (char *tok = strtok(buf, " "); tok && n < 12; tok = strtok(NULL, " ")) {
+        char *colon = strchr(tok, ':');
+        if (!colon) continue;
+        *colon = 0;
+        snprintf(pins[n].name, sizeof pins[n].name, "%s", tok);
+        pins[n].kind = colon[1] ? colon[1] : 'n';
+        n++;
+    }
+    nk_layout_row_dynamic(ctx, 20, 1);
+    nk_label_colored(ctx, label, NK_TEXT_LEFT, nk_rgb(150, 190, 235));
+    for (int i = 0; i < n; i++) {
+        nk_layout_row_template_begin(ctx, 24);
+        nk_layout_row_template_push_dynamic(ctx);
+        nk_layout_row_template_push_static(ctx, 92);
+        nk_layout_row_template_push_static(ctx, 24);
+        nk_layout_row_template_end(ctx);
+        if (edit_text(ctx, pins[i].name, sizeof pins[i].name, nk_filter_ascii)) {
+            for (char *c = pins[i].name; *c; c++) if (*c == ' ' || *c == ':' || *c == '=') *c = '_';
+            changed = true;
+        }
+        const char *shown = "?";
+        for (int k = 0; kinds[k]; k++) if (kinds[k] == pins[i].kind) shown = kind_names[k];
+        if (nk_combo_begin_label(ctx, shown, nk_vec2(110, 9 * 26.0f))) {
+            nk_layout_row_dynamic(ctx, 22, 1);
+            for (int k = 0; kinds[k]; k++)
+                if (nk_combo_item_label(ctx, kind_names[k], NK_TEXT_LEFT)) { pins[i].kind = kinds[k]; changed = true; }
+            nk_combo_end(ctx);
+        }
+        if (nk_button_label(ctx, "x")) {
+            for (int k = i; k < n - 1; k++) pins[k] = pins[k + 1];
+            n--;
+            changed = true;
+            break;
+        }
+    }
+    nk_layout_row_dynamic(ctx, 24, 1);
+    if (nk_button_label(ctx, "Add") && n < 12) {
+        snprintf(pins[n].name, sizeof pins[n].name, "pin%d", n + 1);
+        pins[n++].kind = 'n';
+        changed = true;
+    }
+    if (changed) {
+        value[0] = 0;
+        for (int i = 0; i < n; i++) {
+            size_t l = strlen(value);
+            snprintf(value + l, size - l, "%s%.23s:%c", i ? " " : "", pins[i].name, pins[i].kind);
+        }
+    }
+    return changed;
 }
 
 // The shader on a ball, as it is now, saved or not
@@ -1041,22 +1105,19 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
                 const char *have = Graph_Prop(n, d.props[i].key);
                 snprintf(tmp, sizeof tmp, "%s", have);
                 snprintf(old, sizeof old, "%s", have);
+                if (g->kind == GRAPH_SCRIPT && is_spec_key(d.props[i].key)) {              // pin lists get rows, not text
+                    if (spec_editor(ctx, d.props[i].key, tmp, sizeof tmp)) {
+                        Graph_SetProp(n, d.props[i].key, tmp);
+                        changed = true;
+                        field = 0;
+                    }
+                    continue;
+                }
                 if (field_row(ctx, d.props[i].key, 90, tmp, sizeof tmp, nk_filter_default)) {
                     Graph_SetProp(n, d.props[i].key, tmp);
                     if (defines && strcmp(d.props[i].key, "name") == 0) Graph_RenameUser(g, n->type, old, tmp);   // calls follow the new name
                     changed = true;
                     field = 0x2000 + (uintptr_t)(n->id * 32 + i);
-                }
-            }
-            if (g->kind == GRAPH_SCRIPT && (Graph_Prop(n, "params")[0] || Graph_Prop(n, "returns")[0] || Graph_Prop(n, "inputs")[0] || Graph_Prop(n, "outputs")[0] || Graph_Prop(n, "fields")[0] ||
-                                            strcmp(n->type, "func.define") == 0 || strcmp(n->type, "macro.entry") == 0 || strcmp(n->type, "event.custom") == 0 || strncmp(n->type, "struct.", 7) == 0)) {
-                for (int i = 0; i < d.prop_count; i++) {
-                    const char *k = d.props[i].key;
-                    if (!strcmp(k, "params") || !strcmp(k, "returns") || !strcmp(k, "inputs") || !strcmp(k, "outputs") || !strcmp(k, "fields")) {
-                        nk_layout_row_dynamic(ctx, 58, 1);
-                        nk_label_wrap(ctx, "Pins are written as name:kind, with a space between them: amount:n  target:e  (n number, b true/false, s text, e entity, 3 vector, a anything, L array, M map, S struct).");
-                        break;
-                    }
                 }
             }
             const char *picked = Files_Selected();

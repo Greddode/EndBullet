@@ -413,6 +413,12 @@ static void chain(Ctx *c, int id, const char *unused, int indent) {
             line(c, indent, "M.%s(self%s%s)", ename, b[0] ? ", " : "", b);
         }
         follow(c, id, "then", indent);
+    } else if (strcmp(type, "dispatch.call") == 0) {
+        char key[96];
+        lua_quote(Graph_Prop(ni.n, "dispatcher"), key, sizeof key);
+        args_of(c, &ni, false, b, sizeof b);
+        line(c, indent, "for en in pairs(((self.d or {})[%s]) or {}) do if M[en] then M[en](self%s%s) end end", key, b[0] ? ", " : "", b);
+        follow(c, id, "then", indent);
     } else if (strcmp(type, "macro.call") == 0) {
         const GraphNode *m = Graph_FindDefinition(c->g, "macro.entry", Graph_Prop(ni.n, "macro"));
         if (!m || !Graph_Prop(ni.n, "macro")[0]) fail(c, "node %d: there is no macro named '%s'", id, Graph_Prop(ni.n, "macro"));
@@ -611,6 +617,19 @@ char *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err_
                 c.node = defs[k];
                 line(&c, 0, "F_%s = function(self%s)", names[k], params);
                 line(&c, 1, "local V = {}");
+                {                                                       // local variables start at the value of their kind
+                    char spec[160];
+                    snprintf(spec, sizeof spec, "%s", Graph_Prop(def, "locals"));
+                    for (char *tok = strtok(spec, " "); tok; tok = strtok(NULL, " ")) {
+                        char *colon = strchr(tok, ':');
+                        if (!colon) continue;
+                        *colon = 0;
+                        char nm[32];
+                        lua_name(tok, nm, sizeof nm);
+                        char kind = colon[1];
+                        line(&c, 1, "V.lv_%s = %s", nm, kind == 'n' ? "0" : kind == 'b' ? "false" : kind == 's' ? "\"\"" : (kind == 'L' || kind == 'M' || kind == 'S') ? "{}" : "nil");
+                    }
+                }
                 c.depth = 0;
                 c.path[c.depth++] = defs[k];
                 follow(&c, defs[k], "then", 1);

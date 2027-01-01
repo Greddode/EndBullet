@@ -92,12 +92,18 @@ static const NodeSrc script_nodes[] = {
     // Custom events, functions and macros defined in the graph (their pins come from the node's properties: Graph_NodeDef)
     { "event.custom", "Custom event", "Events", "", ">then", "name=MyEvent params=", "#event" },
     { "event.call",   "Call custom event", "Functions", ">", ">then", "event=", "#ecall" },
-    { "func.define",  "Function", "Functions", "", ">then", "name=MyFunction params= returns=", "#func" },
+    { "func.define",  "Function", "Functions", "", ">then", "name=MyFunction params= returns= locals=", "#func" },
     { "func.return",  "Return", "Functions", ">", "", "of=", "#return" },
     { "func.call",    "Call function", "Functions", ">", ">then", "fn=", "#fcall" },
     { "macro.entry",  "Macro", "Macros", "", ">then", "name=MyMacro inputs= outputs= exits=", "#macro" },
     { "macro.exit",   "Macro exit", "Macros", ">", "", "macro= exit=", "#mexit" },
     { "macro.call",   "Use macro", "Macros", ">", "", "macro=", "#mcall" },
+    { "local.get",    "Get local variable", "Variables", "", "value:a", "name=x", "(V.lv_$name)" },
+    { "local.set",    "Set local variable", "Variables", "> value:a", ">then", "name=x", "!V.lv_$name = %value" },
+    // Dispatchers: a list of custom events that are called together
+    { "dispatch.bind",   "Bind event to dispatcher", "Events", "> ", ">then", "dispatcher=OnDone event=", "!self.d = self.d or {}; self.d[$$dispatcher] = self.d[$$dispatcher] or {}; self.d[$$dispatcher][$$event] = true" },
+    { "dispatch.unbind", "Unbind event from dispatcher", "Events", "> ", ">then", "dispatcher=OnDone event=", "!if self.d and self.d[$$dispatcher] then self.d[$$dispatcher][$$event] = nil end" },
+    { "dispatch.call",   "Call dispatcher", "Events", "> ", ">then", "dispatcher=OnDone params=", "#dispatch" },
     // Arrays (Lua lists, counted from 1), maps and structs
     { "array.make",     "Empty array", "Collections", "", "arr:L", "", "{}" },
     { "array.length",   "Array length", "Collections", "arr:L", "r:n", "", "(#%arr)" },
@@ -469,6 +475,9 @@ bool Graph_NodeDef(const Graph *g, const GraphNode *n, GraphNodeDef *d) {
         const GraphNode *e = find_named(g, "event.custom", "name", Graph_Prop(n, "event"));
         snprintf(d->title, sizeof d->title, "Call event %.34s", Graph_Prop(n, "event")[0] ? Graph_Prop(n, "event") : "?");
         if (e) read_pins(d, Graph_Prop(e, "params"), false);
+    } else if (strcmp(t, "dispatch.call") == 0) {
+        read_pins(d, Graph_Prop(n, "params"), false);
+        snprintf(d->title, sizeof d->title, "Call dispatcher %.24s", Graph_Prop(n, "dispatcher"));
     } else if (strcmp(t, "struct.make") == 0) {
         read_pins(d, Graph_Prop(n, "fields"), false);
     } else if (strcmp(t, "struct.break") == 0) {
@@ -501,11 +510,13 @@ void Graph_RenameUser(Graph *g, const char *definition_type, const char *old_nam
     const char *type_a = NULL, *key_a = NULL, *type_b = NULL, *key_b = NULL;
     if (strcmp(definition_type, "func.define") == 0) { type_a = "func.call"; key_a = "fn"; type_b = "func.return"; key_b = "of"; }
     else if (strcmp(definition_type, "macro.entry") == 0) { type_a = "macro.call"; key_a = "macro"; type_b = "macro.exit"; key_b = "macro"; }
-    else if (strcmp(definition_type, "event.custom") == 0) { type_a = "event.call"; key_a = "event"; }
+    else if (strcmp(definition_type, "event.custom") == 0) { type_a = "event.call"; key_a = "event"; type_b = "dispatch.bind"; key_b = "event"; }
     else return;
     for (int i = 0; i < g->node_count; i++) {
         GraphNode *n = &g->nodes[i];
         if (strcmp(n->type, type_a) == 0 && strcmp(Graph_Prop(n, key_a), old_name) == 0) Graph_SetProp(n, key_a, new_name);
         else if (type_b && strcmp(n->type, type_b) == 0 && strcmp(Graph_Prop(n, key_b), old_name) == 0) Graph_SetProp(n, key_b, new_name);
+        if (type_b && strcmp(definition_type, "event.custom") == 0 && strcmp(n->type, "dispatch.unbind") == 0 && strcmp(Graph_Prop(n, "event"), old_name) == 0)
+            Graph_SetProp(n, "event", new_name);
     }
 }

@@ -44,6 +44,9 @@ int Graph_Validate(const Graph *g, GraphIssue *out, int max) {
         } else if (strcmp(t, "event.call") == 0) {
             if (!Graph_FindDefinition(g, "event.custom", Graph_Prop(node, "event")) || !Graph_Prop(node, "event")[0])
                 note(out, &n, max, node->id, "there is no custom event named '%s'", Graph_Prop(node, "event"));
+        } else if (strcmp(t, "dispatch.bind") == 0 || strcmp(t, "dispatch.unbind") == 0) {
+            if (!Graph_FindDefinition(g, "event.custom", Graph_Prop(node, "event")) || !Graph_Prop(node, "event")[0])
+                note(out, &n, max, node->id, "there is no custom event named '%s'", Graph_Prop(node, "event"));
         } else if (strcmp(t, "func.return") == 0) {
             if (!Graph_FindDefinition(g, "func.define", Graph_Prop(node, "of"))) note(out, &n, max, node->id, "choose the function this returns from (property 'of')", NULL);
         } else if (strcmp(t, "macro.exit") == 0) {
