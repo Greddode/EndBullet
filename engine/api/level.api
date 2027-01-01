@@ -11,6 +11,19 @@ parked(): string[]                                          // the keys of the p
 discard(key: string): boolean                               // forgets a parked level; its scripts are stopped
 current(): string                                           // the path given to the last Level.load
 
+module Loading
+style(options: LoadingStyle)                                // the look of the loading screen shown while a big level is read; set it in start() and it stays
+
+record LoadingStyle
+field title?: string                                        // big text in the middle (default: the scene's name)
+field tip?: string                                          // a line of small text near the bottom
+field image?: string                                        // a picture behind it all, stretched to fill
+field font?: string                                         // a font file
+field background?: string                                   // "#rrggbb" or { r, g, b }
+field accent?: string                                       // the bar's colour
+field text?: string                                         // the text's colour
+field hide?: boolean                                        // show nothing while loading
+
 record LevelOptions
 field keep?: entity[]                                       // stays, with what is under it (the player, a HUD)
 field park?: string                                         // keep the level being left under this name, to Level.resume it later

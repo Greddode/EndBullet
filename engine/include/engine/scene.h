@@ -160,6 +160,22 @@ int    Scene_FromJSON(World *world, const struct cJSON *json, Entity parent, Ent
 bool   Scene_Save(const World *world, const char *path);
 bool   Scene_Load(World *world, const char *path);           // adds the file's entities to w
 
+// The same, in slices, so a loading screen can go on drawing (loading.h). Begin reads nothing yet.
+//   SceneLoad *l = Scene_LoadBegin(world, path);
+//   while (!Scene_LoadStep(l, 30)) { Loading_Update(Scene_LoadProgress(l), Scene_LoadDetail(l)); ... a frame ... }
+//   bool ok = Scene_LoadEnd(l, NULL);
+// Step works for about budget_ms (a negative budget: to the end) and returns true when everything is in. The file's
+// text is read and parsed in one piece at the first step. End finishes what is left, frees the loader and returns
+// whether the scene could be read; roots gets how many root entities were made (may be NULL).
+typedef struct SceneLoad SceneLoad;
+SceneLoad  *Scene_LoadBegin(World *world, const char *path);
+bool        Scene_LoadStep(SceneLoad *load, double budget_ms);
+float       Scene_LoadProgress(const SceneLoad *load);          // 0 to 1
+const char *Scene_LoadDetail(const SceneLoad *load);            // what it is doing now
+int         Scene_LoadEntities(const SceneLoad *load);          // how many the file holds (0 until read)
+bool        Scene_LoadEnd(SceneLoad *load, int *roots);
+void        Scene_LoadCancel(SceneLoad *load);                  // gives up: frees the loader without finishing
+
 // ---------- Asset fields (scene_assets.c) ----------
 // Every FIELD_ASSET of every component (nested structs too) that is not "".
 

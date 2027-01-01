@@ -51,6 +51,7 @@ void NkViewport_Shutdown(void);
 void NkViewport_Menu(struct nk_context *ctx);                // the view's right-click menu (a window)
 bool NkCheckbox(struct nk_context *ctx, const char *label, bool *active);   // nk_checkbox_label, plainer when on
 void NkTheme_Apply(struct nk_context *ctx, int theme);       // nk_theme.c: an EditorTheme
+void NkTheme_Colors(int theme, unsigned char back[3], unsigned char accent[3], unsigned char text[3]);   // for the loading screen
 void NkTheme_Backdrop(int theme, unsigned char rgb[3]);      // the colour behind the panels
 void NkSettings_Show(void);                                  // nk_settings.c: the Settings window
 void NkSettings_Window(struct nk_context *ctx, float w, float h);

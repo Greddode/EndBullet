@@ -166,7 +166,7 @@ static void start_page(struct nk_context *ctx) {
     heading(ctx, "Open a project folder");
     bool go = field_row(ctx, NULL, open_path, sizeof open_path, 2) & NK_EDIT_COMMITED;
     if (nk_button_label(ctx, "Browse...")) FolderPicker_Open("Open a project folder", open_path, sizeof open_path);
-    if (nk_button_label(ctx, "Open") || go) Editor_OpenProject(open_path);
+    if (nk_button_label(ctx, "Open") || go) Editor_OpenProjectSliced(open_path);
 
     heading(ctx, "New project");
     nk_layout_row_dynamic(ctx, ROW + 6, 1);
@@ -186,7 +186,7 @@ static void start_page(struct nk_context *ctx) {
         char label[PROJECT_PATH_MAX + 80];
         snprintf(label, sizeof label, "%.*s   %s", (int)(copy + name_end - name), name, copy);
         if (nk_widget_is_hovered(ctx)) nk_tooltip(ctx, copy);
-        if (nk_button_label(ctx, label)) { Editor_OpenProject(copy); break; }
+        if (nk_button_label(ctx, label)) { Editor_OpenProjectSliced(copy); break; }
     }
     if (!shown) nk_label_colored(ctx, "No recent projects", NK_TEXT_LEFT, dim);
 

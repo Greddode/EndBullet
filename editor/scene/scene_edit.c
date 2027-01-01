@@ -39,14 +39,36 @@ static World *new_world(SceneIds *ids) {
     return world;
 }
 
-void SceneEdit_Open(void) {
+static SceneLoad *opening;                   // the project's scene being read in slices (SceneEdit_OpenBegin)
+
+void SceneEdit_OpenBegin(void) {
     SceneEdit_Close();
     ed.world = new_world(&ed.ids);
     const char *path = Project_Path(&ed.project, scene_rel());
-    if (FileExists(path)) {
-        if (Scene_Load(ed.world, path)) Log_Info("Loaded scene %s (%d entities)", scene_rel(), World_EntityCount(ed.world));
+    if (FileExists(path)) opening = Scene_LoadBegin(ed.world, path);
+}
+
+bool SceneEdit_OpenStep(double budget_ms, float *fraction, const char **detail) {
+    if (!opening) { *fraction = 1; *detail = ""; return true; }
+    bool done = Scene_LoadStep(opening, budget_ms);
+    *fraction = Scene_LoadProgress(opening);
+    *detail = Scene_LoadDetail(opening);
+    return done;
+}
+
+void SceneEdit_OpenEnd(void) {
+    if (opening) {
+        if (Scene_LoadEnd(opening, NULL)) Log_Info("Loaded scene %s (%d entities)", scene_rel(), World_EntityCount(ed.world));
+        opening = NULL;
     }
     MissingAssets_Report();
+}
+
+void SceneEdit_Open(void) {
+    SceneEdit_OpenBegin();
+    float f; const char *d;
+    SceneEdit_OpenStep(-1, &f, &d);
+    SceneEdit_OpenEnd();
 }
 
 bool SceneEdit_Load(const char *path) {
@@ -61,6 +83,7 @@ bool SceneEdit_Load(const char *path) {
 }
 
 void SceneEdit_Close(void) {
+    if (opening) { Scene_LoadCancel(opening); opening = NULL; }
     LightBakeEdit_Cancel();
     Selection_Clear();
     if (ed.world) World_Destroy(ed.world);

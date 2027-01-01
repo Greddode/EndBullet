@@ -56,6 +56,7 @@
 #include "engine/app.h"
 #include "engine/config.h"
 #include "engine/log.h"
+#include "engine/loading.h"
 #include "app/log_store.h"
 #include "engine/savefile.h"
 #include "engine/export.h"
@@ -276,12 +277,14 @@ static void on_asset_change(AssetEvent ev, const AssetInfo *a, void *user) {
     ModelCache_Reload(ed.models, a->path);
 }
 
-static void open_scene(void) {
+static void open_scene_assets(void) {
     ed.assets = AssetDatabase_Open(ed.project.root);
     Assets_SetCurrent(ed.assets);         // scenes name models by "guid:..."
     AssetDatabase_SetCallback(ed.assets, on_asset_change, NULL);
     ed.models = ModelCache_Create(ed.project.root, true);
-    SceneEdit_Open();
+}
+
+static void open_scene_finish(void) {
     // a 2D scene (its main camera is a Camera2D) opens in the 2D view, framed as the game shows it
     Scene_UpdateTransforms(ed.world);
     const CCamera2D *flat = NULL;
@@ -298,7 +301,16 @@ static void open_scene(void) {
     if (ed.terrain && !legacy_terrain) Viewport_FocusOn(Terrain_Center(ed.terrain));
 }
 
-bool Editor_OpenProject(const char *folder) {
+static void open_scene(void) {
+    open_scene_assets();
+    SceneEdit_Open();
+    open_scene_finish();
+}
+
+// Opening a project over several frames (Editor_OpenProjectSliced): 1 the asset database, 2 the scene, 3 the rest
+static int open_stage;
+
+static bool open_project_head(const char *folder) {
     Editor_CloseProject();
     if (!Project_Open(&ed.project, folder)) {
         Log_Error("No project at %s (it needs a project.json)", folder);
@@ -309,10 +321,65 @@ bool Editor_OpenProject(const char *folder) {
     MigrateEdit_ProjectOpened();          // older or newer file formats: a warning in the log
     if (!load_project_terrain()) { Editor_CloseProject(); return false; }
     Play_ProjectOpened();                 // the game library first: its types are in the scene
+    return true;
+}
+
+bool Editor_OpenProject(const char *folder) {
+    if (!open_project_head(folder)) return false;
     open_scene();
     recent_add(ed.project.root);
     AutosaveEdit_ProjectOpened();         // unsaved work from a run that did not close properly
     return true;
+}
+
+bool Editor_OpenProjectSliced(const char *folder) {
+    if (!open_project_head(folder)) return false;
+    open_stage = 1;
+    Loading_ResetStyle();
+    Loading_Begin(ed.project.name[0] ? ed.project.name : GetFileName(ed.project.root));
+    Loading_Update(0.02f, "Scanning the project's files");
+    return true;
+}
+
+bool Editor_Opening(void) { return open_stage != 0; }
+
+void Editor_OpeningFrame(void) {
+    float fraction;
+    const char *detail;
+    switch (open_stage) {
+    case 1:
+        open_scene_assets();
+        SceneEdit_OpenBegin();
+        Loading_Update(0.2f, "Reading the scene file");
+        open_stage = 2;
+        break;
+    case 2:
+        if (SceneEdit_OpenStep(30.0, &fraction, &detail)) open_stage = 3;
+        Loading_Update(0.2f + 0.7f * fraction, detail);
+        break;
+    case 3:
+        SceneEdit_OpenEnd();
+        Loading_Update(0.95f, "Setting up the editor");
+        open_scene_finish();
+        recent_add(ed.project.root);
+        AutosaveEdit_ProjectOpened();
+        Loading_End();
+        open_stage = 0;
+        break;
+    default: break;
+    }
+}
+
+void Editor_OpeningDraw(int width, int height) {
+    unsigned char back[3], accent[3], text[3];
+    NkTheme_Colors(Prefs()->theme, back, accent, text);
+    LoadingStyle *st = Loading_Style();
+    st->background = (Color){ back[0], back[1], back[2], 255 };
+    st->accent = (Color){ accent[0], accent[1], accent[2], 255 };
+    st->text = (Color){ text[0], text[1], text[2], 255 };
+    snprintf(st->title, sizeof st->title, "%s", Loading_Name());
+    ClearBackground(st->background);
+    Loading_Draw(width, height, GetFrameTime());
 }
 
 bool Editor_CreateProject(const char *folder, const char *name, const char *template_id, bool c_code) {
@@ -336,6 +403,7 @@ bool Editor_CreateProject(const char *folder, const char *name, const char *temp
 }
 
 void Editor_CloseProject(void) {
+    if (open_stage) { open_stage = 0; Loading_End(); }
     Editor_PruneRecent();                               // the start page shows the list next
     Thumbs_Clear();
     MaterialPreview_Clear();
@@ -475,6 +543,8 @@ void Editor_NewProjectFolder(const char *location, const char *name, char *out, 
 
 // ---------- App ----------
 
+static bool loading_shot;                 // --loading-shot: open sliced, and take the picture while the scene is read
+
 static void on_init(World *world) {
     (void)world;
     History_Init();
@@ -491,7 +561,7 @@ static void on_init(World *world) {
     Viewport_Init();
     TerrainTool_Init();
     bool opened = start_folder && (new_template ? Editor_CreateProject(start_folder, GetFileName(start_folder), new_template, false)
-                                                : Editor_OpenProject(start_folder));
+                                                : loading_shot ? Editor_OpenProjectSliced(start_folder) : Editor_OpenProject(start_folder));
     if (opened && play_on_open) Play_Toggle();
     if (select_name && ed.world && Gui_Find(ed.world, select_name)) Selection_Set(Gui_Find(ed.world, select_name));
     NkShell_Init(&settings);
@@ -535,6 +605,7 @@ static void project_frame(float dt) {
 static void on_update(World *world, float dt) {
     (void)world;
     if (crash_test) *(volatile int *)0 = 1;       // --crash-test
+    if (open_stage) { Editor_OpeningFrame(); return; }      // a project opening behind its loading screen
     History_Frame();
     shortcuts();
     if (ed.has_project) project_frame(dt);
@@ -547,6 +618,12 @@ static void on_update(World *world, float dt) {
 
 static void on_draw(World *world) {
     (void)world;
+    if (open_stage) {
+        Editor_OpeningDraw(GetScreenWidth(), GetScreenHeight());
+        static int drawn;
+        if (loading_shot && shot_file && open_stage == 2 && ++drawn == 6) { TakeScreenshot(shot_file); App_RequestQuit(); }
+        return;
+    }
     if (ed.has_project) {
         GraphEdit_ShowShaders();
         MaterialPreview_Render();
@@ -678,6 +755,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--store") == 0) { NkShell_StoreOnly(i + 1 < argc ? argv[++i] : ""); store_mode = true; }
         else if (strcmp(argv[i], "--new-page") == 0) NkStart_ShowNew();
         else if (strcmp(argv[i], "--play") == 0) play_on_open = true;
+        else if (strcmp(argv[i], "--loading-shot") == 0) loading_shot = true;      // with --screenshot: the loading screen, half way
         else if (strcmp(argv[i], "--players") == 0 && i + 1 < argc) { int n = atoi(argv[++i]); *Play_Players() = n < 1 ? 1 : n > PLAY_WINDOWS_MAX + 1 ? PLAY_WINDOWS_MAX + 1 : n; }
         else if (strcmp(argv[i], "--select") == 0 && i + 1 < argc) select_name = argv[++i];
         else if (strcmp(argv[i], "--workspace") == 0 && i + 1 < argc) workspace_name = argv[++i];

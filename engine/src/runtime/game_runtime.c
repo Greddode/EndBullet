@@ -42,6 +42,7 @@
 #include "engine/log.h"
 #include <raylib.h>
 #include "engine/strategy.h"
+#include "engine/loading.h"
 #include <raymath.h>
 #include <stdlib.h>
 #include <string.h>
@@ -983,6 +984,24 @@ static void apply_saved_game(GameHost *h) {
     Content_GameState(L, "_game_loaded");                  // "game.loaded"
 }
 
+#define LEVEL_SLICED_BYTES (256 * 1024)        // a scene file this big loads in slices behind a loading screen
+static SceneLoad *level_scene;                 // a level being read (its file is in level_scene_path)
+static char level_scene_path[512];
+static void level_finish(GameHost *h, bool resuming, bool built, bool loaded, int saved, const char *path);
+
+// One slice of a level being read. True while it goes on.
+static bool level_step(GameHost *h) {
+    if (!level_scene) return false;
+    bool done = Scene_LoadStep(level_scene, 30.0);
+    Loading_Update(Scene_LoadProgress(level_scene), Scene_LoadDetail(level_scene));
+    if (!done) return true;
+    bool ok = Scene_LoadEnd(level_scene, NULL);
+    level_scene = NULL;
+    level_finish(h, false, false, ok, 0, level_scene_path);
+    Loading_End();
+    return false;
+}
+
 static void apply_level(GameHost *h) {
     if (saved_game != LUA_NOREF && h->scripts) { apply_saved_game(h); return; }
     World *world = h->world;
@@ -1021,8 +1040,33 @@ static void apply_level(GameHost *h) {
         loaded = p != NULL;
         if (p) saved = p->saved;
         if (p) unpark(h, p);
+    } else if (!built && VirtualFiles_FileSize(path) >= LEVEL_SLICED_BYTES) {
+        // A big scene is read in slices over the next frames, with a loading screen (loading.h); level_step finishes it
+        level_scene = Scene_LoadBegin(world, path);
+        if (level_scene) {
+            snprintf(level_scene_path, sizeof level_scene_path, "%s", path);
+            const char *slash = strrchr(path, '/'), *back = strrchr(path, '\\');
+            if (back > slash) slash = back;
+            char name[512];
+            snprintf(name, sizeof name, "%s", slash ? slash + 1 : path);
+            char *dot = strrchr(name, '.');
+            if (dot) *dot = 0;
+            for (char *c = name; *c; c++) if (*c == '_') *c = ' ';
+            Loading_Begin(name);
+            Loading_Update(0.0f, "Reading the scene file");
+            return;
+        }
+        loaded = false;
     } else {
         loaded = built || Scene_Load(world, path);
+    }
+    level_finish(h, resuming, built, loaded, saved, path);
+}
+
+// The end of a level change: what follows the scene being in the world
+static void level_finish(GameHost *h, bool resuming, bool built, bool loaded, int saved, const char *path) {
+    World *world = h->world;
+    if (!resuming) {
         if (loaded) snprintf(level_current, sizeof level_current, "%s", level_pending_name);
         else Log_Error("Level.load: could not load %s", path);
         if (loaded) {                                      // each level has its own navigation mesh and squads
@@ -1070,7 +1114,47 @@ static bool follow_host(const char *name, void *user) {
     return true;
 }
 
+// Loading.style{ title, tip, image, font, background, accent, text, hide }
+static void style_text(lua_State *L, const char *key, char *out, size_t size) {
+    if (lua_getfield(L, 1, key) == LUA_TSTRING) snprintf(out, size, "%s", lua_tostring(L, -1));
+    lua_pop(L, 1);
+}
+static void style_color(lua_State *L, const char *key, Color *out) {     // "#rrggbb" or { r, g, b [, a] } (0 to 255)
+    int type = lua_getfield(L, 1, key);
+    if (type == LUA_TSTRING) {
+        const char *t = lua_tostring(L, -1);
+        if (t[0] == '#') {
+            unsigned v = (unsigned)strtoul(t + 1, NULL, 16);
+            if (strlen(t) == 7) *out = (Color){ (unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v, 255 };
+        }
+    } else if (type == LUA_TTABLE) {
+        lua_rawgeti(L, -1, 1); lua_rawgeti(L, -2, 2); lua_rawgeti(L, -3, 3); lua_rawgeti(L, -4, 4);
+        out->r = (unsigned char)lua_tointeger(L, -4); out->g = (unsigned char)lua_tointeger(L, -3); out->b = (unsigned char)lua_tointeger(L, -2);
+        out->a = lua_isnil(L, -1) ? 255 : (unsigned char)lua_tointeger(L, -1);
+        lua_pop(L, 4);
+    }
+    lua_pop(L, 1);
+}
+static int l_loading_style(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    LoadingStyle *st = Loading_Style();
+    style_text(L, "title", st->title, sizeof st->title);
+    style_text(L, "tip", st->tip, sizeof st->tip);
+    style_text(L, "image", st->image, sizeof st->image);
+    style_text(L, "font", st->font, sizeof st->font);
+    style_color(L, "background", &st->background);
+    style_color(L, "accent", &st->accent);
+    style_color(L, "text", &st->text);
+    if (lua_getfield(L, 1, "hide") == LUA_TBOOLEAN) st->hide = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return 0;
+}
+
 static void open_level(ScriptVM *vm) {
+    static const luaL_Reg loading_fns[] = {
+        { "style", l_loading_style }, { NULL, NULL },
+    };
+    Script_OpenModule(ScriptVM_Lua(vm), "Loading", loading_fns);
     static const luaL_Reg fns[] = {
         { "load", l_level_load }, { "add", l_level_add }, { "current", l_level_current }, { "resume", l_level_resume },
         { "parked", l_level_parked }, { "discard", l_level_discard }, { "_save", l_level_save }, { "_load_saved", l_level_load_saved }, { NULL, NULL },
@@ -1086,6 +1170,7 @@ void GameRuntime_DrawUI(GameHost *h) {
     PROFILE_ZONE(z, "Game UI draw");
     Profiler_Begin(z);
     if (h && h->world) Gui_Draw(h->world, h->width, h->height);
+    Loading_Draw(h ? h->width : 0, h ? h->height : 0, GetFrameTime());     // over everything, while a level is being read
     Profiler_End(z);
 }
 
@@ -1102,6 +1187,19 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     snprintf(terrain_path, sizeof terrain_path, "%s", Scene_TerrainPath(h->world, NULL));
     const char *root = h->project ? h->project->root : "";
     Audio_SetRoot(root);
+    Loading_ResetStyle();                                  // the loading screen's look: project.json's "loading_*" settings
+    if (h->project) {
+        LoadingStyle *ls = Loading_Style();
+        snprintf(ls->title, sizeof ls->title, "%s", Project_GetString(h->project, "loading_title", ""));
+        snprintf(ls->tip, sizeof ls->tip, "%s", Project_GetString(h->project, "loading_tip", ""));
+        snprintf(ls->image, sizeof ls->image, "%s", Project_GetString(h->project, "loading_image", ""));
+        const char *hex[3] = { Project_GetString(h->project, "loading_background", ""), Project_GetString(h->project, "loading_accent", ""), Project_GetString(h->project, "loading_text", "") };
+        Color *slots[3] = { &ls->background, &ls->accent, &ls->text };
+        for (int i = 0; i < 3; i++) {
+            unsigned v = (unsigned)strtoul(hex[i][0] == '#' ? hex[i] + 1 : hex[i], NULL, 16);
+            if (strlen(hex[i]) == 7 && hex[i][0] == '#') *slots[i] = (Color){ (unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v, 255 };
+        }
+    }
     {   // the player's volumes are kept where the saves are: the project's .saves folder in the editor, else the game's data folder
         const char *base = in_project(h) ? root : Crash_Folder();
         char file[640];
@@ -1192,7 +1290,8 @@ void GameRuntime_PreUpdate(GameHost *h, float dt) {
     Profiler_Begin(z_net);
     Network_BeginFrame();                                  // messages, and where the others' entities are now
     Profiler_End(z_net);
-    if (level_pending[0]) apply_level(h);                  // Level.load from last frame
+    if (level_scene) { if (level_step(h)) return; }        // a big level is still being read: only the loading screen runs
+    else if (level_pending[0]) { apply_level(h); if (level_scene) return; }    // Level.load from last frame
     PROFILE_ZONE(z_gui, "Game UI update");
     PROFILE_ZONE(z_audio, "Audio");
     PROFILE_ZONE(z_script, "Scripts");
@@ -1298,6 +1397,7 @@ static void step_world(GameHost *h, float dt) {
 }
 
 void GameRuntime_PostUpdate(GameHost *h, float dt) {
+    if (level_scene) return;                               // a level is being read
     dt *= GameSpeed_FrameScale();                          // the game's time, as PreUpdate worked it out
     PROFILE_ZONE(z_net, "Network");
     step_world(h, dt);
@@ -1309,6 +1409,7 @@ void GameRuntime_PostUpdate(GameHost *h, float dt) {
 }
 
 void GameRuntime_Stop(GameHost *h) {
+    if (level_scene) { Scene_LoadEnd(level_scene, NULL); level_scene = NULL; Loading_End(); }
     Hooks_Clear();                                         // they point into the game
     Hooks_SetWorld(NULL);
     pick_host = NULL;

@@ -58,6 +58,12 @@ extern Editor ed;
 
 // ---------- main.c ----------
 bool Editor_OpenProject(const char *folder);
+// As Editor_OpenProject, but the assets and the scene are read over the next frames behind a loading screen; the
+// project is there once Editor_Opening() is false again. The Open button and the recent list use this.
+bool Editor_OpenProjectSliced(const char *folder);
+bool Editor_Opening(void);
+void Editor_OpeningFrame(void);                  // one slice of the work; the window's update calls it while Editor_Opening()
+void Editor_OpeningDraw(int width, int height);  // the loading screen, in the editor theme
 bool Editor_CreateProject(const char *folder, const char *name, const char *template_id, bool c_code);   // project_template.h
 void Editor_CloseProject(void);
 bool Editor_Save(void);
@@ -261,6 +267,10 @@ int    Selection_Roots(Entity *out, int max);     // selected, without ones unde
 
 // ---------- scene_edit.c ----------
 void   SceneEdit_Open(void);                      // the project's main scene (or an empty one)
+// The same in slices, for a loading screen: Begin, Step until true (fraction 0 to 1 and what it does now), End
+void   SceneEdit_OpenBegin(void);
+bool   SceneEdit_OpenStep(double budget_ms, float *fraction, const char **detail);
+void   SceneEdit_OpenEnd(void);
 bool   SceneEdit_Load(const char *path);          // that file instead; false keeps the scene
 void   SceneEdit_Close(void);
 // Missing assets (missing_assets.c): logs the scene's, returns how many; whether e uses one

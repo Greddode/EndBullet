@@ -911,79 +911,180 @@ static uint32_t json_id(const cJSON *j) {
     return cJSON_IsNumber(j) && j->valuedouble >= 1 && j->valuedouble <= 0x7FFFFFFF ? (uint32_t)j->valuedouble : 0;
 }
 
-int Scene_FromJSON(World *world, const cJSON *json, Entity parent, Entity *out_roots, int max) {
-    const cJSON *ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
-    if (!cJSON_IsArray(ents)) { Log_Error("Scene: no \"entities\" list"); return 0; }
+// A scene being read in slices (scene.h: Scene_LoadBegin). Scene_FromJSON and Scene_Load run every slice at once.
+struct SceneLoad {
+    World *world;
+    char path[512];
+    cJSON *json_owned;                    // the parsed file (Begin from a path); NULL when the caller owns the JSON
+    cJSON *upgraded;                      // an older file's upgraded copy
+    const cJSON *json, *ents, *je;
+    SceneIds ids;
+    IdPair *pairs;
+    Entity *made;
+    Entity parent, *out_roots;
+    int max, count, paired, index, roots;
+    int phase;                            // 0 read, 1 create entities, 2 fill them, 3 finish, 4 done
+    bool ok;
+    float fraction;
+};
+
+static const char *load_detail(const SceneLoad *l) {
+    static const char *names[] = { "Reading the scene file", "Creating entities", "Filling in components", "Finishing", "Done" };
+    return names[l->phase < 5 ? l->phase : 4];
+}
+
+static void load_prepare(SceneLoad *l) {
+    const cJSON *json = l->json;
+    l->ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
+    if (!cJSON_IsArray(l->ents)) { Log_Error("Scene: no \"entities\" list"); l->phase = 4; return; }
     // An older file is upgraded in memory first (a copy: json is the caller's)
-    cJSON *upgraded = NULL;
     int format = Migrate_FormatOf(json);
     if (format > SCENE_FORMAT) Log_Warning("Scene: made by a newer engine (format %d); some settings may be ignored", format);
     else if (format < SCENE_FORMAT) {
-        upgraded = cJSON_Duplicate(json, true);
-        if (upgraded && Migrate_JSON(MIGRATE_SCENE, upgraded) == MIGRATE_OLDER) {
-            json = upgraded;
-            ents = cJSON_GetObjectItemCaseSensitive(json, "entities");
+        l->upgraded = cJSON_Duplicate(json, true);
+        if (l->upgraded && Migrate_JSON(MIGRATE_SCENE, l->upgraded) == MIGRATE_OLDER) {
+            l->json = l->upgraded;
+            l->ents = cJSON_GetObjectItemCaseSensitive(l->json, "entities");
         }
     }
+    l->ids = Scene_Register(l->world);
+    l->count = cJSON_GetArraySize(l->ents);
+    l->pairs = calloc((size_t)(l->count ? l->count : 1), sizeof *l->pairs);
+    l->made = calloc((size_t)(l->count ? l->count : 1), sizeof *l->made);
+    if (!l->pairs || !l->made) { l->ok = false; l->phase = 4; return; }
+    l->je = l->ents->child;
+    l->index = 0;
+    l->phase = 1;
+}
 
-    SceneIds ids = Scene_Register(world);
-    int count = cJSON_GetArraySize(ents);
-    IdPair *pairs = calloc((size_t)(count ? count : 1), sizeof *pairs);
-    Entity *made = calloc((size_t)(count ? count : 1), sizeof *made);
-    if (!pairs || !made) { free(pairs); free(made); cJSON_Delete(upgraded); return 0; }
+static SceneLoad *load_new(World *world, const cJSON *json, Entity parent, Entity *out_roots, int max) {
+    SceneLoad *l = calloc(1, sizeof *l);
+    if (!l) return NULL;
+    l->world = world; l->json = json; l->parent = parent; l->out_roots = out_roots; l->max = max;
+    l->ok = true;
+    return l;
+}
 
-    // First every entity, so references between them (in any order) can be resolved
-    const cJSON *je = ents->child;
-    int paired = 0;
-    for (int i = 0; i < count && je; i++, je = je->next) {
-        made[i] = Scene_Create(world, "", ENTITY_NULL);      // it has a new id until the file's is set
-        uint32_t id = json_id(cJSON_GetObjectItemCaseSensitive(je, "id"));
-        if (!id) { Log_Error("Scene: an entity has no usable id"); continue; }
-        CHierarchy *h = hier(world, made[i]);
-        if (h) h->id = id;
-        if (made[i]) pairs[paired++] = (IdPair){ made[i], id, i };
+SceneLoad *Scene_LoadBegin(World *world, const char *path) {
+    SceneLoad *l = load_new(world, NULL, ENTITY_NULL, NULL, 0);
+    if (!l) return NULL;
+    snprintf(l->path, sizeof l->path, "%s", path);
+    return l;                                           // nothing is read until the first Scene_LoadStep
+}
+
+static void load_entity_create(SceneLoad *l) {
+    int i = l->index;
+    l->made[i] = Scene_Create(l->world, "", ENTITY_NULL);      // it has a new id until the file's is set
+    uint32_t id = json_id(cJSON_GetObjectItemCaseSensitive(l->je, "id"));
+    if (!id) { Log_Error("Scene: an entity has no usable id"); return; }
+    CHierarchy *h = hier(l->world, l->made[i]);
+    if (h) h->id = id;
+    if (l->made[i]) l->pairs[l->paired++] = (IdPair){ l->made[i], id, i };
+}
+
+static void load_entity_fill(SceneLoad *l, IdMap *map) {
+    World *world = l->world;
+    const cJSON *je = l->je;
+    Entity entity = l->made[l->index];
+    if (!entity) return;
+    const cJSON *comps = cJSON_GetObjectItemCaseSensitive(je, "components");
+    const cJSON *jc;
+    cJSON_ArrayForEach(jc, comps) {
+        ComponentId cid = World_FindComponent(world, jc->string);
+        if (cid == COMPONENT_NONE) {
+            const TypeInfo *t = Reflect_Find(jc->string);
+            if (t) cid = World_RegisterComponent(world, t);
+        }
+        if (cid == COMPONENT_NONE) { Log_Error("Scene: unknown component \"%s\" skipped", jc->string); continue; }
+        if (cid == l->ids.hierarchy) continue;
+        Reflect_FromJSON(World_ComponentType(world, cid), World_AddRaw(world, entity, cid), jc, from_file_id, map);
     }
-    qsort(pairs, (size_t)paired, sizeof *pairs, by_id);
-    for (int i = 1; i < paired; i++)
-        if (pairs[i].id == pairs[i - 1].id) Log_Warning("Scene: id %u is used twice; the next save gives one a new id", pairs[i].id);
-    IdMap map = { pairs, paired };
-    int roots = 0;
-    je = ents->child;
-    for (int i = 0; i < count && je; i++, je = je->next) {
-        Entity entity = made[i];
-        if (!entity) continue;
-        const cJSON *comps = cJSON_GetObjectItemCaseSensitive(je, "components");
-        const cJSON *jc;
-        cJSON_ArrayForEach(jc, comps) {
-            ComponentId cid = World_FindComponent(world, jc->string);
-            if (cid == COMPONENT_NONE) {
-                const TypeInfo *t = Reflect_Find(jc->string);
-                if (t) cid = World_RegisterComponent(world, t);
+    // A UI element or canvas (gui.h) lives on the screen: no Transform unless it has one
+    if (!cJSON_GetObjectItemCaseSensitive(comps, "Transform") &&
+        (cJSON_GetObjectItemCaseSensitive(comps, "Control") || cJSON_GetObjectItemCaseSensitive(comps, "Canvas"))) {
+        World_Remove(world, entity, l->ids.transform);
+        World_Remove(world, entity, l->ids.world_transform);
+    }
+    Entity p = from_file_id(json_id(cJSON_GetObjectItemCaseSensitive(je, "parent")), map);
+    if (p && p != entity && !Scene_IsAncestor(world, entity, p)) {
+        Scene_SetParent(world, entity, p, ENTITY_NULL, false);
+    } else {
+        if (l->parent) Scene_SetParent(world, entity, l->parent, ENTITY_NULL, false);
+        else Scene_SetParent(world, entity, ENTITY_NULL, ENTITY_NULL, false);     // to the end of the roots
+        if (l->out_roots && l->roots < l->max) l->out_roots[l->roots] = entity;
+        l->roots++;
+    }
+}
+
+bool Scene_LoadStep(SceneLoad *l, double budget_ms) {
+    if (!l) return true;
+    double end = GetTime() + budget_ms / 1000.0;
+    IdMap map = { l->pairs, l->paired };   // (refreshed when the ids are sorted)
+    while (l->phase < 4) {
+        if (l->phase == 0) {
+            if (!l->json) {
+                l->json_owned = VirtualFiles_LoadJSON(l->path);       // text, or the binary form from an export
+                if (!l->json_owned) { Log_Error("Scene: could not read %s", l->path); l->ok = false; l->phase = 4; break; }
+                l->json = l->json_owned;
             }
-            if (cid == COMPONENT_NONE) { Log_Error("Scene: unknown component \"%s\" skipped", jc->string); continue; }
-            if (cid == ids.hierarchy) continue;
-            Reflect_FromJSON(World_ComponentType(world, cid), World_AddRaw(world, entity, cid), jc, from_file_id, &map);
-        }
-        // A UI element or canvas (gui.h) lives on the screen: no Transform unless it has one
-        if (!cJSON_GetObjectItemCaseSensitive(comps, "Transform") &&
-            (cJSON_GetObjectItemCaseSensitive(comps, "Control") || cJSON_GetObjectItemCaseSensitive(comps, "Canvas"))) {
-            World_Remove(world, entity, ids.transform);
-            World_Remove(world, entity, ids.world_transform);
-        }
-        Entity p = from_file_id(json_id(cJSON_GetObjectItemCaseSensitive(je, "parent")), &map);
-        if (p && p != entity && !Scene_IsAncestor(world, entity, p)) {
-            Scene_SetParent(world, entity, p, ENTITY_NULL, false);
+            load_prepare(l);
+            l->fraction = 0.1f;
+        } else if (l->phase == 1) {
+            if (l->index < l->count && l->je) {
+                load_entity_create(l);
+                l->index++; l->je = l->je->next;
+                l->fraction = 0.1f + 0.2f * (float)l->index / (float)(l->count ? l->count : 1);
+            } else {
+                qsort(l->pairs, (size_t)l->paired, sizeof *l->pairs, by_id);
+                for (int i = 1; i < l->paired; i++)
+                    if (l->pairs[i].id == l->pairs[i - 1].id) Log_Warning("Scene: id %u is used twice; the next save gives one a new id", l->pairs[i].id);
+                map.sorted = l->pairs; map.count = l->paired;
+                l->je = l->ents->child; l->index = 0; l->phase = 2;
+            }
+        } else if (l->phase == 2) {
+            if (l->index < l->count && l->je) {
+                load_entity_fill(l, &map);
+                l->index++; l->je = l->je->next;
+                l->fraction = 0.3f + 0.65f * (float)l->index / (float)(l->count ? l->count : 1);
+            } else l->phase = 3;
         } else {
-            if (parent) Scene_SetParent(world, entity, parent, ENTITY_NULL, false);
-            else Scene_SetParent(world, entity, ENTITY_NULL, ENTITY_NULL, false);     // to the end of the roots
-            if (out_roots && roots < max) out_roots[roots] = entity;
-            roots++;
+            Scene_UpdateTransforms(l->world);
+            l->fraction = 1.0f;
+            l->phase = 4;
         }
+        if (l->phase < 4 && budget_ms >= 0 && GetTime() >= end) return false;
     }
-    free(pairs);
-    free(made);
-    cJSON_Delete(upgraded);
-    Scene_UpdateTransforms(world);
+    return true;
+}
+
+float Scene_LoadProgress(const SceneLoad *l) { return l ? l->fraction : 1.0f; }
+const char *Scene_LoadDetail(const SceneLoad *l) { return l ? load_detail(l) : ""; }
+int Scene_LoadEntities(const SceneLoad *l) { return l ? l->count : 0; }
+
+void Scene_LoadCancel(SceneLoad *l) {
+    if (!l) return;
+    l->phase = 4;                                        // what is in the world stays: the caller throws the world away
+    Scene_LoadEnd(l, NULL);
+}
+
+bool Scene_LoadEnd(SceneLoad *l, int *roots) {
+    if (!l) return false;
+    if (l->phase < 4) Scene_LoadStep(l, -1);             // finish it first
+    bool ok = l->ok;
+    if (roots) *roots = l->roots;
+    free(l->pairs);
+    free(l->made);
+    cJSON_Delete(l->upgraded);
+    cJSON_Delete(l->json_owned);
+    free(l);
+    return ok;
+}
+
+int Scene_FromJSON(World *world, const cJSON *json, Entity parent, Entity *out_roots, int max) {
+    SceneLoad *l = load_new(world, json, parent, out_roots, max);
+    if (!l) return 0;
+    int roots = 0;
+    Scene_LoadEnd(l, &roots);
     return roots;
 }
 
@@ -1081,12 +1182,10 @@ bool Scene_Save(const World *world, const char *path) {
 bool Scene_Load(World *world, const char *path) {
     PROFILE_ZONE(z, "Scene load");
     Profiler_Begin(z);
-    cJSON *json = VirtualFiles_LoadJSON(path);             // text, or the binary form from an export
-    if (!json) { Log_Error("Scene: could not read %s", path); Profiler_End(z); return false; }
-    Scene_FromJSON(world, json, ENTITY_NULL, NULL, 0);
-    cJSON_Delete(json);
+    SceneLoad *l = Scene_LoadBegin(world, path);
+    bool ok = l && Scene_LoadEnd(l, NULL);
     Profiler_End(z);
-    return true;
+    return ok;
 }
 
 // ---------- Screen points ----------
