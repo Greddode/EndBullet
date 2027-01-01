@@ -52,9 +52,13 @@ struct ScatterSet {
     int              chunk_count;
 };
 
-#define MAX_SETS 64
-static ScatterSet *sets[MAX_SETS];
-static int set_n;
+// Every .scatter file in use: a growing list (a town of thousands of scatters has thousands of files), found by
+// path through a hash table (Scatter_Get runs for every Scatter, every frame)
+#define MAX_SETS 100000
+static ScatterSet **sets;
+static int set_n, set_cap;
+static int *set_hash;            // index + 1 into sets, 0 = empty; set_hash_cap is a power of 2
+static int set_hash_cap;
 static char g_root[512];
 
 void Scatter_SetRoot(const char *root) { snprintf(g_root, sizeof g_root, "%s", root ? root : ""); }
@@ -106,6 +110,9 @@ ScatterSet *Scatter_PlayChanged(int i, bool *more) {
 void Scatter_FreeAll(void) {
     for (int i = 0; i < set_n; i++) set_free(sets[i]);
     set_n = 0;
+    free(set_hash);
+    set_hash = NULL;
+    set_hash_cap = 0;
 }
 
 static bool grow(ScatterSet *s, int need) {
@@ -148,18 +155,57 @@ static void load(ScatterSet *s) {
     VirtualFiles_Free(data);
 }
 
+static unsigned hash_of(const char *root, const char *path) {
+    unsigned h = 2166136261u;
+    for (const char *p = root; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    h = (h ^ 0xFFu) * 16777619u;
+    for (const char *p = path; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    return h;
+}
+
+static bool rehash(int cap) {
+    int *t = calloc((size_t)cap, sizeof *t);
+    if (!t) return false;
+    for (int i = 0; i < set_n; i++) {
+        unsigned j = hash_of(sets[i]->root, sets[i]->path) & (unsigned)(cap - 1);
+        while (t[j]) j = (j + 1) & (unsigned)(cap - 1);
+        t[j] = i + 1;
+    }
+    free(set_hash);
+    set_hash = t;
+    set_hash_cap = cap;
+    return true;
+}
+
 ScatterSet *Scatter_Get(const char *root, const char *data_path) {
     if (!data_path || !data_path[0]) return NULL;
     if (!root || !root[0]) root = g_root;
-    for (int i = 0; i < set_n; i++)
-        if (strcmp(sets[i]->path, data_path) == 0 && strcmp(sets[i]->root, root) == 0) return sets[i];
+    if (set_hash_cap) {
+        unsigned j = hash_of(root, data_path) & (unsigned)(set_hash_cap - 1);
+        while (set_hash[j]) {
+            ScatterSet *f = sets[set_hash[j] - 1];
+            if (strcmp(f->path, data_path) == 0 && strcmp(f->root, root) == 0) return f;
+            j = (j + 1) & (unsigned)(set_hash_cap - 1);
+        }
+    }
     if (set_n >= MAX_SETS) { Log_Error("Scatter: too many scatter files"); return NULL; }
+    if (set_n >= set_cap) {
+        int c = set_cap ? set_cap * 2 : 64;
+        ScatterSet **n = realloc(sets, (size_t)c * sizeof *n);
+        if (!n) return NULL;
+        sets = n;
+        set_cap = c;
+    }
+    if (set_n * 2 >= set_hash_cap && !rehash(set_hash_cap ? set_hash_cap * 2 : 128)) return NULL;
     ScatterSet *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     snprintf(s->path, sizeof s->path, "%s", data_path);
     snprintf(s->root, sizeof s->root, "%s", root);
     load(s);
     sets[set_n++] = s;
+    unsigned j = hash_of(root, data_path) & (unsigned)(set_hash_cap - 1);
+    while (set_hash[j]) j = (j + 1) & (unsigned)(set_hash_cap - 1);
+    set_hash[j] = set_n;
     return s;
 }
 
