@@ -5,6 +5,8 @@ Entries are grouped by what you can see: the editor, the game's Lua API, and the
 
 ## Unreleased
 
+- **Simpler copies of far-away models (optional).** Big models are drawn from simpler copies the engine makes itself when far away; off with `auto_lod` in `project.json` or per model. See docs/simplified-models.md.
+
 - **Fewer fixed limits.** Several lists stopped at a fixed size and dropped the rest without a word; they now grow: trigger volumes (were 128) and the bodies inside one (32), `Physics.overlap` results (256), touch pairs between bodies (1024), children of a UI container (256) and grid columns (64), and raised table columns from 16 to 64, `Navigation.find` path points (512), navigation tiles (64), different sounds (96), localisation keys (2048), data widgets (256) and custom-shader materials drawn in a frame (64). A 17th world-cell layer, a 65th spline point, more than 64 terrain decals, more than 64 table columns and a grass cell that wants more than 2048 tufts now log a warning instead of being dropped silently. The limits that remain, and why, are in `docs/limits.md`.
 
 ## 0.5.0 (2026-12-31, pre-release)

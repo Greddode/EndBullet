@@ -4,7 +4,7 @@
 //
 //   ./bench_stress [--stress 10000,50000,200000] [--frames 300] [--report out.json]
 //                  [--load 1000,5000,10000,20000] [--window] [--dir folder] [--threads n]
-//                  [--draw-distance metres] [--lod] [--no-batching]
+//                  [--draw-distance metres] [--lod] [--no-auto-lod] [--auto-lod-min triangles] [--no-batching]
 //                  [--scene city|battle] [--max-ms limit]
 //
 // --scene city: 5,000 props, 200 walkers and a sortable 10,000-row table. --scene battle: 1,000 animated soldiers
@@ -61,6 +61,8 @@ static float draw_distance;        // --draw-distance: the default for every mod
 static bool  lods;                 // --lod: the bigger models get simpler ones far away
 static int   threads;              // job workers (0: one per core but one, as a game has)
 static bool  window_mode;
+static bool  no_auto_lod;          // --no-auto-lod: every model is drawn whole, however far
+static int   auto_lod_min;         // --auto-lod-min n: a model of n triangles is worth a simplified copy (the balls have 768 and 192)
 static char  dir[512] = "bench_stress_tmp";
 static const char *report_path;
 
@@ -504,6 +506,7 @@ static bool build(Stress *s, int n) {
     GameRuntime_Start(&s->host, NULL);
     if (!s->host.scripts || !s->host.physics) return false;
     Scene_SetDrawDistance(draw_distance);
+    if (no_auto_lod || auto_lod_min) Scene_SetAutoLod(!no_auto_lod, auto_lod_min);
     if (!window_mode) {                                             // there is no GPU to load models on to
         ModelCache_Destroy(s->host.models);
         s->host.models = ModelCache_Create(dir, false);
@@ -736,6 +739,7 @@ static void on_draw(World *w) {
     Scene_Draw(w, shown.host.models);
     last_drawn = Scene_CullStats().drawn;
     last_calls = Scene_DrawCalls();
+    if (shown.frame == WARMUP + frames / 2) printf("large.obj: %d triangles, simplified copies %d and %d\n", 768, ModelCache_SimplifiedTriangles(shown.host.models, "large.obj", 1), ModelCache_SimplifiedTriangles(shown.host.models, "large.obj", 2));
     if (shown.frame == WARMUP + frames / 2) printf("Frame %d: %d models drawn in %d mesh draw calls, %d animated copies skinned on the GPU\n", shown.frame, last_drawn, last_calls, Scene_GpuSkinned());
     Particles_Draw(w, cam, dir);
     EndMode3D();
@@ -774,6 +778,8 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "--dir") == 0) { snprintf(dir, sizeof dir, "%s", v); i++; }
         else if (strcmp(a, "--draw-distance") == 0) { draw_distance = (float)atof(v); i++; }
         else if (strcmp(a, "--lod") == 0) lods = true;
+        else if (strcmp(a, "--no-auto-lod") == 0) no_auto_lod = true;
+        else if (strcmp(a, "--auto-lod-min") == 0) { auto_lod_min = atoi(v); i++; }
         else if (strcmp(a, "--crowd") == 0) { crowd_n = atoi(v); i++; }
         else if (strcmp(a, "--no-gpu-skinning") == 0) Scene_SetGpuSkinning(0);
         else if (strcmp(a, "--camera-height") == 0) { cam_height = (float)atof(v); i++; }

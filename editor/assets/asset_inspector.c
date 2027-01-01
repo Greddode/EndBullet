@@ -246,6 +246,28 @@ static void read_slots(const char *meta) {
     cJSON_Delete(doc);
 }
 
+static int simplify_mode;                      // far-away copies of the shown model: 0 the project's setting, 1 on, 2 off
+
+static void read_simplify(const char *meta) {
+    cJSON *doc = VirtualFiles_LoadJSON(meta);
+    const char *how = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(doc, "settings"), "simplify"));
+    simplify_mode = how && strcmp(how, "on") == 0 ? 1 : how && strcmp(how, "off") == 0 ? 2 : 0;
+    cJSON_Delete(doc);
+}
+
+static void write_simplify(const char *meta) {
+    cJSON *doc = VirtualFiles_LoadJSON(meta);
+    if (!doc) doc = cJSON_CreateObject();
+    cJSON *settings = cJSON_GetObjectItemCaseSensitive(doc, "settings");
+    if (!cJSON_IsObject(settings)) { cJSON_DeleteItemFromObject(doc, "settings"); settings = cJSON_AddObjectToObject(doc, "settings"); }
+    cJSON_DeleteItemFromObject(settings, "simplify");
+    if (simplify_mode) cJSON_AddStringToObject(settings, "simplify", simplify_mode == 1 ? "on" : "off");
+    char *text = cJSON_Print(doc);
+    cJSON_Delete(doc);
+    if (text && !SaveFileText(meta, text)) Log_Error("Cannot write %s", meta);
+    free(text);
+}
+
 static void write_slots(const char *meta, int count) {
     cJSON *doc = VirtualFiles_LoadJSON(meta);
     if (!doc) doc = cJSON_CreateObject();
@@ -268,11 +290,19 @@ static void write_slots(const char *meta, int count) {
 static void model(struct nk_context *ctx, const char *rel) {
     char meta[1100];
     snprintf(meta, sizeof meta, "%s.meta", Project_Path(&ed.project, rel));
-    if (strcmp(shown, rel) != 0) { snprintf(shown, sizeof shown, "%s", rel); read_slots(meta); slot_named = MaterialKit_SlotNames(Project_Path(&ed.project, rel), slot_names, MAX_SLOTS); }
+    if (strcmp(shown, rel) != 0) { snprintf(shown, sizeof shown, "%s", rel); read_slots(meta); read_simplify(meta); slot_named = MaterialKit_SlotNames(Project_Path(&ed.project, rel), slot_names, MAX_SLOTS); }
     int count = ModelCache_Slots(ed.models, rel);
     if (count > MAX_SLOTS) count = MAX_SLOTS;
     nk_layout_row_dynamic(ctx, 24, 1);
     nk_label(ctx, GetFileName(rel), NK_TEXT_LEFT);
+    nk_layout_row_dynamic(ctx, 20, 1);
+    nk_label_colored(ctx, "Far away it is drawn from simpler copies of itself, made when it is first seen there.", NK_TEXT_LEFT, Pal()->overlay1);
+    nk_layout_row_dynamic(ctx, 26, 1);
+    {
+        static const char *choices[] = { "Simpler copies: as the project says", "Simpler copies: on, at any size", "Simpler copies: off for this model" };
+        int chosen = nk_combo(ctx, choices, 3, simplify_mode, 24, nk_vec2(300, 120));
+        if (chosen != simplify_mode) { simplify_mode = chosen; write_simplify(meta); }
+    }
     nk_layout_row_dynamic(ctx, 20, 1);
     nk_label_colored(ctx, "Material slots: a material or a texture for each part of the model.", NK_TEXT_LEFT, Pal()->overlay1);
     nk_label_colored(ctx, "Drag a .mat or a picture from the Files panel onto a field.", NK_TEXT_LEFT, Pal()->overlay1);

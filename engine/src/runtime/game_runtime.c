@@ -1190,6 +1190,8 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     }
     h->models = ModelCache_Create(root, true);
     Scene_SetDrawDistance(h->project ? (float)atof(Project_GetString(h->project, "draw_distance", "0")) : 0);
+    Scene_SetAutoLod(!h->project || strcmp(Project_GetString(h->project, "auto_lod", "on"), "off") != 0,
+                     h->project ? atoi(Project_GetString(h->project, "auto_lod_min_triangles", "3000")) : 3000);
     h->physics = Physics_Create(h->world);
     if (h->physics) {
         Physics_SetTerrain(h->physics, h->terrain, PHYS_LAYER_DEFAULT);
@@ -1409,6 +1411,7 @@ void GameRuntime_Stop(GameHost *h) {
     TileMaps_Clear();                                         // what scripts changed goes
     Scatter_SetPlaying(false);
     Scene_SetDrawDistance(0);                                 // the editor's own view has no default limit
+    Scene_SetAutoLod(true, 3000);
     VoxelWorlds_SetScripts(NULL);
     ScriptVM_Destroy(h->scripts);
     Quality_Stop();

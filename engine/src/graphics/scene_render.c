@@ -22,6 +22,8 @@
 #include "assets/fbx_model.h"
 #include "assets/model_cook.h"
 #include "assets/mesh_weld.h"
+#include "assets/mesh_simplify.h"
+#include <stdatomic.h>
 #include "cJSON.h"
 #include <raymath.h>
 #include "graphics/model_draw.h"
@@ -235,7 +237,8 @@ static BoundingBox file_bounds(const char *full) {
 static ModelCache *live_caches[MAX_LIVE_CACHES];
 static bool bone_matrix(const World *world, Entity me, const char *bone, Matrix *out, void *user);
 
-typedef struct {
+typedef struct CacheEntry CacheEntry;
+struct CacheEntry {
     char       *path;          // our own copy
     Model       model;         // valid when loaded
     bool        loaded;        // model is this path's own (else Get gives the placeholder)
@@ -265,11 +268,23 @@ typedef struct {
     int         slot_n;
     char        (*slot_mat)[128];
     char        (*slot_tex)[128];
-} CacheEntry;
+    // Simplified copies (see "Simplified copies" below)
+    int8_t      simplify;      // .meta "simplify": -1 as the project says, 0 never, 1 always
+    CacheEntry *lod[2];        // the copies, entries of their own ("auto:N:<path>"), once made
+    uint8_t     lod_state[2];  // LOD_*
+    unsigned    lod_gen;       // counts resets, so a copy still being made for an older model is thrown away
+    bool        is_lod;
+};
 
 static void skin_free(CacheEntry *e);
 
+typedef struct LodJob LodJob;
+
 struct ModelCache {
+    LodJob      *jobs;         // simplified copies being made
+    JobCounter   job_counter;
+    int          job_n;
+    int          lods_made;
     char        *root;
     bool         gpu;
     bool         cook;         // keep cooked models in <root>/.ebcache (model_cook.h)
@@ -386,15 +401,21 @@ static Model load_model(ModelCache *c, CacheEntry *e, const char *full) {
 }
 
 // The slot materials and textures from the model's meta file (import settings)
+static void lod_reset(CacheEntry *e);
+
 static void read_slots(ModelCache *c, CacheEntry *e) {
     char full[1024], meta[1100];
     ModelCache_FullPath(c, e->path, full, sizeof full);
     snprintf(meta, sizeof meta, "%s.meta", full);
     free(e->slot_mat); free(e->slot_tex);
     e->slot_mat = NULL; e->slot_tex = NULL; e->slot_n = 0;
+    e->simplify = -1;
+    lod_reset(e);
     e->meta_mtime = VirtualFiles_ModTime(meta);
     if (!e->meta_mtime) return;
     cJSON *doc = VirtualFiles_LoadJSON(meta);
+    const char *how = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(doc, "settings"), "simplify"));
+    if (how) e->simplify = strcmp(how, "on") == 0 ? 1 : strcmp(how, "off") == 0 ? 0 : -1;
     const cJSON *slots = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(doc, "settings"), "slots");
     int n = cJSON_IsArray(slots) ? cJSON_GetArraySize(slots) : 0;
     if (n > 0 && (e->slot_mat = calloc((size_t)n, sizeof *e->slot_mat)) && (e->slot_tex = calloc((size_t)n, sizeof *e->slot_tex))) {
@@ -547,7 +568,7 @@ static CacheEntry *entry_of(ModelCache *c, const char *path) {
     CacheEntry *e = calloc(1, sizeof *e);
     if (!e || !(e->path = malloc(strlen(path) + 1))) { free(e); return NULL; }
     strcpy(e->path, path);
-    if (strncmp(path, "gen:", 4) == 0) { e->generated = true; e->warned = true; e->bounds = EMPTY_BOX; }
+    if (strncmp(path, "gen:", 4) == 0 || strncmp(path, "auto:", 5) == 0) { e->generated = true; e->warned = true; e->bounds = EMPTY_BOX; }
     else load_entry(c, e);
     c->slots[find_slot(c->slots, c->cap, path)] = e;
     c->count++;
@@ -583,6 +604,177 @@ bool ModelCache_SetGenerated(ModelCache *c, const char *path, const Model *model
     return true;
 }
 
+// ---------- Simplified copies ----------
+// A big model is drawn from a simpler copy of itself when it is far away (made once, on a job thread, the first time it is seen
+// that far): a quarter of its triangles from a distance of about 8 times its size, a sixteenth from about 24 times. The copy is
+// made by MeshSimplify (mesh_simplify.h), keeps the model's materials and slots (they are the model's own, shared) and is a cache
+// entry of its own, "auto:<level>:<path>", so everything that draws an entry draws it. Not for animated models (their meshes are
+// posed), and not for a model with a ModelLod (its own list wins). Switched off for all models by Scene_SetAutoLod, or for one by
+// "simplify": "off" in its .meta settings ("on" makes one worth it at any size).
+enum { LOD_UNTRIED, LOD_BUILDING, LOD_READY, LOD_NONE };
+#define MAX_MATERIAL_MAPS 12               // as raylib allocates a material's maps
+
+static bool auto_lod_project = true;              // Scene_SetAutoLod
+static int  auto_lod_min_triangles = 3000;
+
+void Scene_SetAutoLod(bool on, int min_triangles) { auto_lod_project = on; auto_lod_min_triangles = min_triangles > 0 ? min_triangles : 3000; }
+bool Scene_AutoLod(void) { return auto_lod_project; }
+
+struct LodJob {
+    LodJob    *next;
+    CacheEntry *base;
+    int        level;
+    unsigned   gen;
+    Mesh      *src, *out;
+    int        n;
+    float      ratio;
+    atomic_int done;
+};
+
+static void cpu_free(Mesh *m) {                  // (UnloadMesh also talks to the GPU, which a job thread must not)
+    MemFree(m->vertices); MemFree(m->texcoords); MemFree(m->texcoords2); MemFree(m->normals); MemFree(m->tangents);
+    MemFree(m->colors); MemFree(m->indices);
+    *m = (Mesh){ 0 };
+}
+
+static void lod_job_run(void *data) {
+    LodJob *j = data;
+    for (int i = 0; i < j->n; i++) {
+        Mesh simple;
+        if (MeshSimplify(&j->src[i], j->ratio, &simple)) { j->out[i] = simple; cpu_free(&j->src[i]); }
+        else { j->out[i] = j->src[i]; j->src[i] = (Mesh){ 0 }; }
+    }
+    atomic_store_explicit(&j->done, 1, memory_order_release);
+}
+
+static void lod_job_free(LodJob *j) {
+    for (int i = 0; i < j->n; i++) { cpu_free(&j->src[i]); cpu_free(&j->out[i]); }
+    free(j->src); free(j->out); free(j);
+}
+
+// Forgets the copies (the model was loaded again, or its settings changed): they are made again when wanted
+static void lod_reset(CacheEntry *e) {
+    for (int l = 0; l < 2; l++) {
+        CacheEntry *x = e->lod[l];
+        if (x && x->loaded) { unload_generated(&x->model); x->loaded = false; x->loads++; }
+        e->lod_state[l] = LOD_UNTRIED;
+    }
+    e->lod_gen++;
+}
+
+static int model_triangles(const Model *m) {
+    int n = 0;
+    for (int i = 0; i < m->meshCount; i++) n += m->meshes[i].vertices ? MeshSimplify_Triangles(&m->meshes[i]) : 0;
+    return n;
+}
+
+// Starts making the copy for 'level' (0 or 1) of a loaded model. Main thread.
+static void lod_request(ModelCache *c, CacheEntry *base, int level) {
+    if (!base || level < 0 || level > 1 || base->lod_state[level] != LOD_UNTRIED) return;
+    bool want = base->simplify >= 0 ? base->simplify == 1 : auto_lod_project;
+    const Model *m = &base->model;
+    int tris = base->loaded ? model_triangles(m) : 0;
+    bool skinned = false;
+    for (int i = 0; i < m->meshCount && base->loaded; i++) skinned |= m->meshes[i].boneWeights != NULL;
+    if (!want || !base->loaded || base->generated || skinned || base->clip_count > 0 ||
+        tris < (base->simplify == 1 ? 200 : auto_lod_min_triangles)) { base->lod_state[level] = LOD_NONE; return; }
+    if (c->job_n >= 3) return;                                    // three at a time; this one is asked for again next frame
+    LodJob *j = calloc(1, sizeof *j);
+    if (j) { j->src = calloc((size_t)m->meshCount, sizeof *j->src); j->out = calloc((size_t)m->meshCount, sizeof *j->out); }
+    if (!j || !j->src || !j->out) { if (j) { free(j->src); free(j->out); free(j); } return; }
+    j->base = base; j->level = level; j->gen = base->lod_gen; j->n = m->meshCount;
+    j->ratio = level == 0 ? 0.25f : 0.0625f;
+    for (int i = 0; i < m->meshCount; i++) j->src[i] = m->meshes[i].vertices ? MeshSimplify_Copy(&m->meshes[i]) : (Mesh){ 0 };
+    j->next = c->jobs;
+    c->jobs = j;
+    c->job_n++;
+    base->lod_state[level] = LOD_BUILDING;
+    Jobs_Run(lod_job_run, j, &c->job_counter);
+}
+
+// A finished job becomes an entry (or nothing, when it did not come to enough)
+static void lod_adopt(ModelCache *c, LodJob *j) {
+    CacheEntry *base = j->base;
+    if (j->gen != base->lod_gen || !base->loaded) return;         // for a model that has changed since
+    int before = model_triangles(&base->model), after = 0;
+    for (int i = 0; i < j->n; i++) after += j->out[i].vertices ? MeshSimplify_Triangles(&j->out[i]) : 0;
+    if (after <= 0 || after > before * 3 / 4) { base->lod_state[j->level] = LOD_NONE; return; }
+    const Model *bm = &base->model;
+    Model m = { 0 };
+    m.transform = bm->transform;
+    m.meshCount = j->n;
+    m.meshes = MemAlloc((unsigned)j->n * sizeof(Mesh));
+    m.meshMaterial = MemAlloc((unsigned)j->n * sizeof(int));
+    m.materialCount = bm->materialCount;
+    m.materials = MemAlloc((unsigned)(bm->materialCount > 0 ? bm->materialCount : 1) * sizeof(Material));
+    if (!m.meshes || !m.meshMaterial || !m.materials) { MemFree(m.meshes); MemFree(m.meshMaterial); MemFree(m.materials); base->lod_state[j->level] = LOD_NONE; return; }
+    for (int i = 0; i < j->n; i++) {
+        m.meshes[i] = j->out[i];
+        j->out[i] = (Mesh){ 0 };
+        m.meshMaterial[i] = bm->meshMaterial ? bm->meshMaterial[i] : 0;
+        if (m.meshes[i].vertices) UploadMesh(&m.meshes[i], false);
+    }
+    for (int i = 0; i < bm->materialCount; i++) {                 // the model's own materials, textures shared (lod_sync keeps them so)
+        m.materials[i] = bm->materials[i];
+        m.materials[i].maps = MemAlloc(MAX_MATERIAL_MAPS * sizeof(MaterialMap));
+        if (m.materials[i].maps && bm->materials[i].maps) memcpy(m.materials[i].maps, bm->materials[i].maps, MAX_MATERIAL_MAPS * sizeof(MaterialMap));
+    }
+    char path[1100];
+    snprintf(path, sizeof path, "auto:%d:%s", j->level + 1, base->path);
+    CacheEntry *e = entry_of(c, path);
+    if (!e) { unload_generated(&m); base->lod_state[j->level] = LOD_NONE; return; }
+    if (e->loaded) unload_generated(&e->model);
+    e->is_lod = true;
+    e->model = m;
+    e->loaded = true;
+    e->bounds = base->bounds;
+    e->loads++;
+    free(e->slot_mat); free(e->slot_tex);
+    e->slot_mat = NULL; e->slot_tex = NULL; e->slot_n = 0;
+    if (base->slot_n > 0 && (e->slot_mat = calloc((size_t)base->slot_n, sizeof *e->slot_mat)) && (e->slot_tex = calloc((size_t)base->slot_n, sizeof *e->slot_tex))) {
+        memcpy(e->slot_mat, base->slot_mat, (size_t)base->slot_n * sizeof *e->slot_mat);
+        memcpy(e->slot_tex, base->slot_tex, (size_t)base->slot_n * sizeof *e->slot_tex);
+        e->slot_n = base->slot_n;
+    }
+    base->lod[j->level] = e;
+    base->lod_state[j->level] = LOD_READY;
+    c->lods_made++;
+}
+
+// Every frame, before the visibility test (main thread): takes in the copies that are finished, and lets the ready ones follow their
+// model's materials (a texture that is swapped or streamed in the model is the copy's too)
+static void lod_poll(ModelCache *c) {
+    if (!c || !c->gpu) return;
+    for (LodJob **at = &c->jobs; *at;) {
+        LodJob *j = *at;
+        if (!atomic_load_explicit(&j->done, memory_order_acquire)) { at = &j->next; continue; }
+        *at = j->next;
+        c->job_n--;
+        lod_adopt(c, j);
+        lod_job_free(j);
+    }
+    if (!c->lods_made) return;
+    for (int i = 0; i < c->cap; i++) {
+        CacheEntry *b = c->slots[i];
+        if (!b || b->is_lod || !b->loaded) continue;
+        for (int l = 0; l < 2; l++) {
+            CacheEntry *x = b->lod_state[l] == LOD_READY ? b->lod[l] : NULL;
+            if (!x || !x->loaded) continue;
+            for (int k = 0; k < x->model.materialCount && k < b->model.materialCount; k++)
+                if (x->model.materials[k].maps && b->model.materials[k].maps) {
+                    memcpy(x->model.materials[k].maps, b->model.materials[k].maps, MAX_MATERIAL_MAPS * sizeof(MaterialMap));
+                    x->model.materials[k].shader = b->model.materials[k].shader;
+                }
+        }
+    }
+}
+
+int ModelCache_SimplifiedTriangles(ModelCache *c, const char *path, int level) {
+    CacheEntry *e = c && path && path[0] && c->cap && level >= 1 && level <= 2 ? c->slots[find_slot(c->slots, c->cap, path)] : NULL;
+    if (!e || e->lod_state[level - 1] != LOD_READY || !e->lod[level - 1] || !e->lod[level - 1]->loaded) return 0;
+    return model_triangles(&e->lod[level - 1]->model);
+}
+
 unsigned ModelCache_Loads(ModelCache *c, const char *path) {
     CacheEntry *e = c && path && path[0] && c->cap ? c->slots[find_slot(c->slots, c->cap, path)] : NULL;
     return e ? e->loads : 0;
@@ -609,6 +801,8 @@ ModelCache *ModelCache_Create(const char *root, bool gpu) {
 
 void ModelCache_Destroy(ModelCache *c) {
     if (!c) return;
+    Jobs_Wait(&c->job_counter);                            // simplified copies still being made
+    while (c->jobs) { LodJob *j = c->jobs; c->jobs = j->next; lod_job_free(j); }
     for (int i = 0; i < MAX_LIVE_CACHES; i++) if (live_caches[i] == c) live_caches[i] = NULL;
     for (int i = 0; i < c->cap; i++) {
         CacheEntry *e = c->slots[i];
@@ -2038,17 +2232,30 @@ float Scene_DrawDistance(void) { return draw_distance_default; }
 // The file an entity's model is drawn from when seen from 'eye' (the model's own, or one of its
 // ModelLod's simpler ones), or NULL when it is beyond its draw distance. Distances are to the
 // nearest point of the model's box, so a big model does not vanish while you stand by it.
+// 'base' is the model's cache entry when it is loaded and may be drawn from a simplified copy (not animated); *want is then set to
+// 1 or 2 when that copy is due but not made (or asked for) yet.
 static const char *path_from(const World *w, ComponentId lod_id, Entity entity, const CModel *m, BoundingBox wb,
-                             Matrix world, Vector3 eye) {
+                             Matrix world, Vector3 eye, const CacheEntry *base, int *want) {
     const CModelLod *lod = lod_id != COMPONENT_NONE ? World_GetRaw(w, entity, lod_id) : NULL;
     float limit = m->draw_distance != 0 ? m->draw_distance : draw_distance_default;
-    if (limit <= 0 && !lod) return m->path;
+    if (want) *want = 0;
+    if (lod || !base || !base->loaded || base->generated || (base->simplify < 0 ? !auto_lod_project : base->simplify == 0)) base = NULL;
+    if (limit <= 0 && !lod && !base) return m->path;
     float far = Quality_Now()->draw_distance;
     Vector3 nearest = box_empty(wb) ? (Vector3){ world.m12, world.m13, world.m14 } : Vector3Max(wb.min, Vector3Min(eye, wb.max));
     float d = Vector3DistanceSqr(eye, nearest) / (far * far);
     if (limit > 0 && d > limit * limit) return NULL;
     if (lod && lod->mesh2[0] && lod->distance2 > 0 && d >= lod->distance2 * lod->distance2) return lod->mesh2;
     if (lod && lod->mesh1[0] && lod->distance1 > 0 && d >= lod->distance1 * lod->distance1) return lod->mesh1;
+    if (base && !box_empty(wb)) {                  // by how many times its own size it is away
+        Vector3 span = Vector3Subtract(wb.max, wb.min);
+        float size = 0.5f * sqrtf(Vector3DotProduct(span, span)), dist = sqrtf(d);
+        int level = dist >= fmaxf(24 * size, 60) ? 2 : dist >= fmaxf(8 * size, 20) ? 1 : 0;
+        for (int l = level; l >= 1; l--) {
+            if (base->lod_state[l - 1] == LOD_READY && base->lod[l - 1] && base->lod[l - 1]->loaded) return base->lod[l - 1]->path;
+            if (base->lod_state[l - 1] == LOD_UNTRIED && want && !*want) *want = l;
+        }
+    }
     return m->path;
 }
 
@@ -2095,8 +2302,13 @@ static void test_candidate(const CullPass *p, Candidate *it, bool load) {
     it->box = wb;
     if (p->view && !box_empty(wb) && !Frustum_SeesBox(p->view, wb)) { it->state = CULL_OUT; return; }
     if (!p->view_models) {                     // (what is held in first person is never far)
-        const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye);
+        int want = 0;
+        const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye, animated ? NULL : base, &want);
         if (!path) { it->state = CULL_OUT; return; }
+        if (want) {                                // its simplified copy is not started: asked for on the main thread, drawn whole meanwhile
+            if (!load) { it->state = CULL_NEW; return; }
+            lod_request(p->cache, base, want - 1);
+        }
         if (path != it->m->path) {
             CacheEntry *far = load ? entry_of(p->cache, path) : cached_entry(p->cache, path);
             if (!far && !load) return;
@@ -2127,6 +2339,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
     int n = 0;
     ComponentId ids[] = { World_FindComponent(p->world, "Model"), World_FindComponent(p->world, "WorldTransform") };
     *count = 0;
+    lod_poll(p->cache);
     if (ids[0] == COMPONENT_NONE || ids[1] == COMPONENT_NONE) return NULL;
     for (Query q = World_Query((World *)p->world, ids, 2); Query_Next(&q);) {
         if (((const CModel *)q.data[0])->hidden) continue;           // fog of war, or a game, says not drawn
@@ -2662,7 +2875,7 @@ void scene_draw_moved(const World *w, ModelCache *c, RenderShader s, Matrix now,
         const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL;
         BoundingBox wb = world_box(ModelCache_Bounds(c, m->path), world, a != NULL);
         if (culling && !box_empty(wb) && !Frustum_SeesBox(&view, wb)) continue;
-        const char *path = path_from(w, lod_id, q.entity, m, wb, world, eye);
+        const char *path = path_from(w, lod_id, q.entity, m, wb, world, eye, a ? NULL : cached_entry(c, m->path), NULL);
         const Model *model = path ? ModelCache_Get(c, path) : NULL;
         if (!model) continue;
         if (a && skin_min > 0) {                              // posed on the GPU: its vertices here are not in its pose
@@ -2719,7 +2932,7 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
         bool animated = anim_id != COMPONENT_NONE && World_GetRaw(w, q.entity, anim_id);
         BoundingBox wb = world_box(ModelCache_Bounds(c, m->path), world, animated);
         if (culling && !box_empty(wb) && !Frustum_SeesBox(&view, wb)) continue;
-        const char *path = vm ? m->path : path_from(w, lod_id, q.entity, m, wb, world, eye);
+        const char *path = vm ? m->path : path_from(w, lod_id, q.entity, m, wb, world, eye, animated ? NULL : cached_entry(c, m->path), NULL);
         const Model *model = path ? ModelCache_Get(c, path) : NULL;
         if (!model) continue;
         if (skin_sh && animated) {

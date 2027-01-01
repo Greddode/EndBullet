@@ -124,6 +124,17 @@ SceneCullStats Scene_Cull(const World *world, ModelCache *c, const Frustum *view
 // "draw_distance" in project.json.
 EB_SCRIPT void  Scene_SetDrawDistance(float metres);      // 0 = no limit
 EB_SCRIPT float Scene_DrawDistance(void);
+
+// SIMPLIFIED COPIES. A model of 3,000 triangles or more that is far away is drawn from a simpler copy of itself: the engine makes
+// one with a quarter of the triangles (from about 8 times the model's size away) and one with a sixteenth (from about 24 times),
+// the first time they are needed, on a job thread, and keeps the file's materials, textures, seams and outline. Not for animated
+// models, and not where a ModelLod gives the simpler files itself. On by default; a game turns it off (or changes the size from
+// which a model is worth it) with "auto_lod": "off" and "auto_lod_min_triangles" in project.json, and one model with
+// "simplify": "off" (or "on": at any size from 200 triangles) in its .meta "settings" (the Import settings of the model in the editor).
+void Scene_SetAutoLod(bool on, int min_triangles);
+bool Scene_AutoLod(void);
+// Triangles in the model's ready copy for level 1 or 2, or 0 when there is none (yet, or never: too small, animated, turned off)
+int  ModelCache_SimplifiedTriangles(ModelCache *c, const char *path, int level);
 // Draws what is in first person (a ViewModel, scene.h, and what is under it), which Scene_Draw
 // leaves out: clears the depth and uses the ViewModel's own field of view, so it is in front of
 // the whole world. Call after everything else in the 3D pass, with the camera's view still set.
