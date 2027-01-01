@@ -444,14 +444,14 @@ static void chain(Ctx *c, int id, const char *unused, int indent) {
                 line(c, indent, "V.n%d_%s = %s", f.call, p->name, a);
             }
             const char *exit_name = Graph_Prop(ni.n, "exit")[0] ? Graph_Prop(ni.n, "exit") : "then";
-            int saved_depth = c->depth, saved[MAX_DEPTH];
-            memcpy(saved, c->path, sizeof saved);
+            int saved_depth = c->depth, saved_path[MAX_DEPTH];
+            memcpy(saved_path, c->path, sizeof saved_path);
             c->depth = f.depth;                                              // on, as if the flow had come straight from the Use node
             c->macro_depth--;
             follow(c, f.call, exit_name, indent);
             c->macro_depth++;
             c->depth = saved_depth;
-            memcpy(c->path, saved, sizeof saved);
+            memcpy(c->path, saved_path, sizeof saved_path);
         }
     } else if (tmpl && tmpl[0] == '!') {
         expand(c, &ni, tmpl + 1, strlen(tmpl + 1), a, sizeof a, 0);
