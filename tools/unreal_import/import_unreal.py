@@ -12,6 +12,7 @@ Needs only the Python standard library. Normal maps from Unreal point their gree
 --flip-normals pixels the importer flips the PNGs itself (needs Pillow: pip install pillow). Nothing is written outside PROJECT_DIR.
 """
 import argparse
+import array
 import hashlib
 import json
 import math
@@ -478,12 +479,13 @@ def fbx_bounds(path):
                 t, n, enc, raw = props[0]
                 if t == "d":
                     buf = zlib.decompress(raw) if enc else raw
-                    vals = struct.unpack("<%dd" % n, buf)
-                    for i in range(0, n - 2, 3):
-                        for k in range(3):
-                            v = vals[i + k]
-                            if v < lo[k]: lo[k] = v
-                            if v > hi[k]: hi[k] = v
+                    vals = array.array("d")
+                    vals.frombytes(buf)
+                    for k in range(3):
+                        part = vals[k::3]
+                        if len(part):
+                            lo[k] = min(lo[k], min(part))
+                            hi[k] = max(hi[k], max(part))
                     found[0] = True
             elif body + plen < node_end:
                 walk(body + plen, node_end, in_geometry or name == b"Geometry")
