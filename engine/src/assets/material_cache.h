@@ -29,6 +29,11 @@ void                  MatCache_Compress(unsigned char *rgba, int w, int h, int u
 // MatCache_Frame. done with ok false: it was not run, only to be freed
 void                  MatCache_Run(void (*work)(void *data, atomic_bool *stop), void (*done)(void *data, bool ok), void *data);
 void                  MatCache_Sampling(RenderImage image);          // filtered as the quality settings say
+// Streaming: what is drawn says how many pixels across a picture shows (its largest size on the screen, times how often it repeats).
+// Pictures are then kept as sharp as that needs and no sharper (Quality texture_streaming, texture_budget). Any frame, any number of times
+void                  MatCache_Want(unsigned image, float pixels);
+unsigned              MatCache_Settled(void);          // counts the times pictures became sharper and no more were on the way (what is made from them may be made again)
+void                  MatCache_StreamStats(size_t *bytes, int *pictures);   // what streamed pictures take on the card, and how many there are
 unsigned char        *MatCache_Pixels(unsigned id, int *w, int *h);  // a small RGBA8 version of a surface's picture (free it), or NULL
 // What a material's maps are read as
 enum { MATMAP_ALBEDO, MATMAP_ROUGH, MATMAP_NORMAL, MATMAP_METALLIC, MATMAP_OCCLUSION, MATMAP_EMISSION, MATMAP_HEIGHT, MATMAP_DETAIL, MATMAP_DETAIL_NORMAL, MATMAP_USER, MATMAPS = MATMAP_USER + 4 };

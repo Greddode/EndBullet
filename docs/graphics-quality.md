@@ -11,6 +11,8 @@ There are four levels: **Low**, **Medium**, **High** and **Ultra**. Open the Pro
 | `shadow_cascades` | At most this many of the Light's cascades. 0: the sun casts no shadow |
 | `shadow_distance` | Times the Light's own |
 | `texture_size` | Pictures of materials are shown at this many pixels across at most. 0: no limit. Halving it takes a quarter of the graphics memory |
+| `texture_streaming` | On by default. A large picture is loaded only as sharp as what shows it needs (how many pixels across it is on the screen, and how often the picture repeats) and smaller again when that goes away. See `docs/texture-streaming.md` |
+| `texture_budget` | Megabytes of picture memory that streaming keeps to: the largest and the farthest pictures are made smaller first. 0: no limit |
 | `texture_filter` | How sharp pictures stay on ground and walls seen at a slant (1 to 16) |
 | `grass` | This share of the tufts of `Grass` (0 to 1) |
 | `lamp_shadows` | Shadow maps for lamps: a spot light takes one, a point light six. 0: none |

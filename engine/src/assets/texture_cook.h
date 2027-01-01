@@ -27,6 +27,7 @@ enum {
 #define TEXTURE_COOK_SMALL 256
 
 typedef struct { int width, height, levels; RenderFormat format; unsigned char *data; size_t size; } Picture;   // free data
+typedef struct { int width, height, levels; RenderFormat format; } PictureInfo;      // a picture file's whole size, before any levels are left out
 typedef struct { int max_size; bool plain; } TextureSettings;      // the picture's .meta file: 0: no cap; plain: not compressed
 
 TextureSettings TextureCook_Settings(const char *full);            // of the picture at this path (its .meta next to it)
@@ -48,5 +49,11 @@ uint64_t TextureCook_Stamp(const char *full, int use);
 bool     TextureCook_Write(const char *path, uint64_t stamp, const Picture *p);
 // stamp 0: any. max_size: leaves out the mipmaps that are larger (0: none)
 bool     TextureCook_Read(const char *path, uint64_t stamp, int max_size, Picture *out);
+bool     TextureCook_ReadWhole(const char *path, uint64_t stamp, int max_size, Picture *out, PictureInfo *whole);      // and what the file holds (may be NULL)
+// A finished file's size, its levels and format, read from the header alone. stamp 0: any. False when it is not ours or not there
+bool     TextureCook_Info(const char *path, uint64_t stamp, PictureInfo *out);
+// What the picture takes on the graphics card when no level is larger than max (0: none left out): its size then (either may be NULL)
+// and the bytes of all its levels. Pictures the card cannot take as blocks count as RGBA8, as they are kept then
+size_t   TextureCook_BytesAt(const PictureInfo *info, int max, int *width, int *height);
 bool     TextureCook_Fresh(const char *path, uint64_t stamp);        // a finished file with this stamp is there
 #endif

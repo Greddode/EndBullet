@@ -259,6 +259,8 @@ typedef struct {
     long        meta_mtime;
     Vector3    *middle;        // each mesh's middle (mesh_middle), when it was loaded for the middle_loads'th time
     unsigned    middle_loads;
+    float      *uv_density;    // each mesh's picture units per model unit (mesh_uv_density), for the loads it was made at
+    unsigned    uv_loads;
     struct { int first, n; } *cover;   // each mesh's largest triangles in cover_at, for hiding what is behind them (cover_of)
     Vector3    *cover_at;
     unsigned    cover_loads;
@@ -618,7 +620,7 @@ void ModelCache_Destroy(ModelCache *c) {
         free(e->tris_old);
         if (e->clips) { skin_free(e); UnloadModelAnimations(e->clips, e->clip_count); }
         free(e->slot_mat);
-        free(e->middle); free(e->cover); free(e->cover_at);
+        free(e->middle); free(e->cover); free(e->cover_at); free(e->uv_density);
         free(e->slot_tex);
         free(e->path);
         free(e);
@@ -1321,7 +1323,7 @@ static void bind_surface(RenderDraw *d, RenderShader sh, const SurfaceLocs *l, c
     }
 }
 
-static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
+static void shade_compute(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
     int mi = model->meshMaterial ? model->meshMaterial[mesh] : 0;
     const Material *own = model->materials && mi >= 0 && mi < model->materialCount ? &model->materials[mi] : NULL;
     const char *mat_path = cm->material[0] ? cm->material : (e && mi >= 0 && mi < e->slot_n ? e->slot_mat[mi] : "");
@@ -1392,6 +1394,54 @@ static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, con
     s->map[MAP_ALBEDO] = slot.id ? slot.id : own && own->maps ? own->maps[MATERIAL_MAP_DIFFUSE].texture.id : 0;
     s->blend = s->color[3] < 0.999f ? MATERIAL_TRANSPARENT : MATERIAL_OPAQUE;
     s->custom = 0;
+}
+
+// ---------- What pictures are needed at (texture streaming, material_cache.h) ----------
+// A model's meshes say how far their picture is stretched over them: the picture units per model unit, from the triangles. With the
+// pixels the model is across on the screen (want_ppu, set while it is drawn) that gives how many pixels across the whole picture is,
+// which is what a level of the picture must be at least.
+static float want_ppu, want_scale;       // pixels across one world unit at the model's nearest point (0: nothing is wanted), and the model's size
+
+static float mesh_uv_density(CacheEntry *e, const Model *model, int mesh) {
+    if (!e || !e->loaded || mesh < 0 || mesh >= model->meshCount) return 0;
+    if (!e->uv_density || e->uv_loads != e->loads) {
+        float *grown = realloc(e->uv_density, sizeof *grown * (size_t)model->meshCount);
+        if (!grown) return 0;
+        e->uv_density = grown;
+        e->uv_loads = e->loads;
+        for (int i = 0; i < model->meshCount; i++) {
+            const Mesh *m = &model->meshes[i];
+            double world = 0, uv = 0;
+            const int tris = m->triangleCount;
+            if (m->vertices && m->texcoords) {
+                for (int t = 0; t < tris; t++) {
+                    int a = m->indices ? m->indices[t * 3] : t * 3, b = m->indices ? m->indices[t * 3 + 1] : t * 3 + 1, c = m->indices ? m->indices[t * 3 + 2] : t * 3 + 2;
+                    if (a >= m->vertexCount || b >= m->vertexCount || c >= m->vertexCount) continue;
+                    const float *p = m->vertices, *q = m->texcoords;
+                    Vector3 pa = { p[a * 3], p[a * 3 + 1], p[a * 3 + 2] }, pb = { p[b * 3], p[b * 3 + 1], p[b * 3 + 2] }, pc = { p[c * 3], p[c * 3 + 1], p[c * 3 + 2] };
+                    world += 0.5 * Vector3Length(Vector3CrossProduct(Vector3Subtract(pb, pa), Vector3Subtract(pc, pa)));
+                    uv += 0.5 * fabsf((q[b * 2] - q[a * 2]) * (q[c * 2 + 1] - q[a * 2 + 1]) - (q[c * 2] - q[a * 2]) * (q[b * 2 + 1] - q[a * 2 + 1]));
+                }
+            }
+            grown[i] = world > 1e-9 ? (float)sqrt(uv / world) : 0;
+        }
+    }
+    return e->uv_density[mesh];
+}
+
+// Tells the picture cache how large each picture of a shade must be for this mesh
+static void want_shade(CacheEntry *e, const Model *model, int mesh, const Shade *s, float ppu, float scale) {
+    float uvd = mesh_uv_density(e, model, mesh);
+    if (!(uvd > 1e-6f)) uvd = 1e-6f;                                         // (not known: as sharp as it gets)
+    const float base = ppu * scale / uvd;                                    // pixels across the whole of its pictures' range
+    const float t = fmaxf(fmaxf(fabsf(s->tiling[0]), fabsf(s->tiling[1])), 0.01f);
+    const float td = fmaxf(fmaxf(fabsf(s->detail[0]), fabsf(s->detail[1])), 0.01f);
+    for (int i = 0; i < MAPS; i++) if (s->map[i]) MatCache_Want(s->map[i], base / ((i == MAP_DETAIL || i == MAP_DETAIL_NORMAL) ? td : t));
+}
+
+static void shade_of(ModelCache *c, const CacheEntry *e, const Model *model, const CModel *cm, int mesh, Shade *s) {
+    shade_compute(c, e, model, cm, mesh, s);
+    if (want_ppu > 0) want_shade((CacheEntry *)e, model, mesh, s, want_ppu, want_scale);
 }
 
 // What a bake sees of the models that stay where they are (light_volume.h)
@@ -1819,9 +1869,10 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
                 parts[m] = (CardPart){ .mesh = &model->meshes[m], .color = { sh->color[0], sh->color[1], sh->color[2], sh->color[3] }, .tiling = { sh->tiling[0], sh->tiling[1] },
                                        .cut = sh->params[2], .rough = sh->params[1], .two_sided = sh->tiling[2] > 0.5f, .albedo = sh->map[MAP_ALBEDO] };
             }
-            if (!MatCache_Busy() || Cards_Has(sc->model, sc->material)) card = Cards_Of(sc->model, sc->material, ModelCache_Loads(c, sc->model) + (int)MatCache_Ready(), parts, ms[0], model->transform, mb);
+            if (!MatCache_Busy() || Cards_Has(sc->model, sc->material)) card = Cards_Of(sc->model, sc->material, ModelCache_Loads(c, sc->model) + (int)MatCache_Ready() + (int)MatCache_Settled(), parts, ms[0], model->transform, mb);
         }
         if (!depth) Lighting_Apply(inst_shader, &inst_locs, eye);
+        float nearest[2] = { 1e30f, 1e30f }, nearest_size[2] = { 1, 1 };       // the closest copy of each look, for what its pictures need
         for (int ci = 0; ci < nch; ci++) {
             const ScatterChunk *ch = &chunks[ci];
             BoundingBox box = { { ch->min_x - reach, ch->min_y - reach, ch->min_z - reach }, { ch->max_x + reach, ch->max_y + reach, ch->max_z + reach } };
@@ -1868,11 +1919,25 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
                         continue;
                     }
                     if (simple && d > sc->simpler_distance * jitter) l = 1;
+                    float dy = in->y - eye.y, d3 = sqrtf(d * d + dy * dy);
+                    if (d3 < nearest[l]) { nearest[l] = d3; nearest_size[l] = size; }
                 }
                 Matrix world = MatrixMultiply(MatrixMultiply(MatrixScale(size, size, size), MatrixRotateY(in->yaw)), MatrixTranslate(in->x, in->y, in->z));
                 mats[l][kept[l]++] = MatrixMultiply(looks[l]->transform, world);
                 if (!depth) scatter_stats.drawn++;
             }
+        }
+        if (!depth && near_known && Quality_Now()->texture_streaming) {
+            int tw, th;
+            Render_TargetSize(&tw, &th);
+            for (int l = 0; l < 2; l++) {
+                if (!looks[l] || nearest[l] > 1e29f || th <= 0) continue;
+                CacheEntry *el = entry_of(c, paths[l]);
+                const float radius = (box_empty(mb) ? 1.0f : reach / max_scale) * nearest_size[l];
+                const float ppu = (float)th * 0.5f * Render_Projection().m5 / fmaxf(nearest[l] - radius, 0.25f);
+                for (int m = 0; m < ms[l]; m++) want_shade(el && el->loaded ? el : NULL, looks[l], m, &shades[l][m], ppu, nearest_size[l]);
+            }
+            if (card) for (int m = 0; m < ms[0]; m++) MatCache_Want(shades[0][m].map[MAP_ALBEDO], 512);     // (the flat pictures are made from it)
         }
         if (card) mesh_draw_calls += Cards_Draw(card, eye, tints, leafy);
     }
@@ -2450,6 +2515,10 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     ExtraList extra = { 0 };
     if (pass_id != COMPONENT_NONE && lit) find_extra(w, pass_id, seen, seen_n, &extra);
     int parts = decals.n || extra.hidden ? 2 : 1;
+    int pw, pixels_high_i;
+    Render_TargetSize(&pw, &pixels_high_i);
+    const float pixels_high = (float)pixels_high_i;
+    const bool streaming_now = Quality_Now()->texture_streaming && pixels_high_i > 0;
     for (int part = 0; part < parts; part++) {
     for (int k = 0; k < seen_n; k++) {
         if (seen[k].state == CULL_SKIP) continue;
@@ -2467,6 +2536,14 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         if (seen[k].state == CULL_OUT || seen[k].state == CULL_HIDDEN) { stats.culled++; continue; }
         stats.drawn++;
         Matrix world = seen[k].wt->matrix;
+        want_ppu = 0;
+        if (streaming_now && !view_models) {                 // how large its pictures are on the screen
+            const BoundingBox *bx = &seen[k].box;                       // the nearest point of its box
+            Vector3 hit = { Clamp(eye.x, bx->min.x, bx->max.x), Clamp(eye.y, bx->min.y, bx->max.y), Clamp(eye.z, bx->min.z, bx->max.z) };
+            float near = fmaxf(Vector3Distance(hit, eye), 0.25f);
+            want_ppu = pixels_high * 0.5f * Render_Projection().m5 / near;
+            want_scale = (Vector3Length((Vector3){ world.m0, world.m1, world.m2 }) + Vector3Length((Vector3){ world.m4, world.m5, world.m6 }) + Vector3Length((Vector3){ world.m8, world.m9, world.m10 })) / 3.0f;
+        }
         if (e && e->loaded) {
             const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, entity, anim_id) : NULL;
             if (a) Profiler_Begin(z_anim);
@@ -2534,6 +2611,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
             add_later(&later, (Later){ .e = entity, .model = model, .mesh = i, .world = world, .shade = s, .at = Vector3Transform(mesh_middle(e, model, i), world) });
         }
     }
+    want_ppu = 0;
     if (batch_n) draw_batched(batch, batch_n, eye);
     if (skin_n) draw_skinned(skinq, skin_n, eye);
     batch_n = skin_n = 0;

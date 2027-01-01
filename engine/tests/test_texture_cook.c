@@ -126,6 +126,15 @@ TEST(files) {
     CHECK_EQ_INT(q.width, 32); CHECK_EQ_INT(q.levels, 6);
     CHECK(memcmp(q.data, p.data + p.size - q.size, q.size) == 0);
     free(q.data);
+    PictureInfo info, whole;                                                     // what streaming needs: the file's size, and what a level costs
+    CHECK(TextureCook_Info(DIR "/a.dds", 77, &info) && !TextureCook_Info(DIR "/a.dds", 78, &info));
+    CHECK(TextureCook_Info(DIR "/a.dds", 0, &info) && info.width == N && info.height == N && info.levels == p.levels && info.format == p.format);
+    int sw, sh;
+    CHECK(TextureCook_BytesAt(&info, 0, &sw, &sh) >= p.size && sw == N);      // (more when the card cannot take the blocks)
+    CHECK(TextureCook_BytesAt(&info, 40, &sw, &sh) > 0 && sw == 32 && sh == 32);
+    CHECK(TextureCook_BytesAt(&info, 40, NULL, NULL) < TextureCook_BytesAt(&info, 0, NULL, NULL) / 8);
+    CHECK(TextureCook_ReadWhole(DIR "/a.dds", 0, 40, &q, &whole) && whole.width == N && q.width == 32);
+    free(q.data);
     int n = 0;
     unsigned char *file = LoadFileData(DIR "/a.dds", &n);                        // as a picture in a project: taken as it is
     CHECK(TextureCook_Make(file, (size_t)n, TEX_COLOR, (TextureSettings){ 0, false }, NULL, &q));

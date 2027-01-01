@@ -114,6 +114,10 @@ bool TextureCook_Write(const char *path, uint64_t stamp, const Picture *p) {
 }
 
 bool TextureCook_Read(const char *path, uint64_t stamp, int max_size, Picture *out) {
+    return TextureCook_ReadWhole(path, stamp, max_size, out, NULL);
+}
+
+bool TextureCook_ReadWhole(const char *path, uint64_t stamp, int max_size, Picture *out, PictureInfo *whole) {
     memset(out, 0, sizeof *out);
     unsigned char *all = NULL, head[DDS_HEAD + DDS_MORE];
     size_t size = 0;
@@ -130,6 +134,7 @@ bool TextureCook_Read(const char *path, uint64_t stamp, int max_size, Picture *o
     DdsHead h;
     bool ok = dds_head(head, size, &h) && !h.swap && (!stamp || h.stamp == stamp);
     if (ok) {
+        if (whole) *whole = (PictureInfo){ h.width, h.height, h.levels, h.format };
         int skip = levels_out(&h, max_size, &out->width, &out->height);
         size_t before = Blocks_ChainSize(h.format, h.width, h.height, skip);
         out->levels = h.levels - skip;
@@ -143,6 +148,38 @@ bool TextureCook_Read(const char *path, uint64_t stamp, int max_size, Picture *o
     VirtualFiles_Free(all);
     if (!ok) { free(out->data); memset(out, 0, sizeof *out); }
     return ok;
+}
+
+bool TextureCook_Info(const char *path, uint64_t stamp, PictureInfo *out) {
+    unsigned char head[DDS_HEAD + DDS_MORE];
+    memset(head, 0, sizeof head);
+    memset(out, 0, sizeof *out);
+    size_t size = 0;
+    bool ok;
+    if (VirtualFiles_IsPacked(path)) {
+        unsigned char *all = VirtualFiles_ReadFile(path, &size);
+        ok = all && size >= sizeof head;
+        if (ok) memcpy(head, all, sizeof head);
+        VirtualFiles_Free(all);
+    } else {
+        FILE *f = fopen(path, "rb");
+        ok = f && fread(head, 1, DDS_HEAD, f) == DDS_HEAD;
+        if (ok) { size = DDS_HEAD; if (fread(head + DDS_HEAD, 1, DDS_MORE, f) == DDS_MORE) size += DDS_MORE; }
+        if (f) fclose(f);
+    }
+    DdsHead h;
+    if (!ok || !dds_head(head, size, &h) || h.swap || (stamp && h.stamp != stamp)) return false;
+    *out = (PictureInfo){ h.width, h.height, h.levels, h.format };
+    return true;
+}
+
+size_t TextureCook_BytesAt(const PictureInfo *info, int max, int *width, int *height) {
+    DdsHead h = { .width = info->width, .height = info->height, .levels = info->levels, .format = info->format };
+    int w, hh, skip = levels_out(&h, max, &w, &hh);
+    if (width) *width = w;
+    if (height) *height = hh;
+    RenderFormat f = Render_PictureFormatOk(info->format) ? info->format : RENDER_FORMAT_RGBA8;
+    return Blocks_ChainSize(f, w, hh, info->levels - skip);
 }
 
 bool TextureCook_Fresh(const char *path, uint64_t stamp) {

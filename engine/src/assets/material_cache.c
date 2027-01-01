@@ -17,6 +17,15 @@ typedef struct {
     Texture2D tex;
     int use;                       // -1: an ordinary texture (MatCache_Texture)
     bool making;                   // a thread has it
+    // Streaming (see "Streaming" below): kept for a picture that was made ready as a .dds file, so that its levels can be read again
+    bool streamable, fetching;     // fetching: a larger or smaller version is on the way
+    char dds[1100];
+    uint64_t dds_stamp;
+    PictureInfo info;              // the whole picture in that file
+    int  res;                      // the longer side of what the graphics card has now
+    unsigned gen;                  // counts loads: an answer for an older one is dropped
+    float want, px;                // what showed it this frame (pixels across), and the last that did
+    double seen, big_seen;         // when it was wanted, and when it was wanted at least as large as it is
 } TexEntry;
 typedef struct { char full[1024]; char root[1024]; long mtime; LoadedMaterial lm; bool ok; } MatEntry;
 
@@ -95,6 +104,7 @@ typedef struct Job {
     void *data;
 } Job;
 
+#define STREAM_FLOOR 64                        // streamed pictures are never smaller than this (and only this large until something shows them)
 #define MAX_THREADS 8
 static struct {
     Mutex lock;
@@ -229,6 +239,9 @@ static TexEntry *entry_with(unsigned id) {
     return NULL;
 }
 
+static int first_cap(const TexEntry *e);
+static void know_image(TexEntry *e);
+
 // Shows finished pictures, at most about 'most' bytes of them (a frame should not wait for a whole level's)
 static void show_ready(size_t most) {
     size_t sent = 0;
@@ -250,10 +263,21 @@ static void show_ready(size_t most) {
         if (Render_ImageSerial(j->image) == j->serial && j->serial) {
             TexEntry *e = entry_with(j->image.id);
             if (e) e->making = false;
-            const bool shown = j->ok && show(j->image, &j->pic, Quality_Now()->texture_size);
+            const bool streams = e && j->ok && j->out[0] && Quality_Now()->texture_streaming;
+            const bool shown = j->ok && show(j->image, &j->pic, streams ? first_cap(e) : Quality_Now()->texture_size);
             if (!j->ok) Log_Warning("Material: cannot read the picture %s", j->src);
             else if (!shown) Log_Warning("Material: the graphics card does not take %s", j->src);
-            if (shown && e) { RenderImageInfo info = Render_ImageInfo(j->image); e->tex.width = info.width; e->tex.height = info.height; e->tex.mipmaps = info.mipmaps; }
+            if (shown && e) {
+                RenderImageInfo info = Render_ImageInfo(j->image);
+                e->tex.width = info.width; e->tex.height = info.height; e->tex.mipmaps = info.mipmaps;
+                e->res = info.width > info.height ? info.width : info.height;
+                if (j->out[0]) {                          // it is a file now: its larger levels can come and go
+                    snprintf(e->dds, sizeof e->dds, "%s", j->out);
+                    e->dds_stamp = j->stamp;
+                    e->info = (PictureInfo){ j->pic.width, j->pic.height, j->pic.levels, j->pic.format };
+                    e->streamable = true;
+                }
+            }
             MatCache_Sampling(j->image);
             sent += j->pic.size;
         }
@@ -305,11 +329,19 @@ static void load_surface(TexEntry *e) {
     RenderImage image = { e->tex.id };
     char path[1100] = "";
     Picture p = { 0 };
+    const bool stream = Quality_Now()->texture_streaming;
     int max = Quality_Now()->texture_size;
+    if (stream) { int start = e->res > 0 ? e->res : STREAM_FLOOR; if (max <= 0 || start < max) max = start; }
+    char src[1100] = "";                                           // the .dds file it came from
+    PictureInfo whole = { 0 };
+    e->gen++;
+    e->streamable = e->fetching = false;
+    e->res = 0;
     uint64_t stamp = 0;
     bool here = VirtualFiles_Exists(e->full), packed = VirtualFiles_IsPacked(e->full), have;
     TextureCook_PackName(e->full, e->use, path, sizeof path);
-    have = VirtualFiles_IsPacked(path) && TextureCook_Read(path, 0, max, &p);
+    have = VirtualFiles_IsPacked(path) && TextureCook_ReadWhole(path, 0, max, &p, &whole);
+    if (have) snprintf(src, sizeof src, "%s", path);
     path[0] = '\0';
     if (!have && !here) {
         if (image.id) UnloadTexture(e->tex);
@@ -321,7 +353,8 @@ static void load_surface(TexEntry *e) {
         const char *rel = strncmp(e->full, e->root, n) == 0 && e->full[n] == '/' ? e->full + n + 1 : e->full;
         TextureCook_CachePath(e->root, rel, e->use, path, sizeof path);
         stamp = TextureCook_Stamp(e->full, e->use);
-        have = TextureCook_Read(path, stamp, max, &p);
+        have = TextureCook_ReadWhole(path, stamp, max, &p, &whole);
+        if (have) snprintf(src, sizeof src, "%s", path);
     }
     bool later = false;
     unsigned char *file = NULL;
@@ -348,6 +381,14 @@ static void load_surface(TexEntry *e) {
     if (image.id) MatCache_Sampling(image);
     RenderImageInfo info = Render_ImageInfo(image);
     e->tex = (Texture2D){ image.id, info.width, info.height, info.mipmaps, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    if (have && src[0] && image.id && whole.width > 0) {
+        snprintf(e->dds, sizeof e->dds, "%s", src);
+        e->dds_stamp = VirtualFiles_IsPacked(src) ? 0 : stamp;
+        e->info = whole;
+        e->res = info.width > info.height ? info.width : info.height;
+        e->streamable = true;
+    }
+    know_image(e);
     if (later && image.id) {
         Job *j = calloc(1, sizeof *j);
         if (j) {
@@ -382,6 +423,277 @@ unsigned char *MatCache_Pixels(unsigned id, int *w, int *h) {
     return px;
 }
 
+// ---------- Streaming ----------
+// A picture that is kept as a .dds file (every large one is) does not have to sit on the graphics card in full. Its levels are
+// largest first, so any smaller version is a read of the file's tail. What shows a picture says how large it is on the screen
+// (MatCache_Want); a few times a second each picture gets the smallest level that is still as sharp as what is drawn, and the
+// levels that are larger than that are given back. The quality settings can also cap the memory all of them may take together
+// (texture_budget): the largest are made smaller first, those that nothing shows before the others.
+//
+// Levels are read on one thread and sent to the card here, a few megabytes a frame. A picture inside a pack is read here instead
+// (a pack's file is shared), one at a time. Pictures of 256 pixels or less, and those with no .dds file, are not streamed.
+
+#define UNSEEN_S     5.0      // a picture nothing has shown for this long goes back to the smallest
+#define HOLD_S       3.0      // a picture keeps its level this long after something needed one that large
+#define TICK_FRAMES  8        // frames between looks at what is wanted
+#define MAX_FETCH    4        // requests on the way at once
+#define UPLOAD_BYTES (16u << 20)
+
+typedef struct Req {
+    struct Req *next;
+    char     path[1100];
+    uint64_t stamp;
+    int      cap;
+    unsigned id, serial, gen;
+    Picture  pic;
+    bool     ok;
+} Req;
+
+typedef struct {
+    Mutex lock;
+    ConditionVariable work;
+    Thread thread;
+    bool running, quit;
+    Req *first, *last, *done;
+    int fetching;                              // requests not answered yet
+    size_t bytes;                              // what streamed pictures take on the card
+    int count;
+} StreamState;
+static StreamState S;
+static int     *by_id;                         // entry + 1, by the image's id
+static int      by_id_cap;
+static unsigned frame_no, last_tick, settled;
+static bool     grew;
+
+static void know_image(TexEntry *e) {
+    const unsigned id = e->tex.id;
+    if (!id || id >= (1u << 22)) return;
+    if ((int)id >= by_id_cap) {
+        int cap = by_id_cap ? by_id_cap : 256;
+        while ((int)id >= cap) cap *= 2;
+        int *grown = realloc(by_id, sizeof *grown * (size_t)cap);
+        if (!grown) return;
+        memset(grown + by_id_cap, 0, sizeof *grown * (size_t)(cap - by_id_cap));
+        by_id = grown; by_id_cap = cap;
+    }
+    by_id[id] = (int)(e - texs) + 1;
+}
+
+static TexEntry *entry_of_image(unsigned id) {
+    if (!id || (int)id >= by_id_cap || !by_id[id]) return NULL;
+    TexEntry *e = &texs[by_id[id] - 1];
+    return e->use >= 0 && e->tex.id == id ? e : NULL;
+}
+
+void MatCache_Want(unsigned image, float pixels) {
+    TexEntry *e = entry_of_image(image);
+    if (e && pixels > e->want) e->want = pixels;
+}
+
+void MatCache_StreamStats(size_t *bytes, int *pictures) {
+    if (bytes) *bytes = S.bytes;
+    if (pictures) *pictures = S.count;
+}
+
+static int pow2_up(float px) {
+    int n = STREAM_FLOOR;
+    while ((float)n < px && n < 16384) n *= 2;
+    return n;
+}
+
+static int side_at(const PictureInfo *info, int cap) {            // the longer side of the largest level no larger than cap (0: any)
+    int w, h;
+    TextureCook_BytesAt(info, cap, &w, &h);
+    return w > h ? w : h;
+}
+
+// The size a picture first shows at, when it has just been made: what showed it so far, or the smallest
+static int first_cap(const TexEntry *e) {
+    const int limit = Quality_Now()->texture_size;
+    int cap = pow2_up(e->want > e->px ? e->want : e->px);
+    return limit > 0 && limit < cap ? limit : cap;
+}
+
+static void stream_run(void *arg) {
+    (void)arg;
+    Mutex_Lock(&S.lock);
+    for (;;) {
+        while (!S.first && !S.quit) ConditionVariable_Wait(&S.work, &S.lock);
+        if (S.quit) break;
+        Req *r = S.first;
+        S.first = r->next;
+        if (!S.first) S.last = NULL;
+        Mutex_Unlock(&S.lock);
+        r->ok = TextureCook_Read(r->path, r->stamp, r->cap, &r->pic);
+        Mutex_Lock(&S.lock);
+        r->next = S.done;
+        S.done = r;
+    }
+    Mutex_Unlock(&S.lock);
+}
+
+static void stream_stop(void) {
+    if (S.running) {
+        Mutex_Lock(&S.lock);
+        S.quit = true;
+        ConditionVariable_Broadcast(&S.work);
+        Mutex_Unlock(&S.lock);
+        Thread_Join(&S.thread);
+        Mutex_Destroy(&S.lock);
+        ConditionVariable_Destroy(&S.work);
+    }
+    for (Req *r = S.first, *n; r; r = n) { n = r->next; free(r->pic.data); free(r); }
+    for (Req *r = S.done, *n; r; r = n) { n = r->next; free(r->pic.data); free(r); }
+    S = (StreamState){ 0 };
+    free(by_id);
+    by_id = NULL; by_id_cap = 0;
+}
+
+static bool stream_start(void) {
+    if (S.running) return true;
+    Mutex_Init(&S.lock);
+    ConditionVariable_Init(&S.work);
+    S.quit = false;
+    if (!Thread_Create(&S.thread, stream_run, NULL)) { Mutex_Destroy(&S.lock); ConditionVariable_Destroy(&S.work); return false; }
+    return S.running = true;
+}
+
+// Asks for the picture at another size. A pack's is read here; others by the thread
+static bool fetch(TexEntry *e, int cap, int *here) {
+    Req *r = calloc(1, sizeof *r);
+    if (!r) return false;
+    snprintf(r->path, sizeof r->path, "%s", e->dds);
+    r->stamp = e->dds_stamp; r->cap = cap; r->id = e->tex.id; r->gen = e->gen;
+    r->serial = Render_ImageSerial((RenderImage){ e->tex.id });
+    const bool packed = VirtualFiles_IsPacked(e->dds);
+    if (packed && *here > 0) { free(r); return false; }
+    if (!packed && !stream_start()) { free(r); return false; }
+    e->fetching = true;
+    S.fetching++;
+    if (packed) {
+        (*here)++;
+        r->ok = TextureCook_Read(r->path, r->stamp, cap, &r->pic);
+        if (S.running) Mutex_Lock(&S.lock);
+        r->next = S.done; S.done = r;
+        if (S.running) Mutex_Unlock(&S.lock);
+        return true;
+    }
+    Mutex_Lock(&S.lock);
+    if (S.last) S.last->next = r; else S.first = r;
+    S.last = r;
+    ConditionVariable_Signal(&S.work);
+    Mutex_Unlock(&S.lock);
+    return true;
+}
+
+// Shows the levels that were read
+static void stream_collect(size_t most) {
+    size_t sent = 0;
+    while (S.fetching > 0 && sent < most) {
+        Req *r;
+        if (S.running) Mutex_Lock(&S.lock);
+        r = S.done;
+        if (r) S.done = r->next;
+        if (S.running) Mutex_Unlock(&S.lock);
+        if (!r) break;
+        S.fetching--;
+        TexEntry *e = entry_of_image(r->id);
+        if (e && e->gen == r->gen && Render_ImageSerial((RenderImage){ r->id }) == r->serial) {
+            e->fetching = false;
+            if (r->ok && show((RenderImage){ r->id }, &r->pic, 0)) {
+                RenderImageInfo info = Render_ImageInfo((RenderImage){ r->id });
+                e->tex.width = info.width; e->tex.height = info.height; e->tex.mipmaps = info.mipmaps;
+                const int side = info.width > info.height ? info.width : info.height;
+                if (side > e->res) grew = true;
+                e->res = side;
+                MatCache_Sampling((RenderImage){ r->id });
+                sent += r->pic.size;
+            } else e->streamable = false;               // (its file is gone or the card will not take it: what is shown stays)
+        }
+        free(r->pic.data);
+        free(r);
+    }
+    if (grew && S.fetching == 0) { grew = false; settled++; }
+}
+
+unsigned MatCache_Settled(void) { return settled; }
+
+typedef struct { int i, cap; size_t bytes; bool unseen; float px; } Plan;
+static Plan *plans;
+static int   plan_cap;
+
+static int by_px(const void *a, const void *b) {
+    float x = ((const Plan *)a)->px, y = ((const Plan *)b)->px;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+// What each streamed picture should be, and the requests that get it there
+static void stream_tick(void) {
+    const GraphicsQuality *q = Quality_Now();
+    const bool on = q->texture_streaming;
+    const size_t budget = on ? (size_t)q->texture_budget << 20 : 0;
+    const double now = GetTime();
+    int n = 0;
+    size_t total = 0, resident = 0;
+    for (int i = 0; i < tex_n; i++) {
+        TexEntry *e = &texs[i];
+        if (e->use < 0 || !e->streamable || e->making || !e->tex.id) continue;
+        if (e->want > 0) { e->px = e->want; e->seen = now; }
+        e->want = 0;
+        if (n == plan_cap) {
+            int cap = plan_cap ? plan_cap * 2 : 256;
+            Plan *grown = realloc(plans, sizeof *grown * (size_t)cap);
+            if (!grown) break;
+            plans = grown; plan_cap = cap;
+        }
+        const int limit = q->texture_size, full = side_at(&e->info, limit);
+        const bool recent = now - e->seen < UNSEEN_S;
+        int cap = full;
+        if (on) {
+            cap = recent ? pow2_up(e->px) : STREAM_FLOOR;
+            if (cap >= e->res) e->big_seen = now;
+            else if (recent && now - e->big_seen < HOLD_S) cap = e->res;        // (it was needed a moment ago)
+            if (cap > full) cap = full;
+        }
+        plans[n] = (Plan){ i, cap, TextureCook_BytesAt(&e->info, cap, NULL, NULL), !recent, e->px };
+        total += plans[n].bytes;
+        resident += TextureCook_BytesAt(&e->info, e->res, NULL, NULL);
+        n++;
+    }
+    S.bytes = resident;
+    S.count = n;
+    if (budget && total > budget) {                          // the largest give way first, those nothing shows before the others
+        for (int sweep = 0; sweep < 64 && total > budget; sweep++) {
+            int top = 0;
+            for (int k = 0; k < n; k++) if (plans[k].cap > top) top = plans[k].cap;
+            if (top <= STREAM_FLOOR) break;
+            for (int pass = 0; pass < 2 && total > budget; pass++)
+                for (int k = 0; k < n && total > budget; k++) {
+                    Plan *p = &plans[k];
+                    if (p->cap != top || p->unseen != (pass == 0)) continue;
+                    int cap = top / 2 < STREAM_FLOOR ? STREAM_FLOOR : top / 2;
+                    size_t bytes = TextureCook_BytesAt(&texs[p->i].info, cap, NULL, NULL);
+                    total -= p->bytes - bytes;
+                    p->cap = cap; p->bytes = bytes;
+                }
+        }
+    }
+    int here = 0;
+    for (int k = 0; k < n && S.fetching < MAX_FETCH; k++) {          // smaller ones first: they free memory
+        TexEntry *e = &texs[plans[k].i];
+        if (!e->fetching && side_at(&e->info, plans[k].cap) < e->res && fetch(e, plans[k].cap, &here)) plans[k].px = -1;
+    }
+    qsort(plans, (size_t)n, sizeof *plans, by_px);
+    size_t held = resident;
+    for (int k = 0; k < n && S.fetching < MAX_FETCH; k++) {
+        TexEntry *e = &texs[plans[k].i];
+        if (plans[k].px < 0 || e->fetching || side_at(&e->info, plans[k].cap) <= e->res) continue;
+        size_t more = plans[k].bytes - TextureCook_BytesAt(&e->info, e->res, NULL, NULL);
+        if (budget && held + more > budget) continue;              // (when what was given back is gone)
+        if (fetch(e, plans[k].cap, &here)) held += more;
+    }
+}
+
 void MatCache_Frame(void) {
     const GraphicsQuality *q = Quality_Now();
     if (q->texture_size != last_size) {
@@ -393,6 +705,9 @@ void MatCache_Frame(void) {
         for (int i = 0; i < tex_n; i++) if (texs[i].use >= 0 && texs[i].tex.id) MatCache_Sampling((RenderImage){ texs[i].tex.id });
     }
     show_ready(48u << 20);
+    frame_no++;
+    stream_collect(UPLOAD_BYTES);
+    if (frame_no - last_tick >= TICK_FRAMES) { last_tick = frame_no; stream_tick(); }
 }
 
 static void load_tex(TexEntry *e) {
@@ -533,6 +848,7 @@ void MatCache_ReloadChanged(void) {
 
 void MatCache_Clear(void) {
     stop_jobs();
+    stream_stop();
     for (int i = 0; i < tex_n; i++) if (texs[i].tex.id) UnloadTexture(texs[i].tex);
     free(texs); free(mats);
     free(tex_table.at); free(mat_table.at);
