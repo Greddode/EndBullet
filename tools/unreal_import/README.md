@@ -43,6 +43,7 @@ Options for big scenes (a town of tens of thousands of objects):
 | `--scatter-repeats N` | See above |
 | `--draw-distance M` | Models further than this are not drawn |
 | `--scatter-cull M` | Scatter copies further than this are not drawn (default 300) |
+| `--scatter-cards M` | Scatter copies further than this are drawn as flat pictures that turn to the camera (60 to 100 is typical) |
 | `--texture-max-size PX` | Caps every imported texture at this size (a `.meta` setting) |
 
 ## Limits

@@ -308,6 +308,8 @@ def add_scatter(scene, proj, name, model, mat_path, items, stats, cull=300.0):
         rel = "scatter/%s_%s%s.scatter" % (proj.pack, clean(name), "" if cell is None else "_%d_%d" % cell)
         write_scatter(proj, rel, part)
         comps = {"Scatter": {"model": model["path"], "material": mat_path, "data": rel, "cull_distance": cull}}
+        if opts.scatter_cards:
+            comps["Scatter"]["card_distance"] = opts.scatter_cards     # far away: flat pictures that turn to the camera
         if cell is not None:
             c = scene.cell_size
             comps.update(tr([(cell[0] + 0.5) * c, 0, (cell[1] + 0.5) * c], [0, 0, 0, 1], [1, 1, 1]))
@@ -443,6 +445,8 @@ def main():
                          "(a town of tens of thousands of objects then only loads what is near the camera; 64 is a good start)")
     ap.add_argument("--draw-distance", type=float, default=0, metavar="M", help="models further than this are not drawn (0: no limit)")
     ap.add_argument("--scatter-cull", type=float, default=300, metavar="M", help="Scatter copies further than this are not drawn")
+    ap.add_argument("--scatter-cards", type=float, default=0, metavar="M",
+                    help="Scatter copies further than this are drawn as flat pictures of the model (much cheaper; 60-100 is typical)")
     ap.add_argument("--texture-max-size", type=int, default=0, metavar="PX",
                     help="write a .meta that caps every imported texture at this size (512, 1024, 2048...)")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
