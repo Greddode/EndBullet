@@ -1,5 +1,6 @@
 // Grass (grass.h). The ground around the camera is cut into cells of 8 metres. A cell's tufts follow from its place and the seed, so
 // they are the same each time it comes near. A few cells are grown again each frame: painting or digging the ground shows at once.
+#include "engine/log.h"
 #include "graphics/grass.h"
 #include "graphics/occlusion.h"
 #include "engine/quality.h"
@@ -168,6 +169,8 @@ int Grass_Grow(const CGrass *g, const Terrain *t, Vector3 middle, int cx, int cz
     float ox = rnd(&s), oz = rnd(&s), steep = cosf(Clamp(g->max_slope, 0, 90) * DEG2RAD);
     float asked = g->density * GRASS_CELL * GRASS_CELL;
     int want = asked < (float)max ? (int)asked : max, n = 0;
+    static bool said;                                      // said once: this much grass in one cell is cut to the limit
+    if (asked > (float)max && !said) { said = true; Log_Warning("Grass: more than %d tufts wanted in one cell; the rest are left out (lower the density)", max); }
     bool whole = g->area.x <= 0 && g->area.y <= 0;
     for (int k = 0; k < want; k++) {
         // An even spread without rows, of which any first part is even too: far away only the first ones are drawn

@@ -1,3 +1,4 @@
+#include "engine/log.h"
 #include "gui/gui_internal.h"
 #include "engine/accessibility.h"
 #include <math.h>
@@ -11,7 +12,7 @@
 // components are saved with the scene and the data belongs to the game.
 
 #define CELL_BYTES   64
-#define MAX_COLUMNS  16
+#define MAX_COLUMNS  64
 #define MAX_WINDOW   512
 
 typedef struct {
@@ -92,12 +93,17 @@ void Gui_SetTableProvider(World *world, Entity table, GuiCellFn fn, void *user) 
     s->user = user;
 }
 
+static void columns_warn(int asked) {
+    static bool said;                                      // once is enough
+    if (!said) { said = true; Log_Warning("DataTable: at most %d columns; %d were given, the rest are not shown", MAX_COLUMNS, asked); }
+}
+
 void Gui_SetTableCells(World *world, Entity table, int first, int rows, int columns, const char *const *cells) {
     Store *s = store_get(world, table);
     if (!s) return;
     if (rows < 0) rows = 0;
     if (rows > MAX_WINDOW) rows = MAX_WINDOW;
-    if (columns > MAX_COLUMNS) columns = MAX_COLUMNS;
+    if (columns > MAX_COLUMNS) { columns_warn(columns); columns = MAX_COLUMNS; }
     if (columns < 0) columns = 0;
     char *grown = realloc(s->cells, (size_t)(rows * columns + 1) * CELL_BYTES);
     if (!grown) return;
@@ -176,7 +182,8 @@ typedef struct { char title[96]; float width; } Column;
 
 static int parse_columns(const char *text, Column *out) {
     int n = 0;
-    for (const char *p = text; *p && n < MAX_COLUMNS;) {
+    for (const char *p = text; *p;) {
+        if (n == MAX_COLUMNS) { columns_warn(MAX_COLUMNS + 1); break; }
         const char *end = strchr(p, '\n');
         size_t len = end ? (size_t)(end - p) : strlen(p);
         char line[96];

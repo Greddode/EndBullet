@@ -2,10 +2,10 @@
 	"version":	1,
 	"importer":	2,
 	"assets":	{
-		"962a920ba093f246a18b28c45823ae83":	{
+		"5a3ce44f210cc79b08d17b44285d33ee":	{
 			"path":	"assets/notes.txt",
 			"size":	5,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"40906c71b95bdbaa",
 			"settings":	"08f44b07b5901a25",
 			"type":	"data",
@@ -15,10 +15,10 @@
 			},
 			"deps":	[]
 		},
-		"e72f55a21c7c29825bb534b2762a850a":	{
+		"44a2eec30765f061afadc2f118d6d74c":	{
 			"path":	"assets/textures/stone.png",
 			"size":	81,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"cbe85786df450320",
 			"settings":	"08f44b07b5901a25",
 			"type":	"texture",
@@ -32,10 +32,10 @@
 			},
 			"deps":	[]
 		},
-		"033cf7b4e95ba46397c208d62afc51a5":	{
+		"98834a3eae309f5d6298a24346ffc241":	{
 			"path":	"assets/sfx/hit.wav",
 			"size":	4454,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"c3dc722e8a005bda",
 			"settings":	"08f44b07b5901a25",
 			"type":	"audio",
@@ -50,10 +50,10 @@
 			},
 			"deps":	[]
 		},
-		"576d40ea1e9cafee0ece1a3c76083e09":	{
+		"964b8c73bffd2ef90671cc12c436a400":	{
 			"path":	"assets/box.bin",
 			"size":	48,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"74028390c8f8d332",
 			"settings":	"08f44b07b5901a25",
 			"type":	"data",
@@ -63,10 +63,10 @@
 			},
 			"deps":	[]
 		},
-		"63fb7abdeef7656ab7394fcc35dd7b86":	{
+		"8fb89a02ee91d815d634609433c28dc8":	{
 			"path":	"assets/new.txt",
 			"size":	3,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"2138d5192571b731",
 			"settings":	"08f44b07b5901a25",
 			"type":	"data",
@@ -76,10 +76,10 @@
 			},
 			"deps":	[]
 		},
-		"588de259bda3a254088d89393f268664":	{
+		"d7a6ad25302b3e48681ae2aac7e6ad42":	{
 			"path":	"assets/box.gltf",
 			"size":	336,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"dce55e4be8151a66",
 			"settings":	"08f44b07b5901a25",
 			"type":	"model",
@@ -94,10 +94,10 @@
 			},
 			"deps":	["assets/box.bin"]
 		},
-		"c05d508c5a9bf2824e2438d242ab36b6":	{
+		"d325af45fbeea31dcf9f17297aa4e7d6":	{
 			"path":	"assets/bad.png",
 			"size":	19,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"4b53fb53a9d3594a",
 			"settings":	"08f44b07b5901a25",
 			"type":	"texture",
@@ -107,10 +107,10 @@
 			},
 			"deps":	[]
 		},
-		"2d0e1c13d4614ec912f9aac150591e41":	{
+		"a7a2dd7dc81e7a9066ee93b4c9583268":	{
 			"path":	"assets/textures/copy.png",
 			"size":	81,
-			"mtime":	1798831352,
+			"mtime":	1798831485,
 			"hash":	"cbe85786df450320",
 			"settings":	"08f44b07b5901a25",
 			"type":	"texture",
