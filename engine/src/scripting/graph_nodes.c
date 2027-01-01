@@ -89,6 +89,46 @@ static const NodeSrc script_nodes[] = {
     { "ecs.destroy", "Destroy entity", "Entity", "> entity:e=self.entity", ">then", "", "!self.world:destroy(%entity)" },
     { "ecs.position", "Get position", "Entity", "entity:e=self.entity", "v:3", "", "self.world:position(%entity)" },
     { "ecs.set_position", "Set position", "Entity", "> entity:e=self.entity v:3", ">then", "", "!self.world:set_position(%entity, %v)" },
+    // Custom events, functions and macros defined in the graph (their pins come from the node's properties: Graph_NodeDef)
+    { "event.custom", "Custom event", "Events", "", ">then", "name=MyEvent params=", "#event" },
+    { "event.call",   "Call custom event", "Functions", ">", ">then", "event=", "#ecall" },
+    { "func.define",  "Function", "Functions", "", ">then", "name=MyFunction params= returns=", "#func" },
+    { "func.return",  "Return", "Functions", ">", "", "of=", "#return" },
+    { "func.call",    "Call function", "Functions", ">", ">then", "fn=", "#fcall" },
+    { "macro.entry",  "Macro", "Macros", "", ">then", "name=MyMacro inputs= outputs= exits=", "#macro" },
+    { "macro.exit",   "Macro exit", "Macros", ">", "", "macro= exit=", "#mexit" },
+    { "macro.call",   "Use macro", "Macros", ">", "", "macro=", "#mcall" },
+    // Arrays (Lua lists, counted from 1), maps and structs
+    { "array.make",     "Empty array", "Collections", "", "arr:L", "", "{}" },
+    { "array.length",   "Array length", "Collections", "arr:L", "r:n", "", "(#%arr)" },
+    { "array.get",      "Get array item", "Collections", "arr:L index:n=1", "item:a", "", "%arr[%index]" },
+    { "array.set",      "Set array item", "Collections", "> arr:L index:n=1 value:a", ">then", "", "!%arr[%index] = %value" },
+    { "array.add",      "Add to array", "Collections", "> arr:L value:a", ">then", "", "!table.insert(%arr, %value)" },
+    { "array.insert",   "Insert into array", "Collections", "> arr:L index:n=1 value:a", ">then", "", "!table.insert(%arr, %index, %value)" },
+    { "array.remove_at", "Remove array item", "Collections", "> arr:L index:n=1", ">then item:a", "", "!@item = table.remove(%arr, %index)" },
+    { "array.clear",    "Clear array", "Collections", "> arr:L", ">then", "", "!(function(t) for i = #t, 1, -1 do t[i] = nil end end)(%arr)" },
+    { "array.sort",     "Sort array", "Collections", "> arr:L", ">then", "", "!table.sort(%arr)" },
+    { "array.contains", "Array contains", "Collections", "arr:L value:a", "r:b", "",
+      "(function(t, v) for _, x in ipairs(t) do if x == v then return true end end return false end)(%arr, %value)" },
+    { "array.find",     "Find in array (0: none)", "Collections", "arr:L value:a", "index:n", "",
+      "(function(t, v) for i, x in ipairs(t) do if x == v then return i end end return 0 end)(%arr, %value)" },
+    { "array.each",     "For each item of array", "Collections", "> arr:L", ">body >done item:a index:n", "", "#each_array" },
+    { "map.make",   "Empty map", "Collections", "", "map:M", "", "{}" },
+    { "map.get",    "Get map value", "Collections", "map:M key:a default:a", "value:a", "",
+      "(function(t, k, d) local v = t[k] if v == nil then return d end return v end)(%map, %key, %default)" },
+    { "map.set",    "Set map value", "Collections", "> map:M key:a value:a", ">then", "", "!%map[%key] = %value" },
+    { "map.has",    "Map has key", "Collections", "map:M key:a", "r:b", "", "(%map[%key] ~= nil)" },
+    { "map.remove", "Remove map key", "Collections", "> map:M key:a", ">then", "", "!%map[%key] = nil" },
+    { "map.count",  "Map size", "Collections", "map:M", "r:n", "", "(function(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end)(%map)" },
+    { "map.each",   "For each entry of map", "Collections", "> map:M", ">body >done key:a value:a", "", "#each_map" },
+    { "struct.make",  "Make struct", "Collections", "", "s:S", "fields=", "#make" },
+    { "struct.break", "Break struct", "Collections", "s:S", "", "fields=", "#break" },
+    { "struct.get",   "Get struct field", "Collections", "s:S", "value:a", "field=x", "(%s).$field" },
+    { "struct.set",   "Set struct field", "Collections", "> s:S value:a", ">then", "field=x", "!(%s).$field = %value" },
+    // Tidying the graph
+    { "reroute",      "Reroute", "Other", "in:a", "out:a", "", "#reroute" },
+    { "reroute.flow", "Reroute (flow)", "Other", ">", ">then", "", "#reroute" },
+    { "comment",      "Comment box", "Other", "", "", "text=Comment w=320 h=180", "#comment" },
     // Other
     { "log.print",   "Print", "Other", "> text:a=\"\"", ">then", "", "!print(%text)" },
     { "call.global", "Call Lua function", "Other", "> a:a b:a c:a d:a", ">then result:a", "fn=Events.emit", "#call" },
@@ -239,6 +279,7 @@ static const char *default_for(char kind) {
     case 'b': return "false";
     case 's': return "\"\"";
     case '3': return "vector3(0, 0, 0)";
+    case 'L': case 'M': case 'S': return "{}";
     default: return "nil";
     }
 }
@@ -273,6 +314,7 @@ static void from_src(const NodeSrc *s, GraphNodeDef *d) {
     snprintf(d->type, sizeof d->type, "%s", s->type);
     snprintf(d->title, sizeof d->title, "%s", s->title);
     snprintf(d->category, sizeof d->category, "%s", s->category);
+    d->per_graph = strcmp(s->type, "func.call") == 0 || strcmp(s->type, "macro.call") == 0 || strcmp(s->type, "event.call") == 0;
     read_pins(d, s->in, false);
     read_pins(d, s->out, true);
     char buf[200];
@@ -369,4 +411,101 @@ bool Graph_DefAt(GraphKind kind, int i, GraphNodeDef *out) {
 const GraphPin *Graph_DefPin(const GraphNodeDef *d, const char *name) {
     for (int i = 0; i < d->pin_count; i++) if (strcmp(d->pins[i].name, name) == 0) return &d->pins[i];
     return NULL;
+}
+
+
+// ---------- Nodes whose pins come from the graph ----------
+
+static const GraphNode *find_named(const Graph *g, const char *type, const char *key, const char *name) {
+    const GraphNode *found = NULL;
+    int count = 0;
+    for (int i = 0; i < g->node_count; i++) {
+        if (strcmp(g->nodes[i].type, type) != 0) continue;
+        if (name[0] && strcmp(Graph_Prop(&g->nodes[i], key), name) == 0) return &g->nodes[i];
+        found = &g->nodes[i];
+        count++;
+    }
+    return !name[0] && count == 1 ? found : NULL;
+}
+
+const GraphNode *Graph_FindDefinition(const Graph *g, const char *definition_type, const char *name) {
+    return find_named(g, definition_type, "name", name);
+}
+
+// "then done" as flow outputs
+static void flow_exits(GraphNodeDef *d, const char *names) {
+    char buf[96];
+    snprintf(buf, sizeof buf, "%s", names);
+    bool any = false;
+    for (char *tok = strtok(buf, " "); tok; tok = strtok(NULL, " ")) { add_pin(d, tok, '>', true, ""); any = true; }
+    if (!any) add_pin(d, "then", '>', true, "");
+}
+
+bool Graph_NodeDef(const Graph *g, const GraphNode *n, GraphNodeDef *d) {
+    if (!Graph_FindDef(g->kind, n->type, d)) return false;
+    if (g->kind != GRAPH_SCRIPT) return true;
+    const char *t = n->type;
+    if (strcmp(t, "func.define") == 0) {
+        read_pins(d, Graph_Prop(n, "params"), true);
+    } else if (strcmp(t, "func.return") == 0) {
+        const GraphNode *f = find_named(g, "func.define", "name", Graph_Prop(n, "of"));
+        if (f) read_pins(d, Graph_Prop(f, "returns"), false);
+    } else if (strcmp(t, "func.call") == 0) {
+        const GraphNode *f = find_named(g, "func.define", "name", Graph_Prop(n, "fn"));
+        snprintf(d->title, sizeof d->title, "Call %.40s", Graph_Prop(n, "fn")[0] ? Graph_Prop(n, "fn") : "function");
+        if (f) { read_pins(d, Graph_Prop(f, "params"), false); read_pins(d, Graph_Prop(f, "returns"), true); }
+    } else if (strcmp(t, "macro.entry") == 0) {
+        read_pins(d, Graph_Prop(n, "inputs"), true);
+    } else if (strcmp(t, "macro.exit") == 0) {
+        const GraphNode *m = find_named(g, "macro.entry", "name", Graph_Prop(n, "macro"));
+        if (m) read_pins(d, Graph_Prop(m, "outputs"), false);
+    } else if (strcmp(t, "macro.call") == 0) {
+        const GraphNode *m = find_named(g, "macro.entry", "name", Graph_Prop(n, "macro"));
+        snprintf(d->title, sizeof d->title, "Use %.40s", Graph_Prop(n, "macro")[0] ? Graph_Prop(n, "macro") : "macro");
+        if (m) { read_pins(d, Graph_Prop(m, "inputs"), false); flow_exits(d, Graph_Prop(m, "exits")); read_pins(d, Graph_Prop(m, "outputs"), true); }
+    } else if (strcmp(t, "event.custom") == 0) {
+        read_pins(d, Graph_Prop(n, "params"), true);
+    } else if (strcmp(t, "event.call") == 0) {
+        const GraphNode *e = find_named(g, "event.custom", "name", Graph_Prop(n, "event"));
+        snprintf(d->title, sizeof d->title, "Call event %.34s", Graph_Prop(n, "event")[0] ? Graph_Prop(n, "event") : "?");
+        if (e) read_pins(d, Graph_Prop(e, "params"), false);
+    } else if (strcmp(t, "struct.make") == 0) {
+        read_pins(d, Graph_Prop(n, "fields"), false);
+    } else if (strcmp(t, "struct.break") == 0) {
+        read_pins(d, Graph_Prop(n, "fields"), true);
+    }
+    return true;
+}
+
+bool Graph_UserDefAt(const Graph *g, int index, GraphUserDef *out) {
+    static const struct { const char *define, *call, *prop, *verb; } kinds[] = {
+        { "func.define", "func.call", "fn", "Call" }, { "macro.entry", "macro.call", "macro", "Use" }, { "event.custom", "event.call", "event", "Call event" },
+    };
+    int at = 0;
+    for (int k = 0; k < 3; k++)
+        for (int i = 0; i < g->node_count; i++) {
+            if (strcmp(g->nodes[i].type, kinds[k].define) != 0) continue;
+            const char *name = Graph_Prop(&g->nodes[i], "name");
+            if (!name[0] || at++ != index) continue;
+            memset(out, 0, sizeof *out);
+            snprintf(out->type, sizeof out->type, "%s", kinds[k].call);
+            snprintf(out->prop, sizeof out->prop, "%s", kinds[k].prop);
+            snprintf(out->name, sizeof out->name, "%s", name);
+            snprintf(out->title, sizeof out->title, "%s %.30s", kinds[k].verb, name);
+            return true;
+        }
+    return false;
+}
+
+void Graph_RenameUser(Graph *g, const char *definition_type, const char *old_name, const char *new_name) {
+    const char *type_a = NULL, *key_a = NULL, *type_b = NULL, *key_b = NULL;
+    if (strcmp(definition_type, "func.define") == 0) { type_a = "func.call"; key_a = "fn"; type_b = "func.return"; key_b = "of"; }
+    else if (strcmp(definition_type, "macro.entry") == 0) { type_a = "macro.call"; key_a = "macro"; type_b = "macro.exit"; key_b = "macro"; }
+    else if (strcmp(definition_type, "event.custom") == 0) { type_a = "event.call"; key_a = "event"; }
+    else return;
+    for (int i = 0; i < g->node_count; i++) {
+        GraphNode *n = &g->nodes[i];
+        if (strcmp(n->type, type_a) == 0 && strcmp(Graph_Prop(n, key_a), old_name) == 0) Graph_SetProp(n, key_a, new_name);
+        else if (type_b && strcmp(n->type, type_b) == 0 && strcmp(Graph_Prop(n, key_b), old_name) == 0) Graph_SetProp(n, key_b, new_name);
+    }
 }

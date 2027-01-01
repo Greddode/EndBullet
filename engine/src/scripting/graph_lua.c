@@ -14,10 +14,13 @@
 #include <string.h>
 
 #define MAX_DEPTH 64
+#define MAX_MACRO_DEPTH 8
 
 static bool trace_on;
 static char trace_key[512];          // the file being compiled by Graph_CompileFile (the GraphHits key)
 void Graph_SetTrace(bool on) { trace_on = on; }
+
+typedef struct { int call, entry, depth; } MacroFrame;      // a macro being written out: its Use node, its start node, the flow depth of the Use node
 
 typedef struct {
     const Graph *g;
@@ -28,6 +31,7 @@ typedef struct {
     bool   failed;
     int    path[MAX_DEPTH]; int depth;          // the flow being followed (to see loops)
     bool   trace;                               // count each flow node's runs
+    MacroFrame macros[MAX_MACRO_DEPTH]; int macro_depth;    // macros are written out where they are used
 } Ctx;
 
 static void fail(Ctx *c, const char *fmt, ...) {
@@ -94,6 +98,14 @@ static void lua_quote(const char *s, char *out, size_t size) {
     out[n] = 0;
 }
 
+// a Lua name from any text: letters, digits and '_'
+static void lua_ident(const char *s, char *out, size_t size) {
+    size_t n = 0;
+    for (; *s && n + 1 < size; s++) out[n++] = isalnum((unsigned char)*s) ? *s : '_';
+    out[n] = 0;
+    if (!n) snprintf(out, size, "_");
+}
+
 // letters, digits, '_' and '.' only: a name that cannot carry code
 static void lua_name(const char *s, char *out, size_t size) {
     size_t n = 0;
@@ -115,7 +127,7 @@ typedef struct { const GraphNode *n; GraphNodeDef d; } NodeInfo;
 static bool info(Ctx *c, int id, NodeInfo *ni) {
     ni->n = Graph_FindNode(c->g, id);
     if (!ni->n) { fail(c, "a link goes to a node that does not exist (%d)", id); return false; }
-    if (!Graph_FindDef(GRAPH_SCRIPT, ni->n->type, &ni->d)) { fail(c, "node %d: unknown node type '%s'", id, ni->n->type); return false; }
+    if (!Graph_NodeDef(c->g, ni->n, &ni->d)) { fail(c, "node %d: unknown node type '%s'", id, ni->n->type); return false; }
     return true;
 }
 
@@ -180,8 +192,41 @@ static void expr(Ctx *c, int id, const char *pin, char *out, size_t size, int de
     NodeInfo ni;
     if (!info(c, id, &ni)) return;
     const char *type = ni.n->type;
+    if (strcmp(type, "event.custom") == 0 || strcmp(type, "func.define") == 0) { snprintf(out, size, "p_%s", pin); return; }
     if (strncmp(type, "event.", 6) == 0) { snprintf(out, size, "%s", strcmp(pin, "dt") == 0 ? "dt" : "other"); return; }
-    if (strcmp(type, "flow.for") == 0 || strcmp(type, "flow.each") == 0) { snprintf(out, size, "n%d_%s", id, pin); return; }
+    if (strcmp(type, "flow.for") == 0 || strcmp(type, "flow.each") == 0 || strcmp(type, "array.each") == 0 || strcmp(type, "map.each") == 0) {
+        snprintf(out, size, "n%d_%s", id, pin);
+        return;
+    }
+    if (strcmp(type, "reroute") == 0) { input_expr(c, &ni, Graph_DefPin(&ni.d, "in"), out, size, depth + 1); return; }
+    if (strcmp(type, "macro.entry") == 0) {                       // the macro's input: what the Use node was given
+        if (!c->macro_depth) { fail(c, "node %d: a macro's inputs only have a value where the macro is used", id); return; }
+        MacroFrame f = c->macros[--c->macro_depth];
+        NodeInfo use;
+        const GraphPin *p = NULL;
+        if (info(c, f.call, &use)) p = Graph_DefPin(&use.d, pin);
+        if (p) input_expr(c, &use, p, out, size, depth + 1);
+        c->macros[c->macro_depth++] = f;
+        return;
+    }
+    if (strcmp(type, "struct.make") == 0) {
+        size_t l = (size_t)snprintf(out, size, "{ ");
+        for (int i = 0; i < ni.d.pin_count && l + 140 < size; i++) {
+            const GraphPin *p = &ni.d.pins[i];
+            if (p->output) continue;
+            char e[120];
+            input_expr(c, &ni, p, e, sizeof e, depth + 1);
+            l += (size_t)snprintf(out + l, size - l, "[\"%s\"] = %s, ", p->name, e);
+        }
+        snprintf(out + l, size - l, "}");
+        return;
+    }
+    if (strcmp(type, "struct.break") == 0) {
+        char e[200];
+        input_expr(c, &ni, Graph_DefPin(&ni.d, "s"), e, sizeof e, depth + 1);
+        snprintf(out, size, "(%s)[\"%s\"]", e, pin);
+        return;
+    }
     const char *tmpl = GraphNode_Template(type);
     bool is_fn = strncmp(type, "fn:", 3) == 0;
     if (!tmpl && !is_fn) { fail(c, "node %d: '%s' has no value to give", id, type); return; }
@@ -333,9 +378,78 @@ static void chain(Ctx *c, int id, const char *unused, int indent) {
         args_of(c, &ni, false, b, sizeof b);
         if (f) line(c, indent, "%s%s%s.%s(%s)", targets, targets[0] ? " = " : "", f->module, f->name, b);
         follow(c, id, "then", indent);
+    } else if (strcmp(type, "array.each") == 0 || strcmp(type, "map.each") == 0) {
+        bool arr = type[0] == 'a';
+        input_expr(c, &ni, Graph_DefPin(&ni.d, arr ? "arr" : "map"), a, sizeof a, 0);
+        if (arr) line(c, indent, "for n%d_index, n%d_item in ipairs(%s) do", id, id, a);
+        else line(c, indent, "for n%d_key, n%d_value in pairs(%s) do", id, id, a);
+        follow(c, id, "body", indent + 1);
+        c->node = id;
+        line(c, indent, "end");
+        follow(c, id, "done", indent);
+    } else if (strcmp(type, "reroute.flow") == 0) {
+        follow(c, id, "then", indent);
+    } else if (strcmp(type, "func.call") == 0) {
+        char fname[64], targets[256];
+        lua_ident(Graph_Prop(ni.n, "fn"), fname, sizeof fname);
+        if (!Graph_FindDefinition(c->g, "func.define", Graph_Prop(ni.n, "fn")) || !Graph_Prop(ni.n, "fn")[0]) {
+            fail(c, "node %d: there is no function named '%s'", id, Graph_Prop(ni.n, "fn"));
+        } else {
+            result_targets(&ni, targets, sizeof targets);
+            args_of(c, &ni, false, b, sizeof b);
+            line(c, indent, "%s%sF_%s(self%s%s)", targets, targets[0] ? " = " : "", fname, b[0] ? ", " : "", b);
+        }
+        follow(c, id, "then", indent);
+    } else if (strcmp(type, "func.return") == 0) {
+        args_of(c, &ni, false, b, sizeof b);
+        line(c, indent, "do return%s%s end", b[0] ? " " : "", b);
+    } else if (strcmp(type, "event.call") == 0) {
+        char ename[64];
+        lua_ident(Graph_Prop(ni.n, "event"), ename, sizeof ename);
+        if (!Graph_FindDefinition(c->g, "event.custom", Graph_Prop(ni.n, "event")) || !Graph_Prop(ni.n, "event")[0]) {
+            fail(c, "node %d: there is no custom event named '%s'", id, Graph_Prop(ni.n, "event"));
+        } else {
+            args_of(c, &ni, false, b, sizeof b);
+            line(c, indent, "M.%s(self%s%s)", ename, b[0] ? ", " : "", b);
+        }
+        follow(c, id, "then", indent);
+    } else if (strcmp(type, "macro.call") == 0) {
+        const GraphNode *m = Graph_FindDefinition(c->g, "macro.entry", Graph_Prop(ni.n, "macro"));
+        if (!m || !Graph_Prop(ni.n, "macro")[0]) fail(c, "node %d: there is no macro named '%s'", id, Graph_Prop(ni.n, "macro"));
+        else if (c->macro_depth >= MAX_MACRO_DEPTH) fail(c, "node %d: macros inside macros go too deep (a macro that uses itself?)", id);
+        else {
+            for (int i = 0; i < c->macro_depth; i++)
+                if (c->macros[i].entry == m->id) { fail(c, "node %d: the macro '%s' uses itself", id, Graph_Prop(m, "name")); break; }
+            if (!c->failed) {
+                c->macros[c->macro_depth++] = (MacroFrame){ id, m->id, c->depth };
+                follow(c, m->id, "then", indent);
+                c->macro_depth--;
+            }
+        }
+    } else if (strcmp(type, "macro.exit") == 0) {
+        if (!c->macro_depth) {
+            fail(c, "node %d: a macro exit that is not inside a macro", id);
+        } else {
+            MacroFrame f = c->macros[c->macro_depth - 1];
+            for (int i = 0; i < ni.d.pin_count && !c->failed; i++) {         // the macro's values go where the Use node's outputs are read
+                const GraphPin *p = &ni.d.pins[i];
+                if (p->output || p->kind == '>') continue;
+                input_expr(c, &ni, p, a, sizeof a, 0);
+                line(c, indent, "V.n%d_%s = %s", f.call, p->name, a);
+            }
+            const char *exit_name = Graph_Prop(ni.n, "exit")[0] ? Graph_Prop(ni.n, "exit") : "then";
+            int saved_depth = c->depth, saved[MAX_DEPTH];
+            memcpy(saved, c->path, sizeof saved);
+            c->depth = f.depth;                                              // on, as if the flow had come straight from the Use node
+            c->macro_depth--;
+            follow(c, f.call, exit_name, indent);
+            c->macro_depth++;
+            c->depth = saved_depth;
+            memcpy(c->path, saved, sizeof saved);
+        }
     } else if (tmpl && tmpl[0] == '!') {
         expand(c, &ni, tmpl + 1, strlen(tmpl + 1), a, sizeof a, 0);
-        line(c, indent, "%s", a);
+        line(c, indent, "%s%s", a[0] == '(' ? ";" : "", a);       // (a line that starts with a bracket would join the line before it)
         follow(c, id, "then", indent);
     } else {
         fail(c, "node %d (%s) cannot be in the flow: it only gives a value", id, type);
@@ -345,7 +459,7 @@ static void chain(Ctx *c, int id, const char *unused, int indent) {
 
 // ---------- The module ----------
 
-typedef struct { char name[48]; char param[8]; int events[32]; int count; } Handler;
+typedef struct { char name[48]; char param[160]; int events[32]; int count; } Handler;
 
 static int handler_for(Handler *hs, int *n, const char *name, const char *param) {
     for (int i = 0; i < *n; i++) if (strcmp(hs[i].name, name) == 0) return i;
@@ -364,6 +478,7 @@ static void var_init(Ctx *c, int indent) {
         char nm[48], val[128];
         lua_name(v->name, nm, sizeof nm);
         if (strcmp(v->type, "string") == 0) lua_quote(v->value, val, sizeof val);
+        else if (strcmp(v->type, "array") == 0 || strcmp(v->type, "map") == 0 || strcmp(v->type, "struct") == 0) snprintf(val, sizeof val, "{}");
         else if (strcmp(v->type, "bool") == 0) snprintf(val, sizeof val, "%s", strcmp(v->value, "true") == 0 ? "true" : "false");
         else lua_number(v->value, val, sizeof val);
         line(c, indent + 1, "%s = %s,", nm, val);
@@ -382,6 +497,21 @@ char *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err_
         const GraphNode *n = &g->nodes[i];
         int h = -1;
         if (strcmp(n->type, "flow.wait") == 0) latent = true;
+        if (strcmp(n->type, "event.custom") == 0) {
+            char nm[48], params[160] = "";
+            GraphNodeDef d;
+            lua_ident(Graph_Prop(n, "name"), nm, sizeof nm);
+            if (!Graph_Prop(n, "name")[0]) { fail(&c, "node %d: a custom event needs a name", n->id); break; }
+            if (Graph_NodeDef(g, n, &d))
+                for (int p = 0; p < d.pin_count; p++)
+                    if (d.pins[p].output && d.pins[p].kind != '>') {
+                        size_t l = strlen(params);
+                        snprintf(params + l, sizeof params - l, "%sp_%s", l ? ", " : "", d.pins[p].name);
+                    }
+            h = handler_for(hs, &hn, nm, params);
+            if (h >= 0 && hs[h].count < 32) hs[h].events[hs[h].count++] = n->id;
+            continue;
+        }
         if (strcmp(n->type, "event.start") == 0) h = handler_for(hs, &hn, "start", "");
         else if (strcmp(n->type, "event.update") == 0) h = handler_for(hs, &hn, "update", "dt");
         else if (strcmp(n->type, "event.stop") == 0) h = handler_for(hs, &hn, "stop", "");
@@ -395,7 +525,7 @@ char *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err_
             h = handler_for(hs, &hn, nm, "other");
         } else {
             GraphNodeDef d;
-            if (!Graph_FindDef(GRAPH_SCRIPT, n->type, &d)) { fail(&c, "node %d: unknown node type '%s'", n->id, n->type); break; }
+            if (!Graph_NodeDef(g, n, &d)) { fail(&c, "node %d: unknown node type '%s'", n->id, n->type); break; }
         }
         if (h >= 0 && hs[h].count < 32) hs[h].events[hs[h].count++] = n->id;
     }
@@ -449,6 +579,46 @@ char *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err_
             line(&c, 1, "end");
             line(&c, 0, "end");
         }
+        // Functions: declared first so that they can call each other, then written out
+        {
+            int defs[64], nd = 0;
+            for (int i = 0; i < g->node_count; i++)
+                if (strcmp(g->nodes[i].type, "func.define") == 0 && nd < 64) defs[nd++] = g->nodes[i].id;
+            char names[64][64];
+            for (int k = 0; k < nd && !c.failed; k++) {
+                lua_ident(Graph_Prop(Graph_FindNode(g, defs[k]), "name"), names[k], sizeof names[k]);
+                if (!Graph_Prop(Graph_FindNode(g, defs[k]), "name")[0]) { c.node = defs[k]; fail(&c, "node %d: a function needs a name", defs[k]); }
+                for (int j = 0; j < k && !c.failed; j++)
+                    if (strcmp(names[j], names[k]) == 0) { c.node = defs[k]; fail(&c, "node %d: the function '%s' is defined twice", defs[k], names[k]); }
+            }
+            if (nd && !c.failed) {
+                // one declaration: local F_a, F_b
+                char decl[2048] = "local ";
+                for (int k = 0; k < nd; k++) { size_t l = strlen(decl); snprintf(decl + l, sizeof decl - l, "%sF_%s", k ? ", " : "", names[k]); }
+                c.node = 0;
+                line(&c, 0, "%s", decl);
+            }
+            for (int k = 0; k < nd && !c.failed; k++) {
+                const GraphNode *def = Graph_FindNode(g, defs[k]);
+                GraphNodeDef d;
+                char params[256] = "";
+                if (Graph_NodeDef(g, def, &d))
+                    for (int p = 0; p < d.pin_count; p++)
+                        if (d.pins[p].output && d.pins[p].kind != '>') {
+                            size_t l = strlen(params);
+                            snprintf(params + l, sizeof params - l, ", p_%s", d.pins[p].name);
+                        }
+                c.node = defs[k];
+                line(&c, 0, "F_%s = function(self%s)", names[k], params);
+                line(&c, 1, "local V = {}");
+                c.depth = 0;
+                c.path[c.depth++] = defs[k];
+                follow(&c, defs[k], "then", 1);
+                c.depth = 0;
+                c.node = 0;
+                line(&c, 0, "end");
+            }
+        }
         for (int h = 0; h < hn && !c.failed; h++) {
             const Handler *hd = &hs[h];
             bool is_start = strcmp(hd->name, "start") == 0, is_update = strcmp(hd->name, "update") == 0;
@@ -464,7 +634,7 @@ char *Graph_CompileLua(const Graph *g, GraphLineMap *map, char *err, size_t err_
                 if (c.trace) {
                     line(&c, 1, "T[%d] = (T[%d] or 0) + 1", hd->events[e], hd->events[e]);
                     NodeInfo ev;
-                    if (info(&c, hd->events[e], &ev)) emit_break(&c, &ev, hd->events[e], 1, hd->param);
+                    if (info(&c, hd->events[e], &ev)) emit_break(&c, &ev, hd->events[e], 1, strchr(hd->param, ',') || !strncmp(hd->param, "p_", 2) ? NULL : hd->param);
                 }
                 follow(&c, hd->events[e], "then", 1);
                 c.depth = 0;

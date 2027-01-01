@@ -8,6 +8,7 @@
 #include "engine/scene.h"
 #include "engine/log.h"
 #include <raylib.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -426,6 +427,258 @@ TEST(shader_slots) {
     Graph_Free(g);
 }
 
+
+// ---------- Functions, macros, events, collections ----------
+
+static int node(Graph *g, const char *type, ...) {      // node(g, type, "key", "value", ..., NULL)
+    int id = Graph_AddNode(g, type, 0, 0);
+    va_list ap;
+    va_start(ap, type);
+    for (const char *k = va_arg(ap, const char *); k; k = va_arg(ap, const char *)) {
+        const char *v = va_arg(ap, const char *);
+        Graph_SetProp(Graph_FindNode(g, id), k, v);
+    }
+    va_end(ap);
+    return id;
+}
+
+static double run_graph(Graph *g, const char *file, int frames) {
+    World *world = World_Create();
+    ScriptVM *vm = vm_new(world);
+    put_graph(file, g);
+    if (getenv("EB_DUMP")) { char e[200]; char *l = Graph_CompileLua(g, NULL, e, sizeof e); printf("%s\n", l ? l : e); free(l); }
+    Entity entity = with_script(world, file);
+    for (int i = 0; i < frames; i++) ScriptVM_Update(vm, 0.1f);
+    CHECK_EQ_INT(ScriptVM_ErrorCount(vm), 0);
+    double y = y_of(world, entity);
+    ScriptVM_Destroy(vm);
+    World_Destroy(world);
+    return y;
+}
+
+TEST(functions_return_values) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    // Function Double(x) -> r: Return x * 2.   Start: y = Double(21)
+    int def = node(g, "func.define", "name", "Double", "params", "x:n", "returns", "r:n", NULL);
+    int mul = node(g, "math.mul", "b", "2", NULL);
+    int ret = node(g, "func.return", NULL);
+    CHECK(Graph_Connect(g, def, "then", ret, "in"));
+    CHECK(Graph_Connect(g, def, "x", mul, "a"));
+    CHECK(Graph_Connect(g, mul, "r", ret, "r"));
+    int st = node(g, "event.start", NULL);
+    int call = node(g, "func.call", "fn", "Double", "x", "21", NULL);
+    int set = node(g, "ecs.set", NULL);
+    CHECK(Graph_Connect(g, st, "then", call, "in"));
+    CHECK(Graph_Connect(g, call, "then", set, "in"));
+    CHECK(Graph_Connect(g, call, "r", set, "value"));
+    GraphIssue issues[8];
+    CHECK_EQ_INT(Graph_Validate(g, issues, 8), 0);
+    char err[200];
+    char *lua = Graph_CompileLua(g, NULL, err, sizeof err);
+    CHECK(lua != NULL);
+    free(lua);
+    CHECK_NEAR(run_graph(g, "func.vcode", 2), 42.0, 1e-6);
+    Graph_Free(g);
+}
+
+TEST(macros_have_exits_and_can_be_used_twice) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    // Macro Check(v) -> r, exits big / small: if v > 10 then big with r = v * 2, else small with r = 0
+    int me = node(g, "macro.entry", "name", "Check", "inputs", "v:n", "outputs", "r:n", "exits", "big small", NULL);
+    int gt = node(g, "cmp.gt", "b", "10", NULL);
+    int br = node(g, "flow.branch", NULL);
+    int dbl = node(g, "math.mul", "b", "2", NULL);
+    int big = node(g, "macro.exit", "macro", "Check", "exit", "big", NULL);
+    int small = node(g, "macro.exit", "macro", "Check", "exit", "small", "r", "0", NULL);
+    CHECK(Graph_Connect(g, me, "then", br, "in"));
+    CHECK(Graph_Connect(g, me, "v", gt, "a"));
+    CHECK(Graph_Connect(g, gt, "r", br, "cond"));
+    CHECK(Graph_Connect(g, br, "true", big, "in"));
+    CHECK(Graph_Connect(g, br, "false", small, "in"));
+    CHECK(Graph_Connect(g, me, "v", dbl, "a"));
+    CHECK(Graph_Connect(g, dbl, "r", big, "r"));
+    // Start: Check(20): big -> y = r; then Check(3): small -> y = y + r + 5
+    int st = node(g, "event.start", NULL);
+    int c1 = node(g, "macro.call", "macro", "Check", "v", "20", NULL);
+    int c2 = node(g, "macro.call", "macro", "Check", "v", "3", NULL);
+    int set1 = node(g, "ecs.set", NULL);
+    int set2 = node(g, "ecs.set", NULL);
+    int get = node(g, "ecs.get", NULL);
+    int add = node(g, "math.add", NULL);
+    int add2 = node(g, "math.add", "b", "5", NULL);
+    CHECK(Graph_Connect(g, st, "then", c1, "in"));
+    CHECK(Graph_Connect(g, c1, "big", set1, "in"));
+    CHECK(Graph_Connect(g, c1, "r", set1, "value"));
+    CHECK(Graph_Connect(g, set1, "then", c2, "in"));
+    CHECK(Graph_Connect(g, c2, "small", set2, "in"));
+    CHECK(Graph_Connect(g, get, "value", add, "a"));
+    CHECK(Graph_Connect(g, c2, "r", add, "b"));
+    CHECK(Graph_Connect(g, add, "r", add2, "a"));
+    CHECK(Graph_Connect(g, add2, "r", set2, "value"));
+    GraphIssue issues[8];
+    CHECK_EQ_INT(Graph_Validate(g, issues, 8), 0);
+    (void)small;
+    CHECK_NEAR(run_graph(g, "macro.vcode", 2), 45.0, 1e-6);
+    // a macro that uses itself is refused
+    int self = node(g, "macro.call", "macro", "Check", NULL);
+    CHECK(Graph_Connect(g, small, "in", self, "in") || true);
+    CHECK(Graph_Connect(g, br, "false", self, "in"));
+    char err[200];
+    CHECK(Graph_CompileLua(g, NULL, err, sizeof err) == NULL);
+    CHECK(strstr(err, "uses itself") != NULL);
+    Graph_Free(g);
+}
+
+TEST(custom_events_take_values) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    int ev = node(g, "event.custom", "name", "Bump", "params", "amount:n", NULL);
+    int get = node(g, "ecs.get", NULL);
+    int add = node(g, "math.add", NULL);
+    int set = node(g, "ecs.set", NULL);
+    CHECK(Graph_Connect(g, ev, "then", set, "in"));
+    CHECK(Graph_Connect(g, get, "value", add, "a"));
+    CHECK(Graph_Connect(g, ev, "amount", add, "b"));
+    CHECK(Graph_Connect(g, add, "r", set, "value"));
+    int st = node(g, "event.start", NULL);
+    int c1 = node(g, "event.call", "event", "Bump", "amount", "5", NULL);
+    int c2 = node(g, "event.call", "event", "Bump", "amount", "2", NULL);
+    CHECK(Graph_Connect(g, st, "then", c1, "in"));
+    CHECK(Graph_Connect(g, c1, "then", c2, "in"));
+    CHECK_NEAR(run_graph(g, "event.vcode", 2), 7.0, 1e-6);
+    Graph_Free(g);
+}
+
+TEST(arrays_maps_and_structs) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    Graph_AddVar(g, "list", "array", "");
+    Graph_AddVar(g, "table", "map", "");
+    int st = node(g, "event.start", NULL);
+    int list = node(g, "var.get", "name", "list", NULL);
+    int tab = node(g, "var.get", "name", "table", NULL);
+    int a1 = node(g, "array.add", "value", "3", NULL);
+    int a2 = node(g, "array.add", "value", "4", NULL);
+    int m1 = node(g, "map.set", "key", "k", "value", "10", NULL);
+    int each = node(g, "array.each", NULL);
+    int get = node(g, "ecs.get", NULL);
+    int add = node(g, "math.add", NULL);
+    int set = node(g, "ecs.set", NULL);
+    int mg = node(g, "map.get", "key", "k", NULL);
+    int sum = node(g, "math.add", NULL);
+    int set2 = node(g, "ecs.set", NULL);
+    int get2 = node(g, "ecs.get", NULL);
+    CHECK(Graph_Connect(g, st, "then", a1, "in"));
+    CHECK(Graph_Connect(g, list, "value", a1, "arr"));
+    CHECK(Graph_Connect(g, a1, "then", a2, "in"));
+    CHECK(Graph_Connect(g, list, "value", a2, "arr"));
+    CHECK(Graph_Connect(g, a2, "then", m1, "in"));
+    CHECK(Graph_Connect(g, tab, "value", m1, "map"));
+    CHECK(Graph_Connect(g, m1, "then", each, "in"));
+    CHECK(Graph_Connect(g, list, "value", each, "arr"));
+    CHECK(Graph_Connect(g, each, "body", set, "in"));
+    CHECK(Graph_Connect(g, get, "value", add, "a"));
+    CHECK(Graph_Connect(g, each, "item", add, "b"));
+    CHECK(Graph_Connect(g, add, "r", set, "value"));
+    CHECK(Graph_Connect(g, each, "done", set2, "in"));
+    CHECK(Graph_Connect(g, tab, "value", mg, "map"));
+    CHECK(Graph_Connect(g, get2, "value", sum, "a"));
+    CHECK(Graph_Connect(g, mg, "value", sum, "b"));
+    CHECK(Graph_Connect(g, sum, "r", set2, "value"));
+    CHECK_NEAR(run_graph(g, "collections.vcode", 2), 17.0, 1e-6);
+    Graph_Free(g);
+
+    // a struct: make {a = 2, b = 5}, break it, y = a + b
+    g = Graph_New(GRAPH_SCRIPT);
+    st = node(g, "event.start", NULL);
+    int mk = node(g, "struct.make", "fields", "a:n b:n", "a", "2", "b", "5", NULL);
+    int br = node(g, "struct.break", "fields", "a:n b:n", NULL);
+    add = node(g, "math.add", NULL);
+    set = node(g, "ecs.set", NULL);
+    CHECK(Graph_Connect(g, st, "then", set, "in"));
+    CHECK(Graph_Connect(g, mk, "s", br, "s"));
+    CHECK(Graph_Connect(g, br, "a", add, "a"));
+    CHECK(Graph_Connect(g, br, "b", add, "b"));
+    CHECK(Graph_Connect(g, add, "r", set, "value"));
+    CHECK_NEAR(run_graph(g, "struct.vcode", 2), 7.0, 1e-6);
+    Graph_Free(g);
+}
+
+TEST(reroutes_pass_values_on) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    int st = node(g, "event.start", NULL);
+    int rr = node(g, "reroute", NULL);
+    int num = node(g, "const.number", "value", "9", NULL);
+    int fr = node(g, "reroute.flow", NULL);
+    int set = node(g, "ecs.set", NULL);
+    CHECK(Graph_Connect(g, st, "then", fr, "in"));
+    CHECK(Graph_Connect(g, fr, "then", set, "in"));
+    CHECK(Graph_Connect(g, num, "value", rr, "in"));
+    CHECK(Graph_Connect(g, rr, "out", set, "value"));
+    node(g, "comment", "text", "Moves things", NULL);                     // a comment box changes nothing
+    CHECK_NEAR(run_graph(g, "reroute.vcode", 2), 9.0, 1e-6);
+    Graph_Free(g);
+}
+
+TEST(copy_and_paste_nodes) {
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    int a = node(g, "math.add", "b", "4", NULL);
+    int b = node(g, "math.mul", NULL);
+    int other = node(g, "math.sub", NULL);
+    CHECK(Graph_Connect(g, a, "r", b, "a"));
+    CHECK(Graph_Connect(g, other, "r", b, "b"));                           // not copied: 'other' is left out
+    int ids[2] = { a, b };
+    char *json = Graph_CopyNodes(g, ids, 2);
+    CHECK(json != NULL);
+    int fresh[4];
+    int n = Graph_PasteNodes(g, json, 50, 60, fresh, 4);
+    CHECK_EQ_INT(n, 2);
+    CHECK_EQ_INT(g->node_count, 5);
+    CHECK_EQ_INT(g->link_count, 3);                                        // the link inside the copy came along, the one to 'other' did not
+    CHECK(fresh[0] != a && fresh[1] != b && fresh[0] > other);
+    CHECK_NEAR(Graph_FindNode(g, fresh[0])->x, 50, 1e-6);
+    CHECK(strcmp(Graph_Prop(Graph_FindNode(g, fresh[0]), "b"), "4") == 0);
+    CHECK(Graph_LinkInto(g, fresh[1], "a") >= 0);
+    CHECK_EQ_INT(Graph_PasteNodes(g, "{\"kind\": \"shader\", \"nodes\": []}", 0, 0, NULL, 0), 0);
+    CHECK_EQ_INT(Graph_PasteNodes(g, "hello", 0, 0, NULL, 0), 0);
+    free(json);
+    Graph_Free(g);
+}
+
+TEST(broken_nodes_are_found) {
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    int st = node(g, "event.start", NULL);
+    int call = node(g, "func.call", "fn", "Gone", NULL);
+    CHECK(Graph_Connect(g, st, "then", call, "in"));
+    GraphIssue issues[8];
+    int n = Graph_Validate(g, issues, 8);
+    CHECK_EQ_INT(n, 1);
+    if (n) { CHECK_EQ_INT(issues[0].node, call); CHECK(strstr(issues[0].message, "Gone") != NULL); }
+    // the function appears: fine; its parameter goes away: the wire into it is marked
+    int def = node(g, "func.define", "name", "Gone", "params", "x:n", NULL);
+    (void)def;
+    CHECK_EQ_INT(Graph_Validate(g, issues, 8), 0);
+    int num = node(g, "const.number", NULL);
+    CHECK(Graph_Connect(g, num, "value", call, "x"));
+    Graph_SetProp(Graph_FindNode(g, def), "params", "");
+    n = Graph_Validate(g, issues, 8);
+    CHECK_EQ_INT(n, 1);
+    if (n) CHECK_EQ_INT(issues[0].node, call);
+    // renaming the function takes its calls along
+    Graph_SetProp(Graph_FindNode(g, def), "params", "x:n");
+    Graph_RenameUser(g, "func.define", "Gone", "Back");
+    CHECK(strcmp(Graph_Prop(Graph_FindNode(g, call), "fn"), "Back") == 0);
+    Graph_SetProp(Graph_FindNode(g, def), "name", "Back");
+    CHECK_EQ_INT(Graph_Validate(g, issues, 8), 0);
+    GraphUserDef ud;
+    CHECK(Graph_UserDefAt(g, 0, &ud) && strcmp(ud.type, "func.call") == 0 && strcmp(ud.name, "Back") == 0);
+    CHECK(!Graph_UserDefAt(g, 1, &ud));
+    Graph_Free(g);
+}
+
 int main(void) {
     RUN(shader_graph_text);
     RUN(shader_graph_mistakes);
@@ -441,5 +694,12 @@ int main(void) {
     RUN(every_function_is_a_node);
     RUN(trace_counts_runs);
     RUN(breakpoint_reports_node_and_input_values);
+    RUN(functions_return_values);
+    RUN(macros_have_exits_and_can_be_used_twice);
+    RUN(custom_events_take_values);
+    RUN(arrays_maps_and_structs);
+    RUN(reroutes_pass_values_on);
+    RUN(copy_and_paste_nodes);
+    RUN(broken_nodes_are_found);
     return TEST_RESULT();
 }

@@ -106,17 +106,18 @@ int Graph_LinkInto(const Graph *g, int to, const char *to_pin) {
     return -1;
 }
 
-static bool kinds_fit(char out, char in) {
+bool Graph_PinsFit(char out, char in) {
     if (out == '>' || in == '>') return out == in;
     if (out == 't' || in == 't') return out == in;
     return true;                       // any data value goes to any data input: Lua converts or fails with a message
 }
+#define kinds_fit Graph_PinsFit
 
 bool Graph_Connect(Graph *g, int from, const char *from_pin, int to, const char *to_pin) {
     GraphNode *a = Graph_FindNode(g, from), *b = Graph_FindNode(g, to);
     if (!a || !b || from == to) return false;
     GraphNodeDef da, db;
-    if (!Graph_FindDef(g->kind, a->type, &da) || !Graph_FindDef(g->kind, b->type, &db)) return false;
+    if (!Graph_NodeDef(g, a, &da) || !Graph_NodeDef(g, b, &db)) return false;
     const GraphPin *po = Graph_DefPin(&da, from_pin), *pi = Graph_DefPin(&db, to_pin);
     if (!po || !pi || !po->output || pi->output || !kinds_fit(po->kind, pi->kind)) return false;
     bool one_in = pi->kind != 't' && pi->kind != '>', one_out = po->kind == '>';
@@ -292,4 +293,86 @@ bool Graph_Save(const Graph *g, const char *path) {
     if (!ok) Log_Error("Graph: cannot write %s", path);
     free(text);
     return ok;
+}
+
+// ---------- Copy and paste ----------
+
+static GraphNode *append_node(Graph *g, const GraphNode *like, int id) {
+    if (g->node_count == g->node_cap) {
+        int cap = g->node_cap ? g->node_cap * 2 : 32;
+        GraphNode *n = realloc(g->nodes, (size_t)cap * sizeof *n);
+        if (!n) return NULL;
+        g->nodes = n;
+        g->node_cap = cap;
+    }
+    GraphNode *n = &g->nodes[g->node_count++];
+    *n = *like;
+    n->id = id;
+    if (id >= g->next_id) g->next_id = id + 1;
+    return n;
+}
+
+static bool append_link(Graph *g, const GraphLink *like, int from, int to) {
+    if (g->link_count == g->link_cap) {
+        int cap = g->link_cap ? g->link_cap * 2 : 32;
+        GraphLink *n = realloc(g->links, (size_t)cap * sizeof *n);
+        if (!n) return false;
+        g->links = n;
+        g->link_cap = cap;
+    }
+    GraphLink *l = &g->links[g->link_count++];
+    *l = *like;
+    l->from = from;
+    l->to = to;
+    return true;
+}
+
+char *Graph_CopyNodes(const Graph *g, const int *ids, int count) {
+    Graph *t = Graph_New(g->kind);
+    if (!t) return NULL;
+    for (int i = 0; i < count; i++) {
+        const GraphNode *n = Graph_FindNode(g, ids[i]);
+        if (n && !Graph_FindNode(t, n->id)) append_node(t, n, n->id);
+    }
+    for (int i = 0; i < g->link_count; i++) {
+        const GraphLink *l = &g->links[i];
+        if (Graph_FindNode(t, l->from) && Graph_FindNode(t, l->to)) append_link(t, l, l->from, l->to);
+    }
+    char *json = t->node_count ? Graph_ToJson(t) : NULL;
+    Graph_Free(t);
+    return json;
+}
+
+int Graph_PasteNodes(Graph *g, const char *json, float dx, float dy, int *new_ids, int max) {
+    if (!json || json[0] != '{') return 0;
+    cJSON *doc = cJSON_Parse(json);
+    const char *want = g->kind == GRAPH_ANIM ? "animation" : g->kind == GRAPH_SHADER ? "shader" : "script";
+    bool ok = cJSON_IsObject(doc) && strcmp(str(doc, "kind"), want) == 0 && cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(doc, "nodes"));
+    cJSON_Delete(doc);
+    if (!ok) return 0;
+    Graph *t = Graph_FromJson(json, g->kind, NULL, 0);
+    if (!t) return 0;
+    int *map = malloc((size_t)(t->node_count + 1) * 2 * sizeof *map);       // old id, new id pairs
+    int added = 0;
+    for (int i = 0; map && i < t->node_count; i++) {
+        GraphNode *n = append_node(g, &t->nodes[i], g->next_id);
+        if (!n) break;
+        n->x += dx;
+        n->y += dy;
+        map[added * 2] = t->nodes[i].id;
+        map[added * 2 + 1] = n->id;
+        if (new_ids && added < max) new_ids[added] = n->id;
+        added++;
+    }
+    for (int i = 0; map && i < t->link_count; i++) {
+        int from = 0, to = 0;
+        for (int k = 0; k < added; k++) {
+            if (map[k * 2] == t->links[i].from) from = map[k * 2 + 1];
+            if (map[k * 2] == t->links[i].to) to = map[k * 2 + 1];
+        }
+        if (from && to) append_link(g, &t->links[i], from, to);
+    }
+    free(map);
+    Graph_Free(t);
+    return added;
 }

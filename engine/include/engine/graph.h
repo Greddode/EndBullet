@@ -27,6 +27,7 @@
 // are data; the "Surface" node takes the results.
 //
 // A pin's kind is one letter: > flow, n number, b bool, s string, e entity, 3 vector (or colour),
+// L array (a Lua list), M map (a Lua table keyed by anything), S struct (a table with named fields),
 // 2 two numbers (shader graphs), a any value (shader graphs: a number, 2 or 3; what goes in decides). Flow pins link to flow pins and data pins to data pins. A flow output has
 // one link; a data output may feed many inputs, a data input takes one link.
 #include <stdbool.h>
@@ -41,7 +42,7 @@ typedef enum { GRAPH_SCRIPT, GRAPH_ANIM, GRAPH_SHADER } GraphKind;
 #define GRAPH_MAX_PROPS 16
 #define GRAPH_MAX_PINS  16
 
-typedef struct { char key[24]; char value[64]; } GraphProp;
+typedef struct { char key[24]; char value[96]; } GraphProp;
 
 typedef struct {
     int       id;                       // unique in the graph, never reused
@@ -107,6 +108,9 @@ void   Graph_RemoveVar(Graph *g, const char *name);
 
 // ---------- Node types ----------
 
+// Pin kinds that go together: flow to flow, a 't' transition pin to another, any data to any data.
+bool   Graph_PinsFit(char out_kind, char in_kind);
+
 typedef struct {
     char name[24];
     char kind;               // '>' flow, n b s e 3 a data; animation graphs: 't' a transition pin
@@ -121,6 +125,7 @@ typedef struct {
     GraphPin  pins[GRAPH_MAX_PINS];  int pin_count;
     GraphProp props[GRAPH_MAX_PROPS]; int prop_count;     // properties with their default values
     bool      from_function;         // made from an engine function (EB_SCRIPT)
+    bool      per_graph;             // a call of something the graph defines: the add menu lists those through Graph_UserDefAt
 } GraphNodeDef;
 
 // The description of a node type; false if there is none (a graph of a newer version).
@@ -128,6 +133,48 @@ bool   Graph_FindDef(GraphKind kind, const char *type, GraphNodeDef *out);
 int    Graph_DefCount(GraphKind kind);                                  // for the add-node menu
 bool   Graph_DefAt(GraphKind kind, int index, GraphNodeDef *out);
 const GraphPin *Graph_DefPin(const GraphNodeDef *d, const char *name);
+
+// The description of one node of this graph. Like Graph_FindDef, but for the nodes whose pins
+// depend on what the graph holds or on the node's own properties (the pins are written in its
+// text properties as "name:kind name:kind"):
+//   func.define   "Function": name, params (its data outputs), returns
+//   func.return   "Return": the returns of the graph's function (property `of`, or the only one)
+//   func.call     "Call function": fn = a function's name
+//   macro.entry   "Macro": name, inputs, outputs (data), exits (names of the flow exits, "then" if none)
+//   macro.exit    "Macro exit": macro, exit (which flow exit it is), the macro's outputs as inputs
+//   macro.call    "Use macro": macro = a macro's name
+//   event.custom  "Custom event": name, params;  event.call "Call event": event = a custom event's name
+//   struct.make / struct.break: fields
+// A macro is drawn once and used many times: it is written out where it is used, so it may have
+// several flow exits and may Wait. A function runs as a function: one flow out, and its values
+// come back through Return. Nodes with an unknown name keep their properties' pins.
+// The node that defines a function, macro or custom event (type func.define, macro.entry or event.custom) by name, NULL if there is none.
+// An empty name finds the only one of its type.
+const GraphNode *Graph_FindDefinition(const Graph *g, const char *definition_type, const char *name);
+bool   Graph_NodeDef(const Graph *g, const GraphNode *n, GraphNodeDef *out);
+// What the graph defines, for the add-node menu: kind 'f' functions, 'm' macros, 'e' custom
+// events. index 0..; false past the end. title is "Call name" / "Use name"; the node is `type`
+// with `prop`=`name`.
+typedef struct { char type[24]; char prop[8]; char name[32]; char title[48]; } GraphUserDef;
+bool   Graph_UserDefAt(const Graph *g, int index, GraphUserDef *out);
+// A function, macro or custom event is renamed: the nodes that use it follow.
+void   Graph_RenameUser(Graph *g, const char *definition_type, const char *old_name, const char *new_name);
+
+// ---------- Copy and paste ----------
+
+// The nodes `ids` with the links among them as JSON text (malloc'd; free it).
+char  *Graph_CopyNodes(const Graph *g, const int *ids, int count);
+// Adds what Graph_CopyNodes wrote, moved by (dx, dy) and with new ids (which go to new_ids, up to
+// max). Returns how many nodes were added, 0 if the text is not a copy of nodes of this kind of graph.
+int    Graph_PasteNodes(Graph *g, const char *json, float dx, float dy, int *new_ids, int max);
+
+// ---------- Checking ----------
+
+typedef struct { int node; char message[96]; } GraphIssue;
+// What is broken in a visual script, before it runs: unknown nodes, wires to pins that are gone,
+// calls to functions, macros and events that do not exist, names defined twice. One issue per
+// node at most. Returns how many went to out (up to max).
+int    Graph_Validate(const Graph *g, GraphIssue *out, int max);
 
 // ---------- Compiling ----------
 
