@@ -1,5 +1,6 @@
 #include "script/script_view.h"
 #include "script/lua_lex.h"
+#include "script/script_ide.h"
 #include "app/prefs.h"
 #include <raylib.h>
 #include "ui/nk_config.h"
@@ -29,6 +30,8 @@ static int    clicks;
 static struct nk_vec2 click_at;
 static int    sb_drag;                     // 1 vertical, 2 horizontal
 static float  sb_grab;
+static bool   goto_asked;                  // Ctrl+click on a name: go to its definition
+static size_t goto_at;
 
 // Per text: the lexer state at each line's start, and the widest line (about)
 static const TextBuffer *cached;
@@ -37,6 +40,7 @@ static int   *states;
 static size_t states_cap;
 static float  widest;
 
+bool ScriptView_TakeGoto(size_t *offset) { if (!goto_asked) return false; goto_asked = false; *offset = goto_at; return true; }
 void ScriptView_Follow(void) { if (!follow) follow = 1; }
 void ScriptView_Center(void) { follow = 2; }
 void ScriptView_Reset(void) { dragging = false; sb_drag = 0; want_x = -1; if (!follow) follow = 1; cached = NULL; }
@@ -227,8 +231,11 @@ static void handle_keys(ScriptDoc *d) {
     TextBuffer *t = d->text;
     bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     bool alt = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
-    bool shift = shift_down(), acted = true, keep_x = false;
-    if (key(KEY_LEFT)) TextBuffer_Move(t, ctrl ? TEXT_WORD_LEFT : TEXT_LEFT, shift);
+    bool shift = shift_down(), acted = true, keep_x = false, typed = false;
+    bool popup_key = ScriptIde_PopupKeys(d);         // the completion list takes Up, Down, Enter, Tab, Escape
+    if (ctrl && IsKeyPressed(KEY_SPACE)) { ScriptIde_Complete(d); return; }
+    if (popup_key || alt) { if (alt) acted = false; }
+    else if (key(KEY_LEFT)) TextBuffer_Move(t, ctrl ? TEXT_WORD_LEFT : TEXT_LEFT, shift);
     else if (key(KEY_RIGHT)) TextBuffer_Move(t, ctrl ? TEXT_WORD_RIGHT : TEXT_RIGHT, shift);
     else if (key(KEY_UP)) { vertical(t, -1, shift); keep_x = true; }
     else if (key(KEY_DOWN)) { vertical(t, 1, shift); keep_x = true; }
@@ -247,8 +254,10 @@ static void handle_keys(ScriptDoc *d) {
         s[utf8(c, s)] = 0;
         TextBuffer_Type(t, s);
         acted = true;
+        typed = true;
     }
     if (!acted) return;
+    ScriptIde_AfterKeys(d, typed, !popup_key);
     if (!keep_x) want_x = -1;
     ScriptView_Follow();
     blink_from = GetTime();
@@ -287,6 +296,7 @@ static bool matches(const char *s, const char *needle, size_t m, bool match_case
 bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, bool keys, const ScriptViewMarks *marks) {
     font = ctx->style.font;
     TextBuffer *t = d->text;
+    ScriptIde_Frame(d);
     line_h = roundf(font->height * 1.4f);
     tab_px = width("    ", 4);
     if (tab_px <= 0) tab_px = 4 * font->height * 0.5f;
@@ -313,7 +323,13 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
     if (mline < 0) mline = 0;
     if (mline >= lines) mline = lines - 1;
     bool any_press = over && (pressed(in, NK_BUTTON_LEFT) || pressed(in, NK_BUTTON_RIGHT));
-    if (over && pressed(in, NK_BUTTON_LEFT) && nk_input_is_mouse_hovering_rect(in, hit)) {
+    bool ide = ScriptIde_Enabled(d);
+    bool on_popup = ScriptIde_PopupHit(mx, my);
+    bool gutter_click = ide && over && !on_popup && pressed(in, NK_BUTTON_LEFT) && mx < r.x + 16;
+    bool ctrl_click = ide && over && !on_popup && pressed(in, NK_BUTTON_LEFT) && mx >= tr.x && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
+    if (gutter_click) ScriptIde_ToggleBreakpoint(d->rel, mline + 1);
+    else if (ctrl_click) { goto_asked = true; goto_at = pos_at(t, mline, mx - ox); }
+    else if (over && !on_popup && pressed(in, NK_BUTTON_LEFT) && nk_input_is_mouse_hovering_rect(in, hit)) {
         double now = GetTime();
         bool near = fabsf(mx - click_at.x) < 5 && fabsf(my - click_at.y) < 5;
         clicks = now - last_click < CLICK_GAP && near ? clicks % 3 + 1 : 1;
@@ -330,7 +346,7 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
         dragging = true;
         want_x = -1;
         blink_from = now;
-    } else if (over && pressed(in, NK_BUTTON_RIGHT) && nk_input_is_mouse_hovering_rect(in, hit)) {
+    } else if (over && !on_popup && pressed(in, NK_BUTTON_RIGHT) && nk_input_is_mouse_hovering_rect(in, hit)) {
         size_t pos = pos_at(t, mline, mx - ox), from, to;   // outside the selection: the cursor moves there
         TextBuffer_Selection(t, &from, &to);
         if (pos < from || pos > to || from == to) TextBuffer_SetCursor(t, pos, false);
@@ -421,6 +437,25 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
         for (int k = 0; k < count && ox + x < right; k++)
             draw_run(cv, ox, y + ty, right, &x, s + a + spans[k].start, spans[k].len, p.kind[spans[k].kind]);
     }
+    if (ide) {                                        // warnings: wavy lines under the names
+        bool light = Prefs()->theme == THEME_LIGHT;
+        for (int i = 0; i < ScriptIde_DiagCount(); i++) {
+            const LuaIdeDiag *g = ScriptIde_Diag(i);
+            int l = g->line - 1;
+            if (l < first || l > last) continue;
+            size_t a = TextBuffer_LineStart(t, l), z = TextBuffer_LineEnd(t, l), o = (size_t)g->offset, e = (size_t)(g->offset + g->len);
+            if (o < a || o > z) continue;
+            if (e > z) e = z;
+            float x1 = ox + advance(0, s + a, (int)(o - a)), x2 = ox + advance(0, s + a, (int)(e - a)), y = oy + (float)l * line_h + line_h - 3;
+            struct nk_color c = g->severity == LUAIDE_WARNING ? (light ? nk_rgb(200, 130, 0) : nk_rgb(235, 190, 70)) : (light ? nk_rgba(90, 100, 130, 150) : nk_rgba(160, 170, 200, 130));
+            if (g->severity == LUAIDE_HINT) { nk_stroke_line(cv, x1, y + 1, x2, y + 1, 1, c); continue; }
+            for (float xx = x1; xx < x2; xx += 2) {
+                float xe = xx + 2 < x2 ? xx + 2 : x2;
+                bool up = ((int)((xx - x1) / 2)) % 2 == 0;
+                nk_stroke_line(cv, xx, up ? y + 1.5f : y - 0.5f, xe, up ? y - 0.5f : y + 1.5f, 1, c);
+            }
+        }
+    }
     if (keys && fmod(GetTime() - blink_from, 1.0) < 0.6) {
         float y = oy + (float)cur_line * line_h;
         nk_fill_rect(cv, nk_rect(ox + cx - 0.5f, y + 1, 2, line_h - 2), 0, p.caret);
@@ -432,12 +467,23 @@ bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, boo
         float w = width(num, n);
         bool err = marks && l + 1 == marks->error_line;
         if (err) nk_fill_rect(cv, nk_rect(r.x + 3, y + 3, 4, line_h - 6), 2, p.err);
+        if (ide && ScriptIde_HasBreakpoint(d->rel, l + 1)) nk_fill_circle(cv, nk_rect(r.x + 3, y + (line_h - 10) * 0.5f, 10, 10), nk_rgb(225, 70, 60));
+        else if (ide && over && mx < r.x + 16 && mline == l) nk_fill_circle(cv, nk_rect(r.x + 3, y + (line_h - 10) * 0.5f, 10, 10), nk_rgba(225, 70, 60, 90));
         nk_draw_text(cv, nk_rect(r.x + gw - 8 - w, y + ty, w + 1, font->height), num, n, font, nk_rgba(0, 0, 0, 0),
                      err ? p.err : l == cur_line ? p.number_cur : p.number);
     }
     nk_push_scissor(cv, old);
     scrollbar(ctx, nk_rect(tr.x + tr.w, r.y, SB, tr.h), true, tr.h, max_y, &d->scroll_y, 1, over || sb_drag == 1);
     if (hbar) scrollbar(ctx, nk_rect(tr.x, tr.y + tr.h, tr.w, SB), false, tr.w, max_x, &d->scroll_x, 2, over || sb_drag == 2);
+    if (ide) {
+        int hover = -1;
+        if (over && !dragging && mx >= tr.x && !on_popup) {
+            size_t hp = pos_at(t, mline, mx - ox);
+            if (hp < TextBuffer_LineEnd(t, mline) && mx - ox <= advance(0, s + TextBuffer_LineStart(t, mline), (int)(TextBuffer_LineEnd(t, mline) - TextBuffer_LineStart(t, mline)))) hover = (int)hp;
+        }
+        float cy = oy + (float)cur_line * line_h;
+        ScriptIde_DrawOverlay(ctx, d, nk_rect(r.x, r.y, r.w, r.h), ox + cx, cy, cy + line_h, line_h, hover);
+    }
     return any_press;
 }
 

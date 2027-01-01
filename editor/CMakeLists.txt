@@ -16,6 +16,15 @@ target_compile_definitions(ebeditor PRIVATE EB_SOURCE_DIR="${EndBullet_SOURCE_DI
 # The UI font, Inter (SIL Open Font License: engine/fonts/Inter-OFL.txt), built into the editor.
 include(${CMAKE_CURRENT_SOURCE_DIR}/../engine/fonts/embed.cmake)
 embed_file(${CMAKE_CURRENT_SOURCE_DIR}/../engine/fonts/Inter-Medium.ttf ${CMAKE_CURRENT_BINARY_DIR}/generated/ui_font.h ui_font)
+# The script API's list (engine/api), for the Lua editor's completion and warnings: made by the engine's build
+set(EDITOR_API_JSON ${CMAKE_BINARY_DIR}/engine/generated/api.json)
+add_custom_target(editor_api_json
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${EDITOR_API_JSON} -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/generated/api_json.h -DNAME=api_json
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_bytes.cmake
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/generated/api_json.h
+    COMMENT "Embedding api.json in the editor" VERBATIM)
+add_dependencies(editor_api_json engine_script_bindings)
+add_dependencies(ebeditor editor_api_json)
 target_include_directories(ebeditor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_include_directories(ebeditor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/third_party
                            ${CMAKE_CURRENT_SOURCE_DIR}/../engine/third_party/sokol)

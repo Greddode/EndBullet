@@ -6,6 +6,7 @@
 // shortcuts (copy, undo, find, ...) are actions, in nk_script.c.
 #include "script/script_docs.h"
 #include <stdbool.h>
+#include <stddef.h>
 struct nk_context;
 struct nk_rect;
 
@@ -17,6 +18,7 @@ typedef struct {
 
 // keys: the text has the keyboard this frame. Returns true when the mouse pressed in it.
 bool ScriptView_Draw(struct nk_context *ctx, ScriptDoc *d, struct nk_rect r, bool keys, const ScriptViewMarks *marks);
+bool ScriptView_TakeGoto(size_t *offset);   // Ctrl+click on a name: where (once)
 void ScriptView_Follow(void);     // brings the cursor into view at the next draw
 void ScriptView_Center(void);     // the same, with its line in the middle
 bool ScriptView_MouseFree(const struct nk_context *ctx);   // no menu or window over the mouse

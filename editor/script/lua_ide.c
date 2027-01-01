@@ -905,6 +905,12 @@ bool LuaIde_Definition(const LuaIdeDoc *d, int offset, int *def_offset) {
     return true;
 }
 
+bool LuaIde_GlobalDefinition(const LuaIdeDoc *d, const char *name, int *def_offset) {
+    for (int i = 0; d && i < d->sym_n; i++)
+        if (d->syms[i].global && d->syms[i].defined && strcmp(d->syms[i].name, name) == 0) { if (def_offset) *def_offset = d->syms[i].decl_off; return true; }
+    return false;
+}
+
 int LuaIde_Uses(const LuaIdeDoc *d, int offset, LuaIdeSpan *out, int max) {
     const Occ *o = occ_at(d, offset);
     if (!o) return 0;

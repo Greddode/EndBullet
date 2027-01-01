@@ -8,6 +8,7 @@
 #include "app/actions.h"
 #include "script/script_docs.h"
 #include "script/script_view.h"
+#include "script/script_ide.h"
 #include "app/external_editor.h"
 #include "engine/script.h"
 #include "engine/log.h"
@@ -21,7 +22,7 @@
 #define STATUS_H    20
 #define CHECK_DELAY 0.35          // seconds after the last edit before the syntax check
 
-typedef enum { FIND_NONE, FIND_FIND, FIND_REPLACE, FIND_GOTO } FindMode;
+typedef enum { FIND_NONE, FIND_FIND, FIND_REPLACE, FIND_GOTO, FIND_RENAME } FindMode;
 
 static int      active = -1;      // the shown script
 static bool     focused;          // its text has the keyboard
@@ -39,6 +40,16 @@ static double   check_due;
 static bool     check_pending;
 static char     syntax[256];
 static int      syntax_line;
+// Names (script_ide.h): where Go to definition came from, the uses found, the rename
+typedef struct { char rel[256]; int line; } NavSpot;
+static NavSpot  nav[32];
+static int      nav_n;
+static ScriptIdeSpot uses[200];
+static int      uses_n;
+static char     uses_name[64];
+static char     rename_text[64], rename_error[160];
+static size_t   rename_at;
+#define USES_H  130
 
 static ScriptDoc *doc(void) { return ScriptDocs_At(active); }
 static TextBuffer *text(void) { ScriptDoc *d = doc(); return d ? d->text : NULL; }
@@ -229,6 +240,68 @@ static void replace_all(void) {
     ScriptView_Follow();
 }
 
+// ---------- Names ----------
+
+static void nav_push(ScriptDoc *d) {
+    if (nav_n == 32) { memmove(nav, nav + 1, 31 * sizeof *nav); nav_n--; }
+    snprintf(nav[nav_n].rel, sizeof nav[nav_n].rel, "%s", d->rel);
+    nav[nav_n++].line = TextBuffer_LineOf(d->text, TextBuffer_Cursor(d->text)) + 1;
+}
+
+// To a line and column (1-based), in this script or another
+static void jump_to(ScriptDoc *d, const char *rel, int line, int col) {
+    nav_push(d);
+    if (rel[0] && strcmp(rel, d->rel) != 0) { NkScript_Open(rel, line, NULL); d = doc(); }
+    else go_to_line(d, line);
+    if (d && col > 1) {
+        size_t p = TextBuffer_LineStart(d->text, line - 1) + (size_t)(col - 1);
+        if (p <= TextBuffer_LineEnd(d->text, line - 1)) TextBuffer_SetCursor(d->text, p, false);
+    }
+}
+
+static void goto_definition_at(size_t offset) {
+    ScriptDoc *d = doc();
+    char rel[256];
+    int line, col;
+    if (!d) return;
+    if (ScriptIde_Definition(d, offset, rel, sizeof rel, &line, &col)) jump_to(d, rel, line, col);
+}
+
+void NkScript_GotoDefinition(void) { ScriptDoc *d = doc(); if (d) goto_definition_at(TextBuffer_Cursor(d->text)); }
+
+void NkScript_Back(void) {
+    ScriptDoc *d = doc();
+    if (!d || nav_n == 0) return;
+    NavSpot n = nav[--nav_n];
+    if (strcmp(n.rel, d->rel) == 0) go_to_line(d, n.line);
+    else NkScript_Open(n.rel, n.line, NULL);
+}
+
+void NkScript_FindUses(void) {
+    ScriptDoc *d = doc();
+    if (!d) return;
+    uses_n = ScriptIde_Uses(d, TextBuffer_Cursor(d->text), uses, 200);
+    uses_name[0] = 0;
+    ScriptIde_NameAt(d, TextBuffer_Cursor(d->text), uses_name, sizeof uses_name);
+}
+
+void NkScript_ToggleBreakpoint(void) {
+    ScriptDoc *d = doc();
+    if (d && ScriptIde_Enabled(d)) ScriptIde_ToggleBreakpoint(d->rel, TextBuffer_LineOf(d->text, TextBuffer_Cursor(d->text)) + 1);
+}
+
+void NkScript_Rename(void) {
+    ScriptDoc *d = doc();
+    if (!d || !ScriptIde_Enabled(d)) return;
+    size_t from, to;
+    TextBuffer_Selection(d->text, &from, &to);
+    rename_at = TextBuffer_Cursor(d->text);
+    if (!ScriptIde_NameAt(d, rename_at, rename_text, sizeof rename_text)) { snprintf(rename_error, sizeof rename_error, "Put the cursor on a name first"); rename_text[0] = 0; }
+    else rename_error[0] = 0;
+    find_mode = FIND_RENAME;
+    find_focus = true;
+}
+
 // ---------- Drawing ----------
 
 static float font_width(struct nk_context *ctx, const char *s) {
@@ -323,6 +396,28 @@ static float find_bar(struct nk_context *ctx, ScriptDoc *d) {
     float row = BAR_H + ctx->style.window.spacing.y;
     if (find_focus) raise_window = true;
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    if (find_mode == FIND_RENAME) {
+        nk_layout_row_template_begin(ctx, BAR_H);
+        nk_layout_row_template_push_static(ctx, 80);
+        nk_layout_row_template_push_static(ctx, 200);
+        nk_layout_row_template_push_static(ctx, 80);
+        nk_layout_row_template_push_dynamic(ctx);
+        nk_layout_row_template_push_static(ctx, 24);
+        nk_layout_row_template_end(ctx);
+        nk_label(ctx, "Rename to", NK_TEXT_LEFT);
+        if (find_focus) { nk_edit_focus(ctx, 0); find_focus = false; }
+        nk_flags ev = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, rename_text, (int)sizeof rename_text, nk_filter_default);
+        bool go = nk_button_label(ctx, "Rename") || (ev & NK_EDIT_COMMITED);
+        nk_label_colored(ctx, rename_error, NK_TEXT_LEFT, nk_rgb(240, 100, 90));
+        bool close = nk_button_symbol(ctx, NK_SYMBOL_X) || escape_in(ev);
+        if (go) {
+            char err[160] = "";
+            if (ScriptIde_Rename(d, rename_at, rename_text, err, sizeof err) > 0) close = true;
+            else snprintf(rename_error, sizeof rename_error, "%s", err);
+        }
+        if (close) close_bar();
+        return row;
+    }
     if (find_mode == FIND_GOTO) {
         nk_layout_row_template_begin(ctx, BAR_H);
         nk_layout_row_template_push_static(ctx, 80);
@@ -457,7 +552,8 @@ static void status_bar(struct nk_context *ctx, ScriptDoc *d) {
         }
     } else {
         char info[320];
-        snprintf(info, sizeof info, "%s%s", d->rel, d->missing ? "  (deleted: saving writes it again)" : "");
+        if (ScriptIde_Note()[0]) snprintf(info, sizeof info, "%s", ScriptIde_Note());
+        else snprintf(info, sizeof info, "%s%s", d->rel, d->missing ? "  (deleted: saving writes it again)" : "");
         nk_label_colored(ctx, info, NK_TEXT_LEFT, grey);
     }
 }
@@ -470,7 +566,7 @@ static void menu_item(struct nk_context *ctx, const char *label, const char *act
 }
 
 static void context_menu(struct nk_context *ctx, struct nk_rect r) {
-    if (!nk_contextual_begin(ctx, 0, nk_vec2(250, 320), r)) return;
+    if (!nk_contextual_begin(ctx, 0, nk_vec2(270, 400), r)) return;
     nk_layout_row_dynamic(ctx, 22, 1);
     menu_item(ctx, "Undo", "script.undo", NkScript_Undo);
     menu_item(ctx, "Redo", "script.redo", NkScript_Redo);
@@ -483,8 +579,39 @@ static void context_menu(struct nk_context *ctx, struct nk_rect r) {
     menu_item(ctx, "Find", "script.find", NkScript_Find);
     menu_item(ctx, "Replace", "script.replace", NkScript_Replace);
     menu_item(ctx, "Go to line", "script.goto_line", NkScript_GotoLine);
+    if (ScriptIde_Enabled(doc())) {
+        menu_item(ctx, "Go to definition", "script.goto_definition", NkScript_GotoDefinition);
+        menu_item(ctx, "Find uses", "script.find_uses", NkScript_FindUses);
+        menu_item(ctx, "Rename", "script.rename", NkScript_Rename);
+        menu_item(ctx, "Toggle breakpoint", "script.toggle_breakpoint", NkScript_ToggleBreakpoint);
+    }
     menu_item(ctx, "Save", "script.save", NkScript_Save);
     nk_contextual_end(ctx);
+}
+
+// The uses of a name, found by Find uses: a click goes there
+static void uses_panel(struct nk_context *ctx) {
+    nk_layout_row_dynamic(ctx, USES_H, 1);
+    if (!nk_group_begin(ctx, "script_uses", NK_WINDOW_BORDER)) return;
+    nk_layout_row_template_begin(ctx, 22);
+    nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_push_static(ctx, 24);
+    nk_layout_row_template_end(ctx);
+    char head[160];
+    snprintf(head, sizeof head, "%d use%s of '%s'", uses_n, uses_n == 1 ? "" : "s", uses_name);
+    nk_label_colored(ctx, head, NK_TEXT_LEFT, nk_rgb(140, 140, 140));
+    bool close = nk_button_symbol(ctx, NK_SYMBOL_X);
+    for (int i = 0; i < uses_n && !close; i++) {
+        nk_layout_row_dynamic(ctx, 20, 1);
+        char row[420];
+        snprintf(row, sizeof row, "%s:%d   %s", uses[i].rel, uses[i].line, uses[i].text);
+        if (nk_select_label(ctx, row, NK_TEXT_LEFT, false)) {
+            ScriptDoc *d = doc();
+            if (d) jump_to(d, uses[i].rel, uses[i].line, uses[i].col);
+        }
+    }
+    nk_group_end(ctx);
+    if (close) uses_n = 0;
 }
 
 void NkScript_Panel(struct nk_context *ctx) {
@@ -508,7 +635,8 @@ void NkScript_Panel(struct nk_context *ctx) {
     if (find_mode != FIND_NONE) used += find_bar(ctx, d);
     d = doc();                                       // (a bar may have changed it)
     if (!d) return;
-    float text_h = area.h - used - STATUS_H - 2 * sp;
+    float uh = uses_n ? USES_H + sp : 0;
+    float text_h = area.h - used - STATUS_H - 2 * sp - uh;
     if (text_h < 40) text_h = 40;
     nk_layout_row_dynamic(ctx, text_h, 1);
     struct nk_rect r;
@@ -522,8 +650,11 @@ void NkScript_Panel(struct nk_context *ctx) {
         bool finding = find_mode == FIND_FIND || find_mode == FIND_REPLACE;
         ScriptViewMarks marks = { finding ? find_text : NULL, match_case, d->mark[0] ? d->mark_line : syntax_line };
         ScriptView_Draw(ctx, d, r, keys, &marks);
+        size_t at;
+        if (ScriptView_TakeGoto(&at)) goto_definition_at(at);
         context_menu(ctx, r);
     }
+    if (uses_n) uses_panel(ctx);
     status_bar(ctx, d);
 }
 

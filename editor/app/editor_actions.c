@@ -142,6 +142,11 @@ static const Action actions[] = {
     { "script.find_next",    "Find next",      NkScript_FindNext,           script_keys,     { { KEY_F3, 0 }, { KEY_G, CTRL } }, "script" },
     { "script.find_prev",    "Find previous",  NkScript_FindPrev,           script_keys,     { { KEY_F3, SHIFT }, { KEY_G, CTRL | SHIFT } }, "script" },
     { "script.goto_line",    "Go to line",     NkScript_GotoLine,           script_keys,     { { KEY_L, CTRL }, NOKEY }, "script" },
+    { "script.goto_definition", "Go to definition", NkScript_GotoDefinition, script_keys, { { KEY_F12, 0 }, NOKEY }, "script" },
+    { "script.find_uses",    "Find uses",      NkScript_FindUses,           script_keys,     { { KEY_F12, SHIFT }, NOKEY }, "script" },
+    { "script.rename",       "Rename name",    NkScript_Rename,             script_keys,     { { KEY_F2, 0 }, NOKEY }, "script" },
+    { "script.back",         "Back to where I was", NkScript_Back,          script_keys,     { { KEY_LEFT, ACTION_ALT }, NOKEY }, "script" },
+    { "script.toggle_breakpoint", "Toggle breakpoint", NkScript_ToggleBreakpoint, script_keys, { { KEY_F9, 0 }, NOKEY }, "script" },
     { "script.next_tab",     "Next script",    NkScript_NextTab,            script_keys,     { { KEY_TAB, CTRL }, { KEY_PAGE_DOWN, CTRL } }, "script" },
     { "script.prev_tab",     "Previous script", NkScript_PrevTab,           script_keys,     { { KEY_TAB, CTRL | SHIFT }, { KEY_PAGE_UP, CTRL } }, "script" },
 };

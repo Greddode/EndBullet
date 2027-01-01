@@ -82,6 +82,11 @@ void NkScript_Replace(void);
 void NkScript_FindNext(void);
 void NkScript_FindPrev(void);
 void NkScript_GotoLine(void);
+void NkScript_GotoDefinition(void);   // Lua: to where the name under the cursor is defined (also in another script)
+void NkScript_FindUses(void);
+void NkScript_Rename(void);
+void NkScript_Back(void);             // to where Go to definition came from
+void NkScript_ToggleBreakpoint(void);
 void NkScript_NextTab(void);
 void NkScript_PrevTab(void);
 // nk_ui.c: the UI editor (engine/gui.h), drawn in the Viewport panel's place in the UI workspace

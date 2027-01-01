@@ -53,6 +53,8 @@ bool LuaIde_Signature(const LuaIdeDoc *d, int offset, char *sig, int size, int *
 bool LuaIde_NameAt(const LuaIdeDoc *d, int offset, char *name, int size, bool *global);
 // Where the name at offset is defined in this text (*def_offset); false if it is not (an API name, a name of another script)
 bool LuaIde_Definition(const LuaIdeDoc *d, int offset, int *def_offset);
+// Where a global of this name is defined in this text
+bool LuaIde_GlobalDefinition(const LuaIdeDoc *d, const char *name, int *def_offset);
 // Every place the name at offset stands for the same thing (the definition among them). Returns how many.
 int LuaIde_Uses(const LuaIdeDoc *d, int offset, LuaIdeSpan *out, int max);
 // Every place a global of this name is used or defined in this text, for finding uses in other scripts
