@@ -110,7 +110,8 @@ static void analyze_now(ScriptDoc *d) {
     double t0 = GetTime();
     LuaIde_Free(ana);
     collect_extras(d->rel);
-    ana = LuaIde_AnalyzeWith(TextBuffer_Text(d->text), (int)TextBuffer_Length(d->text), ScriptIde_Api(), extras, extras_n);
+    bool addon = strstr(d->rel, "addons/") || strstr(d->rel, "addons\\");      // an add-on's script uses the editor's functions: no names to check
+    ana = LuaIde_AnalyzeWith(TextBuffer_Text(d->text), (int)TextBuffer_Length(d->text), addon ? NULL : ScriptIde_Api(), extras, extras_n);
     ana_text = d->text;
     ana_ver = TextBuffer_Version(d->text);
     snprintf(ana_rel, sizeof ana_rel, "%s", d->rel);
