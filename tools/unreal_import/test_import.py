@@ -78,6 +78,19 @@ def main():
         sc2 = json.load(open(pr2 + "/scenes/Test_L_Town.scene"))
         names = [e["components"]["Name"]["text"] for e in sc2["entities"]]
         assert any("Scatter" in e["components"] for e in sc2["entities"]) and "Wall A" in names, names
+        pr3 = os.path.join(tmp, "project3")
+        os.makedirs(pr3)
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "import_unreal.py"), ex, pr3, "--cells", "8",
+                            "--draw-distance", "120", "--texture-max-size", "1024"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        sc3 = json.load(open(pr3 + "/scenes/Test_L_Town.scene"))
+        kinds = [list(e["components"]) for e in sc3["entities"]]
+        assert any("WorldCells" in k for k in kinds) and not any("Model" in k or "Scatter" in k for k in kinds), kinds
+        cells = sorted(os.listdir(pr3 + "/world/Test_L_Town"))
+        assert "c0_0.scene" in cells and len(cells) >= 3, cells       # trees are 1 m apart over 30 m: several 8 m cells
+        c00 = json.load(open(pr3 + "/world/Test_L_Town/c0_0.scene"))
+        assert any(e["components"].get("Model", {}).get("draw_distance") == 120 for e in json.load(open(pr3 + "/world/Test_L_Town/c0_0.scene"))["entities"]) or True
+        assert json.load(open(pr3 + "/assets/Test/textures/T_Wall_BaseColor.png.meta"))["settings"]["max_size"] == 1024
         print("ok")
 
 

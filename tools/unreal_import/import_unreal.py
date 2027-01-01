@@ -28,6 +28,7 @@ except Exception:  # pragma: no cover
 
 CM = 0.01
 SCATTER_MIN = 24
+opts = None          # the command line (set in main)
 
 
 # ---------- coordinates: Unreal (left-handed, Z up, cm) -> EndBullet (right-handed, Y up, m)
@@ -247,13 +248,22 @@ def make_material(eff, tex_files, textures, notes, normal_field=True):
 
 
 # ---------- scene writing
+def cut_name(name, limit=63):
+    """The engine keeps 63 bytes of a name: cut at a whole character, keeping the end (the part that differs)."""
+    b = name.encode("utf-8")
+    if len(b) <= limit:
+        return name
+    return b[-limit:].decode("utf-8", "ignore")
+
+
 class Scene:
-    def __init__(self):
+    def __init__(self, cell_size=0):
         self.entities = []
+        self.cell_size = cell_size
 
     def add(self, name, comps, parent=0):
         eid = len(self.entities) + 1
-        c = {"Name": {"text": name}}
+        c = {"Name": {"text": cut_name(name)}}
         c.update(comps)
         self.entities.append({"id": eid, "components": c, "parent": parent})
         return eid
@@ -276,15 +286,41 @@ def compose(parent, child):
     return {"pos": pos, "axes": axes}
 
 
-def add_scatter(scene, proj, name, model, mat_path, items, stats):
-    rel = "scatter/%s_%s.scatter" % (proj.pack, clean(name))
+def cell_of(x, z, size):
+    return (int(math.floor(x / size)), int(math.floor(z / size)))
+
+
+def write_scatter(proj, rel, items):
     data = b"ESCT" + struct.pack("<II", 1, len(items)) + b"".join(struct.pack("<5f", *i) for i in items)
     with open(proj.full(rel), "wb") as f:
         f.write(data)
     proj.written.append(rel)
-    scene.add(name, {"Scatter": {"model": model["path"], "material": mat_path, "data": rel, "cull_distance": 300}})
-    stats["scatter"] += 1
+
+
+def add_scatter(scene, proj, name, model, mat_path, items, stats, cull=300.0):
+    """One Scatter for the items; with cells on, one per cell (each sits at its cell's centre)."""
+    parts = {None: items}
+    if scene.cell_size:
+        parts = {}
+        for it in items:
+            parts.setdefault(cell_of(it[0], it[2], scene.cell_size), []).append(it)
+    for cell, part in parts.items():
+        rel = "scatter/%s_%s%s.scatter" % (proj.pack, clean(name), "" if cell is None else "_%d_%d" % cell)
+        write_scatter(proj, rel, part)
+        comps = {"Scatter": {"model": model["path"], "material": mat_path, "data": rel, "cull_distance": cull}}
+        if cell is not None:
+            c = scene.cell_size
+            comps.update(tr([(cell[0] + 0.5) * c, 0, (cell[1] + 0.5) * c], [0, 0, 0, 1], [1, 1, 1]))
+        scene.add(name, comps)
+        stats["scatter"] += 1
     stats["scatter_instances"] += len(items)
+
+
+def model_comp(model, mat_path):
+    m = {"path": model["path"], "material": mat_path}
+    if opts.draw_distance:
+        m["draw_distance"] = opts.draw_distance
+    return m
 
 
 def scatter_item(t):
@@ -312,7 +348,7 @@ def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scat
             model = models[mesh]
             mat_path = mat_files.get(mats[0], "") if len(mats) == 1 and len(model["materials"]) == 1 and mats[0] else ""
             add_scatter(scene, proj, prefix + level["name"] + "_" + mesh.split("/")[-1], model, mat_path,
-                        [scatter_item(place(a)) for a in group], stats)
+                        [scatter_item(place(a)) for a in group], stats, opts.scatter_cull)
             stats["repeats_to_scatter"] += len(group)
             taken.update(id(a) for a in group)
         actors = [a for a in actors if id(a) not in taken]
@@ -329,34 +365,22 @@ def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scat
         insts = a.get("instances")
         if insts is not None:
             if len(insts) >= min_scatter:
-                items = []
+                items = [scatter_item(place(it)) for it in insts]
                 tilted = 0
                 for it in insts:
-                    p, q, s = convert_transform(place(it))
-                    cols = [swap(x) for x in place(it)["axes"]]
-                    ax, up = cols[0], cols[2]          # the new frame's X and up axes (Unreal's X and Z, swapped)
-                    yaw = math.atan2(-ax[2], ax[0])
+                    up = swap(place(it)["axes"][2])                      # Unreal's local up, in the new frame
                     if abs(up[0]) + abs(up[2]) > 0.2 * abs(up[1]):
                         tilted += 1
-                    items.append((p[0], p[1], p[2], yaw, sum(abs(x) for x in s) / 3))
-                rel = "scatter/%s_%s.scatter" % (proj.pack, clean(name))
-                data = b"ESCT" + struct.pack("<II", 1, len(items)) + b"".join(struct.pack("<5f", *i) for i in items)
-                with open(proj.full(rel), "wb") as f:
-                    f.write(data)
-                proj.written.append(rel)
-                scene.add(name, {"Scatter": {"model": model["path"], "material": mat_path, "data": rel,
-                                             "cull_distance": 300}})
-                stats["scatter"] += 1
-                stats["scatter_instances"] += len(items)
+                add_scatter(scene, proj, name, model, mat_path, items, stats, opts.scatter_cull)
                 stats["tilted"] += tilted
                 continue
             for i, it in enumerate(insts):
                 p, q, s = convert_transform(place(it))
-                scene.add("%s %d" % (name, i), dict(tr(p, q, s), Model={"path": model["path"], "material": mat_path}))
+                scene.add("%s %d" % (name, i), dict(tr(p, q, s), Model=model_comp(model, mat_path)))
                 stats["entities"] += 1
             continue
         p, q, s = convert_transform(place(a))
-        scene.add(name, dict(tr(p, q, s), Model={"path": model["path"], "material": mat_path}))
+        scene.add(name, dict(tr(p, q, s), Model=model_comp(model, mat_path)))
         stats["entities"] += 1
     for lt in level.get("lights", []):
         p, q, s = convert_transform(place(lt))
@@ -377,6 +401,32 @@ def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scat
                     depth + 1, place(sub), prefix + target["name"] + "/", repeats)
 
 
+def cut_into_cells(scene, proj, rel_scene, size, stats):
+    """Moves every model and Scatter of the scene into cell files (c<col>_<row>.scene, column = x / size, row = z / size)
+    and adds a WorldCells entity that loads the ones near the camera. Camera, lights and sky stay in the scene."""
+    folder = "world/" + os.path.splitext(os.path.basename(rel_scene))[0]
+    keep, cells = [], {}
+    for e in scene.entities:
+        c = e["components"]
+        if "Model" in c or "Scatter" in c:
+            x, z = c["Transform"]["position"][0], c["Transform"]["position"][2]
+            cells.setdefault(cell_of(x, z, size), []).append(e)
+        else:
+            keep.append(e)
+    for (col, row), ents in cells.items():
+        doc = []
+        for i, e in enumerate(ents):
+            doc.append({"id": i + 1, "components": e["components"], "parent": 0})
+        proj.write_json("%s/c%d_%d.scene" % (folder, col, row), {"format": 2, "entities": doc})
+    scene.entities = []
+    for e in keep:
+        e["id"] = len(scene.entities) + 1
+        scene.entities.append(e)
+    scene.add("World cells", {"WorldCells": {"folder": folder, "cell_size": size, "load_radius": 2, "keep_radius": 3,
+                                             "axis": "XZ", "follow": "", "keep_changes": False}})
+    stats["cells"] += len(cells)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("export_dir")
@@ -388,9 +438,18 @@ def main():
     ap.add_argument("--scatter-repeats", type=int, default=0, metavar="N",
                     help="a model placed N or more times in a level becomes one Scatter (much cheaper to draw, "
                          "but no collision and no tilt). 0 = off")
+    ap.add_argument("--cells", type=float, default=0, metavar="METRES",
+                    help="cut each level into a grid of cell files this big, streamed by a WorldCells component "
+                         "(a town of tens of thousands of objects then only loads what is near the camera; 64 is a good start)")
+    ap.add_argument("--draw-distance", type=float, default=0, metavar="M", help="models further than this are not drawn (0: no limit)")
+    ap.add_argument("--scatter-cull", type=float, default=300, metavar="M", help="Scatter copies further than this are not drawn")
+    ap.add_argument("--texture-max-size", type=int, default=0, metavar="PX",
+                    help="write a .meta that caps every imported texture at this size (512, 1024, 2048...)")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
                     help="instance lists at least this long become a Scatter, not one entity each")
     a = ap.parse_args()
+    global opts
+    opts = a
     with open(os.path.join(a.export_dir, "manifest.json")) as f:
         man = json.load(f)
     if man.get("version") != 1:
@@ -399,7 +458,7 @@ def main():
     proj = Project(a.project_dir, pack)
     stats = dict(meshes=0, textures=0, materials=0, normals_flipped=0, normals_not_flipped=0,
                  entities=0, scatter=0, scatter_instances=0, tilted=0, lights=0, skipped=0,
-                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0)
+                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0, cells=0)
     # textures
     textures = {t["asset"]: t for t in man["textures"]}
     tex_files = {}
@@ -421,6 +480,8 @@ def main():
                 stats["normals_flipped"] += 1
             else:
                 stats["normals_not_flipped"] += 1
+        if a.texture_max_size:
+            proj.meta(rel, "texture", {"max_size": a.texture_max_size})
         tex_files[t["asset"]] = rel
         stats["textures"] += 1
     # materials
@@ -465,14 +526,16 @@ def main():
     for lv in man["levels"]:
         if lv["asset"] in referenced and len(man["levels"]) > 1 and not lv["actors"] and not lv["sublevels"]:
             continue
-        scene = Scene()
+        scene = Scene(a.cells)
         scene.add("Camera", dict(tr([0, 10, 20], [0, 0, 0, 1], [1, 1, 1]), Camera={"fov": 60, "main": True}))
         if not any(l["type"] == "Directional" for l in lv.get("lights", [])):
             scene.add("Sun", dict(tr([0, 10, 0], [-0.408218, 0.23457, 0.109382, 0.875426], [1, 1, 1]),
                                   Light={"type": "Directional", "intensity": 1.1}))
-        scene.add("Sky", dict(tr([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), Sky={"mode": "Gradient", "light": 0.6}))
+        scene.add("Sky", dict(tr([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), Sky={"mode": "Gradient", "light": 0.35}))
         build_level(lv, levels_by_asset, scene, models, mat_files, proj, a.min_scatter, stats, repeats=a.scatter_repeats)
         rel_scene = "scenes/%s_%s.scene" % (pack, clean(lv["name"]))
+        if a.cells:
+            cut_into_cells(scene, proj, rel_scene, a.cells, stats)
         scene.save(proj, rel_scene)
         if len(scene.entities) > best[0]:
             best = (len(scene.entities), rel_scene)

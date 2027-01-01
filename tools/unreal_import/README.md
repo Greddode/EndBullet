@@ -35,6 +35,16 @@ Levels that include other levels (level instances, World Partition pieces) are p
 
 `--scatter-repeats N` turns a model placed N or more times in one level into a Scatter (much cheaper to draw; no collision, no tilt, one size). Off by default.
 
+Options for big scenes (a town of tens of thousands of objects):
+
+| Option | Effect |
+| --- | --- |
+| `--cells METRES` | Cuts each level into cell files (`world/<scene>/c<col>_<row>.scene`) and adds a `WorldCells` entity, so only the cells near the camera are loaded. Scatters are split per cell too. 64 is a good start |
+| `--scatter-repeats N` | See above |
+| `--draw-distance M` | Models further than this are not drawn |
+| `--scatter-cull M` | Scatter copies further than this are not drawn (default 300) |
+| `--texture-max-size PX` | Caps every imported texture at this size (a `.meta` setting) |
+
 ## Limits
 
 - Materials are matched by what the textures and parameters are called (`BaseColor`, `Normal`, `ORM`, `_R`, `_AO`...), not by following Unreal's node graph. Procedural tricks (vertex colour blends, world-aligned tiling, wind) are not carried over; the importer lists materials it found nothing for.
