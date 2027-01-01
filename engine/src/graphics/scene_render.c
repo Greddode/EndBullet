@@ -1910,6 +1910,10 @@ static int card_slot_for(ModelCache *c, CacheEntry *e, const Model *model, const
         int stamp = ModelCache_Loads(c, path);
         BoundingBox mb = ModelCache_Bounds(c, path);
         if (box_empty(mb)) return -1;
+        {   // A flat thing (ground, a slab, a roof seen from above) would stand up as a wall: the pictures only look down to 60 degrees
+            float wide = fmaxf(mb.max.x - mb.min.x, mb.max.z - mb.min.z), high = mb.max.y - mb.min.y;
+            if (high < 0.3f * wide) return -1;
+        }
         if (Cards_Current(path, m->material, stamp)) { sl->card = Cards_Of(path, m->material, stamp, NULL, 0, model->transform, mb); return sl->card ? (int)(sl - card_slots) : -1; }
         if (MatCache_Busy() || card_bakes >= CARD_BAKES_A_FRAME || model->meshCount > 64) return -1;
         CardPart parts[64];
