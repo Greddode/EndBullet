@@ -501,6 +501,149 @@ def fbx_bounds(path):
     return ([lo[0] * CM, lo[2] * CM, -hi[1] * CM], [hi[0] * CM, hi[2] * CM, -lo[1] * CM])
 
 
+LARGE = 40.0       # metres: a model with a side longer than this goes to the "large" catalog (mountains, sky domes, whole buildings)
+
+
+def make_catalog(proj, models, spacing):
+    """Scenes with every model in rows, in name order, each named after its asset: to look through a pack and pick
+    pieces (copy them into your own scene). Models are laid out by their real size; the ones longer than
+    LARGE metres go into a second scene of their own, so mountains and sky domes are not among the props."""
+    sized = []
+    for asset, m in models.items():
+        bb = fbx_bounds(os.path.join(proj.root, m["path"]))
+        sized.append((asset, m, bb))
+    groups = {"": [], "_large": []}
+    for item in sized:
+        bb = item[2]
+        big = bb and max(bb[1][0] - bb[0][0], bb[1][1] - bb[0][1], bb[1][2] - bb[0][2]) > LARGE
+        groups["_large" if big else ""].append(item)
+    for suffix, items in groups.items():
+        if not items and suffix:
+            continue
+        scene = Scene()
+        scene.add("Camera", dict(tr([0, 15, 40], [0, 0, 0, 1], [1, 1, 1]), Camera={"fov": 60, "main": True}))
+        scene.add("Sun", dict(tr([0, 10, 0], [-0.408218, 0.23457, 0.109382, 0.875426], [1, 1, 1]),
+                              Light={"type": "Directional", "intensity": 1.1}))
+        scene.add("Sky", dict(tr([0, 0, 0], [0, 0, 0, 1], [1, 1, 1]), Sky={"mode": "Gradient", "light": 0.35}))
+        gap = spacing if not suffix else max(spacing, 20.0)
+        widths = [max(0.1, it[2][1][0] - it[2][0][0]) if it[2] else spacing for it in items]
+        row_width = max(60.0, spacing * 30) if not suffix else max(600.0, 3 * max(widths or [0]))
+        x = z = row_depth = 0.0
+        for asset, m, bb in sorted(items, key=lambda it: it[0].split("/")[-1].lower()):
+            if bb:
+                (x0, y0, z0), (x1, y1, z1) = bb
+                w, d = max(x1 - x0, 0.1), max(z1 - z0, 0.1)
+                if x > 0 and x + w > row_width:
+                    x, z, row_depth = 0.0, z + row_depth + gap, 0.0
+                pos = [x - x0, 0, z - z0]
+                x += w + gap
+                row_depth = max(row_depth, d)
+            else:                                  # size unknown: a fixed cell
+                if x > 0 and x + spacing > row_width:
+                    x, z, row_depth = 0.0, z + row_depth + gap, 0.0
+                pos = [x, 0, z]
+                x += spacing
+                row_depth = max(row_depth, spacing)
+            scene.add(asset.split("/")[-1], dict(tr(pos, [0, 0, 0, 1], [1, 1, 1]), Model={"path": m["path"], "material": ""}))
+        scene.save(proj, "scenes/%s_catalog%s.scene" % (proj.pack, suffix))
+
+
+def cut_into_cells(scene, proj, rel_scene, size, stats):
+    """Moves every model and Scatter of the scene into cell files (c<col>_<row>.scene, column = x / size, row = z / size)
+    and adds a WorldCells entity that loads the ones near the camera. Camera, lights and sky stay in the scene."""
+    folder = "world/" + os.path.splitext(os.path.basename(rel_scene))[0]
+    keep, cells = [], {}
+    for e in scene.entities:
+        c = e["components"]
+        if "Model" in c or "Scatter" in c:
+            x, z = c["Transform"]["position"][0], c["Transform"]["position"][2]
+            cells.setdefault(cell_of(x, z, size), []).append(e)
+        else:
+            keep.append(e)
+    for (col, row), ents in cells.items():
+        doc = []
+        for i, e in enumerate(ents):
+            doc.append({"id": i + 1, "components": e["components"], "parent": 0})
+        proj.write_json("%s/c%d_%d.scene" % (folder, col, row), {"format": 2, "entities": doc})
+    scene.entities = []
+    for e in keep:
+        e["id"] = len(scene.entities) + 1
+        scene.entities.append(e)
+    scene.add("World cells", {"WorldCells": {"folder": folder, "cell_size": size, "load_radius": 2, "keep_radius": 3,
+                                             "axis": "XZ", "follow": "", "keep_changes": False}})
+    stats["cells"] += len(cells)
+
+
+# ---------- model sizes (to lay the catalog out)
+def fbx_bounds(path):
+    """(min, max) of every vertex of a binary FBX in metres, in the engine's frame (Y up), or None.
+    Reads only the node tree and the 'Vertices' arrays. UE writes centimetres, Z up, right handed."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if data[:20] != b"Kaydara FBX Binary  ":
+        return None
+    version = struct.unpack_from("<I", data, 23)[0]
+    wide = version >= 7500
+    hdr = 25 if wide else 13
+    lo, hi = [1e30] * 3, [-1e30] * 3
+    found = [False]
+
+    def read_props(pos, count):
+        props = []
+        for _ in range(count):
+            t = chr(data[pos]); pos += 1
+            if t in "dfilb":
+                n, enc, clen = struct.unpack_from("<III", data, pos); pos += 12
+                raw = data[pos:pos + clen]; pos += clen
+                props.append((t, n, enc, raw))
+            elif t in "SR":
+                n = struct.unpack_from("<I", data, pos)[0]; pos += 4 + n
+                props.append((t,))
+            else:
+                pos += {"Y": 2, "C": 1, "I": 4, "F": 4, "D": 8, "L": 8}[t]
+                props.append((t,))
+        return pos, props
+
+    def walk(pos, end, in_geometry):
+        while pos < end:
+            if wide:
+                node_end, nprops, plen, nlen = struct.unpack_from("<QQQB", data, pos)
+            else:
+                node_end, nprops, plen, nlen = struct.unpack_from("<IIIB", data, pos)
+            if node_end == 0:
+                return
+            name = data[pos + hdr:pos + hdr + nlen]
+            body = pos + hdr + nlen
+            if name == b"Vertices" and in_geometry:
+                _, props = read_props(body, nprops)
+                t, n, enc, raw = props[0]
+                if t == "d":
+                    buf = zlib.decompress(raw) if enc else raw
+                    vals = array.array("d")
+                    vals.frombytes(buf)
+                    for k in range(3):
+                        part = vals[k::3]
+                        if len(part):
+                            lo[k] = min(lo[k], min(part))
+                            hi[k] = max(hi[k], max(part))
+                    found[0] = True
+            elif body + plen < node_end:
+                walk(body + plen, node_end, in_geometry or name == b"Geometry")
+            pos = node_end
+
+    try:
+        walk(27, len(data), False)
+    except (struct.error, zlib.error, KeyError, IndexError):
+        return None
+    if not found[0]:
+        return None
+    # file frame (x, y, z) cm, Z up -> engine (x, z, -y) m
+    return ([lo[0] * CM, lo[2] * CM, -hi[1] * CM], [hi[0] * CM, hi[2] * CM, -lo[1] * CM])
+
+
 def make_catalog(proj, models, spacing):
     """A scene with every model in a grid, in name order, each named after its asset: to look through a pack
     and pick pieces (copy them into your own scene)."""

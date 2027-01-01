@@ -29,7 +29,7 @@ Python 3 with nothing else installed is enough; Unreal normal maps point their g
 | Models | `assets/<pack>/models/*.fbx`, each with its material slots set in its `.meta` |
 | Textures | `assets/<pack>/textures/*.png` |
 | Materials | `assets/<pack>/materials/*.mat`: colour, normal, roughness / metallic / occlusion (or the packed map), height and emission maps found from the texture and parameter names; two-sided, masked and translucent settings |
-| Catalog | `scenes/<pack>_catalog.scene`: every model in a grid, in name order, named after its asset, to look through the pack and copy pieces into your own scene (`--catalog-spacing`) |
+| Catalog | `scenes/<pack>_catalog.scene`: every model in rows by its real size, in name order (models longer than 40 m, such as mountains and sky domes, are in `<pack>_catalog_large.scene`), named after its asset, to look through the pack and copy pieces into your own scene (`--catalog-spacing`) |
 | Level scenes (`--levels`) | `scenes/<pack>_<level>.scene`: every placed model with its place, turn and size, the level's lights, and a camera, sun and sky to start from |
 | Project file | `project.json` (if the folder has none), set to open the level with the most objects, so the editor can open the folder |
 | Forests | An instanced mesh list of 24 or more becomes a `Scatter` and its `.scatter` file (`--min-scatter` changes the number). Shorter lists become one entity each |

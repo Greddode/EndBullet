@@ -144,6 +144,17 @@ def main():
         wall = [e for e in cat["entities"] if e["components"]["Name"]["text"] == "SM_Wall"][0]
         assert abs(wall["components"]["Transform"]["position"][0] - 4.0) < 1e-3 and abs(wall["components"]["Transform"]["position"][2] - 0.5) < 1e-3, wall   # after the unsized tree (3 m), moved so its left edge sits there
         assert json.load(open(pr4 + "/project.json"))["main_scene"] == "scenes/Test_catalog.scene"
+        # a model longer than 40 m goes to its own "large" catalog
+        pj = os.path.join(tmp, "project5")
+        os.makedirs(pj + "/assets")
+        open(pj + "/assets/big.fbx", "wb").write(fbx_file([0, 0, 0, 20000, 0, 0, 20000, 100, 300]))
+        open(pj + "/assets/small.fbx", "wb").write(fbx_file([0, 0, 0, 100, 0, 0, 100, 100, 100]))
+        P = type("P", (), {"root": pj, "pack": "X", "written": [], "full": lambda self, r: (os.makedirs(os.path.dirname(os.path.join(pj, r)), exist_ok=True), os.path.join(pj, r))[1],
+                           "write_json": lambda self, r, d: json.dump(d, open(self.full(r), "w"))})()
+        iu.make_catalog(P, {"/G/Big": {"path": "assets/big.fbx"}, "/G/Small": {"path": "assets/small.fbx"}}, 3)
+        main_s = json.load(open(pj + "/scenes/X_catalog.scene")); large_s = json.load(open(pj + "/scenes/X_catalog_large.scene"))
+        names = lambda sc: [e["components"]["Name"]["text"] for e in sc["entities"] if "Model" in e["components"]]
+        assert names(main_s) == ["Small"] and names(large_s) == ["Big"], (names(main_s), names(large_s))
         print("ok")
 
 
