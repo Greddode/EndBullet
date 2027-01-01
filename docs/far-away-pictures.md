@@ -13,7 +13,7 @@ The distance is measured to the nearest point of the model's box, times the qual
 
 ## What it does and does not do
 
-- The picture is made from 16 sides and three heights the first time the model is wanted, at most two a frame, and only when no material is still loading. Until then the model is drawn as it is. Its size is chosen from the model's size and the distance (32 to 128 pixels a view).
+- The picture is made from 16 sides and three heights the first time the model is wanted, at most two a frame, and only when no material is still loading. Until then the model is drawn as it is. Its size is chosen from the model's size and the distance (32 to 64 pixels a view, and no new pictures once they hold 256 MB).
 - Only models that stand upright, are scaled the same every way and are not mirrored turn into pictures. Others stay models.
 - Glass and parts with a shader of their own are left out of the picture.
 - `ExtraPass` models, animated models and first-person models are never pictures.

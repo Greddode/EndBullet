@@ -25,6 +25,8 @@ struct Card {
 #define MAX_CARDS 4096                               // (a town has hundreds of models; each card is made only when first wanted)
 static Card *cards[MAX_CARDS];                        // each a block of its own: a Card's address stays
 static int   card_n;
+static long  card_bytes;                              // pictures made so far (two per card, with their smaller sizes)
+#define CARD_BYTES_MAX (256L << 20)                   // past this no new card is made: a town's hundreds of models must not fill the card's memory
 static short slot_of[MAX_CARDS * 2];                  // hash of model + material -> card number + 1 (0: empty)
 
 // ---------- Shaders ----------
@@ -283,7 +285,7 @@ Card *Cards_OfSized(const char *model, const char *material, int stamp, const Ca
     Card *c = find(model, material);
     if (c && c->stamp == stamp) return c->failed ? NULL : c;
     if (!c) {
-        if (card_n == MAX_CARDS) return NULL;
+        if (card_n == MAX_CARDS || (view != VIEW_DEFAULT && card_bytes > CARD_BYTES_MAX)) return NULL;
         c = calloc(1, sizeof *c);
         if (!c) return NULL;
         cards[card_n++] = c;
@@ -294,6 +296,7 @@ Card *Cards_OfSized(const char *model, const char *material, int stamp, const Ca
         snprintf(c->material, sizeof c->material, "%s", material);
     }
     c->stamp = stamp;
+    if (!c->view) card_bytes += (long)SIDES * TILTS * view * view * 4 * 2 * 4 / 3;
     c->view = view;
     float x = fmaxf(fabsf(b.min.x), fabsf(b.max.x)), z = fmaxf(fabsf(b.min.z), fabsf(b.max.z)), high = (b.max.y - b.min.y) * 0.5f;
     c->half_w = fmaxf(sqrtf(x * x + z * z), 0.01f) * 1.04f;      // it stands off its middle or not: turned round, it stays inside
@@ -307,6 +310,7 @@ Card *Cards_OfSized(const char *model, const char *material, int stamp, const Ca
 void Cards_Clear(void) {
     for (int i = 0; i < card_n; i++) { Render_FreeImage(cards[i]->color); Render_FreeImage(cards[i]->normal); free(cards[i]); cards[i] = NULL; }
     card_n = 0;
+    card_bytes = 0;
     memset(slot_of, 0, sizeof slot_of);
 }
 

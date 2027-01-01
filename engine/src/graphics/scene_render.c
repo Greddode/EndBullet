@@ -1892,7 +1892,7 @@ static int card_view_for(BoundingBox mb, float distance) {
     float ext = fmaxf(fmaxf(mb.max.x - mb.min.x, mb.max.y - mb.min.y), mb.max.z - mb.min.z);
     float px = ext * 1100.0f / fmaxf(distance, 1.0f);
     int v = 32;
-    while (v < px && v < 128) v *= 2;
+    while (v < px && v < 64) v *= 2;
     return v;
 }
 
