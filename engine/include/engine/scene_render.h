@@ -123,6 +123,11 @@ SceneCullStats Scene_Cull(const World *world, ModelCache *c, const Frustum *view
 // component gives the simpler files to draw it from further away. A game's default is
 // "draw_distance" in project.json.
 EB_SCRIPT void  Scene_SetDrawDistance(float metres);      // 0 = no limit
+// Far-away models as flat pictures: beyond this many metres (to the nearest point of the box) an upright, evenly scaled, unanimated
+// Model is drawn as a picture of itself that turns to the camera, hundreds at a time, and casts no shadow. 0 = off. A ModelLod's
+// card_distance replaces it for one model. "card_distance" in project.json. The pictures are made when first wanted, a few a frame.
+EB_SCRIPT void  Scene_SetCardDistance(float metres);
+float           Scene_CardDistance(void);
 EB_SCRIPT float Scene_DrawDistance(void);
 // Draws what is in first person (a ViewModel, scene.h, and what is under it), which Scene_Draw
 // leaves out: clears the depth and uses the ViewModel's own field of view, so it is in front of

@@ -17,6 +17,9 @@ typedef struct Card Card;
 
 // The model's pictures, made now if there are none or the stamp is another one. NULL when that fails. The pointer lasts until the next call
 Card *Cards_Of(const char *model, const char *material, int stamp, const CardPart *parts, int count, Matrix node, BoundingBox bounds);
+// The same with a view of 'view' pixels (16 to 160): small things far away need fewer, and a town has hundreds of models
+Card *Cards_OfSized(const char *model, const char *material, int stamp, const CardPart *parts, int count, Matrix node, BoundingBox bounds, int view);
+bool  Cards_Current(const char *model, const char *material, int stamp);      // made, and from this stamp
 bool  Cards_Has(const char *model, const char *material);
 void  Cards_Add(const Card *card, Vector3 at, float yaw, float size);       // a copy for the next Cards_Draw
 // Draws the copies added since the last one, in colours between the two tints. leafy: light that shines through. Returns the draw calls

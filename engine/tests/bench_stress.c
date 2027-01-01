@@ -4,7 +4,7 @@
 //
 //   ./bench_stress [--stress 10000,50000,200000] [--frames 300] [--report out.json]
 //                  [--load 1000,5000,10000,20000] [--window] [--dir folder] [--threads n]
-//                  [--draw-distance metres] [--lod] [--no-batching]
+//                  [--draw-distance metres] [--cards metres] [--lod] [--no-batching]
 //                  [--scene city|battle] [--max-ms limit]
 //
 // --scene city: 5,000 props, 200 walkers and a sortable 10,000-row table. --scene battle: 1,000 animated soldiers
@@ -58,6 +58,7 @@ static int posts_n;                 // --posts: tall posts along the camera's wa
 static int cascades_n = 1;          // --cascades: the sun's shadow maps
 static float shadow_dist = 60;      // --shadow-distance
 static float draw_distance;        // --draw-distance: the default for every model (0: no limit)
+static float card_distance;        // --cards: from here on models are flat pictures (0: never)
 static bool  lods;                 // --lod: the bigger models get simpler ones far away
 static int   threads;              // job workers (0: one per core but one, as a game has)
 static bool  window_mode;
@@ -504,6 +505,7 @@ static bool build(Stress *s, int n) {
     GameRuntime_Start(&s->host, NULL);
     if (!s->host.scripts || !s->host.physics) return false;
     Scene_SetDrawDistance(draw_distance);
+    Scene_SetCardDistance(card_distance);
     if (!window_mode) {                                             // there is no GPU to load models on to
         ModelCache_Destroy(s->host.models);
         s->host.models = ModelCache_Create(dir, false);
@@ -774,6 +776,7 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "--dir") == 0) { snprintf(dir, sizeof dir, "%s", v); i++; }
         else if (strcmp(a, "--draw-distance") == 0) { draw_distance = (float)atof(v); i++; }
         else if (strcmp(a, "--lod") == 0) lods = true;
+        else if (strcmp(a, "--cards") == 0) { card_distance = (float)atof(v); i++; }
         else if (strcmp(a, "--crowd") == 0) { crowd_n = atoi(v); i++; }
         else if (strcmp(a, "--no-gpu-skinning") == 0) Scene_SetGpuSkinning(0);
         else if (strcmp(a, "--camera-height") == 0) { cam_height = (float)atof(v); i++; }

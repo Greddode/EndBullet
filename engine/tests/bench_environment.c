@@ -1503,6 +1503,31 @@ static void cards_check(void) {
     }
 }
 
+// The same tree as an entity: left as it is, right with a ModelLod whose card_distance turns it into a picture from 5 m on
+static void modelcards_build(void) {
+    sun(0.9f, (Vector3){ 0, -1, -0.8f })->ambient = (Color){ 90, 95, 105, 255 };
+    sky(SKY_COLOR, 0)->color = (Color){ 150, 180, 220, 255 };
+    wind(0);
+    const char *mat = leaf_picture();
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 2; k++) {
+            thing("gen:tree", mat, (Vector3){ (k ? 6 : -20) + (float)i * 7, 0, 0 }, (Vector3){ 1, 1, 1 });
+            Entity e = last_thing;
+            CTransform *t = World_GetRaw(w, e, World_FindComponent(w, "Transform"));
+            t->rotation = QuaternionFromAxisAngle((Vector3){ 0, 1, 0 }, (float)i * 1.1f);
+            if (k) {
+                CModelLod *lod = add(e, "ModelLod", &CModelLodType);
+                lod->card_distance = 5;
+            }
+        }
+    }
+    look((Vector3){ 0, 9, 34 }, (Vector3){ 0, 3, 0 }, 45);
+}
+static void modelcards_check(void) {
+    cards_check();
+    CHECK(Scene_DrawCalls() < 20, "%d draw calls for six trees", Scene_DrawCalls());
+}
+
 static void hills(int cells, float high) {        // bare earth on the left half, the layer for grass on the right
     ground = Terrain_Create(cells, 1);
     float mid = (float)cells * 0.5f;
@@ -1883,7 +1908,7 @@ static const struct { const char *name; void (*build)(void), (*check)(void); } s
     { "many", many_build, many_check }, { "kinds", kinds_build, kinds_check },
     { "mist", mist_build, mist_check }, { "box", box_build, box_check }, { "cone", cone_build, cone_check }, { "shafts", shafts_build, show_check },
     { "skin", skin_build, skin_check }, { "heads", heads_build, show_check },
-    { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
+    { "lean", lean_build, lean_check }, { "cards", cards_build, cards_check }, { "modelcards", modelcards_build, modelcards_check }, { "meadow", meadow_build, meadow_check }, { "forest", forest_build, show_check },
     { "eight", eight_build, eight_check }, { "meet", meet_build, meet_check }, { "cliff", cliff_build, cliff_check }, { "tilt", tilt_build, tilt_check }, { "valley", valley_build, show_check },
     { "noon", noon_build, noon_check }, { "dusk", dusk_build, dusk_check }, { "late", late_build, late_check }, { "grey", grey_build, grey_check },
     { "shore", shore_build, shore_check }, { "mirrored", mirrored_build, mirrored_check }, { "behind", behind_build, behind_check }, { "depths", depths_build, depths_check }, { "sea", sea_build, show_check }, { "below", below_build, below_check },

@@ -1878,6 +1878,73 @@ static void draw_scatter(const World *w, ModelCache *c, const Frustum *view, Vec
 typedef struct { Entity e; const Model *model; int mesh; Matrix world; Shade shade; Vector3 at; float dist; int rank; const CWater *water; } Later;     // water: a sheet that WaterDraw_Sheet draws
 typedef struct { Later *at; int n, cap; } LaterList;
 
+
+// ---------- Far-away models as flat pictures ----------
+
+typedef struct { const CacheEntry *entry; char material[128]; Card *card; int frame; } CardSlot;
+typedef struct { int slot; Vector3 at; float yaw, size; } CardCopy;
+#define CARD_SLOTS 2048
+#define CARD_BAKES_A_FRAME 2
+static CardSlot card_slots[CARD_SLOTS];
+static int card_frame = 1, card_bakes;
+
+static int card_view_for(BoundingBox mb, float distance) {
+    float ext = fmaxf(fmaxf(mb.max.x - mb.min.x, mb.max.y - mb.min.y), mb.max.z - mb.min.z);
+    float px = ext * 1100.0f / fmaxf(distance, 1.0f);
+    int v = 32;
+    while (v < px && v < 128) v *= 2;
+    return v;
+}
+
+// The picture of the model of entry e for this frame, or -1 when it has none (yet): it is made when first wanted, a few a frame,
+// and only when no material is still loading.
+static int card_slot_for(ModelCache *c, CacheEntry *e, const Model *model, const CModel *m, const char *path, float distance) {
+    unsigned h = (unsigned)(((uintptr_t)e >> 4) * 2654435761u);
+    for (int probe = 0; probe < CARD_SLOTS; probe++) {
+        CardSlot *sl = &card_slots[(h + (unsigned)probe) % CARD_SLOTS];
+        if (sl->frame == card_frame && sl->entry == e && strcmp(sl->material, m->material) == 0) return sl->card ? (int)(sl - card_slots) : -1;
+        if (sl->frame == card_frame) continue;
+        sl->frame = card_frame; sl->entry = e;
+        snprintf(sl->material, sizeof sl->material, "%s", m->material);
+        sl->card = NULL;
+        int stamp = ModelCache_Loads(c, path);
+        BoundingBox mb = ModelCache_Bounds(c, path);
+        if (box_empty(mb)) return -1;
+        if (Cards_Current(path, m->material, stamp)) { sl->card = Cards_Of(path, m->material, stamp, NULL, 0, model->transform, mb); return sl->card ? (int)(sl - card_slots) : -1; }
+        if (MatCache_Busy() || card_bakes >= CARD_BAKES_A_FRAME || model->meshCount > 64) return -1;
+        CardPart parts[64];
+        int n = model->meshCount;
+        CModel plain = *m;
+        plain.tint = WHITE;
+        for (int i = 0; i < n; i++) {
+            Shade sh;
+            shade_of(c, e, model, &plain, i, &sh);
+            parts[i] = (CardPart){ .mesh = &model->meshes[i], .color = { sh.color[0], sh.color[1], sh.color[2], sh.color[3] }, .tiling = { sh.tiling[0], sh.tiling[1] },
+                                   .cut = sh.params[2], .rough = sh.params[1], .two_sided = sh.tiling[2] > 0.5f, .albedo = sh.map[MAP_ALBEDO] };
+            if (see_through(&sh) || sh.custom) parts[i].cut = -1;      // not in the picture (glass, shader effects)
+        }
+        card_bakes++;
+        sl->card = Cards_OfSized(path, m->material, stamp, parts, n, model->transform, mb, card_view_for(mb, distance));
+        return sl->card ? (int)(sl - card_slots) : -1;
+    }
+    return -1;
+}
+
+static int by_card_slot(const void *a, const void *b) { return ((const CardCopy *)a)->slot - ((const CardCopy *)b)->slot; }
+
+static int draw_card_copies(CardCopy *list, int n, Vector3 eye) {
+    static const float tints[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+    int calls = 0;
+    qsort(list, (size_t)n, sizeof *list, by_card_slot);
+    for (int i = 0; i < n;) {
+        int j = i;
+        for (; j < n && list[j].slot == list[i].slot; j++) Cards_Add(card_slots[list[i].slot].card, list[j].at, list[j].yaw, list[j].size);
+        calls += Cards_Draw(card_slots[list[i].slot].card, eye, tints, 0);
+        i = j;
+    }
+    return calls;
+}
+
 // Opaque meshes that are the same model, mesh and material are drawn together, up to INSTANCES copies a call
 typedef struct { const Model *model; int mesh; Matrix world; Shade shade; bool mirrored; } Batched;
 
@@ -2029,20 +2096,35 @@ static BoundingBox world_box(BoundingBox b, Matrix world, bool animated) {
 static float draw_distance_default;          // Scene_SetDrawDistance; 0 = no limit
 
 void  Scene_SetDrawDistance(float metres) { draw_distance_default = metres > 0 ? metres : 0; }
+static float card_distance_default;           // Scene_SetCardDistance; 0 = off
+void  Scene_SetCardDistance(float metres) { card_distance_default = metres > 0 ? metres : 0; }
+float Scene_CardDistance(void) { return card_distance_default; }
 float Scene_DrawDistance(void) { return draw_distance_default; }
+
+// A model can be a flat picture of itself when it stands upright, is scaled the same every way and is not mirrored
+static bool card_fits(Matrix m) {
+    float sx = sqrtf(m.m0 * m.m0 + m.m1 * m.m1 + m.m2 * m.m2), sy = sqrtf(m.m4 * m.m4 + m.m5 * m.m5 + m.m6 * m.m6), sz = sqrtf(m.m8 * m.m8 + m.m9 * m.m9 + m.m10 * m.m10);
+    if (sx < 1e-4f || sy < 1e-4f || sz < 1e-4f) return false;
+    if (fabsf(sx - sy) > 0.05f * sx || fabsf(sz - sy) > 0.05f * sy) return false;
+    if (m.m5 < 0.99f * sy || fabsf(m.m1) > 0.02f * sx) return false;
+    return MatrixDeterminant(m) > 0;
+}
 
 // The file an entity's model is drawn from when seen from 'eye' (the model's own, or one of its
 // ModelLod's simpler ones), or NULL when it is beyond its draw distance. Distances are to the
 // nearest point of the model's box, so a big model does not vanish while you stand by it.
 static const char *path_from(const World *w, ComponentId lod_id, Entity entity, const CModel *m, BoundingBox wb,
-                             Matrix world, Vector3 eye) {
+                             Matrix world, Vector3 eye, bool *card) {
+    if (card) *card = false;
     const CModelLod *lod = lod_id != COMPONENT_NONE ? World_GetRaw(w, entity, lod_id) : NULL;
     float limit = m->draw_distance != 0 ? m->draw_distance : draw_distance_default;
-    if (limit <= 0 && !lod) return m->path;
+    float cards = lod && lod->card_distance != 0 ? lod->card_distance : card_distance_default;
+    if (limit <= 0 && !lod && cards <= 0) return m->path;
     float far = Quality_Now()->draw_distance;
     Vector3 nearest = box_empty(wb) ? (Vector3){ world.m12, world.m13, world.m14 } : Vector3Max(wb.min, Vector3Min(eye, wb.max));
     float d = Vector3DistanceSqr(eye, nearest) / (far * far);
     if (limit > 0 && d > limit * limit) return NULL;
+    if (card && cards > 0 && d >= cards * cards) { *card = true; return m->path; }
     if (lod && lod->mesh2[0] && lod->distance2 > 0 && d >= lod->distance2 * lod->distance2) return lod->mesh2;
     if (lod && lod->mesh1[0] && lod->distance1 > 0 && d >= lod->distance1 * lod->distance1) return lod->mesh1;
     return m->path;
@@ -2062,7 +2144,7 @@ static bool in_view_model(const World *world, Entity entity, ComponentId vm_id, 
 // has not met yet (which means loading it) is left for the main thread.
 enum { CULL_NEW, CULL_SEEN, CULL_OUT, CULL_HIDDEN, CULL_SKIP };
 typedef struct { Entity entity; const CModel *m; const CWorldTransform *wt; CacheEntry *entry; uint8_t state;
-                 const char *path; BoundingBox box; } Candidate;     // path: the file to draw it from; box: in the world
+                 const char *path; BoundingBox box; bool card; } Candidate;     // path: the file to draw it from; box: in the world
 
 typedef struct {
     const World   *world;
@@ -2081,6 +2163,7 @@ static CacheEntry *cached_entry(const ModelCache *c, const char *path) {
 // Decides what becomes of one. With 'load' false it gives up (CULL_NEW) on a model not yet in the cache.
 static void test_candidate(const CullPass *p, Candidate *it, bool load) {
     it->state = CULL_NEW;
+    it->card = false;
     CacheEntry *base = load ? entry_of(p->cache, it->m->path) : cached_entry(p->cache, it->m->path);
     if (!base && !load) return;
     it->entry = base;
@@ -2091,7 +2174,7 @@ static void test_candidate(const CullPass *p, Candidate *it, bool load) {
     it->box = wb;
     if (p->view && !box_empty(wb) && !Frustum_SeesBox(p->view, wb)) { it->state = CULL_OUT; return; }
     if (!p->view_models) {                     // (what is held in first person is never far)
-        const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye);
+        const char *path = path_from(p->world, p->lod_id, it->entity, it->m, wb, world, p->eye, &it->card);
         if (!path) { it->state = CULL_OUT; return; }
         if (path != it->m->path) {
             CacheEntry *far = load ? entry_of(p->cache, path) : cached_entry(p->cache, path);
@@ -2100,6 +2183,7 @@ static void test_candidate(const CullPass *p, Candidate *it, bool load) {
             it->path = path;
         }
     }
+    if (it->card && (animated || !card_fits(world))) it->card = false;
     it->state = CULL_SEEN;
 }
 
@@ -2133,7 +2217,7 @@ static Candidate *cull_models(CullPass *p, int *count) {
             if (!grown) break;
             items = grown; cap = next;
         }
-        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL, { { 0, 0, 0 }, { 0, 0, 0 } } };
+        items[n++] = (Candidate){ q.entity, q.data[0], q.data[1], NULL, CULL_NEW, NULL, { { 0, 0, 0 }, { 0, 0, 0 } }, false };
     }
     p->items = items;
     Jobs_ParallelFor(n, 2048, cull_range, p);
@@ -2446,6 +2530,9 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     ExtraList extra = { 0 };
     if (pass_id != COMPONENT_NONE && lit) find_extra(w, pass_id, seen, seen_n, &extra);
     int parts = decals.n || extra.hidden ? 2 : 1;
+    CardCopy *cards_at = NULL;
+    int cards_n = 0, cards_cap = 0;
+    if (!view_models) { card_frame++; card_bakes = 0; }
     for (int part = 0; part < parts; part++) {
     for (int k = 0; k < seen_n; k++) {
         if (seen[k].state == CULL_SKIP) continue;
@@ -2463,6 +2550,21 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
         if (seen[k].state == CULL_OUT || seen[k].state == CULL_HIDDEN) { stats.culled++; continue; }
         stats.drawn++;
         Matrix world = seen[k].wt->matrix;
+        if (seen[k].card && lit && !view_models && !xp && e && e->loaded) {       // far away: a picture of it
+            int slot = card_slot_for(c, e, model, m, m->path, Scene_CardDistance() > 0 ? Scene_CardDistance() : 100);
+            if (slot >= 0) {
+                if (cards_n == cards_cap) {
+                    int cap = cards_cap ? cards_cap * 2 : 1024;
+                    CardCopy *grown = realloc(cards_at, sizeof *cards_at * (size_t)cap);
+                    if (grown) { cards_at = grown; cards_cap = cap; }
+                }
+                if (cards_n < cards_cap) {
+                    float sy = sqrtf(world.m4 * world.m4 + world.m5 * world.m5 + world.m6 * world.m6);
+                    cards_at[cards_n++] = (CardCopy){ slot, { world.m12, world.m13, world.m14 }, atan2f(-world.m2, world.m0), sy };
+                    continue;
+                }
+            }
+        }
         if (e && e->loaded) {
             const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, entity, anim_id) : NULL;
             if (a) Profiler_Begin(z_anim);
@@ -2533,6 +2635,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     if (batch_n) draw_batched(batch, batch_n, eye);
     if (skin_n) draw_skinned(skinq, skin_n, eye);
     batch_n = skin_n = 0;
+    if (cards_n) { mesh_draw_calls += draw_card_copies(cards_at, cards_n, eye); cards_n = 0; }
     if (part == 0 && !view_models) {
         scatter_stats = (SceneCullStats){ 0 };
         if (lit) {
@@ -2548,6 +2651,7 @@ static int draw_models(const World *w, ModelCache *c, bool view_models) {
     }
     }
     Decals_Free(&decals);
+    free(cards_at);
     free(batch);
     free(skinq);
     if (!view_models) {
@@ -2658,7 +2762,7 @@ void scene_draw_moved(const World *w, ModelCache *c, RenderShader s, Matrix now,
         const CAnimator *a = anim_id != COMPONENT_NONE ? World_GetRaw(w, q.entity, anim_id) : NULL;
         BoundingBox wb = world_box(ModelCache_Bounds(c, m->path), world, a != NULL);
         if (culling && !box_empty(wb) && !Frustum_SeesBox(&view, wb)) continue;
-        const char *path = path_from(w, lod_id, q.entity, m, wb, world, eye);
+        const char *path = path_from(w, lod_id, q.entity, m, wb, world, eye, NULL);
         const Model *model = path ? ModelCache_Get(c, path) : NULL;
         if (!model) continue;
         if (a && skin_min > 0) {                              // posed on the GPU: its vertices here are not in its pose
@@ -2715,7 +2819,9 @@ void Scene_DrawWith(const World *w, ModelCache *c, RenderShader s, RenderShader 
         bool animated = anim_id != COMPONENT_NONE && World_GetRaw(w, q.entity, anim_id);
         BoundingBox wb = world_box(ModelCache_Bounds(c, m->path), world, animated);
         if (culling && !box_empty(wb) && !Frustum_SeesBox(&view, wb)) continue;
-        const char *path = vm ? m->path : path_from(w, lod_id, q.entity, m, wb, world, eye);
+        bool card = false;
+        const char *path = vm ? m->path : path_from(w, lod_id, q.entity, m, wb, world, eye, &card);
+        if (card && !animated && card_fits(world)) continue;        // far away: a picture, and no shadow
         const Model *model = path ? ModelCache_Get(c, path) : NULL;
         if (!model) continue;
         if (skin_sh && animated) {

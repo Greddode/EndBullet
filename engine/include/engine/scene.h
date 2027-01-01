@@ -42,7 +42,7 @@ typedef struct { Entity parent, first_child, next_sibling, prev_sibling, last_ch
 // (or its import settings' slot materials and textures: scene_render.h)
 typedef struct { char path[128]; Color tint; char material[128]; float draw_distance; bool hidden; bool no_decals; } CModel;   // distance: scene_render.h; hidden: not drawn (fog of war sets it); no_decals: decal.h
 // "ModelLod": simpler files for the same Model, each drawn from its distance on (mesh2 further than mesh1)
-typedef struct { char mesh1[128]; float distance1; char mesh2[128]; float distance2; } CModelLod;
+typedef struct { char mesh1[128]; float distance1; char mesh2[128]; float distance2; float card_distance; } CModelLod;   // card_distance: from here flat pictures of the model (0: the project's, -1: never)
 // Looks down its -Z axis with +Y up (raylib's and glTF's convention), like any entity.
 typedef struct { float fov; bool main; } CCamera;   // fov: vertical, in degrees
 // path: the .terrain file, relative to the project. surface: a shader of its own for the ground (terrain.h,

@@ -1115,6 +1115,7 @@ void GameRuntime_Start(GameHost *h, const ScriptVMOptions *limits) {
     }
     h->models = ModelCache_Create(root, true);
     Scene_SetDrawDistance(h->project ? (float)atof(Project_GetString(h->project, "draw_distance", "0")) : 0);
+    Scene_SetCardDistance(h->project ? (float)atof(Project_GetString(h->project, "card_distance", "0")) : 0);
     h->physics = Physics_Create(h->world);
     if (h->physics) {
         Physics_SetTerrain(h->physics, h->terrain, PHYS_LAYER_DEFAULT);
@@ -1327,6 +1328,7 @@ void GameRuntime_Stop(GameHost *h) {
     TileMaps_Clear();                                         // what scripts changed goes
     Scatter_SetPlaying(false);
     Scene_SetDrawDistance(0);                                 // the editor's own view has no default limit
+    Scene_SetCardDistance(0);
     VoxelWorlds_SetScripts(NULL);
     ScriptVM_Destroy(h->scripts);
     Quality_Stop();

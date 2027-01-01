@@ -11,21 +11,21 @@
 
 #define SIDES  16
 #define TILTS  3                                     // level, 30 and 60 degrees from above
-#define VIEW   160                                   // pixels of one view
-#define ATLAS_W (SIDES * VIEW)
-#define ATLAS_H (TILTS * VIEW)
+#define VIEW_DEFAULT 160                                   // pixels of one view (Scatter's; Cards_OfSized picks others)
 #define COPIES 256                                   // in one draw
 
 struct Card {
     char  model[128], material[128];
     int   stamp;
     bool  failed;
+    int   view;                                      // pixels of one view
     RenderImage color, normal;
     float half_w, half_h[TILTS], middle;             // metres at scale 1; middle: of its height
 };
-#define MAX_CARDS 64
-static Card cards[MAX_CARDS];
-static int  card_n;
+#define MAX_CARDS 4096                               // (a town has hundreds of models; each card is made only when first wanted)
+static Card *cards[MAX_CARDS];                        // each a block of its own: a Card's address stays
+static int   card_n;
+static short slot_of[MAX_CARDS * 2];                  // hash of model + material -> card number + 1 (0: empty)
 
 // ---------- Shaders ----------
 
@@ -142,7 +142,8 @@ static bool ready(void) {
 // ---------- Making the pictures ----------
 
 // Clear pixels take the colour of what is next to them, so that no dark rim shows when the picture is scaled down
-static void spread(unsigned char *px, unsigned char clear) {
+static void spread(unsigned char *px, unsigned char clear, int VIEW) {
+    const int ATLAS_W = SIDES * VIEW, ATLAS_H = TILTS * VIEW;
     unsigned char *was = malloc((size_t)ATLAS_W * ATLAS_H * 4);
     if (!was) return;
     for (int cell = 0; cell < SIDES * TILTS; cell++) {
@@ -190,6 +191,7 @@ static Matrix fit(int side, int tilt, const Card *c) {
 }
 
 static bool bake(Card *c, const CardPart *parts, int count, Matrix node) {
+    const int VIEW = c->view, ATLAS_W = SIDES * VIEW, ATLAS_H = TILTS * VIEW;
     RenderImage target = Render_MakeTarget(ATLAS_W, ATLAS_H, RENDER_FORMAT_RGBA8), was = Render_Target();
     if (!target.id) return false;
     Matrix view = Render_View(), proj = Render_Projection();
@@ -227,10 +229,10 @@ static bool bake(Card *c, const CardPart *parts, int count, Matrix node) {
         ok = px != NULL;
         if (!ok) break;
         for (int y = 0; y < ATLAS_H / 2; y++) {        // (a target's rows come bottom first)
-            unsigned char row[ATLAS_W * 4], *a = px + (size_t)y * sizeof row, *b = px + (size_t)(ATLAS_H - 1 - y) * sizeof row;
-            memcpy(row, a, sizeof row); memcpy(a, b, sizeof row); memcpy(b, row, sizeof row);
+            unsigned char row[SIDES * 160 * 4], *a = px + (size_t)y * ATLAS_W * 4, *b = px + (size_t)(ATLAS_H - 1 - y) * ATLAS_W * 4;
+            memcpy(row, a, (size_t)ATLAS_W * 4); memcpy(a, b, (size_t)ATLAS_W * 4); memcpy(b, row, (size_t)ATLAS_W * 4);
         }
-        spread(px, kind ? 191 : 0);            // a normal's alpha is how near it is, 128 to 255
+        spread(px, kind ? 191 : 0, VIEW);            // a normal's alpha is how near it is, 128 to 255
         Picture p = { 0 };
         TextureCook_Init();
         ok = TextureCook_FromPixels(px, ATLAS_W, ATLAS_H, kind ? TEX_DATA : TEX_COLOR, (TextureSettings){ 0, true }, NULL, &p);
@@ -254,24 +256,45 @@ static bool bake(Card *c, const CardPart *parts, int count, Matrix node) {
     return ok;
 }
 
-static Card *find(const char *model, const char *material) {
-    for (int i = 0; i < card_n; i++) if (strcmp(cards[i].model, model) == 0 && strcmp(cards[i].material, material) == 0) return &cards[i];
-    return NULL;
+static unsigned slot_hash(const char *model, const char *material) {
+    unsigned h = 2166136261u;
+    for (const char *p = model; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    h = (h ^ 0xffu) * 16777619u;
+    for (const char *p = material; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    return h;
 }
+static Card *find(const char *model, const char *material) {
+    for (unsigned i = slot_hash(model, material) % (MAX_CARDS * 2);; i = (i + 1) % (MAX_CARDS * 2)) {
+        if (!slot_of[i]) return NULL;
+        Card *c = cards[slot_of[i] - 1];
+        if (strcmp(c->model, model) == 0 && strcmp(c->material, material) == 0) return c;
+    }
+}
+bool Cards_Current(const char *model, const char *material, int stamp) { const Card *c = find(model, material); return c && !c->failed && c->stamp == stamp; }
 bool Cards_Has(const char *model, const char *material) { const Card *c = find(model, material); return c && !c->failed; }
 
 Card *Cards_Of(const char *model, const char *material, int stamp, const CardPart *parts, int count, Matrix node, BoundingBox b) {
+    return Cards_OfSized(model, material, stamp, parts, count, node, b, VIEW_DEFAULT);
+}
+
+Card *Cards_OfSized(const char *model, const char *material, int stamp, const CardPart *parts, int count, Matrix node, BoundingBox b, int view) {
     if (!ready()) return NULL;
+    view = view < 16 ? 16 : view > 160 ? 160 : view;
     Card *c = find(model, material);
     if (c && c->stamp == stamp) return c->failed ? NULL : c;
     if (!c) {
         if (card_n == MAX_CARDS) return NULL;
-        c = &cards[card_n++];
-        memset(c, 0, sizeof *c);
+        c = calloc(1, sizeof *c);
+        if (!c) return NULL;
+        cards[card_n++] = c;
+        unsigned i = slot_hash(model, material) % (MAX_CARDS * 2);
+        while (slot_of[i]) i = (i + 1) % (MAX_CARDS * 2);
+        slot_of[i] = (short)card_n;
         snprintf(c->model, sizeof c->model, "%s", model);
         snprintf(c->material, sizeof c->material, "%s", material);
     }
     c->stamp = stamp;
+    c->view = view;
     float x = fmaxf(fabsf(b.min.x), fabsf(b.max.x)), z = fmaxf(fabsf(b.min.z), fabsf(b.max.z)), high = (b.max.y - b.min.y) * 0.5f;
     c->half_w = fmaxf(sqrtf(x * x + z * z), 0.01f) * 1.04f;      // it stands off its middle or not: turned round, it stays inside
     c->middle = (b.max.y + b.min.y) * 0.5f;
@@ -282,8 +305,9 @@ Card *Cards_Of(const char *model, const char *material, int stamp, const CardPar
 }
 
 void Cards_Clear(void) {
-    for (int i = 0; i < card_n; i++) { Render_FreeImage(cards[i].color); Render_FreeImage(cards[i].normal); }
+    for (int i = 0; i < card_n; i++) { Render_FreeImage(cards[i]->color); Render_FreeImage(cards[i]->normal); free(cards[i]); cards[i] = NULL; }
     card_n = 0;
+    memset(slot_of, 0, sizeof slot_of);
 }
 
 // ---------- Drawing ----------

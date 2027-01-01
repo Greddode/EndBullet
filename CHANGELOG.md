@@ -3,6 +3,11 @@
 All notable changes to EndBullet. The version is set once, in the top `CMakeLists.txt`.
 Entries are grouped by what you can see: the editor, the game's Lua API, and the engine.
 
+## Unreleased
+
+- **Far-away models as pictures.** From a `card_distance` on (project setting, or per model in `ModelLod`), upright models are drawn as flat pictures of themselves that turn to the camera, many to a draw call, and cast no shadow. For big detailed scenes. See `docs/far-away-pictures.md`.
+- **More models with far-away pictures.** Scatter's picture cache held 64 models and then silently stopped making pictures; it now holds 4096.
+
 ## 0.5.0 (2026-12-31, pre-release)
 
 **Known limit:** nothing in 0.5 has been tried on a real Windows PC yet. Direct3D 11 has only run under Wine and its shaders are compiled in CI. If you test on Windows, please report what you see.

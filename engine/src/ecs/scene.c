@@ -81,6 +81,7 @@ static const FieldInfo lod_fields[] = {
     REFLECT_FIELD(CModelLod, distance1, FIELD_F32, .min = 0, .max = 100000, .step = 1, .tooltip = "Metres from the camera"),
     REFLECT_FIELD(CModelLod, mesh2, FIELD_ASSET, .tooltip = "A simpler one still, drawn from Distance 2 on (empty: none)"),
     REFLECT_FIELD(CModelLod, distance2, FIELD_F32, .min = 0, .max = 100000, .step = 1, .tooltip = "Metres from the camera"),
+    REFLECT_FIELD(CModelLod, card_distance, FIELD_F32, .min = -1, .max = 100000, .step = 1, .tooltip = "Metres from the camera: from here on, only flat pictures of the model that turn to the camera (0: the project's card_distance, -1: never). Only for upright, evenly scaled, unanimated models"),
 };
 static const CModelLod lod_defaults = { .distance1 = 40, .distance2 = 120 };
 
