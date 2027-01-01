@@ -679,6 +679,40 @@ TEST(broken_nodes_are_found) {
     Graph_Free(g);
 }
 
+TEST(functions_and_events_may_wait) {
+    MakeDirectory(DIR);
+    Graph *g = Graph_New(GRAPH_SCRIPT);
+    // Function Slow: Wait 0.5, Return 4.   Custom event Later: Wait 0.5, y = y + 100.
+    // Start: r = Slow(); y = r; Call Later; (the caller does not wait for Later)
+    int def = node(g, "func.define", "name", "Slow", "returns", "r:n", NULL);
+    int wt = node(g, "flow.wait", "seconds", "0.5", NULL);
+    int ret = node(g, "func.return", "r", "4", NULL);
+    CHECK(Graph_Connect(g, def, "then", wt, "in"));
+    CHECK(Graph_Connect(g, wt, "then", ret, "in"));
+    int ev = node(g, "event.custom", "name", "Later", NULL);
+    int wt2 = node(g, "flow.wait", "seconds", "0.5", NULL);
+    int get = node(g, "ecs.get", NULL);
+    int add = node(g, "math.add", "b", "100", NULL);
+    int set2 = node(g, "ecs.set", NULL);
+    CHECK(Graph_Connect(g, ev, "then", wt2, "in"));
+    CHECK(Graph_Connect(g, wt2, "then", set2, "in"));
+    CHECK(Graph_Connect(g, get, "value", add, "a"));
+    CHECK(Graph_Connect(g, add, "r", set2, "value"));
+    int st = node(g, "event.start", NULL);
+    int call = node(g, "func.call", "fn", "Slow", NULL);
+    int set = node(g, "ecs.set", NULL);
+    int later = node(g, "event.call", "event", "Later", NULL);
+    CHECK(Graph_Connect(g, st, "then", call, "in"));
+    CHECK(Graph_Connect(g, call, "then", set, "in"));
+    CHECK(Graph_Connect(g, call, "r", set, "value"));
+    CHECK(Graph_Connect(g, set, "then", later, "in"));
+    // 0.1 s frames: the function returns after 0.5 s (y = 4), the event adds 100 half a second later
+    double y_early = run_graph(g, "wait_fn.vcode", 8), y_late = run_graph(g, "wait_fn.vcode", 14);
+    CHECK_NEAR(y_early, 4.0, 1e-6);
+    CHECK_NEAR(y_late, 104.0, 1e-6);
+    Graph_Free(g);
+}
+
 int main(void) {
     RUN(shader_graph_text);
     RUN(shader_graph_mistakes);
@@ -701,5 +735,6 @@ int main(void) {
     RUN(reroutes_pass_values_on);
     RUN(copy_and_paste_nodes);
     RUN(broken_nodes_are_found);
+    RUN(functions_and_events_may_wait);
     return TEST_RESULT();
 }

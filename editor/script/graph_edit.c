@@ -42,9 +42,56 @@ static char *dup(const char *s) {
 
 static const char *full_path(const GraphDoc *d) { return Project_Path(&ed.project, d->rel); }
 
+const char *GraphEdit_IssueAt(const GraphDoc *d, int node) {
+    for (int i = 0; i < d->issue_count; i++) if (d->issues[i].node == node) return d->issues[i].message;
+    return NULL;
+}
+
+void GraphEdit_WarnBeforePlay(void) {
+    for (int i = 0; i < count; i++) {
+        const GraphDoc *d = &docs[i];
+        if (d->graph->kind != GRAPH_SCRIPT) continue;
+        for (int k = 0; k < d->issue_count; k++) Log_Warning("Graph %s, node %d: %s", d->rel, d->issues[k].node, d->issues[k].message);
+        if (d->error[0]) Log_Warning("Graph %s does not compile: %s", d->rel, d->error);
+    }
+}
+
+void GraphEdit_Copy(GraphDoc *d, bool cut) {
+    if (!d->selected_count) return;
+    char *json = Graph_CopyNodes(d->graph, d->selected, d->selected_count);
+    if (!json) return;
+    SetClipboardText(json);
+    free(json);
+    if (cut) GraphEdit_DeleteSelected(d);
+}
+
+void GraphEdit_Paste(GraphDoc *d, float x, float y) {
+    const char *text = GetClipboardText();
+    int ids[GRAPH_SELECT_MAX];
+    if (!text || text[0] != '{') return;
+    // the group lands with its top left corner at (x, y)
+    char *copy = malloc(strlen(text) + 1);
+    if (!copy) return;
+    strcpy(copy, text);
+    Graph *probe = Graph_FromJson(copy, d->graph->kind, NULL, 0);
+    float min_x = 1e9f, min_y = 1e9f;
+    for (int i = 0; probe && i < probe->node_count; i++) {
+        if (probe->nodes[i].x < min_x) min_x = probe->nodes[i].x;
+        if (probe->nodes[i].y < min_y) min_y = probe->nodes[i].y;
+    }
+    Graph_Free(probe);
+    int n = Graph_PasteNodes(d->graph, copy, min_x < 1e8f ? x - min_x : 0, min_y < 1e8f ? y - min_y : 0, ids, GRAPH_SELECT_MAX);
+    free(copy);
+    if (!n) return;
+    d->selected_count = 0;
+    for (int i = 0; i < n; i++) GraphEdit_Select(d, ids[i], true);
+    GraphEdit_Commit(d, false);
+}
+
 void GraphEdit_Recheck(GraphDoc *d) {
     d->error[0] = 0;
     d->error_node = 0;
+    d->issue_count = d->graph->kind == GRAPH_SCRIPT ? Graph_Validate(d->graph, d->issues, 32) : 0;
     if (d->graph->kind == GRAPH_ANIM) return;
     if (d->graph->kind == GRAPH_SHADER) {
         char *text = Graph_CompileShader(d->graph, SHADER_HLSL, d->error, sizeof d->error);

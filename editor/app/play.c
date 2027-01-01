@@ -145,6 +145,7 @@ static void session_start(void) {
     }
     // Lua scripts and physics, with limits so a runaway script cannot hang the editor
     ScriptVMOptions limits = { .memory_limit = 256u << 20, .instruction_limit = 100000000u };
+    GraphEdit_WarnBeforePlay();
     GameRuntime_Start(&host, &limits);
     if (players > 1) open_player_windows();
     GraphEdit_SyncBreakpoints(host.scripts);

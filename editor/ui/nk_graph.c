@@ -12,6 +12,12 @@
 //   only the node's shape and title show.
 //   F9 or a click on the dot at a node's left edge sets a breakpoint: Play pauses after the
 //   frame the node ran in, and the node shows the values its inputs had.
+//   Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+D copy, cut, paste and duplicate the selected nodes (and the
+//   wires among them; the clipboard holds text, so a group can go to another graph or a chat).
+//   Drop a wire on empty space: a menu of the nodes that fit that pin, already connected.
+//   Right-click a wire: add a reroute point. A comment box (drag its title to move it with
+//   what is inside, drag its corner to resize) groups nodes. Nodes that cannot work (a call to
+//   a function that is gone, a wire to a pin that is gone) are red with a "!": hover for why.
 #include "ui/nk_panels.h"
 #include "ui/nk_shell.h"
 #include "ui/nk_dock.h"
@@ -28,6 +34,7 @@
 #include "lua.h"
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,6 +55,8 @@ typedef struct {
     int           in_pin[GRAPH_MAX_PINS], in_n;      // def pin indexes
     int           out_pin[GRAPH_MAX_PINS], out_n;
     int           prop_rows;
+    bool          small;                             // a reroute point
+    bool          comment;                           // a comment box
 } NodeView;
 
 static uintptr_t last_commit_field;      // the field the last commit came from (0: not a field)
@@ -58,7 +67,7 @@ static int      active = -1;
 static float    Z = 1.0f;                 // the zoom of the graph being drawn
 static float    zoom_step;                // a zoom button pressed (a factor; 0: none) or 99: fit
 
-typedef enum { DRAG_NONE, DRAG_NODES, DRAG_PAN, DRAG_LINK, DRAG_BOX } DragKind;
+typedef enum { DRAG_NONE, DRAG_NODES, DRAG_PAN, DRAG_LINK, DRAG_BOX, DRAG_RESIZE } DragKind;
 static DragKind drag;
 static bool     drag_moved;
 static struct nk_vec2 box_from;
@@ -74,6 +83,12 @@ static float ran_glow(int id);
 static struct nk_vec2 last_m;            // the mouse last frame, for drags
 static float    menu_y;                  // ...and on screen (the menu stays inside the panel)
 static int      menu_node;               // the node a right-click landed on (0: empty space)
+static int      menu_link = -1;          // ...or the wire (index)
+static struct nk_vec2 press_pos;         // where the left button went down
+static int      resize_id;               // the comment box being resized
+static int      carry[256], carry_n;     // nodes inside a comment box that is being dragged
+// A wire dropped on empty space: the menu that opens lists the nodes with a pin that fits, and joins the new node to it
+static struct { bool active; int node; char pin[24]; bool output; char kind; } pending;
 
 // ---------- Colours ----------
 
@@ -87,6 +102,9 @@ static struct nk_color pin_color(char kind) {
     case '2': return nk_rgb(170, 225, 90);
     case '3': return nk_rgb(240, 212, 95);
     case 't': return nk_rgb(240, 160, 70);
+    case 'L': return nk_rgb(110, 160, 245);
+    case 'M': return nk_rgb(90, 215, 200);
+    case 'S': return nk_rgb(245, 150, 110);
     default:  return nk_rgb(175, 175, 175);
     }
 }
@@ -98,7 +116,8 @@ static struct nk_color head_color(const GraphNodeDef *d) {
         { "Vector", { 180, 160, 65, 255 } },  { "Entity", { 65, 140, 180, 255 } },   { "Other", { 115, 115, 115, 255 } },
         { "Result", { 170, 65, 65, 255 } },   { "Material", { 190, 125, 55, 255 } }, { "Input", { 65, 140, 180, 255 } },
         { "Coordinates", { 120, 150, 60, 255 } }, { "Pattern", { 140, 95, 165, 255 } }, { "Colour", { 180, 90, 130, 255 } },
-        { "States", { 190, 130, 55, 255 } },
+        { "States", { 190, 130, 55, 255 } },   { "Functions", { 60, 130, 150, 255 } }, { "Macros", { 125, 90, 170, 255 } },
+        { "Collections", { 70, 110, 190, 255 } },
     };
     for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (strcmp(table[i].cat, d->category) == 0) return table[i].c;
     return nk_rgb(60, 95, 140);               // a function from the engine
@@ -114,13 +133,26 @@ static void layout_nodes(GraphDoc *doc, float ox, float oy) {
         NodeView *v = &views[view_n];
         memset(v, 0, sizeof *v);
         v->id = n->id;
-        if (!Graph_FindDef(g->kind, n->type, &v->def)) {                 // from a newer version: shown as a stub
+        if (!Graph_NodeDef(g, n, &v->def)) {                 // from a newer version: shown as a stub
             memset(&v->def, 0, sizeof v->def);
             snprintf(v->def.title, sizeof v->def.title, "? %.40s", n->type);
         }
         for (int p = 0; p < v->def.pin_count; p++) {
             if (v->def.pins[p].output) v->out_pin[v->out_n++] = p;
             else v->in_pin[v->in_n++] = p;
+        }
+        if (g->kind == GRAPH_SCRIPT && strncmp(n->type, "reroute", 7) == 0) {
+            v->small = true;
+            v->r = nk_rect(ox + n->x * Z, oy + n->y * Z, 30 * Z, 22 * Z);
+            view_n++;
+            continue;
+        }
+        if (g->kind == GRAPH_SCRIPT && strcmp(n->type, "comment") == 0) {
+            float w = (float)atof(Graph_Prop(n, "w")), hh = (float)atof(Graph_Prop(n, "h"));
+            v->comment = true;
+            v->r = nk_rect(ox + n->x * Z, oy + n->y * Z, (w < 80 ? 320 : w) * Z, (hh < 50 ? 180 : hh) * Z);
+            view_n++;
+            continue;
         }
         if (g->kind == GRAPH_ANIM && Graph_Prop(n, "name")[0]) snprintf(v->def.title, sizeof v->def.title, "%.40s", Graph_Prop(n, "name"));
         for (int p = 0; p < v->def.prop_count; p++)
@@ -138,6 +170,7 @@ static NodeView *view_of(int id) {
 }
 
 static struct nk_vec2 pin_pos(const NodeView *v, const GraphPin *p, bool output) {
+    if (v->small) return nk_vec2(output ? v->r.x + v->r.w : v->r.x, v->r.y + v->r.h / 2);
     int row = 0;
     const int *list = output ? v->out_pin : v->in_pin;
     int n = output ? v->out_n : v->in_n;
@@ -161,8 +194,30 @@ static bool pin_at(struct nk_vec2 m, PinHit *hit) {
 
 static int node_at(struct nk_vec2 m) {
     for (int i = view_n - 1; i >= 0; i--)
-        if (NK_INBOX(m.x, m.y, views[i].r.x, views[i].r.y, views[i].r.w, views[i].r.h)) return views[i].id;
+        if (!views[i].comment && NK_INBOX(m.x, m.y, views[i].r.x, views[i].r.y, views[i].r.w, views[i].r.h)) return views[i].id;
+    for (int i = view_n - 1; i >= 0; i--)            // a comment box is taken by its title bar only: what is inside it is free
+        if (views[i].comment && NK_INBOX(m.x, m.y, views[i].r.x, views[i].r.y, views[i].r.w, HEAD_H * Z)) return views[i].id;
     return 0;
+}
+
+static int resize_handle_at(struct nk_vec2 m) {
+    for (int i = view_n - 1; i >= 0; i--)
+        if (views[i].comment && NK_INBOX(m.x, m.y, views[i].r.x + views[i].r.w - 18, views[i].r.y + views[i].r.h - 18, 18, 18)) return views[i].id;
+    return 0;
+}
+
+// The kind of value a data pin carries. A reroute point takes the kind of what feeds it.
+static char data_kind(const Graph *g, int node, const char *pin, int depth) {
+    const GraphNode *n = Graph_FindNode(g, node);
+    GraphNodeDef d;
+    if (!n || !Graph_NodeDef(g, n, &d)) return 'a';
+    const GraphPin *p = Graph_DefPin(&d, pin);
+    if (!p) return 'a';
+    if (strncmp(n->type, "reroute", 7) == 0 && p->kind == 'a' && depth < 16) {
+        int li = Graph_LinkInto(g, node, "in");
+        if (li >= 0) return data_kind(g, g->links[li].from, g->links[li].from_pin, depth + 1);
+    }
+    return p->kind;
 }
 
 // ---------- Links ----------
@@ -187,10 +242,9 @@ static bool link_ends(const Graph *g, const GraphLink *l, struct nk_vec2 *a, str
     if (!vf || !vt) return false;
     const GraphPin *pf = Graph_DefPin(&vf->def, l->from_pin), *pt = Graph_DefPin(&vt->def, l->to_pin);
     if (!pf || !pt) return false;
-    (void)g;
     *a = pin_pos(vf, pf, true);
     *b = pin_pos(vt, pt, false);
-    *kind = pf->kind;
+    *kind = pf->kind == 'a' && vf->small ? data_kind(g, l->from, l->from_pin, 0) : pf->kind;
     return true;
 }
 
@@ -254,6 +308,7 @@ static struct nk_rect break_dot(const NodeView *v) {
 
 static bool break_dot_at(struct nk_vec2 m, int *node) {
     for (int i = view_n - 1; i >= 0; i--) {
+        if (views[i].small || views[i].comment) continue;
         struct nk_rect d = break_dot(&views[i]);
         if (NK_INBOX(m.x, m.y, d.x - 2, d.y - 2, d.w + 4, d.h + 4)) { *node = views[i].id; return true; }
     }
@@ -262,7 +317,8 @@ static bool break_dot_at(struct nk_vec2 m, int *node) {
 
 static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *f, const GraphDoc *doc, const NodeView *v) {
     const GraphNode *n = Graph_FindNode(doc->graph, v->id);
-    bool sel = GraphEdit_IsSelected(doc, v->id), bad = doc->error_node == v->id;
+    const char *issue = GraphEdit_IssueAt(doc, v->id);
+    bool sel = GraphEdit_IsSelected(doc, v->id), bad = doc->error_node == v->id || issue != NULL;
     const GraphBreak *brk = GraphEdit_Break();
     bool stopped = brk && brk->node == v->id && strcmp(brk->rel, doc->rel) == 0;
     bool labels = Z >= 0.6f, titled = Z >= 0.4f;
@@ -280,7 +336,12 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
     struct nk_rect dot = break_dot(v);
     if (GraphEdit_HasBreakpoint(doc, v->id)) nk_fill_circle(out, dot, nk_rgb(225, 55, 55));
     else if (sel && doc->graph->kind == GRAPH_SCRIPT) nk_stroke_circle(out, dot, 1.0f, nk_rgb(150, 70, 70));
-    if (titled) text(out, f, r.x + 8 * Z, r.y + (hh - f->height) / 2, r.w - 16 * Z, v->def.title, nk_rgb(245, 245, 245), false);
+    if (titled) text(out, f, r.x + 8 * Z, r.y + (hh - f->height) / 2, r.w - (issue ? 34 : 16) * Z, v->def.title, nk_rgb(245, 245, 245), false);
+    if (issue) {                                                        // a badge: hover the node to read why
+        float br = 8 * Z;
+        nk_fill_circle(out, nk_rect(r.x + r.w - 2 * br - 6 * Z, r.y + hh / 2 - br, br * 2, br * 2), nk_rgb(235, 80, 70));
+        if (titled) text(out, f, r.x + r.w - br - 6 * Z - text_w(f, "!") / 2, r.y + (hh - f->height) / 2, 12, "!", nk_rgb(255, 255, 255), false);
+    }
     if (!labels) {                                                       // zoomed out: the pins as dots, no text
         for (int i = 0; i < v->def.pin_count; i++) {
             const GraphPin *p = &v->def.pins[i];
@@ -349,7 +410,44 @@ static void draw_node(struct nk_command_buffer *out, const struct nk_user_font *
     }
 }
 
+// A reroute point: a dot on a wire
+static void draw_reroute(struct nk_command_buffer *out, const GraphDoc *doc, const NodeView *v) {
+    const GraphNode *n = Graph_FindNode(doc->graph, v->id);
+    bool flow = n && strcmp(n->type, "reroute.flow") == 0;
+    char kind = flow ? '>' : data_kind(doc->graph, v->id, "out", 0);
+    float r = 7 * Z;
+    struct nk_vec2 c = nk_vec2(v->r.x + v->r.w / 2, v->r.y + v->r.h / 2);
+    bool sel = GraphEdit_IsSelected(doc, v->id);
+    nk_fill_circle(out, nk_rect(c.x - r, c.y - r, r * 2, r * 2), pin_color(kind));
+    nk_stroke_circle(out, nk_rect(c.x - r, c.y - r, r * 2, r * 2), sel ? 2.5f : 1.5f, sel ? nk_rgb(250, 200, 80) : nk_rgb(25, 26, 29));
+    float glow = ran_glow(v->id);
+    if (glow > 0) nk_stroke_circle(out, nk_rect(c.x - r - 3, c.y - r - 3, r * 2 + 6, r * 2 + 6), 3.0f, nk_rgba(110, 230, 140, (nk_byte)(255 * glow)));
+}
+
+// A comment box: a tinted area with a title bar, behind the nodes it holds
+static void draw_comment(struct nk_command_buffer *out, const struct nk_user_font *f, const GraphDoc *doc, const NodeView *v) {
+    const GraphNode *n = Graph_FindNode(doc->graph, v->id);
+    bool sel = GraphEdit_IsSelected(doc, v->id);
+    struct nk_rect r = v->r;
+    float hh = HEAD_H * Z;
+    nk_fill_rect(out, r, 4 * Z, nk_rgba(230, 190, 90, 26));
+    nk_fill_rect(out, nk_rect(r.x, r.y, r.w, hh), 4 * Z, nk_rgba(230, 190, 90, 120));
+    nk_stroke_rect(out, r, 4 * Z, sel ? 2.0f : 1.0f, sel ? nk_rgb(250, 200, 80) : nk_rgba(230, 190, 90, 150));
+    if (Z >= 0.4f && n) text(out, f, r.x + 8 * Z, r.y + (hh - f->height) / 2, r.w - 16 * Z, Graph_Prop(n, "text"), nk_rgb(250, 240, 210), false);
+    nk_fill_triangle(out, r.x + r.w - 3, r.y + r.h - 16, r.x + r.w - 3, r.y + r.h - 3, r.x + r.w - 16, r.y + r.h - 3, nk_rgba(230, 190, 90, 200));
+}
+
 // ---------- The add menu ----------
+
+// The first pin of d that the pending wire can join: (an input for a wire from an output ...)
+static const GraphPin *pending_pin(const GraphNodeDef *d) {
+    for (int i = 0; i < d->pin_count; i++) {
+        const GraphPin *p = &d->pins[i];
+        if (p->output == pending.output) continue;
+        if (pending.output ? Graph_PinsFit(pending.kind, p->kind) : Graph_PinsFit(p->kind, pending.kind)) return p;
+    }
+    return NULL;
+}
 
 static bool matches(const GraphNodeDef *d, const char *query) {
     if (!query[0]) return true;
@@ -363,12 +461,40 @@ static bool matches(const GraphNodeDef *d, const char *query) {
 }
 
 // Links a node just made to the pin a drag started from, when they fit
+static void add_user_node(GraphDoc *doc, const GraphUserDef *u, struct nk_vec2 at) {
+    int id = Graph_AddNode(doc->graph, u->type, at.x, at.y);
+    if (id < 0) return;
+    Graph_SetProp(Graph_FindNode(doc->graph, id), u->prop, u->name);
+    if (pending.active) {
+        GraphNodeDef d;
+        const GraphPin *p = Graph_NodeDef(doc->graph, Graph_FindNode(doc->graph, id), &d) ? pending_pin(&d) : NULL;
+        if (p && pending.output) Graph_Connect(doc->graph, pending.node, pending.pin, id, p->name);
+        else if (p) Graph_Connect(doc->graph, id, p->name, pending.node, pending.pin);
+        pending.active = false;
+    }
+    GraphEdit_Select(doc, id, false);
+    GraphEdit_Commit(doc, false);
+}
+
 static void add_node(GraphDoc *doc, const char *type, const char *name, struct nk_vec2 at) {
     int id = Graph_AddNode(doc->graph, type, at.x, at.y);
     if (id < 0) return;
     if (name && name[0]) Graph_SetProp(Graph_FindNode(doc->graph, id), "name", name);
+    if (pending.active) {
+        GraphNodeDef d;
+        const GraphPin *p = Graph_NodeDef(doc->graph, Graph_FindNode(doc->graph, id), &d) ? pending_pin(&d) : NULL;
+        if (p && pending.output) Graph_Connect(doc->graph, pending.node, pending.pin, id, p->name);
+        else if (p) Graph_Connect(doc->graph, id, p->name, pending.node, pending.pin);
+        pending.active = false;
+    }
     GraphEdit_Select(doc, id, false);
     GraphEdit_Commit(doc, false);
+}
+
+// Does a node of this type (from the add menu) have a pin the pending wire can join?
+static bool fits_pending(const Graph *g, const GraphNodeDef *d) {
+    (void)g;
+    return !pending.active || pending_pin(d) != NULL;
 }
 
 static void add_menu(struct nk_context *ctx, GraphDoc *doc, bool fresh) {
@@ -380,25 +506,48 @@ static void add_menu(struct nk_context *ctx, GraphDoc *doc, bool fresh) {
     char last_cat[24] = "";
     int shown = 0;
     Graph *g = doc->graph;
-    if (g->kind == GRAPH_SCRIPT) {                                       // the graph's own variables
-        for (int i = 0; i < g->var_count; i++) {
+    if (pending.active) nk_label_colored(ctx, "Nodes that fit this pin", NK_TEXT_LEFT, nk_rgb(150, 190, 235));
+    else if (!search[0] && g->kind == GRAPH_SCRIPT) {
+        const char *clip = GetClipboardText();
+        if (clip && clip[0] == '{' && nk_contextual_item_label(ctx, "Paste (Ctrl+V)", NK_TEXT_LEFT)) { GraphEdit_Paste(doc, menu_at.x, menu_at.y); nk_contextual_close(ctx); }
+    }
+    if (g->kind == GRAPH_SCRIPT) {                                       // what this graph defines: its functions, macros and events
+        GraphUserDef u;
+        for (int i = 0; Graph_UserDefAt(g, i, &u); i++) {
+            GraphNodeDef d = { 0 };
+            GraphNode tmp = { 0 };
+            snprintf(tmp.type, sizeof tmp.type, "%s", u.type);
+            Graph_SetProp(&tmp, u.prop, u.name);
+            if (!Graph_NodeDef(g, &tmp, &d) || !fits_pending(g, &d)) continue;
+            snprintf(d.title, sizeof d.title, "%s", u.title);
+            snprintf(d.category, sizeof d.category, "This graph");
+            if (!matches(&d, search)) continue;
+            if (strcmp(last_cat, "This graph") != 0) { nk_label_colored(ctx, "This graph", NK_TEXT_LEFT, nk_rgb(240, 180, 90)); snprintf(last_cat, sizeof last_cat, "This graph"); }
+            shown++;
+            if (nk_contextual_item_label(ctx, u.title, NK_TEXT_LEFT)) { add_user_node(doc, &u, menu_at); nk_contextual_close(ctx); }
+        }
+        GraphNodeDef vget, vset;
+        Graph_FindDef(GRAPH_SCRIPT, "var.get", &vget);
+        Graph_FindDef(GRAPH_SCRIPT, "var.set", &vset);
+        for (int i = 0; i < g->var_count; i++) {                         // the graph's own variables
             for (int w = 0; w < 2; w++) {
                 char label[96];
                 snprintf(label, sizeof label, "%s %s", w ? "Set" : "Get", g->vars[i].name);
-                GraphNodeDef d = { 0 };
+                GraphNodeDef d = w ? vset : vget;
+                if (!fits_pending(g, &d)) continue;
                 snprintf(d.title, sizeof d.title, "%.40s", label);
                 snprintf(d.category, sizeof d.category, "Variables");
                 snprintf(d.type, sizeof d.type, "var");
                 if (!matches(&d, search)) continue;
                 if (strcmp(last_cat, "My variables") != 0) { nk_label_colored(ctx, "My variables", NK_TEXT_LEFT, nk_rgb(240, 180, 90)); snprintf(last_cat, sizeof last_cat, "My variables"); }
-                if (nk_contextual_item_label(ctx, label, NK_TEXT_LEFT)) { add_node(doc, w ? "var.set" : "var.get", g->vars[i].name, menu_at); nk_contextual_close(ctx); }
                 shown++;
+                if (nk_contextual_item_label(ctx, label, NK_TEXT_LEFT)) { add_node(doc, w ? "var.set" : "var.get", g->vars[i].name, menu_at); nk_contextual_close(ctx); }
             }
         }
     }
     for (int i = 0; i < Graph_DefCount(g->kind); i++) {
         GraphNodeDef d;
-        if (!Graph_DefAt(g->kind, i, &d) || !matches(&d, search)) continue;
+        if (!Graph_DefAt(g->kind, i, &d) || d.per_graph || !matches(&d, search) || !fits_pending(g, &d)) continue;
         if (strcmp(d.category, last_cat) != 0) {
             nk_label_colored(ctx, d.category, NK_TEXT_LEFT, nk_rgb(240, 180, 90));
             snprintf(last_cat, sizeof last_cat, "%s", d.category);
@@ -407,6 +556,34 @@ static void add_menu(struct nk_context *ctx, GraphDoc *doc, bool fresh) {
         if (nk_contextual_item_label(ctx, d.title, NK_TEXT_LEFT)) { add_node(doc, d.type, NULL, menu_at); nk_contextual_close(ctx); }
     }
     if (!shown) nk_label_colored(ctx, "No node matches", NK_TEXT_LEFT, nk_rgb(150, 150, 150));
+}
+
+// Right-click on a wire
+static void link_menu(struct nk_context *ctx, GraphDoc *doc) {
+    Graph *g = doc->graph;
+    nk_layout_row_dynamic(ctx, 24, 1);
+    if (menu_link < 0 || menu_link >= g->link_count) return;
+    if (g->kind == GRAPH_SCRIPT && nk_contextual_item_label(ctx, "Add a reroute point", NK_TEXT_LEFT)) {
+        GraphLink l = g->links[menu_link];
+        GraphNode *from = Graph_FindNode(g, l.from);
+        GraphNodeDef d;
+        bool flow = from && Graph_NodeDef(g, from, &d) && Graph_DefPin(&d, l.from_pin) && Graph_DefPin(&d, l.from_pin)->kind == '>';
+        Graph_Disconnect(g, menu_link);
+        int id = Graph_AddNode(g, flow ? "reroute.flow" : "reroute", menu_at.x - 15, menu_at.y - 11);
+        if (id > 0) {
+            Graph_Connect(g, l.from, l.from_pin, id, flow ? "in" : "in");
+            Graph_Connect(g, id, flow ? "then" : "out", l.to, l.to_pin);
+            GraphEdit_Select(doc, id, false);
+        }
+        GraphEdit_Commit(doc, false);
+        nk_contextual_close(ctx);
+    }
+    if (nk_contextual_item_label(ctx, "Delete wire", NK_TEXT_LEFT)) {
+        Graph_Disconnect(g, menu_link);
+        doc->selected_link = -1;
+        GraphEdit_Commit(doc, false);
+        nk_contextual_close(ctx);
+    }
 }
 
 static void node_menu(struct nk_context *ctx, GraphDoc *doc) {
@@ -429,6 +606,33 @@ static void node_menu(struct nk_context *ctx, GraphDoc *doc) {
             if (doc->graph->links[i].from == menu_node || doc->graph->links[i].to == menu_node) Graph_Disconnect(doc->graph, i);
         GraphEdit_Commit(doc, false);
         nk_contextual_close(ctx);
+    }
+    if (doc->graph->kind == GRAPH_SCRIPT) {
+        if (nk_contextual_item_label(ctx, "Copy (Ctrl+C)", NK_TEXT_LEFT)) { GraphEdit_Copy(doc, false); nk_contextual_close(ctx); }
+        if (nk_contextual_item_label(ctx, "Cut (Ctrl+X)", NK_TEXT_LEFT)) { GraphEdit_Copy(doc, true); nk_contextual_close(ctx); }
+        if (doc->selected_count > 0 && nk_contextual_item_label(ctx, "Comment around the selection", NK_TEXT_LEFT)) {
+            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+            for (int i = 0; i < doc->selected_count; i++) {
+                const NodeView *v = view_of(doc->selected[i]);
+                const GraphNode *n = Graph_FindNode(doc->graph, doc->selected[i]);
+                if (!v || !n) continue;
+                if (n->x < x0) x0 = n->x;
+                if (n->y < y0) y0 = n->y;
+                if (n->x + v->r.w / Z > x1) x1 = n->x + v->r.w / Z;
+                if (n->y + v->r.h / Z > y1) y1 = n->y + v->r.h / Z;
+            }
+            if (x0 < 1e8f) {
+                int id = Graph_AddNode(doc->graph, "comment", x0 - 16, y0 - HEAD_H - 16);
+                char w[16], h[16];
+                snprintf(w, sizeof w, "%d", (int)(x1 - x0 + 32));
+                snprintf(h, sizeof h, "%d", (int)(y1 - y0 + HEAD_H + 32));
+                Graph_SetProp(Graph_FindNode(doc->graph, id), "w", w);
+                Graph_SetProp(Graph_FindNode(doc->graph, id), "h", h);
+                GraphEdit_Select(doc, id, false);
+                GraphEdit_Commit(doc, false);
+            }
+            nk_contextual_close(ctx);
+        }
     }
     if (nk_contextual_item_label(ctx, "Duplicate node", NK_TEXT_LEFT)) {
         GraphNode *n = Graph_FindNode(doc->graph, menu_node);
@@ -533,6 +737,7 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
     bool down = nk_input_is_mouse_down(in, NK_BUTTON_LEFT);
     bool released = nk_input_is_mouse_released(in, NK_BUTTON_LEFT);
     bool shift = nk_input_is_key_down(in, NK_KEY_SHIFT);
+    if (pressed) press_pos = m;
     if (pressed) {
         PinHit hit;
         int node;
@@ -552,6 +757,10 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
                     drag_moved = true;
                 }
             }
+        } else if (g->kind == GRAPH_SCRIPT && (node = resize_handle_at(m)) != 0) {
+            GraphEdit_Select(doc, node, false);
+            resize_id = node;
+            drag = DRAG_RESIZE;
         } else if (g->kind == GRAPH_SCRIPT && break_dot_at(m, &node)) {
             GraphEdit_ToggleBreakpoint(doc, node);
             drag = DRAG_NONE;
@@ -559,6 +768,15 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
             if (shift) GraphEdit_Select(doc, node, true);
             else if (!GraphEdit_IsSelected(doc, node)) GraphEdit_Select(doc, node, false);
             drag = DRAG_NODES;
+            carry_n = 0;
+            const NodeView *cv = view_of(node);
+            if (cv && cv->comment) {                        // a comment box takes what it holds along
+                for (int i = 0; i < view_n && carry_n < 256; i++) {
+                    const NodeView *o = &views[i];
+                    float cx = o->r.x + o->r.w / 2, cy = o->r.y + o->r.h / 2;
+                    if (o->id != node && NK_INBOX(cx, cy, cv->r.x, cv->r.y, cv->r.w, cv->r.h) && !GraphEdit_IsSelected(doc, o->id)) carry[carry_n++] = o->id;
+                }
+            }
         } else {
             int li = link_at(doc, m);
             if (li >= 0) { GraphEdit_Select(doc, 0, false); doc->selected_link = li; drag = DRAG_NONE; }
@@ -578,15 +796,45 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
                     GraphNode *n = Graph_FindNode(g, doc->selected[i]);
                     if (n) { n->x += d.x / Z; n->y += d.y / Z; }
                 }
+                for (int i = 0; i < carry_n; i++) {
+                    GraphNode *n = Graph_FindNode(g, carry[i]);
+                    if (n) { n->x += d.x / Z; n->y += d.y / Z; }
+                }
                 drag_moved = true;
+            } else if (drag == DRAG_RESIZE) {
+                GraphNode *n = Graph_FindNode(g, resize_id);
+                if (n) {
+                    char buf[16];
+                    float w = (float)atof(Graph_Prop(n, "w")) + d.x / Z, h = (float)atof(Graph_Prop(n, "h")) + d.y / Z;
+                    snprintf(buf, sizeof buf, "%d", (int)(w < 80 ? 80 : w));
+                    Graph_SetProp(n, "w", buf);
+                    snprintf(buf, sizeof buf, "%d", (int)(h < 50 ? 50 : h));
+                    Graph_SetProp(n, "h", buf);
+                    drag_moved = true;
+                }
             }
         }
     }
     if (drag != DRAG_NONE && released) {
-        if (drag == DRAG_NODES && drag_moved) GraphEdit_Commit(doc, false);
+        if ((drag == DRAG_NODES || drag == DRAG_RESIZE) && drag_moved) GraphEdit_Commit(doc, false);
         else if (drag == DRAG_LINK) {
             PinHit hit;
             bool linked = false;
+            if (!pin_at(m, &hit) && g->kind == GRAPH_SCRIPT && !node_at(m) && over && (fabsf(m.x - press_pos.x) > 6 || fabsf(m.y - press_pos.y) > 6)) {
+                // dropped on empty space: the add menu, with only the nodes that fit, and the wire joined to the new one
+                const NodeView *fv = view_of(link_from.node);
+                const GraphPin *fp = fv ? Graph_DefPin(&fv->def, link_from.pin) : NULL;
+                if (fp) {
+                    pending.active = true;
+                    pending.node = link_from.node;
+                    snprintf(pending.pin, sizeof pending.pin, "%s", link_from.pin);
+                    pending.output = link_from.output;
+                    pending.kind = fp->kind == 'a' && fv->small ? data_kind(g, link_from.node, link_from.pin, 0) : fp->kind;
+                    in->mouse.buttons[NK_BUTTON_RIGHT].down = nk_false;         // the menu opens as if it were right-clicked here
+                    in->mouse.buttons[NK_BUTTON_RIGHT].clicked = 1;
+                    in->mouse.buttons[NK_BUTTON_RIGHT].clicked_pos = m;
+                }
+            }
             if (pin_at(m, &hit) && hit.output != link_from.output) {
                 if (link_from.output) linked = Graph_Connect(g, link_from.node, link_from.pin, hit.node, hit.pin->name);
                 else linked = Graph_Connect(g, hit.node, hit.pin->name, link_from.node, link_from.pin);
@@ -608,6 +856,26 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
         for (int i = 0; i < doc->selected_count; i++)
             if (GraphEdit_HasBreakpoint(doc, doc->selected[i]) == all_set) GraphEdit_ToggleBreakpoint(doc, doc->selected[i]);
     }
+    if (over && !NkShell_TextEditing() && g->kind == GRAPH_SCRIPT && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
+        struct nk_vec2 here = nk_vec2((m.x - ox) / Z, (m.y - oy) / Z);
+        if (IsKeyPressed(KEY_C)) GraphEdit_Copy(doc, false);
+        else if (IsKeyPressed(KEY_X)) GraphEdit_Copy(doc, true);
+        else if (IsKeyPressed(KEY_V)) GraphEdit_Paste(doc, here.x, here.y);
+        else if (IsKeyPressed(KEY_D) && doc->selected_count) {            // duplicate: copy and paste a little to the side
+            char *json = Graph_CopyNodes(g, doc->selected, doc->selected_count);
+            if (json) {
+                int ids[GRAPH_SELECT_MAX];
+                int n = Graph_PasteNodes(g, json, 30, 30, ids, GRAPH_SELECT_MAX);
+                doc->selected_count = 0;
+                for (int i = 0; i < n; i++) GraphEdit_Select(doc, ids[i], true);
+                if (n) GraphEdit_Commit(doc, false);
+                free(json);
+            }
+        } else if (IsKeyPressed(KEY_A)) {
+            doc->selected_count = 0;
+            for (int i = 0; i < g->node_count; i++) GraphEdit_Select(doc, g->nodes[i].id, true);
+        }
+    }
     if (over && (in->mouse.scroll_delta.y != 0 || in->mouse.scroll_delta.x != 0)) {       // the wheel pans
         doc->pan_y += in->mouse.scroll_delta.y * 30;
         doc->pan_x += in->mouse.scroll_delta.x * 30;
@@ -617,6 +885,8 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
         && (doc->selected_count || doc->selected_link >= 0)) GraphEdit_DeleteSelected(doc);
     if (over && nk_input_mouse_clicked(in, NK_BUTTON_RIGHT, area)) {
         menu_node = node_at(m);
+        menu_link = menu_node ? -1 : link_at(doc, m);
+        if (menu_node || menu_link >= 0) pending.active = false;
         menu_at = nk_vec2((m.x - ox) / Z, (m.y - oy) / Z);
         menu_y = m.y;
         if (menu_node && !GraphEdit_IsSelected(doc, menu_node)) GraphEdit_Select(doc, menu_node, false);
@@ -629,6 +899,7 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
     struct nk_rect old_clip = out->clip;
     nk_push_scissor(out, area);
     draw_grid(out, area, ox, oy);
+    for (int i = 0; i < view_n; i++) if (views[i].comment) draw_comment(out, font, doc, &views[i]);
     for (int i = 0; i < g->link_count; i++) {
         struct nk_vec2 a, b;
         char kind;
@@ -643,7 +914,11 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
             if (when[0]) text(out, font, mid.x - 50, mid.y - font->height - 4, 100, when, nk_rgb(240, 200, 140), false);
         }
     }
-    for (int i = 0; i < view_n; i++) draw_node(out, font, doc, &views[i]);
+    for (int i = 0; i < view_n; i++) {
+        if (views[i].comment) continue;
+        if (views[i].small) draw_reroute(out, doc, &views[i]);
+        else draw_node(out, font, doc, &views[i]);
+    }
     if (drag == DRAG_LINK) {
         const NodeView *v = view_of(link_from.node);
         const GraphPin *p = v ? Graph_DefPin(&v->def, link_from.pin) : NULL;
@@ -662,15 +937,24 @@ static void canvas(struct nk_context *ctx, GraphDoc *doc, struct nk_rect area) {
 
     // --- right-click menus ---
     struct nk_rect win = nk_window_get_bounds(ctx);          // a menu cannot leave its panel: it scrolls instead
-    float room = win.y + win.h - menu_y - 6, want = menu_node ? 130.0f : 380.0f;
+    float room = win.y + win.h - menu_y - 6, want = menu_node ? 250.0f : menu_link >= 0 ? 80.0f : 380.0f;
     if (room < 80) room = 80;
     bool open = nk_contextual_begin(ctx, 0, nk_vec2(280, want < room ? want : room), area);
     if (open) {
         if (menu_node) node_menu(ctx, doc);
+        else if (menu_link >= 0) link_menu(ctx, doc);
         else add_menu(ctx, doc, !menu_was_open);
         nk_contextual_end(ctx);
     }
+    if (!open) pending.active = false;
     menu_was_open = open;
+
+    // what is wrong with the node under the mouse
+    if (over && !open && drag == DRAG_NONE) {
+        int hover = node_at(m);
+        const char *why = hover ? GraphEdit_IssueAt(doc, hover) : NULL;
+        if (why) nk_tooltip(ctx, why);
+    }
 }
 
 // ---------- The side column ----------
@@ -751,14 +1035,28 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
         GraphNodeDef d;
         if (Graph_FindDef(g->kind, n->type, &d)) {
             nk_label_colored(ctx, d.title, NK_TEXT_LEFT, nk_rgb(240, 180, 90));
+            bool defines = strcmp(n->type, "func.define") == 0 || strcmp(n->type, "macro.entry") == 0 || strcmp(n->type, "event.custom") == 0;
             for (int i = 0; i < d.prop_count; i++) {
-                char tmp[64];
+                char tmp[96], old[96];
                 const char *have = Graph_Prop(n, d.props[i].key);
                 snprintf(tmp, sizeof tmp, "%s", have);
+                snprintf(old, sizeof old, "%s", have);
                 if (field_row(ctx, d.props[i].key, 90, tmp, sizeof tmp, nk_filter_default)) {
                     Graph_SetProp(n, d.props[i].key, tmp);
+                    if (defines && strcmp(d.props[i].key, "name") == 0) Graph_RenameUser(g, n->type, old, tmp);   // calls follow the new name
                     changed = true;
                     field = 0x2000 + (uintptr_t)(n->id * 32 + i);
+                }
+            }
+            if (g->kind == GRAPH_SCRIPT && (Graph_Prop(n, "params")[0] || Graph_Prop(n, "returns")[0] || Graph_Prop(n, "inputs")[0] || Graph_Prop(n, "outputs")[0] || Graph_Prop(n, "fields")[0] ||
+                                            strcmp(n->type, "func.define") == 0 || strcmp(n->type, "macro.entry") == 0 || strcmp(n->type, "event.custom") == 0 || strncmp(n->type, "struct.", 7) == 0)) {
+                for (int i = 0; i < d.prop_count; i++) {
+                    const char *k = d.props[i].key;
+                    if (!strcmp(k, "params") || !strcmp(k, "returns") || !strcmp(k, "inputs") || !strcmp(k, "outputs") || !strcmp(k, "fields")) {
+                        nk_layout_row_dynamic(ctx, 58, 1);
+                        nk_label_wrap(ctx, "Pins are written as name:kind, with a space between them: amount:n  target:e  (n number, b true/false, s text, e entity, 3 vector, a anything, L array, M map, S struct).");
+                        break;
+                    }
                 }
             }
             const char *picked = Files_Selected();
@@ -771,7 +1069,7 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
                 const GraphPin *pin = &d.pins[i];
                 if (pin->output || pin->kind == '>' || Graph_LinkInto(g, n->id, pin->name) >= 0) continue;
                 if (!header) { nk_layout_row_dynamic(ctx, 22, 1); nk_label_colored(ctx, "Values", NK_TEXT_LEFT, nk_rgb(150, 150, 150)); header = true; }
-                char tmp[64];
+                char tmp[96];
                 snprintf(tmp, sizeof tmp, "%s", Graph_Prop(n, pin->name));
                 char label[72];                                  // a shader's inputs say what they are when left empty
                 if (g->kind == GRAPH_SHADER) snprintf(label, sizeof label, "%s (%s)", pin->name, pin->fallback);
@@ -788,6 +1086,16 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
     } else {
         nk_layout_row_dynamic(ctx, 64, 1);
         nk_label_wrap(ctx, doc->selected_count > 1 ? "Several nodes selected." : "Select a node or a link to edit it. Right-click the canvas to add a node.");
+        if (doc->issue_count) {
+            nk_layout_row_dynamic(ctx, 22, 1);
+            nk_label_colored(ctx, "Broken nodes", NK_TEXT_LEFT, nk_rgb(240, 100, 90));
+            for (int i = 0; i < doc->issue_count; i++) {
+                char line[140];
+                snprintf(line, sizeof line, "%d: %s", doc->issues[i].node, doc->issues[i].message);
+                nk_layout_row_dynamic(ctx, 36, 1);
+                if (nk_button_label(ctx, line)) GraphEdit_Select(doc, doc->issues[i].node, false);
+            }
+        }
     }
 
     // stopped at a breakpoint in this graph
@@ -811,8 +1119,9 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
     bool anim = g->kind == GRAPH_ANIM;
     nk_layout_row_dynamic(ctx, 26, 1);
     nk_label_colored(ctx, anim ? "Parameters" : "Variables", NK_TEXT_LEFT, nk_rgb(240, 180, 90));
-    static const char *script_types[] = { "number", "string", "bool" }, *anim_types[] = { "float", "bool", "trigger" };
+    static const char *script_types[] = { "number", "string", "bool", "array", "map", "struct" }, *anim_types[] = { "float", "bool", "trigger" };
     const char **types = anim ? anim_types : script_types;
+    const int type_count = anim ? 3 : 6;
     for (int i = 0; i < g->var_count; i++) {
         GraphVar *v = &g->vars[i];
         nk_layout_row_template_begin(ctx, 24);
@@ -822,9 +1131,9 @@ static void side(struct nk_context *ctx, GraphDoc *doc) {
         nk_layout_row_template_push_static(ctx, 24);
         nk_layout_row_template_end(ctx);
         if (edit_text(ctx, v->name, sizeof v->name, nk_filter_ascii)) { changed = true; field = 0x3000 + (uintptr_t)(i * 4); }
-        if (nk_combo_begin_label(ctx, v->type, nk_vec2(100, 90))) {
+        if (nk_combo_begin_label(ctx, v->type, nk_vec2(100, type_count * 26.0f))) {
             nk_layout_row_dynamic(ctx, 22, 1);
-            for (int t = 0; t < 3; t++)
+            for (int t = 0; t < type_count; t++)
                 if (nk_combo_item_label(ctx, types[t], NK_TEXT_LEFT)) { snprintf(v->type, sizeof v->type, "%s", types[t]); changed = true; field = 0; }
             nk_combo_end(ctx);
         }
@@ -914,7 +1223,11 @@ void NkGraph_Panel(struct nk_context *ctx, void *user) {
     }
     struct nk_rect area = nk_window_get_content_region(ctx);
     float spacing = ctx->style.window.spacing.y;
-    float status = doc->error[0] ? 24.0f : 0.0f;
+    char status_text[300] = "";
+    if (doc->error[0]) snprintf(status_text, sizeof status_text, "%s", doc->error);
+    else if (doc->issue_count)
+        snprintf(status_text, sizeof status_text, "%d broken node%s. Node %d: %s", doc->issue_count, doc->issue_count == 1 ? "" : "s", doc->issues[0].node, doc->issues[0].message);
+    float status = status_text[0] ? 24.0f : 0.0f;
     float h = area.h - 26 - spacing * 3 - status - ctx->style.window.padding.y;
     if (h < 120) h = 120;
     nk_layout_row_template_begin(ctx, h);
@@ -930,7 +1243,7 @@ void NkGraph_Panel(struct nk_context *ctx, void *user) {
     canvas(ctx, doc, bounds);
     if (status > 0) {
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label_colored(ctx, doc->error, NK_TEXT_LEFT, nk_rgb(240, 100, 90));
+        nk_label_colored(ctx, status_text, NK_TEXT_LEFT, nk_rgb(240, 100, 90));
     }
 }
 

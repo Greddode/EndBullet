@@ -21,6 +21,7 @@ typedef struct {
     float   pan_x, pan_y;             // the view
     int     selected[GRAPH_SELECT_MAX]; int selected_count;
     int     selected_link;            // index of the selected link, -1 for none
+    GraphIssue issues[32]; int issue_count;   // broken nodes (Graph_Validate), marked on the canvas
     char    error[256];               // why a visual script or a shader does not compile ("" if it does)
     int     error_node;               // the node it points at (0: none)
     bool    shown;                    // has a tab
@@ -43,7 +44,11 @@ bool      GraphEdit_SaveAll(void);
 // Records the change since the last commit as one undo step (join: with the previous one
 // of this graph, for a drag or typing). Checks that a visual script still compiles.
 void      GraphEdit_Commit(GraphDoc *d, bool join);
-void      GraphEdit_Recheck(GraphDoc *d);           // the compile check alone
+void      GraphEdit_Recheck(GraphDoc *d);           // the compile check alone, and Graph_Validate
+const char *GraphEdit_IssueAt(const GraphDoc *d, int node);   // why a node is marked broken, NULL if it is not
+void      GraphEdit_WarnBeforePlay(void);           // Play starts: the open visual scripts that have broken nodes are named in the Log
+void      GraphEdit_Paste(GraphDoc *d, float x, float y);       // what Ctrl+C put on the clipboard, at a place (graph coordinates)
+void      GraphEdit_Copy(GraphDoc *d, bool cut);              // the selected nodes to the clipboard
 // A new graph file (assets/graphs/GraphN.vcode AnimationN.animgraph or ShaderN.shadergraph), saved, with a starting
 // node or two. rel gets its path.
 bool      GraphEdit_New(GraphKind kind, char *rel, size_t size);
