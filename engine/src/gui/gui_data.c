@@ -1,3 +1,4 @@
+#include "engine/log.h"
 #include "gui/gui_internal.h"
 #include "engine/accessibility.h"
 #include <math.h>
@@ -11,9 +12,8 @@
 // components are saved with the scene and the data belongs to the game.
 
 #define CELL_BYTES   64
-#define MAX_COLUMNS  16
+#define MAX_COLUMNS  64
 #define MAX_WINDOW   512
-#define MAX_STORES   256
 
 typedef struct {
     Entity   e;
@@ -36,8 +36,8 @@ typedef struct {
     Color    color[GUI_CHART_SERIES];
 } Store;
 
-static Store *stores[MAX_STORES];
-static int    store_n;
+static Store **stores;                       // one per data widget; grows as needed
+static int    store_n, store_cap;
 static const World *state_world;
 
 static void free_store(Store *s) {
@@ -61,7 +61,12 @@ static Store *store_get(World *world, Entity e) {
     if (world != state_world) { GuiData_Reset(); state_world = world; }
     Store *s = store_find(e);
     if (s) return s;
-    if (store_n == MAX_STORES) return NULL;
+    if (store_n == store_cap) {
+        int cap = store_cap ? store_cap * 2 : 64;
+        Store **grown = realloc(stores, sizeof *grown * (size_t)cap);
+        if (!grown) return NULL;
+        stores = grown; store_cap = cap;
+    }
     s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->e = e;
@@ -88,12 +93,17 @@ void Gui_SetTableProvider(World *world, Entity table, GuiCellFn fn, void *user) 
     s->user = user;
 }
 
+static void columns_warn(int asked) {
+    static bool said;                                      // once is enough
+    if (!said) { said = true; Log_Warning("DataTable: at most %d columns; %d were given, the rest are not shown", MAX_COLUMNS, asked); }
+}
+
 void Gui_SetTableCells(World *world, Entity table, int first, int rows, int columns, const char *const *cells) {
     Store *s = store_get(world, table);
     if (!s) return;
     if (rows < 0) rows = 0;
     if (rows > MAX_WINDOW) rows = MAX_WINDOW;
-    if (columns > MAX_COLUMNS) columns = MAX_COLUMNS;
+    if (columns > MAX_COLUMNS) { columns_warn(columns); columns = MAX_COLUMNS; }
     if (columns < 0) columns = 0;
     char *grown = realloc(s->cells, (size_t)(rows * columns + 1) * CELL_BYTES);
     if (!grown) return;
@@ -172,7 +182,8 @@ typedef struct { char title[96]; float width; } Column;
 
 static int parse_columns(const char *text, Column *out) {
     int n = 0;
-    for (const char *p = text; *p && n < MAX_COLUMNS;) {
+    for (const char *p = text; *p;) {
+        if (n == MAX_COLUMNS) { columns_warn(MAX_COLUMNS + 1); break; }
         const char *end = strchr(p, '\n');
         size_t len = end ? (size_t)(end - p) : strlen(p);
         char line[96];

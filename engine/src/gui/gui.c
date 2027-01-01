@@ -573,20 +573,39 @@ Vector2 Gui_MinSizeIds(const World *world, GuiIds *g, Entity entity);
 static int container_children(const World *world, GuiIds *g, Entity entity, Entity *out, int max) {
     int n = 0;
     for (Entity c = Scene_FirstChild(world, entity); c && n < max; c = Scene_NextSibling(world, c))
-        if (is_visible_control(world, g, c)) out[n++] = c;
+        if (is_visible_control(world, g, c)) { if (out) out[n] = c; n++; }
     return n;
 }
 
-#define MAX_CHILDREN 256
+// Room for the children of a container: on the stack for the usual few, on the heap for a long list.
+// There is no upper limit on how many a container holds.
+#define KIDS_ON_STACK 256
+typedef struct { Entity *kids; Vector2 *mins; int n; Entity stack_kids[KIDS_ON_STACK]; Vector2 stack_mins[KIDS_ON_STACK]; bool heap; } Kids;
+static void kids_get(const World *world, GuiIds *g, Entity entity, Kids *k, bool want_mins) {
+    int n = container_children(world, g, entity, NULL, 0x7fffffff);
+    k->heap = n > KIDS_ON_STACK;
+    k->kids = k->heap ? malloc(sizeof(Entity) * (size_t)n) : k->stack_kids;
+    k->mins = want_mins ? (k->heap ? malloc(sizeof(Vector2) * (size_t)n) : k->stack_mins) : NULL;
+    if (!k->kids || (want_mins && !k->mins)) {            // out of memory: lay out none rather than crash
+        if (k->heap) { free(k->kids); free(k->mins); }
+        k->kids = k->stack_kids; k->mins = k->stack_mins; k->heap = false; k->n = 0;
+        return;
+    }
+    k->n = container_children(world, g, entity, k->kids, n);
+}
+static void kids_free(Kids *k) { if (k->heap) { free(k->kids); free(k->mins); } }
 
 static Vector2 container_min(const World *world, GuiIds *g, Entity entity, const CContainer *k) {
-    Entity kids[MAX_CHILDREN];
-    int n = container_children(world, g, entity, kids, MAX_CHILDREN);
+    Kids ks;
+    kids_get(world, g, entity, &ks, false);
+    Entity *kids = ks.kids;
+    int n = ks.n;
     Vector2 m = { 0, 0 };
     if (k->layout == GUI_LAYOUT_GRID) {
         int cols = k->columns > 0 ? k->columns : 1, rows = (n + cols - 1) / cols;
-        float colw[64] = { 0 }, rowh_sum = 0, colw_sum = 0;
-        if (cols > 64) cols = 64;
+        float colw_small[64] = { 0 }, rowh_sum = 0, colw_sum = 0;
+        float *colw = cols > 64 ? calloc((size_t)cols, sizeof *colw) : colw_small;
+        if (!colw) { colw = colw_small; cols = 64; }
         for (int r = 0; r < rows; r++) {
             float rh = 0;
             for (int c = 0; c < cols && r * cols + c < n; c++) {
@@ -599,6 +618,7 @@ static Vector2 container_min(const World *world, GuiIds *g, Entity entity, const
         for (int c = 0; c < cols; c++) colw_sum += colw[c];
         m.x = colw_sum + k->separation * (float)(cols - 1);
         m.y = rowh_sum + (rows > 1 ? k->separation * (float)(rows - 1) : 0);
+        if (colw != colw_small) free(colw);
     } else {
         for (int i = 0; i < n; i++) {
             Vector2 s = Gui_MinSizeIds(world, g, kids[i]);
@@ -607,6 +627,7 @@ static Vector2 container_min(const World *world, GuiIds *g, Entity entity, const
             else { m.x = fmaxf(m.x, s.x); m.y = fmaxf(m.y, s.y); }
         }
     }
+    kids_free(&ks);
     m.x += k->padding_left + k->padding_right;
     m.y += k->padding_top + k->padding_bottom;
     return m;
@@ -637,9 +658,11 @@ static void set_rect(const World *world, GuiIds *g, Entity entity, Rectangle r) 
 static void arrange(const World *world, GuiIds *g, Entity entity, const CContainer *k, Rectangle r) {
     Rectangle in = { r.x + k->padding_left, r.y + k->padding_top,
                      r.width - k->padding_left - k->padding_right, r.height - k->padding_top - k->padding_bottom };
-    Entity kids[MAX_CHILDREN];
-    Vector2 mins[MAX_CHILDREN];
-    int n = container_children(world, g, entity, kids, MAX_CHILDREN);
+    Kids ks;
+    kids_get(world, g, entity, &ks, true);
+    Entity *kids = ks.kids;
+    Vector2 *mins = ks.mins;
+    int n = ks.n;
     for (int i = 0; i < n; i++) mins[i] = Gui_MinSizeIds(world, g, kids[i]);
     switch (k->layout) {
     case GUI_LAYOUT_COLUMN: case GUI_LAYOUT_ROW: {
@@ -666,9 +689,10 @@ static void arrange(const World *world, GuiIds *g, Entity entity, const CContain
     }
     case GUI_LAYOUT_GRID: {
         int cols = k->columns > 0 ? k->columns : 1;
-        if (cols > 64) cols = 64;
         int rows = (n + cols - 1) / cols;
-        float colw[64] = { 0 };
+        float colw_small[64] = { 0 };
+        float *colw = cols > 64 ? calloc((size_t)cols, sizeof *colw) : colw_small;
+        if (!colw) { colw = colw_small; cols = 64; rows = (n + cols - 1) / cols; }
         for (int i = 0; i < n; i++) colw[i % cols] = fmaxf(colw[i % cols], mins[i].x);
         float even = (in.width - k->separation * (float)(cols - 1)) / (float)cols;   // columns share the width
         float y = in.y;
@@ -682,6 +706,7 @@ static void arrange(const World *world, GuiIds *g, Entity entity, const CContain
             }
             y += rh + k->separation;
         }
+        if (colw != colw_small) free(colw);
         break;
     }
     case GUI_LAYOUT_CENTER:
@@ -693,13 +718,16 @@ static void arrange(const World *world, GuiIds *g, Entity entity, const CContain
             set_rect(world, g, kids[i], (Rectangle){ in.x, in.y, fmaxf(in.width, mins[i].x), fmaxf(in.height, mins[i].y) });
         break;
     }
+    kids_free(&ks);
 }
 
 // A ScrollBox places its children in a rectangle as big as they need (at least its own size),
 // shifted by how far it is scrolled
 static void arrange_scroll(const World *world, GuiIds *g, Entity entity, CScrollBox *sb, Rectangle r) {
-    Entity kids[MAX_CHILDREN];
-    int n = container_children(world, g, entity, kids, MAX_CHILDREN);
+    Kids ks;
+    kids_get(world, g, entity, &ks, false);
+    Entity *kids = ks.kids;
+    int n = ks.n;
     Vector2 need = { 0, 0 };
     for (int i = 0; i < n; i++) {
         const CControl *c = Gui_Get(world, kids[i], g->control);
@@ -726,6 +754,7 @@ static void arrange_scroll(const World *world, GuiIds *g, Entity entity, CScroll
         a.height = fmaxf(a.height, m.y);
         set_rect(world, g, kids[i], a);
     }
+    kids_free(&ks);
 }
 
 static int seq;

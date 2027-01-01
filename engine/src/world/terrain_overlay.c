@@ -1,3 +1,4 @@
+#include "engine/log.h"
 #include "world/terrain_internal.h"
 #include "engine/render.h"
 #include <math.h>
@@ -154,7 +155,7 @@ void Terrain_SetDecals(Terrain *t, const TerrainDecal *decals, int count) {
     if (!t) return;
     TerrainOverlays *s = state(t, count > 0);
     if (!s) return;
-    if (count > TERRAIN_MAX_DECALS) count = TERRAIN_MAX_DECALS;
+    if (count > TERRAIN_MAX_DECALS) { Log_Warning("Terrain: at most %d decals; %d were given, the rest are not drawn", TERRAIN_MAX_DECALS, count); count = TERRAIN_MAX_DECALS; }
     if (count < 0) count = 0;
     s->decal_n = count;
     for (int i = 0; i < count; i++) decal_put(s, i, &decals[i]);
@@ -162,6 +163,7 @@ void Terrain_SetDecals(Terrain *t, const TerrainDecal *decals, int count) {
 
 void Terrain_SetDecal(Terrain *t, int index, Vector2 center, Vector2 size, float angle, int shape, Color color, float thickness) {
     TerrainOverlays *s = t ? state(t, true) : NULL;
+    if (s && index >= TERRAIN_MAX_DECALS) Log_Warning("Terrain: at most %d decals; number %d is not drawn", TERRAIN_MAX_DECALS, index + 1);
     if (!s || index < 0 || index >= TERRAIN_MAX_DECALS || index > s->decal_n) return;
     TerrainDecal d = { center, size, angle, shape, color, thickness };
     decal_put(s, index, &d);

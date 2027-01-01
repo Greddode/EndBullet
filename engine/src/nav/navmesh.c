@@ -457,12 +457,13 @@ void NavigationMesh_Bounds(const NavigationMesh *m, Vector3 *min, Vector3 *max) 
 
 int NavigationMesh_Border(const NavigationMesh *m, int side, Vector3 *out, int max) {
     int n = 0;
+    if (!out) max = 0x7fffffff;                            // only counting
     int len = side < 2 ? m->d : m->w;
     for (int k = 0; k < len; k++) {
         int cx = side == 0 ? m->w - 1 : side == 1 ? 0 : k;
         int cz = side == 2 ? m->d - 1 : side == 3 ? 0 : k;
         int c = cz * m->w + cx;
-        for (int i = m->col_start[c]; i < m->col_start[c + 1] && n < max; i++) out[n++] = span_pos(m, i);
+        for (int i = m->col_start[c]; i < m->col_start[c + 1] && n < max; i++) { if (out) out[n] = span_pos(m, i); n++; }
     }
     return n;
 }
