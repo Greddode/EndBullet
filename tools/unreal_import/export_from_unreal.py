@@ -10,6 +10,10 @@ or paste it into the editor's Output Log (Cmd: Python) after setting sys.argv. A
     --root PATH   the content folder to export, e.g. /Game/ModularMedieval (default /Game)
     --levels      also export the levels (.umap) found under --root: placed meshes, instances, lights
     --no-textures skip texture files (a re-run for layout only)
+    --far-list F  text file of mesh asset paths (one per line): for each, a simpler copy (a lower level of detail the
+                  editor has already made) is exported as meshes/<name>_far.fbx, and the manifest mesh gets "far": {...}
+    --far-ratio R the simpler copy is the first level of detail with at most this share of the full mesh's vertices
+                  (default 0.1), else the last one
     --skip-file F assets listed in F are not exported (some HDR/mask textures crash Unreal's PNG exporter)
     --current-file F  the asset being exported is written to F, so a restart loop can add a crasher to the skip file
 Files that already exist are not exported again, so a stopped run can be resumed.
@@ -205,6 +209,46 @@ class Exporter:
             warn("mesh %s did not export" % key)
         return key
 
+    # ---- simpler copies (a lower level of detail as the main mesh of a temporary copy)
+    def far(self, key, ratio):
+        entry = self.meshes.get(key)
+        if not entry or not entry.get("file"):
+            return
+        sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        src = unreal.load_asset(key)
+        n = sub.get_lod_count(src)
+        if n < 2:
+            warn("far %s: only one level of detail" % key)
+            return
+        full = max(1, sub.get_number_verts(src, 0))
+        lod = n - 1
+        for i in range(1, n):
+            if sub.get_number_verts(src, i) <= full * ratio:
+                lod = i
+                break
+        rel = "meshes/" + safe_name(key) + "_far.fbx"
+        path = os.path.join(self.out, rel)
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            entry["far"] = {"file": rel, "lod": lod, "verts": sub.get_number_verts(src, lod), "full_verts": full}
+            return
+        temp = "/Game/_FarTemp/" + key.split("/")[-1]
+        try:
+            unreal.EditorAssetLibrary.delete_asset(temp)
+            copy = unreal.EditorAssetLibrary.duplicate_asset(key, temp)
+            sub.set_lod_from_static_mesh(copy, 0, src, lod, True)
+            sub.remove_lods(copy)
+            ok = export_object(copy, path)
+        except Exception as e:
+            warn("far %s: %s" % (key, e))
+            ok = False
+        finally:
+            try:
+                unreal.EditorAssetLibrary.delete_asset(temp)
+            except Exception:
+                pass
+        if ok:
+            entry["far"] = {"file": rel, "lod": lod, "verts": sub.get_number_verts(src, lod), "full_verts": full}
+
     # ---- levels
     def level(self, level_path):
         unreal.EditorLoadingAndSavingUtils.load_map(level_path)
@@ -269,6 +313,8 @@ def main(argv):
     p.add_argument("--root", default="/Game")
     p.add_argument("--levels", action="store_true")
     p.add_argument("--no-textures", action="store_true")
+    p.add_argument("--far-list")
+    p.add_argument("--far-ratio", type=float, default=0.1)
     p.add_argument("--skip-file", help="text file of asset paths to skip (one per line or space separated)")
     p.add_argument("--current-file", help="file that gets the path of the asset being exported (for a restart loop)")
     args = p.parse_args(argv)
@@ -297,6 +343,9 @@ def main(argv):
             ex.texture(unreal.load_asset(path))
         elif cls == "World":
             levels.append(path)
+    if args.far_list and os.path.exists(args.far_list):
+        for line in open(args.far_list).read().split():
+            ex.far(line.strip(), args.far_ratio)
     if args.levels:
         for lv in sorted(levels):
             try:

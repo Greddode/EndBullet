@@ -328,6 +328,9 @@ def add_scatter(scene, proj, name, model, mat_path, items, stats, cull=300.0):
         rel = "scatter/%s_%s%s.scatter" % (proj.pack, clean(name), "" if cell is None else "_%d_%d" % cell)
         write_scatter(proj, rel, part)
         comps = {"Scatter": {"model": model["path"], "material": mat_path, "data": rel, "cull_distance": cull}}
+        if model.get("far_path"):
+            comps["Scatter"]["simpler"] = model["far_path"]
+            comps["Scatter"]["simpler_distance"] = far_distance(model)
         if opts.scatter_cards:
             comps["Scatter"]["card_distance"] = opts.scatter_cards     # far away: flat pictures that turn to the camera
         if cell is not None:
@@ -336,6 +339,18 @@ def add_scatter(scene, proj, name, model, mat_path, items, stats, cull=300.0):
         scene.add(name, comps)
         stats["scatter"] += 1
     stats["scatter_instances"] += len(items)
+
+
+def far_distance(model):
+    if opts.far_distance:
+        return opts.far_distance
+    size = model.get("size")
+    return max(40.0, 8 * max(size)) if size else 60.0
+
+
+def lod_comp(model):
+    """ModelLod for an entity: the simpler copy from a distance on."""
+    return {"ModelLod": {"mesh1": model["far_path"], "distance1": far_distance(model)}} if model.get("far_path") else {}
 
 
 def model_comp(model, mat_path):
@@ -398,11 +413,11 @@ def build_level(level, levels_by_asset, scene, models, mat_files, proj, min_scat
                 continue
             for i, it in enumerate(insts):
                 p, q, s = convert_transform(place(it))
-                scene.add("%s %d" % (name, i), dict(tr(p, q, s), Model=model_comp(model, mat_path)))
+                scene.add("%s %d" % (name, i), dict(tr(p, q, s), Model=model_comp(model, mat_path), **lod_comp(model)))
                 stats["entities"] += 1
             continue
         p, q, s = convert_transform(place(a))
-        scene.add(name, dict(tr(p, q, s), Model=model_comp(model, mat_path)))
+        scene.add(name, dict(tr(p, q, s), Model=model_comp(model, mat_path), **lod_comp(model)))
         stats["entities"] += 1
     for lt in level.get("lights", []):
         p, q, s = convert_transform(place(lt))
@@ -562,7 +577,9 @@ def make_catalog(proj, models, spacing):
                 pos = [x, 0, z]
                 x += spacing
                 row_depth = max(row_depth, spacing)
-            scene.add(asset.split("/")[-1], dict(tr(pos, [0, 0, 0, 1], [1, 1, 1]), Model={"path": m["path"], "material": ""}))
+            if m.get("far_path") and bb:
+                m["size"] = [bb[1][0] - bb[0][0], bb[1][1] - bb[0][1], bb[1][2] - bb[0][2]]
+            scene.add(asset.split("/")[-1], dict(tr(pos, [0, 0, 0, 1], [1, 1, 1]), Model={"path": m["path"], "material": ""}, **lod_comp(m)))
         scene.save(proj, "scenes/%s_catalog%s.scene" % (proj.pack, suffix))
 
 
@@ -590,6 +607,9 @@ def main():
                     help="also build scenes from the exported levels (off by default: the assets are imported, "
                          "plus a catalog scene that lays every model out to browse)")
     ap.add_argument("--catalog-spacing", type=float, default=3, metavar="M", help="gap between models in the catalog scene (they are laid out by their real size)")
+    ap.add_argument("--far-distance", type=float, default=0, metavar="M",
+                    help="models that came with a simpler copy (export --far-list) switch to it from this distance (ModelLod / Scatter "
+                         "'simpler'); 0: from about 8 times the model's size, at least 40 m")
     ap.add_argument("--min-scatter", type=int, default=SCATTER_MIN,
                     help="instance lists at least this long become a Scatter, not one entity each")
     a = ap.parse_args()
@@ -603,7 +623,7 @@ def main():
     proj = Project(a.project_dir, pack)
     stats = dict(meshes=0, textures=0, materials=0, normals_flipped=0, normals_not_flipped=0,
                  entities=0, scatter=0, scatter_instances=0, tilted=0, lights=0, skipped=0,
-                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0, cells=0, textures_shrunk=0, textures_not_shrunk=0)
+                 missing_sublevels=0, missing_files=0, repeats_to_scatter=0, cells=0, textures_shrunk=0, textures_not_shrunk=0, far_models=0)
     # textures
     textures = {t["asset"]: t for t in man["textures"]}
     tex_files = {}
@@ -667,6 +687,13 @@ def main():
         slots = [{"material": "", "texture": ""}] + [{"material": mat_files.get(x, ""), "texture": ""} for x in m["materials"]]   # slot 0 is the engine's default; the file's first material is slot 1
         proj.meta(rel, "model", {"slots": slots} if len(slots) > 1 else {})
         models[m["asset"]] = dict(m, path=rel)
+        far = m.get("far")
+        if far and far.get("file") and os.path.exists(os.path.join(a.export_dir, far["file"])):
+            frel = rel[:-4] + "_far.fbx"                   # the simpler copy: the same materials
+            proj.copy(os.path.join(a.export_dir, far["file"]), frel)
+            proj.meta(frel, "model", {"slots": slots} if len(slots) > 1 else {})
+            models[m["asset"]]["far_path"] = frel
+            stats["far_models"] += 1
         stats["meshes"] += 1
     # levels
     levels = man["levels"] if a.levels else []

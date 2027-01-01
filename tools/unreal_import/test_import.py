@@ -65,6 +65,7 @@ def main():
             png(ex + "/textures/%s.png" % n)
         open(ex + "/meshes/SM_Wall.fbx", "wb").write(fbx_file([-100, -50, 0, 100, -50, 0, 100, 50, 300]))
         open(ex + "/meshes/SM_Tree.fbx", "wb").write(b"fake")
+        open(ex + "/meshes/SM_Wall_far.fbx", "wb").write(fbx_file([-100, -50, 0, 100, -50, 0, 100, 50, 300]))
         tex = lambda n, c="TC_Default": {"asset": "/Game/T/" + n, "file": "textures/%s.png" % n, "srgb": True, "compression": c}
         yaw90 = {"pos": [100, 200, 300], "axes": [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]}
         man = {"version": 1, "pack": "Test", "root": "/Game/T", "warnings": [],
@@ -75,7 +76,8 @@ def main():
                     "scalars": {}, "vectors": {}, "used_textures": []},
                    {"asset": "/Game/T/MI_Wall", "name": "MI_Wall", "parent": "/Game/T/M_Base", "two_sided": True, "blend": "Opaque",
                     "textures": {}, "scalars": {}, "vectors": {}, "used_textures": []}],
-               "meshes": [{"asset": "/Game/T/SM_Wall", "file": "meshes/SM_Wall.fbx", "materials": ["/Game/T/MI_Wall"]},
+               "meshes": [{"asset": "/Game/T/SM_Wall", "file": "meshes/SM_Wall.fbx", "materials": ["/Game/T/MI_Wall"],
+                           "far": {"file": "meshes/SM_Wall_far.fbx", "lod": 3}},
                           {"asset": "/Game/T/SM_Tree", "file": "meshes/SM_Tree.fbx", "materials": []}],
                "levels": [{"asset": "/Game/T/L_Town", "name": "L_Town", "sublevels": [dict(ident(), asset="/Game/T/L_Sub", pos=[1000, 0, 0])],
                            "lights": [dict(ident(), label="Sun", type="Directional", color=[255, 240, 220], intensity=3, radius=0)],
@@ -143,6 +145,11 @@ def main():
         assert [round(v, 3) for v in lo + hi] == [-1, 0, -0.5, 1, 3, 0.5], (lo, hi)        # engine frame: metres, Y up
         wall = [e for e in cat["entities"] if e["components"]["Name"]["text"] == "SM_Wall"][0]
         assert abs(wall["components"]["Transform"]["position"][0] - 4.0) < 1e-3 and abs(wall["components"]["Transform"]["position"][2] - 0.5) < 1e-3, wall   # after the unsized tree (3 m), moved so its left edge sits there
+        wallc = [e for e in cat["entities"] if e["components"]["Name"]["text"] == "SM_Wall"][0]["components"]
+        assert wallc["ModelLod"]["mesh1"] == "assets/Test/models/SM_Wall_far.fbx" and wallc["ModelLod"]["distance1"] >= 40, wallc
+        assert os.path.exists(pr4 + "/assets/Test/models/SM_Wall_far.fbx.meta")
+        levwall = [e for e in json.load(open(pr + "/scenes/Test_L_Town.scene"))["entities"] if e["components"]["Name"]["text"] == "Wall A"][0]
+        assert "ModelLod" in levwall["components"]
         assert json.load(open(pr4 + "/project.json"))["main_scene"] == "scenes/Test_catalog.scene"
         # a model longer than 40 m goes to its own "large" catalog
         pj = os.path.join(tmp, "project5")
