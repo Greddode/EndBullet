@@ -289,8 +289,9 @@ static void write_project(void) {
     write_ball("small.obj", 4, 6);
     write_ball("medium.obj", 8, 12);
     write_ball("large.obj", 16, 24);
-    if (scene && strcmp(scene, "town") == 0)                              // 300 different kit pieces, 40 to 1,500 triangles
-        for (int k = 0; k < 300; k++) { char name[32]; snprintf(name, sizeof name, "kit%d.obj", k); write_ball(name, 3 + k % 15, 6 + k % 20); }
+    if (scene && strcmp(scene, "town") == 0)                              // 300 different kit pieces, 40 to 1,500 triangles, and 8% of them 60,000 to 500,000
+        for (int k = 0; k < 300; k++) { char name[32]; snprintf(name, sizeof name, "kit%d.obj", k); if (k % 12 == 0) { int rings = (int)sqrtf((60000.0f + (float)(k / 12) * 18000.0f) / 4.0f); write_ball(name, rings, 2 * rings); }     // the heavy 8%: 60,000 to 500,000 triangles
+            else write_ball(name, 3 + k % 15, 6 + k % 20); }
     if (scene && strcmp(scene, "town") == 0) {                            // 200 materials over 50 noisy 512 px pictures, as a pack has
         for (int k = 0; k < 50; k++) {
             Image im = GenImageWhiteNoise(512, 512, 0.5f);
