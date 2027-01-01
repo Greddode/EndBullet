@@ -1039,3 +1039,6 @@
 4710	4930	1798831475388919753	editor/editor_test_scene_cmd	b24a0bc11d00b60e
 4777	4995	1798831475451581446	editor/player/ebplayer	ad69ccfc32f5d48d
 4996	5106	1798831475569468773	editor/ebeditor	fa634f9d5c0bf577
+13	77	0	/tmp/eb/build2/CMakeFiles/cmake.verify_globs	dbcf21104e4888a6
+80	838	1798831838251603012	engine/CMakeFiles/engine.dir/src/runtime/game_runtime.c.o	4d200b9c5ac13b6f
+838	1187	1798831838599603033	engine/libengine.a	1829c187429e387b

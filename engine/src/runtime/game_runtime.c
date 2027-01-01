@@ -792,11 +792,11 @@ static void push_level(lua_State *L, GameHost *h, const ParkedLevel *p) {
     n = set ? set->n : 0;
     lua_newtable(L);
     for (int i = 0; i < n; i++) {
-        const TriggerState *t = &set->list[i];
-        const Entity *in = trig_in(set, t);
-        add_number(L, t->trigger);
-        add_number(L, t->n);
-        for (int k = 0; k < t->n; k++) add_number(L, in[k]);
+        const TriggerState *ts = &set->list[i];
+        const Entity *in = trig_in(set, ts);
+        add_number(L, ts->trigger);
+        add_number(L, ts->n);
+        for (int k = 0; k < ts->n; k++) add_number(L, in[k]);
     }
     lua_setfield(L, level, "triggers");
     push_ground(L, h, p, level);
@@ -950,11 +950,11 @@ static void make_level(lua_State *L, GameHost *h, int level, ParkedLevel *p) {
             Entity trigger = (Entity)number_at(L, at, i++);
             int in = (int)number_at(L, at, i++);
             if (in < 0 || in > size) break;
-            Entity *list = malloc(sizeof *list * (size_t)(in + 1));
+            Entity *inside = malloc(sizeof *inside * (size_t)(in + 1));
             int got = 0;
-            for (int k = 0; list && k < in && i <= size; k++, i++) list[got++] = (Entity)number_at(L, at, i);
-            if (list) trigset_add(p->triggers, trigger, list, got);
-            free(list);
+            for (int k = 0; inside && k < in && i <= size; k++, i++) inside[got++] = (Entity)number_at(L, at, i);
+            if (inside) trigset_add(p->triggers, trigger, inside, got);
+            free(inside);
         }
     lua_settop(L, top);
     size_t size = 0;
